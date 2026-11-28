@@ -5,15 +5,15 @@ services:
     restart: unless-stopped
     stop_grace_period: 15s
     ports:
-      # Local development: bind only to loopback or keep 3000:3000.
-      # Remote VPS behind a reverse proxy (Caddy/Nginx/Traefik): prefer "127.0.0.1:3000:3000".
-      - "${REINFORCE_PUBLISH_ADDR:-127.0.0.1}:${REINFORCE_PUBLISH_PORT:-3000}:3000"
+      # Local development: bind only to loopback or keep 2486:2486.
+      # Remote VPS behind a reverse proxy (Caddy/Nginx/Traefik): prefer "127.0.0.1:2486:2486".
+      - "${REINFORCE_PUBLISH_ADDR:-127.0.0.1}:${REINFORCE_PUBLISH_PORT:-2486}:2486"
     volumes:
       # Persists SQLite database, content-addressed blobs, optional fonts and plugins.json.
       - ./data:/data
     environment:
       REINFORCE_HOST: 0.0.0.0
-      REINFORCE_PORT: 3000
+      REINFORCE_PORT: 2486
       REINFORCE_DB: /data/reinforce.db
       REINFORCE_BLOBS: /data/blobs
       REINFORCE_FONTS: /data/fonts

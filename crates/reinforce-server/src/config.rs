@@ -117,7 +117,7 @@ pub struct ImportArgs {
 pub struct ServeArgs {
     #[arg(long, env = "REINFORCE_HOST", default_value = "127.0.0.1")]
     pub host: String,
-    #[arg(long, env = "REINFORCE_PORT", default_value_t = 3000)]
+    #[arg(long, env = "REINFORCE_PORT", default_value_t = 2486)]
     pub port: u16,
     #[arg(long, env = "REINFORCE_DB", default_value = "./reinforce.db")]
     pub db: std::path::PathBuf,

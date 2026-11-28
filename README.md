@@ -52,7 +52,7 @@ cd ..
 # Rust workspace
 cargo check --workspace
 cargo test --workspace
-cargo run -p reinforce-server -- serve --demo   # http://127.0.0.1:3000 with sample data
+cargo run -p reinforce-server -- serve --demo   # http://127.0.0.1:2486 with sample data
 ```
 
 `web/dist` is not committed. Without it the server shows a placeholder page;
@@ -337,7 +337,7 @@ mkdir -p data
 docker compose up -d --build
 ```
 
-By default `docker-compose.yml` binds `127.0.0.1:3000` with `REINFORCE_AUTH=single` and persists SQLite, blobs and fonts under `./data`. Set `REINFORCE_DEMO=true` to seed sample data on startup.
+By default `docker-compose.yml` binds `127.0.0.1:2486` with `REINFORCE_AUTH=single` and persists SQLite, blobs and fonts under `./data`. Set `REINFORCE_DEMO=true` to seed sample data on startup.
 
 ### Remote VPS deployment
 
@@ -348,14 +348,14 @@ By default `docker-compose.yml` binds `127.0.0.1:3000` with `REINFORCE_AUTH=sing
    sudo chown -R 10001:10001 data
    ```
 
-2. Start the container with `REINFORCE_AUTH=invite` so the server enforces login instead of single-user mode, and keep port `3000` bound to `127.0.0.1` behind a TLS-terminating reverse proxy (Caddy, Nginx or Traefik):
+2. Start the container with `REINFORCE_AUTH=invite` so the server enforces login instead of single-user mode, and keep port `2486` bound to `127.0.0.1` behind a TLS-terminating reverse proxy (Caddy, Nginx or Traefik):
 
    ```sh
    REINFORCE_AUTH=invite docker compose up -d --build
    docker compose logs reinforce   # read the one-time owner setup token on first boot
    ```
 
-3. Forward HTTPS traffic from your reverse proxy to `http://127.0.0.1:3000`. The server handles both `SIGINT` and `SIGTERM` gracefully, draining in-flight requests and closing SQLite cleanly on `docker compose down` or container restarts.
+3. Forward HTTPS traffic from your reverse proxy to `http://127.0.0.1:2486`. The server handles both `SIGINT` and `SIGTERM` gracefully, draining in-flight requests and closing SQLite cleanly on `docker compose down` or container restarts.
 
 ### Environment variables (`reinforce serve`)
 
@@ -364,7 +364,7 @@ All `reinforce serve` flags can be configured through environment variables (exp
 | Variable | CLI flag | Container default | Purpose |
 | --- | --- | --- | --- |
 | `REINFORCE_HOST` | `--host` | `0.0.0.0` | Bind address (`127.0.0.1` outside Docker) |
-| `REINFORCE_PORT` | `--port` | `3000` | Listen port |
+| `REINFORCE_PORT` | `--port` | `2486` | Listen port |
 | `REINFORCE_DB` | `--db` | `/data/reinforce.db` | SQLite database path |
 | `REINFORCE_BLOBS` | `--blobs` | `/data/blobs` | Content-addressed media directory |
 | `REINFORCE_FONTS` | `--fonts` | `/data/fonts` | Custom fonts directory for Typst PDF export |
