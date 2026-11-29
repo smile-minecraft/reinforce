@@ -11,8 +11,7 @@ use axum::extract::{Request, State};
 use axum::http::header;
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use reinforce_core::access::{AccessPolicy, proposal_subjects};
-use reinforce_core::auth::Role;
+use reinforce_core::access::AccessPolicy;
 use reinforce_core::content::collect_outline_card_ids;
 use reinforce_core::db::search::{self, SearchHit};
 use reinforce_core::primitives::{CardStatus, ProposalStatus, ResourceKind};
@@ -22,8 +21,7 @@ use reinforce_core::proposal::{
 use reinforce_core::validation::Actor;
 use reinforce_core::weakness::build_report;
 use reinforce_core::{
-    AnchorId, EdgeEndpoint, KnowledgeCardId, NoteId, Proposal, ProposalId, QuestionCardId,
-    ResourceId, UserId,
+    AnchorId, EdgeEndpoint, KnowledgeCardId, NoteId, ProposalId, QuestionCardId, ResourceId, UserId,
 };
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock, Extensions};
@@ -190,26 +188,6 @@ impl McpServer {
             name: auth.agent_name.clone(),
         }
     }
-}
-
-fn can_mcp_view_proposal(policy: &AccessPolicy, proposal: &Proposal) -> bool {
-    if policy.is_owner_account() && policy.has_unrestricted_subject_read() {
-        return true;
-    }
-    if proposal
-        .submitted_by_user_id
-        .as_ref()
-        .is_some_and(|id| id == &policy.user_id)
-    {
-        return true;
-    }
-    let subjects = proposal_subjects(proposal);
-    if subjects.is_empty() {
-        return policy.base_role >= Role::Reviewer && policy.has_unrestricted_subject_read();
-    }
-    subjects
-        .iter()
-        .all(|subject| policy.effective_role_for_subject(subject) >= Role::Reviewer)
 }
 
 fn endpoint_is_visible(
@@ -727,27 +705,48 @@ impl McpServer {
             .state
             .with_db(move |database| {
                 let connection = database.connection();
-                let mut report = build_report(connection, &target_user, limit)?;
-                if !policy.has_unrestricted_subject_read() {
-                    report.knowledge_cards.retain(|entry| {
-                        reinforce_core::content_store::get_knowledge_card(
-                            connection,
-                            &entry.card_id,
-                        )
-                        .ok()
-                        .flatten()
-                        .is_some_and(|card| policy.can_read_card_status(&card.subject, card.status))
-                    });
-                    report.questions.retain(|entry| {
-                        reinforce_core::content_store::get_question_card(
-                            connection,
-                            &entry.question_id,
-                        )
-                        .ok()
-                        .flatten()
-                        .is_some_and(|card| policy.can_read_card_status(&card.subject, card.status))
-                    });
+                if policy.has_unrestricted_subject_read() {
+                    return Ok(build_report(connection, &target_user, limit)?);
                 }
+                let mut report = build_report(connection, &target_user, 10_000)?;
+                report.knowledge_cards.retain(|entry| {
+                    reinforce_core::content_store::get_knowledge_card(connection, &entry.card_id)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|card| policy.can_read_card_status(&card.subject, card.status))
+                });
+                report.knowledge_cards.truncate(limit);
+
+                report.questions.retain_mut(|entry| {
+                    let visible = reinforce_core::content_store::get_question_card(
+                        connection,
+                        &entry.question_id,
+                    )
+                    .ok()
+                    .flatten()
+                    .is_some_and(|card| policy.can_read_card_status(&card.subject, card.status));
+                    if visible {
+                        entry.linked_card_ids.retain(|card_id| {
+                            reinforce_core::content_store::get_knowledge_card(connection, card_id)
+                                .ok()
+                                .flatten()
+                                .is_some_and(|card| {
+                                    policy.can_read_card_status(&card.subject, card.status)
+                                })
+                        });
+                    }
+                    visible
+                });
+                report.questions.truncate(limit);
+
+                report.confusable_pairs.retain(|pair| {
+                    reinforce_core::content_store::get_question_card(connection, &pair.question_id)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|card| policy.can_read_card_status(&card.subject, card.status))
+                });
+                report.confusable_pairs.truncate(limit);
+
                 Ok(report)
             })
             .await
@@ -765,16 +764,17 @@ impl McpServer {
     ) -> Result<CallToolResult, ErrorData> {
         let auth = self.auth_from_extensions(&extensions);
         let operations = batch_lines_to_operations(params.operations)?;
-        if !auth.policy.can_submit_operations(&operations) {
-            return Err(mcp_error(ApiError::forbidden(
-                "agent token lacks propose permission for one or more target subjects",
-            )));
-        }
         let actor = Self::actor_from_auth(&auth);
-        let user_id = auth.policy.user_id.clone();
+        let policy = auth.policy;
+        let user_id = policy.user_id.clone();
         let outcome = self
             .state
             .with_db(move |database| {
+                if !policy.can_submit_operations_with_db(database.connection(), &operations)? {
+                    return Err(ApiError::forbidden(
+                        "agent token lacks propose permission for one or more target subjects or referenced resources",
+                    ));
+                }
                 Ok(submit_batch_for_user(
                     database.connection_mut(),
                     actor,
@@ -810,13 +810,18 @@ impl McpServer {
         let proposals = self
             .state
             .with_db(move |database| {
-                let proposals: Vec<Proposal> =
-                    reinforce_core::content_store::list_proposals(database.connection(), status)?
-                        .into_iter()
-                        .filter(|proposal| can_mcp_view_proposal(&policy, proposal))
-                        .take(limit)
-                        .collect();
-                Ok(proposals)
+                let connection = database.connection();
+                let all = reinforce_core::content_store::list_proposals(connection, status)?;
+                let mut visible = Vec::new();
+                for proposal in all {
+                    if policy.can_view_proposal_with_db(connection, &proposal)? {
+                        visible.push(proposal);
+                        if visible.len() >= limit {
+                            break;
+                        }
+                    }
+                }
+                Ok(visible)
             })
             .await
             .map_err(mcp_error)?;
@@ -835,10 +840,10 @@ impl McpServer {
         let result = self
             .state
             .with_db(move |database| {
-                let proposal =
-                    reinforce_core::content_store::get_proposal(database.connection(), &id)?
-                        .ok_or_else(|| ApiError::not_found("proposal"))?;
-                if !can_mcp_view_proposal(&policy, &proposal) {
+                let connection = database.connection();
+                let proposal = reinforce_core::content_store::get_proposal(connection, &id)?
+                    .ok_or_else(|| ApiError::not_found("proposal"))?;
+                if !policy.can_view_proposal_with_db(connection, &proposal)? {
                     return Err(ApiError::forbidden(
                         "you do not have access to this proposal",
                     ));

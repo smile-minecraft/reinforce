@@ -640,21 +640,20 @@ pub fn delete_user_grant(connection: &Connection, grant_id: &str) -> Result<bool
     Ok(deleted > 0)
 }
 
-pub fn replace_user_grants(
-    connection: &mut Connection,
+pub fn replace_user_grants_in_tx(
+    connection: &Connection,
     user_id: &UserId,
     grants: &[InviteGrantSpec],
     granted_by: Option<&UserId>,
     now: Timestamp,
 ) -> Result<Vec<ScopeGrant>> {
-    let transaction = connection.transaction()?;
-    transaction.execute(
+    connection.execute(
         "DELETE FROM user_scope_grants WHERE user_id = ?1",
         params![user_id],
     )?;
     for grant in grants {
         upsert_user_grant(
-            &transaction,
+            connection,
             user_id,
             grant.scope_kind,
             &grant.scope_id,
@@ -663,7 +662,18 @@ pub fn replace_user_grants(
             now,
         )?;
     }
-    let stored = list_user_grants(&transaction, user_id)?;
+    list_user_grants(connection, user_id)
+}
+
+pub fn replace_user_grants(
+    connection: &mut Connection,
+    user_id: &UserId,
+    grants: &[InviteGrantSpec],
+    granted_by: Option<&UserId>,
+    now: Timestamp,
+) -> Result<Vec<ScopeGrant>> {
+    let transaction = connection.transaction()?;
+    let stored = replace_user_grants_in_tx(&transaction, user_id, grants, granted_by, now)?;
     transaction.commit()?;
     Ok(stored)
 }

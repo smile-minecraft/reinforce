@@ -241,7 +241,7 @@ CREATE TABLE IF NOT EXISTS agent_tokens (
     name TEXT NOT NULL,
     token_hash TEXT NOT NULL UNIQUE,
     scope TEXT NOT NULL CHECK (scope IN ('read_only','propose')),
-    subject_group_id TEXT REFERENCES subject_groups(id) ON DELETE SET NULL,
+    subject_group_id TEXT REFERENCES subject_groups(id) ON DELETE CASCADE,
     created_at TEXT NOT NULL,
     last_used_at TEXT
 );

@@ -1,10 +1,8 @@
 use std::path::Path;
 
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
-use serde::Deserialize;
+use rusqlite::{Connection, Transaction};
 
 use crate::primitives::{Error, Result};
-use crate::timestamp::Timestamp;
 
 pub mod access;
 pub mod auth;
@@ -61,7 +59,7 @@ impl Database {
         }
         transaction.execute_batch(schema::SCHEMA)?;
         if version > 0 && version < 5 {
-            migrate_legacy_agent_tokens(&transaction)?;
+            auth::migrate_legacy_agent_tokens_setting(&transaction)?;
         }
         transaction.pragma_update(None, "user_version", i64::from(schema::SCHEMA_VERSION))?;
         transaction.commit()?;
@@ -148,94 +146,10 @@ fn upgrade_pre_v5_tables(transaction: &Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
-#[derive(Deserialize)]
-struct LegacyNamedAgentToken {
-    id: String,
-    name: String,
-    hash: String,
-    created_at: Timestamp,
-}
-
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum LegacyAgentTokenEntry {
-    Named(LegacyNamedAgentToken),
-    LegacyHash(String),
-}
-
-fn migrate_legacy_agent_tokens(transaction: &Transaction<'_>) -> Result<()> {
-    const SETTING_KEY: &str = "agent_token_hashes";
-    let Some(raw): Option<String> = transaction
-        .query_row(
-            "SELECT value FROM app_settings WHERE key = ?1",
-            params![SETTING_KEY],
-            |row| row.get(0),
-        )
-        .optional()?
-    else {
-        return Ok(());
-    };
-
-    let owner_id: Option<String> = transaction
-        .query_row(
-            "SELECT user_id FROM credentials WHERE role = 'owner' ORDER BY created_at LIMIT 1",
-            [],
-            |row| row.get(0),
-        )
-        .optional()?
-        .or(transaction
-            .query_row(
-                "SELECT id FROM users ORDER BY created_at LIMIT 1",
-                [],
-                |row| row.get(0),
-            )
-            .optional()?);
-
-    let Some(owner_id) = owner_id else {
-        return Ok(());
-    };
-
-    let entries: Vec<LegacyAgentTokenEntry> = match serde_json::from_str(&raw) {
-        Ok(entries) => entries,
-        Err(_) => return Ok(()),
-    };
-    let fallback_epoch = "1970-01-01T00:00:00.000000Z";
-    for entry in entries {
-        let (id, name, hash, created_at) = match entry {
-            LegacyAgentTokenEntry::Named(record) => (
-                record.id,
-                record.name,
-                record.hash,
-                record.created_at.as_str().to_owned(),
-            ),
-            LegacyAgentTokenEntry::LegacyHash(hash) => {
-                let prefix = &hash[..hash.len().min(12)];
-                (
-                    format!("legacy-{prefix}"),
-                    "mcp-http".to_owned(),
-                    hash,
-                    fallback_epoch.to_owned(),
-                )
-            }
-        };
-        transaction.execute(
-            "INSERT OR IGNORE INTO agent_tokens (
-                 id, user_id, name, token_hash, scope, subject_group_id, created_at, last_used_at
-             ) VALUES (?1, ?2, ?3, ?4, 'propose', NULL, ?5, NULL)",
-            params![id, owner_id, name, hash, created_at],
-        )?;
-    }
-
-    transaction.execute(
-        "DELETE FROM app_settings WHERE key = ?1",
-        params![SETTING_KEY],
-    )?;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rusqlite::params;
 
     #[test]
     fn migration_is_idempotent() {

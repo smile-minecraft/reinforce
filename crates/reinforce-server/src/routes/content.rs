@@ -833,12 +833,21 @@ async fn update_subject_group(
         ));
     }
     let now = Timestamp::now();
+    let policy = principal.policy;
     let group = state
         .with_db(move |database| {
             let connection = database.connection();
             let existing = subject_groups_store::get_subject_group(connection, &id)?
                 .ok_or_else(|| ApiError::not_found("subject group"))?;
-            let parent_id = request.parent_id.unwrap_or(existing.parent_id);
+            let parent_id = request
+                .parent_id
+                .unwrap_or_else(|| existing.parent_id.clone());
+            if parent_id != existing.parent_id && !policy.can_edit_subject_group(parent_id.as_ref())
+            {
+                return Err(ApiError::forbidden(
+                    "reviewer or owner access is required on the target parent subject group",
+                ));
+            }
             let name = request.name.unwrap_or(existing.name);
             let subjects = request.subjects.unwrap_or(existing.subjects);
             let sort_order = request.sort_order.unwrap_or(existing.sort_order);

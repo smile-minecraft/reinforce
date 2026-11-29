@@ -7,8 +7,8 @@ use reinforce_core::auth::{
     AgentTokenScope, InviteGrantSpec, NewInvite, Role, credential_by_user_id,
     credential_by_username, delete_invite_by_id, delete_session, delete_user_sessions, get_account,
     get_setting, insert_credential, insert_invite_with_template, insert_session, list_accounts,
-    list_invites, owner_exists, register_with_invite, replace_user_grants, set_account_disabled,
-    update_account_role, update_password_hash,
+    list_invites, owner_exists, register_with_invite, replace_user_grants_in_tx,
+    set_account_disabled, update_account_role, update_password_hash,
 };
 use reinforce_core::{SubjectGroupId, Timestamp, UserId, subject_groups_store};
 use serde::Deserialize;
@@ -331,11 +331,11 @@ async fn login(
         .with_db(move |database| Ok(credential_by_username(database.connection(), &username)?))
         .await?
         .ok_or_else(ApiError::unauthorized)?;
-    if credential.disabled_at.is_some() {
-        return Err(ApiError::forbidden("this account has been disabled"));
-    }
     if !verify_password(request.password.clone(), credential.password_hash.clone()).await {
         return Err(ApiError::unauthorized());
+    }
+    if credential.disabled_at.is_some() {
+        return Err(ApiError::forbidden("this account has been disabled"));
     }
     let token = random_token(32);
     let token_hash = hash_token(&token);
@@ -440,26 +440,30 @@ async fn update_user_route(
     let actor_id = principal.user_id.clone();
     let account = state
         .with_db(move |database| {
-            let Some(_) = get_account(database.connection(), &id)? else {
+            let transaction = database.transaction()?;
+            let Some(_) = get_account(&transaction, &id)? else {
                 return Err(ApiError::not_found("user"));
             };
             if let Some(role) = request.role {
-                update_account_role(database.connection(), &id, role)?;
+                update_account_role(&transaction, &id, role)?;
             }
             if let Some(disabled) = request.disabled {
                 let disabled_at = disabled.then(Timestamp::now);
-                set_account_disabled(database.connection(), &id, disabled_at)?;
+                set_account_disabled(&transaction, &id, disabled_at)?;
             }
             if let Some(grants) = request.grants {
-                replace_user_grants(
-                    database.connection_mut(),
+                replace_user_grants_in_tx(
+                    &transaction,
                     &id,
                     &grants,
                     Some(&actor_id),
                     Timestamp::now(),
                 )?;
             }
-            get_account(database.connection(), &id)?.ok_or_else(|| ApiError::not_found("user"))
+            let updated =
+                get_account(&transaction, &id)?.ok_or_else(|| ApiError::not_found("user"))?;
+            transaction.commit()?;
+            Ok(updated)
         })
         .await?;
     Ok(Json(json!(account)))

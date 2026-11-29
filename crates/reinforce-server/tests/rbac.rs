@@ -840,3 +840,322 @@ async fn subject_scoped_roles_restricted_preview_and_bound_mcp_tokens() {
         mcp_session_and_tool(&app, &propose_token, "card_search", json!({ "q": "Heart" })).await;
     assert_eq!(mcp_status, StatusCode::UNAUTHORIZED);
 }
+
+#[tokio::test]
+async fn rbac_security_regressions() {
+    let dir = TempDir::new();
+    let (app, state) = invite_app(&dir).await;
+    let owner_cookie = setup_and_login_owner(&app, &state).await;
+
+    let (med_id, clinical_id) = state
+        .with_db(move |database| {
+            let conn = database.connection();
+            let now = Timestamp::now();
+            let med = subject_groups_store::create_subject_group(
+                conn,
+                None,
+                "Medicine",
+                &["anatomy".into()],
+                0,
+                now,
+            )?;
+            let clinical = subject_groups_store::create_subject_group(
+                conn,
+                Some(&med.id),
+                "Clinical",
+                &["cardiology".into()],
+                0,
+                now,
+            )?;
+            Ok((med.id, clinical.id))
+        })
+        .await
+        .expect("seed groups");
+
+    // Create a Clinical-only reviewer (carol).
+    let invite = expect_json(
+        api_call(
+            &app,
+            Method::POST,
+            "/api/auth/invites",
+            Some(json!({
+                "role": "none",
+                "grants": [{
+                    "scope_kind": "subject_group",
+                    "scope_id": clinical_id.as_str(),
+                    "role": "reviewer"
+                }]
+            })),
+            Some(&owner_cookie),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let carol_id = expect_json(
+        api_call(
+            &app,
+            Method::POST,
+            "/api/auth/register",
+            Some(json!({
+                "invite_code": invite["code"],
+                "username": "carol",
+                "password": "carol-password-123"
+            })),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await["user_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let carol_login = api_call(
+        &app,
+        Method::POST,
+        "/api/auth/login",
+        Some(json!({ "username": "carol", "password": "carol-password-123" })),
+        None,
+    )
+    .await;
+    let carol_cookie = extract_cookie(&carol_login);
+
+    // 1. Sub-group reviewer cannot reparent Clinical to root (parent_id: null).
+    assert_eq!(
+        api_call(
+            &app,
+            Method::PATCH,
+            &format!("/api/subject_groups/{clinical_id}"),
+            Some(json!({ "parent_id": null })),
+            Some(&carol_cookie),
+        )
+        .await
+        .status(),
+        StatusCode::FORBIDDEN
+    );
+    // Keeping the same parent_id while renaming is still allowed.
+    assert_eq!(
+        api_call(
+            &app,
+            Method::PATCH,
+            &format!("/api/subject_groups/{clinical_id}"),
+            Some(json!({ "parent_id": med_id.as_str(), "name": "Clinical Updated" })),
+            Some(&carol_cookie),
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+
+    // 2. Owner creates a law proposal and a Clinical-capped MCP token; the
+    //    capped token must NOT see the owner's law proposal.
+    let law_proposal = expect_json(
+        api_call(
+            &app,
+            Method::POST,
+            "/api/proposals",
+            Some(json!({
+                "operations": [{
+                    "op": "knowledge_card",
+                    "temp_ref": "$law1",
+                    "data": {
+                        "id": "$law1",
+                        "subject": "law",
+                        "topics": [],
+                        "title": "Secret Law Draft",
+                        "blocks": [{"type": "markdown", "text": "body"}],
+                        "anchor_ids": [],
+                        "status": "draft",
+                        "verification": "unchecked",
+                        "unsure_count": 0,
+                        "metadata": {},
+                        "created_at": "2026-01-01T00:00:00.000000Z",
+                        "updated_at": "2026-01-01T00:00:00.000000Z"
+                    }
+                }]
+            })),
+            Some(&owner_cookie),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let law_proposal_id = law_proposal["id"].as_str().unwrap().to_owned();
+
+    let owner_clinical_token = expect_json(
+        api_call(
+            &app,
+            Method::POST,
+            "/api/auth/agent-tokens",
+            Some(json!({
+                "name": "owner-clinical",
+                "scope": "propose",
+                "subject_group_id": clinical_id.as_str()
+            })),
+            Some(&owner_cookie),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let (_, list_res) = mcp_session_and_tool(
+        &app,
+        &owner_clinical_token,
+        "proposal_list",
+        json!({ "status": "pending" }),
+    )
+    .await;
+    assert!(
+        list_res["result"]["structuredContent"]["proposals"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let (_, get_res) = mcp_session_and_tool(
+        &app,
+        &owner_clinical_token,
+        "proposal_get",
+        json!({ "id": law_proposal_id }),
+    )
+    .await;
+    assert!(get_res["error"].is_object());
+
+    // 3. Capped token cannot bypass its subject_group_id via an unscoped resource-only batch.
+    let (_, unscoped_submit) = mcp_session_and_tool(
+        &app,
+        &owner_clinical_token,
+        "proposal_submit_batch",
+        json!({
+            "operations": [{
+                "op": "resource",
+                "temp_ref": "$r1",
+                "data": {
+                    "id": "$r1",
+                    "kind": "pdf",
+                    "title": "Unscoped",
+                    "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+                    "byte_size": 10,
+                    "sensitivity": "normal",
+                    "export_policy": "allow",
+                    "created_at": "2026-01-01T00:00:00.000000Z"
+                }
+            }]
+        }),
+    )
+    .await;
+    assert!(unscoped_submit["error"].is_object());
+
+    // 4. Demoting a contributor revokes their ability to edit their own pending proposal.
+    let carol_prop = expect_json(
+        api_call(
+            &app,
+            Method::POST,
+            "/api/proposals",
+            Some(json!({
+                "operations": [{
+                    "op": "knowledge_card",
+                    "temp_ref": "$c1",
+                    "data": {
+                        "id": "$c1",
+                        "subject": "cardiology",
+                        "topics": [],
+                        "title": "ECG",
+                        "blocks": [{"type": "markdown", "text": "v1"}],
+                        "anchor_ids": [],
+                        "status": "draft",
+                        "verification": "unchecked",
+                        "unsure_count": 0,
+                        "metadata": {},
+                        "created_at": "2026-01-01T00:00:00.000000Z",
+                        "updated_at": "2026-01-01T00:00:00.000000Z"
+                    }
+                }]
+            })),
+            Some(&carol_cookie),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let carol_prop_id = carol_prop["id"].as_str().unwrap().to_owned();
+
+    // 5. Atomic update_user_route: invalid grant must roll back role change.
+    assert_eq!(
+        api_call(
+            &app,
+            Method::PATCH,
+            &format!("/api/auth/users/{carol_id}"),
+            Some(json!({
+                "role": "member",
+                "grants": [{
+                    "scope_kind": "subject_group",
+                    "scope_id": "01950000-0000-7000-8000-000000000000",
+                    "role": "member"
+                }]
+            })),
+            Some(&owner_cookie),
+        )
+        .await
+        .status(),
+        StatusCode::BAD_REQUEST
+    );
+    let carol_after_failed = expect_json(
+        api_call(
+            &app,
+            Method::GET,
+            &format!("/api/auth/users/{carol_id}"),
+            None,
+            Some(&owner_cookie),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(carol_after_failed["role"], "none");
+
+    // Now validly demote carol to member with no grants -> cannot edit pending proposal anymore.
+    expect_json(
+        api_call(
+            &app,
+            Method::PATCH,
+            &format!("/api/auth/users/{carol_id}"),
+            Some(json!({ "role": "member", "grants": [] })),
+            Some(&owner_cookie),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(
+        api_call(
+            &app,
+            Method::PATCH,
+            &format!("/api/proposals/{carol_prop_id}/operations/0"),
+            Some(json!({
+                "data": {
+                    "id": "$c1",
+                    "subject": "cardiology",
+                    "topics": [],
+                    "title": "ECG v2",
+                    "blocks": [{"type": "markdown", "text": "v2"}],
+                    "anchor_ids": [],
+                    "status": "draft",
+                    "verification": "unchecked",
+                    "unsure_count": 0,
+                    "metadata": {},
+                    "created_at": "2026-01-01T00:00:00.000000Z",
+                    "updated_at": "2026-01-01T00:00:00.000000Z"
+                }
+            })),
+            Some(&carol_cookie),
+        )
+        .await
+        .status(),
+        StatusCode::FORBIDDEN
+    );
+}
