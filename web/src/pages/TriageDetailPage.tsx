@@ -522,9 +522,10 @@ function TriageDetailWorkspace({
                     setSelectedAnchorId(aid)
                     setMobileSourceOpen(true)
                   }}
-                  renderInteractivePins={(block) => (
+                  renderInteractivePins={(block, { field, blockIndex }) => (
                     <PinCalibrationBlock
                       proposalId={proposal.id}
+                      target={{ operation_index: index, field, block_index: blockIndex }}
                       resourceId={block.resource_id}
                       overlayResourceId={block.overlay_resource_id}
                       pins={block.pins}

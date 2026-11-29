@@ -765,6 +765,56 @@ async fn quiz_answers_write_attempts_and_update_scheduling() {
 }
 
 #[tokio::test]
+async fn pin_adjustment_can_target_one_block_of_one_operation() {
+    let (app, _state, _dir) = test_state(AuthMode::Single).await;
+    let first = uuid::Uuid::now_v7().to_string();
+    let second = uuid::Uuid::now_v7().to_string();
+    let mut batch = pin_batch(&first, 0.1);
+    let other = pin_batch(&second, 0.1)["operations"][0].clone();
+    batch["operations"].as_array_mut().unwrap().push(other);
+    let proposal = expect_json(
+        json_call(&app, Method::POST, "/api/proposals", Some(batch), None).await,
+        StatusCode::OK,
+    )
+    .await;
+    let id = proposal["id"].as_str().expect("proposal id");
+    let result = expect_json(
+        json_call(
+            &app,
+            Method::PATCH,
+            &format!("/api/proposals/{id}/pins"),
+            Some(json!({
+                "resource_id": BASE_RESOURCE,
+                "target": {"operation_index": 1, "field": "blocks", "block_index": 0},
+                "pins": [{"no": 1, "x": 0.7, "y": 0.2, "label_x": 0.3, "label_y": 0.1}]
+            })),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(result["adjusted"], 1);
+    let stored = expect_json(
+        json_call(
+            &app,
+            Method::GET,
+            &format!("/api/proposals/{id}"),
+            None,
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let x = |index: usize| {
+        stored["payload"]["operations"][index]["data"]["blocks"][0]["pins"][0]["x"].clone()
+    };
+    assert_eq!(x(0), 0.1);
+    assert_eq!(x(1), 0.7);
+}
+
+#[tokio::test]
 async fn proposal_review_pins_and_rejection() {
     let (app, _state, _dir) = test_state(AuthMode::Single).await;
     let card_id = uuid::Uuid::now_v7().to_string();

@@ -30,11 +30,9 @@ import {
 } from '../api/hooks/useStudySession'
 import type {
   AnswerSubmission,
-  ContentBlock,
   FinishSessionResponse,
   GradingOutcome,
   NormalizedPoint,
-  Pin,
   PinClick,
   QuestionCard,
   SessionState,
@@ -42,6 +40,7 @@ import type {
 import { BlockRenderer } from '../blocks/BlockRenderer'
 import { AnchorDrawer } from '../components/AnchorDrawer'
 import { OptionLinkedCards } from '../study/OptionLinkedCards'
+import { answerPinNos, nextPinNo, placePin, stemMedia } from '../study/pinLogic'
 import { PracticalCanvas } from '../study/PracticalCanvas'
 import { loadSessionConfig, type StoredSessionConfig } from '../study/sessionConfig'
 import { StudySummary, type SessionReviewEntry } from '../study/StudySummary'
@@ -64,40 +63,22 @@ function formatTimer(secs: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
 }
 
-function extractPracticalMedia(blocks: ContentBlock[]): {
-  resourceId: string
-  overlayResourceId: string | null
-  pins: Pin[]
-} | null {
-  for (const b of blocks) {
-    if (b.type === 'interactive_pins') {
-      return {
-        resourceId: b.resource_id,
-        overlayResourceId: b.overlay_resource_id,
-        pins: b.pins,
-      }
-    }
-    if (b.type === 'image_occlusion') {
-      return {
-        resourceId: b.resource_id,
-        overlayResourceId: null,
-        pins: [],
-      }
-    }
-  }
-  return null
-}
-
 interface QuestionDraft {
   selectedKeys: string[]
   textAnswer: string
   pinClicks: PinClick[]
+  /** Pin the learner picked to place or move next. */
+  selectedPinNo: number | null
+  /** Names typed for each asked pin of a multi-pin identify question. */
+  pinTerms: Record<number, string>
 }
 
 const EMPTY_DRAFT: QuestionDraft = {
   selectedKeys: [],
   textAnswer: '',
   pinClicks: [],
+  selectedPinNo: null,
+  pinTerms: {},
 }
 
 interface SubmittedFeedback {
@@ -266,7 +247,16 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
     if (isFullListMode) {
       for (const ans of snapshot?.answers ?? []) {
         if (ans.submission.kind === 'keys') {
-          merged[ans.index] = { ...EMPTY_DRAFT, selectedKeys: ans.submission.values }
+          const question = allQuestions[ans.index]
+          const targets = question ? answerPinNos(question) : []
+          const values = ans.submission.values
+          merged[ans.index] =
+            question?.question_type === 'pin_identify'
+              ? {
+                  ...EMPTY_DRAFT,
+                  pinTerms: Object.fromEntries(targets.map((no, i) => [no, values[i] ?? ''])),
+                }
+              : { ...EMPTY_DRAFT, selectedKeys: values }
         } else if (ans.submission.kind === 'text') {
           merged[ans.index] = { ...EMPTY_DRAFT, textAnswer: ans.submission.value }
         } else if (ans.submission.kind === 'pin_clicks') {
@@ -275,7 +265,7 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
       }
     }
     return { ...merged, ...localDraftsByIndex }
-  }, [isFullListMode, snapshot, localDraftsByIndex])
+  }, [isFullListMode, snapshot, allQuestions, localDraftsByIndex])
 
   // Keep activeUnitIdx clamped
   const clampedUnitIdx = isFullListMode
@@ -502,12 +492,24 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
       case 'multiple_choice':
         return draft.selectedKeys.length > 0 ? { kind: 'keys', values: draft.selectedKeys } : null
       case 'pin_locate':
-        return draft.pinClicks.length > 0 ? { kind: 'pin_clicks', clicks: draft.pinClicks } : null
+        return answerPinNos(question).every((no) => draft.pinClicks.some((c) => c.no === no)) &&
+          draft.pinClicks.length > 0
+          ? { kind: 'pin_clicks', clicks: draft.pinClicks }
+          : null
+      case 'pin_identify': {
+        const targets = answerPinNos(question)
+        if (targets.length > 1) {
+          const values = targets.map((no) => (draft.pinTerms[no] ?? '').trim())
+          return values.every(Boolean) ? { kind: 'keys', values } : null
+        }
+        return draft.textAnswer.trim().length > 0
+          ? { kind: 'text', value: draft.textAnswer.trim() }
+          : null
+      }
       case 'short_answer':
       case 'vocab':
       case 'image_qa':
       case 'image_occlusion':
-      case 'pin_identify':
         return draft.textAnswer.trim().length > 0
           ? { kind: 'text', value: draft.textAnswer.trim() }
           : null
@@ -971,25 +973,20 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
                 const activeQ = fb?.question ?? question
                 const locked = Boolean(fb?.grading) && !isFullExam
 
-                const media = extractPracticalMedia(activeQ.stem_blocks)
+                const { media, rest: restBlocks } = stemMedia(activeQ)
                 const showCanvas = Boolean(
                   media &&
                     (activeQ.question_type === 'pin_locate' ||
                       activeQ.question_type === 'pin_identify' ||
                       activeQ.question_type === 'image_qa'),
                 )
-                const nonCanvasBlocks = activeQ.stem_blocks.filter((b) =>
-                  showCanvas ? b.type !== 'interactive_pins' && b.type !== 'image_occlusion' : true,
-                )
+                const nonCanvasBlocks = showCanvas ? restBlocks : activeQ.stem_blocks
 
-                const requiredPinNos =
-                  activeQ.question_type === 'pin_locate'
-                    ? (media?.pins.map((p) => p.no).length ? media!.pins.map((p) => p.no) : [1])
-                    : []
+                const requiredPinNos = answerPinNos(activeQ)
                 const nextUnplacedPinNo =
-                  requiredPinNos.find((no) => !draft.pinClicks.some((c) => c.no === no)) ??
-                  requiredPinNos[requiredPinNos.length - 1] ??
-                  null
+                  activeQ.question_type === 'pin_locate'
+                    ? nextPinNo(draft.pinClicks, requiredPinNos, draft.selectedPinNo)
+                    : null
 
                 const acceptedKeys = new Set<string>([
                   ...(activeQ.answer ?? []),
@@ -1048,17 +1045,20 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
                         }
                         placedClicks={draft.pinClicks}
                         activePinNo={nextUnplacedPinNo}
+                        targetNos={requiredPinNos}
                         revealPins={Boolean(fb?.grading)}
                         onPlacePin={(point: NormalizedPoint) => {
                           if (locked || nextUnplacedPinNo === null) return
-                          updateDraft(sessionIndex, (prev) => {
-                            const targetNo =
-                              requiredPinNos.find(
-                                (no) => !prev.pinClicks.some((c) => c.no === no),
-                              ) ?? requiredPinNos[requiredPinNos.length - 1]
-                            const filtered = prev.pinClicks.filter((c) => c.no !== targetNo)
-                            return { ...prev, pinClicks: [...filtered, { no: targetNo, point }] }
-                          })
+                          updateDraft(sessionIndex, (prev) => ({
+                            ...prev,
+                            pinClicks: placePin(
+                              prev.pinClicks,
+                              requiredPinNos,
+                              prev.selectedPinNo,
+                              point,
+                            ),
+                            selectedPinNo: null,
+                          }))
                         }}
                       />
                     )}
@@ -1070,6 +1070,7 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
                           key={`${activeQ.id}-stem-${bIdx}`}
                           block={block}
                           hidePinTerms={!fb?.grading}
+                          hidePins={activeQ.question_type === 'pin_locate' && !fb?.grading}
                         />
                       ))}
                     </div>
@@ -1170,11 +1171,42 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
                             ? t('study.runner.pinLocateAllPlaced')
                             : t('study.runner.pinLocatePrompt', { no: nextUnplacedPinNo ?? 1 })}
                         </span>
+                        {requiredPinNos.length > 1 && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {requiredPinNos.map((no) => (
+                              <button
+                                key={no}
+                                type="button"
+                                aria-label={t('study.runner.pinLocateTarget', { no })}
+                                aria-pressed={nextUnplacedPinNo === no}
+                                onClick={() =>
+                                  updateDraft(sessionIndex, (prev) => ({
+                                    ...prev,
+                                    selectedPinNo: no,
+                                  }))
+                                }
+                                className={`flex h-10 min-w-10 items-center justify-center rounded-full border px-2 font-mono text-xs font-semibold ${
+                                  nextUnplacedPinNo === no
+                                    ? 'border-accent bg-accent-soft text-accent'
+                                    : draft.pinClicks.some((c) => c.no === no)
+                                      ? 'border-border bg-subtle text-ink'
+                                      : 'border-border bg-surface text-ink-muted'
+                                }`}
+                              >
+                                {no}
+                              </button>
+                            ))}
+                          </div>
+                        )}
                         {draft.pinClicks.length > 0 && (
                           <button
                             type="button"
                             onClick={() =>
-                              updateDraft(sessionIndex, (prev) => ({ ...prev, pinClicks: [] }))
+                              updateDraft(sessionIndex, (prev) => ({
+                                ...prev,
+                                pinClicks: [],
+                                selectedPinNo: null,
+                              }))
                             }
                             className="inline-flex h-8 items-center gap-1 rounded-full border border-border bg-surface px-3 text-xs font-medium text-ink hover:bg-subtle"
                           >
@@ -1185,12 +1217,36 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
                       </div>
                     )}
 
+                    {activeQ.question_type === 'pin_identify' && requiredPinNos.length > 1 && (
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        {requiredPinNos.map((no) => (
+                          <label key={no} className="space-y-1.5 text-xs font-medium text-ink-muted">
+                            <span>{t('study.runner.pinIdentifyNo', { no })}</span>
+                            <input
+                              type="text"
+                              disabled={locked}
+                              value={draft.pinTerms[no] ?? ''}
+                              onChange={(e) =>
+                                updateDraft(sessionIndex, (prev) => ({
+                                  ...prev,
+                                  pinTerms: { ...prev.pinTerms, [no]: e.target.value },
+                                }))
+                              }
+                              placeholder={t('study.runner.typeAnswer')}
+                              className="h-12 w-full rounded-2xl border border-border bg-canvas px-4 text-sm text-ink placeholder:text-ink-muted disabled:opacity-65"
+                            />
+                          </label>
+                        ))}
+                      </div>
+                    )}
+
                     {/* Free-text Input */}
                     {(activeQ.question_type === 'short_answer' ||
                       activeQ.question_type === 'vocab' ||
                       activeQ.question_type === 'image_qa' ||
                       activeQ.question_type === 'image_occlusion' ||
-                      activeQ.question_type === 'pin_identify') && (
+                      (activeQ.question_type === 'pin_identify' &&
+                        requiredPinNos.length <= 1)) && (
                       <div className="space-y-1.5">
                         <label className="block text-xs font-medium text-ink-muted">
                           {activeQ.question_type === 'pin_identify'

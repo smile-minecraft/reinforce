@@ -3,7 +3,7 @@ import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { extractValidationReport, resourceBlobUrl } from '../api/client'
 import { useAdjustProposalPins } from '../api/hooks/useProposals'
-import type { Pin, ValidationReport } from '../api/types'
+import type { Pin, PinAdjustTarget, ValidationReport } from '../api/types'
 
 function clamp01(value: number): number {
   return Math.min(1, Math.max(0, value))
@@ -18,11 +18,17 @@ interface DragSession {
   target: 'tip' | 'label'
   pointerId: number
   moved: boolean
+  startX: number
+  startY: number
+  /** Distance from the pointer to the handle's centre, kept while dragging. */
+  grabX: number
+  grabY: number
   snapshot: Pin[]
 }
 
 export function PinCalibrationBlock({
   proposalId,
+  target,
   resourceId,
   overlayResourceId,
   pins,
@@ -30,6 +36,7 @@ export function PinCalibrationBlock({
   onValidationError,
 }: {
   proposalId: string
+  target: PinAdjustTarget
   resourceId: string
   overlayResourceId: string | null
   pins: Pin[]
@@ -40,6 +47,8 @@ export function PinCalibrationBlock({
   const adjustPins = useAdjustProposalPins()
   const imgRef = useRef<HTMLImageElement | null>(null)
   const dragRef = useRef<DragSession | null>(null)
+  const pendingSaves = useRef(0)
+  const saveFailed = useRef(false)
 
   const [overridePins, setOverridePins] = useState<Pin[] | null>(null)
   const [draggingPinNo, setDraggingPinNo] = useState<number | null>(null)
@@ -74,11 +83,18 @@ export function PinCalibrationBlock({
 
     e.currentTarget.setPointerCapture(e.pointerId)
     const snapshot = activePins.map((p) => ({ ...p }))
+    const pin = snapshot.find((p) => p.no === pinNo)
+    const point = computeNormalizedPoint(e.clientX, e.clientY)
+    if (!pin || !point) return
     dragRef.current = {
       pinNo,
       target,
       pointerId: e.pointerId,
       moved: false,
+      startX: e.clientX,
+      startY: e.clientY,
+      grabX: (target === 'tip' ? pin.x : pin.label_x) - point.x,
+      grabY: (target === 'tip' ? pin.y : pin.label_y) - point.y,
       snapshot,
     }
     setDraggingPinNo(pinNo)
@@ -91,7 +107,8 @@ export function PinCalibrationBlock({
     if (!drag || drag.pointerId !== e.pointerId) return
     e.stopPropagation()
 
-    const pt = computeNormalizedPoint(e.clientX, e.clientY)
+    if (!drag.moved && Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < 4) return
+    const pt = draggedPoint(drag, e)
     if (!pt) return
     drag.moved = true
 
@@ -107,7 +124,22 @@ export function PinCalibrationBlock({
     })
   }
 
+  function draggedPoint(drag: DragSession, e: ReactPointerEvent): { x: number; y: number } | null {
+    const point = computeNormalizedPoint(e.clientX, e.clientY)
+    if (!point) return null
+    return { x: roundCoord(point.x + drag.grabX), y: roundCoord(point.y + drag.grabY) }
+  }
+
+  // The local copy stays only while a pin is dragged or saved. Dropping it
+  // earlier would make the other pin jump back; keeping it longer would hide
+  // later changes from the server.
+  function dropLocalCopyWhenIdle() {
+    if (pendingSaves.current === 0 && !dragRef.current) setOverridePins(null)
+  }
+
   async function commitPinUpdate(updatedPin: Pin, snapshot: Pin[]) {
+    if (pendingSaves.current === 0) saveFailed.current = false
+    pendingSaves.current += 1
     setSaveState('saving')
     setErrorMessage(null)
     try {
@@ -115,6 +147,7 @@ export function PinCalibrationBlock({
         id: proposalId,
         body: {
           resource_id: resourceId,
+          target,
           pins: [
             {
               no: updatedPin.no,
@@ -126,16 +159,24 @@ export function PinCalibrationBlock({
           ],
         },
       })
-      setSaveState('saved')
-      setOverridePins(null)
     } catch (err) {
-      setOverridePins(snapshot)
+      const previous = snapshot.find((pin) => pin.no === updatedPin.no)
+      setOverridePins((current) =>
+        (current ?? snapshot).map((pin) =>
+          pin.no === updatedPin.no && previous ? previous : pin,
+        ),
+      )
+      saveFailed.current = true
       setSaveState('error')
       const report = extractValidationReport(err)
       if (report && onValidationError) {
         onValidationError(report)
       }
       setErrorMessage(err instanceof Error ? err.message : t('triage.pins.saveError'))
+    } finally {
+      pendingSaves.current -= 1
+      if (pendingSaves.current === 0 && !saveFailed.current) setSaveState('saved')
+      dropLocalCopyWhenIdle()
     }
   }
 
@@ -146,9 +187,12 @@ export function PinCalibrationBlock({
     dragRef.current = null
     setDraggingPinNo(null)
 
-    if (!drag.moved) return
+    if (!drag.moved) {
+      dropLocalCopyWhenIdle()
+      return
+    }
 
-    const pt = computeNormalizedPoint(e.clientX, e.clientY)
+    const pt = draggedPoint(drag, e)
     const base = overridePins ?? drag.snapshot
     const updatedList = pt
       ? base.map((pin) => {
@@ -172,7 +216,13 @@ export function PinCalibrationBlock({
     e.stopPropagation()
     dragRef.current = null
     setDraggingPinNo(null)
-    setOverridePins(drag.snapshot)
+    const previous = drag.snapshot.find((pin) => pin.no === drag.pinNo)
+    setOverridePins((current) =>
+      (current ?? drag.snapshot).map((pin) =>
+        pin.no === drag.pinNo && previous ? previous : pin,
+      ),
+    )
+    dropLocalCopyWhenIdle()
   }
 
   return (

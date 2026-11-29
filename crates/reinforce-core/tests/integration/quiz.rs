@@ -5,8 +5,8 @@ use reinforce_core::db::{content as store, study as study_store};
 use reinforce_core::fsrs::recompute_scheduling;
 use reinforce_core::primitives::{
     AnswerSourceKind, AttemptDirection, AttemptId, CardStatus, Confidence, EdgeId, EdgeType,
-    ExamSetId, GradingMode, KnowledgeCardId, QuestionCardId, QuestionType, ResourceId,
-    SchedulingState, SessionMode, SourceKind, Verification,
+    ExamSetId, ExportPolicy, GradingMode, KnowledgeCardId, QuestionCardId, QuestionType,
+    ResourceId, ResourceKind, SchedulingState, Sensitivity, SessionMode, SourceKind, Verification,
 };
 use reinforce_core::quiz::{
     AnswerSubmission, BuildOptions, GradingConfig, NormalizedPoint, PinClick, QuizAnswer,
@@ -16,8 +16,8 @@ use reinforce_core::quiz::{
 use reinforce_core::study::{AttemptLog, is_voided_attempt};
 use reinforce_core::weakness::build_report;
 use reinforce_core::{
-    CardId, CardScheduling, Database, Edge, EdgeEndpoint, ExamSet, KnowledgeCard, QuestionCard,
-    Timestamp, User, UserId,
+    CardId, CardScheduling, ContentHash, Database, Edge, EdgeEndpoint, ExamSet, KnowledgeCard,
+    QuestionCard, Resource, Timestamp, User, UserId,
 };
 use serde_json::{Value, json};
 
@@ -1498,4 +1498,133 @@ fn scoped_weakness_report_excludes_other_subject_questions_and_cards() {
         reinforce_core::weakness::build_report_scoped(connection, &user.id, 10, Some(&[])).unwrap();
     assert!(empty_report.questions.is_empty());
     assert!(empty_report.knowledge_cards.is_empty());
+}
+
+#[test]
+fn each_pin_question_uses_the_aspect_ratio_of_its_own_image() {
+    let database = Database::open_in_memory().unwrap();
+    let connection = database.connection();
+    let mut ids = Vec::new();
+    for (index, (width, height)) in [(2000, 1000), (500, 1000)].into_iter().enumerate() {
+        let resource = Resource {
+            id: ResourceId::generate(),
+            kind: ResourceKind::Image,
+            title: format!("image {index}"),
+            sha256: ContentHash::from_bytes(format!("image {index}").as_bytes()),
+            byte_size: 1,
+            page_count: None,
+            width: Some(width),
+            height: Some(height),
+            license: None,
+            attribution_url: None,
+            attribution_notice: None,
+            sensitivity: Sensitivity::Normal,
+            export_policy: ExportPolicy::Allow,
+            created_at: base(),
+        };
+        store::upsert_resource(connection, &resource).unwrap();
+        let question = QuestionSpec::new(
+            "locate",
+            QuestionType::PinLocate,
+            GradingMode::Exact,
+            vec!["1".to_owned()],
+        )
+        .stem(vec![ContentBlock::InteractivePins {
+            resource_id: resource.id,
+            overlay_resource_id: None,
+            pins: vec![pin("target", None)],
+        }])
+        .build();
+        store::insert_question_card(connection, &question).unwrap();
+        ids.push(question.id);
+    }
+    let options = BuildOptions {
+        pin_radius: 0.1,
+        ..BuildOptions::default()
+    };
+    let mut session = build_practical_exam(connection, &ids, &options).unwrap();
+    session.start(base());
+    // A 0.08 horizontal offset is 0.16 image heights on the wide image (miss)
+    // and 0.04 on the tall one (hit).
+    for (id, expected) in ids.iter().zip([false, true]) {
+        let index = session
+            .questions()
+            .iter()
+            .position(|question| &question.id == id)
+            .unwrap();
+        let graded = session
+            .submit_answer_at(
+                index,
+                QuizAnswer {
+                    submission: AnswerSubmission::PinClicks {
+                        clicks: vec![PinClick {
+                            no: 1,
+                            point: NormalizedPoint { x: 0.58, y: 0.5 },
+                        }],
+                    },
+                    confidence: Confidence::Certain,
+                    error_tags: vec![],
+                },
+                base(),
+            )
+            .unwrap();
+        assert_eq!(graded.unwrap().is_correct, expected);
+    }
+}
+
+#[test]
+fn identify_terms_belong_to_their_own_pin() {
+    let second = Pin {
+        no: 2,
+        ..pin("vena cava", None)
+    };
+    let question = QuestionSpec::new(
+        "identify",
+        QuestionType::PinIdentify,
+        GradingMode::Exact,
+        vec!["1".to_owned(), "2".to_owned()],
+    )
+    .stem(vec![ContentBlock::InteractivePins {
+        resource_id: ResourceId::generate(),
+        overlay_resource_id: None,
+        pins: vec![pin("aorta", None), second],
+    }])
+    .build();
+    for (values, expected) in [
+        (["aorta", "vena cava"], true),
+        (["vena cava", "aorta"], false),
+    ] {
+        let graded = grade_question(
+            &question,
+            &AnswerSubmission::Keys {
+                values: values.map(str::to_owned).to_vec(),
+            },
+            &GradingConfig::default(),
+            true,
+        )
+        .unwrap();
+        assert_eq!(graded.is_correct, expected);
+    }
+}
+
+#[test]
+fn pin_targets_skip_voided_and_unanswered_identify_questions_and_repeats() {
+    let build = |kind, mode, answer: Vec<&str>| {
+        QuestionSpec::new(
+            "pins",
+            kind,
+            mode,
+            answer.into_iter().map(str::to_owned).collect(),
+        )
+        .stem(pin_stem(pin("aorta", None)))
+        .build()
+    };
+    let targets = |question: &QuestionCard| reinforce_core::quiz::pin_targets(question);
+    use GradingMode::{Exact, Voided};
+    use QuestionType::{PinIdentify, PinLocate};
+    assert!(targets(&build(PinIdentify, Voided, vec![])).is_empty());
+    assert!(targets(&build(PinLocate, Voided, vec![])).is_empty());
+    assert!(targets(&build(PinIdentify, Exact, vec![])).is_empty());
+    assert_eq!(targets(&build(PinLocate, Exact, vec![])), vec![1]);
+    assert_eq!(targets(&build(PinLocate, Exact, vec!["1", "1"])), vec![1]);
 }

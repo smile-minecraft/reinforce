@@ -145,6 +145,10 @@ pub struct QuizSession {
     total_timer: Option<Countdown>,
     question_timer: Countdown,
     grading: GradingConfig,
+    /// Width over height of each question's pin image, by question index. A
+    /// missing entry falls back to `grading.pin_aspect_ratio`.
+    #[serde(default)]
+    pin_aspect_ratios: Vec<Option<f64>>,
     affects_scheduling: bool,
     defer_grading: bool,
     answers: Vec<AnswerRecord>,
@@ -190,11 +194,24 @@ impl QuizSession {
             total_timer,
             question_timer: Countdown::new(limit_secs),
             grading,
+            pin_aspect_ratios: Vec::new(),
             affects_scheduling,
             defer_grading,
             answers: Vec::new(),
             graded: Vec::new(),
         })
+    }
+
+    /// Sets the pin image aspect ratio of every question, in question order.
+    pub fn with_pin_aspect_ratios(mut self, ratios: Vec<Option<f64>>) -> Result<Self> {
+        for ratio in ratios.iter().copied() {
+            validate_config(&GradingConfig {
+                pin_aspect_ratio: ratio,
+                ..self.grading
+            })?;
+        }
+        self.pin_aspect_ratios = ratios;
+        Ok(self)
     }
 
     pub fn mode(&self) -> SessionMode {
@@ -517,12 +534,21 @@ impl QuizSession {
             .questions
             .get(record.index)
             .ok_or_else(|| Error::InvalidValue("answer index", record.index.to_string()))?;
+        let grading = GradingConfig {
+            pin_aspect_ratio: self
+                .pin_aspect_ratios
+                .get(record.index)
+                .copied()
+                .flatten()
+                .or(self.grading.pin_aspect_ratio),
+            ..self.grading
+        };
         Ok(GradedAnswer {
             record: record.clone(),
             outcome: grade_question(
                 question,
                 &record.submission,
-                &self.grading,
+                &grading,
                 self.affects_scheduling,
             )?,
         })

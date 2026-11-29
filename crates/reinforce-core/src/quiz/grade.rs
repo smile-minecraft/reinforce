@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::content::{ContentBlock, Pin, QuestionCard};
-use crate::primitives::{Error, GradingMode, QuestionType, Result};
+use crate::primitives::{Error, GradingMode, QuestionType, ResourceId, Result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct NormalizedPoint {
@@ -174,6 +174,53 @@ fn pins(question: &QuestionCard) -> Vec<&Pin> {
         .collect()
 }
 
+/// Numbers of the pins a pin question asks about. A locate question without an
+/// explicit answer asks for every pin; an identify question whose answer is a
+/// literal term names no pin.
+pub fn pin_targets(question: &QuestionCard) -> Vec<u32> {
+    if !matches!(
+        question.question_type,
+        QuestionType::PinLocate | QuestionType::PinIdentify
+    ) {
+        return Vec::new();
+    }
+    if question.grading_mode == GradingMode::Voided {
+        return Vec::new();
+    }
+    let numbers: Vec<u32> =
+        if question.answer.is_empty() && question.question_type == QuestionType::PinLocate {
+            pins(question).iter().map(|pin| pin.no).collect()
+        } else {
+            question
+                .answer
+                .iter()
+                .filter_map(|answer| answer.trim().parse().ok())
+                .collect()
+        };
+    let mut seen = BTreeSet::new();
+    numbers
+        .into_iter()
+        .filter(|number| seen.insert(*number))
+        .collect()
+}
+
+/// The stem image that carries the first graded pin of a pin question.
+pub fn pin_resource(question: &QuestionCard) -> Option<&ResourceId> {
+    let targets = pin_targets(question);
+    let blocks = || {
+        question.stem_blocks.iter().filter_map(|block| match block {
+            ContentBlock::InteractivePins {
+                resource_id, pins, ..
+            } => Some((resource_id, pins)),
+            _ => None,
+        })
+    };
+    blocks()
+        .find(|(_, pins)| pins.iter().any(|pin| targets.contains(&pin.no)))
+        .or_else(|| blocks().next())
+        .map(|(resource_id, _)| resource_id)
+}
+
 fn normalized(value: f64) -> bool {
     value.is_finite() && (0.0..=1.0).contains(&value)
 }
@@ -188,8 +235,8 @@ fn grade_pin_locate(
         return Ok(outcome(false, false, affects, "pin click required"));
     };
     let all_pins = pins(question);
-    let expected: Vec<u32> = if question.answer.is_empty() {
-        all_pins.iter().map(|pin| pin.no).collect()
+    let expected = if question.answer.is_empty() {
+        pin_targets(question)
     } else {
         question
             .answer
@@ -273,6 +320,23 @@ fn grade_pin_identify(
         .iter()
         .map(|value| normalize_term(value))
         .collect();
+    // Keys answer the asked pins in order, so a name given for the wrong pin
+    // must not count.
+    let targets = pin_targets(question);
+    if matches!(submission, AnswerSubmission::Keys { .. }) && targets.len() == expected_groups.len()
+    {
+        let correct = submitted.len() == expected_groups.len()
+            && expected_groups
+                .iter()
+                .zip(&submitted)
+                .all(|(terms, value)| terms.iter().any(|term| value == &normalize_term(term)));
+        let note = if correct {
+            "all pin terms matched"
+        } else {
+            "pin term mismatch"
+        };
+        return Ok(outcome(correct, false, affects, note));
+    }
     for terms in expected_groups {
         let matched = terms
             .iter()

@@ -71,6 +71,12 @@ export function proposalHasInteractivePins(proposal: Proposal): boolean {
     ) {
       return true
     }
+    if (
+      op.op === 'question_group' &&
+      op.data.shared_stem_blocks.some((b) => b.type === 'interactive_pins')
+    ) {
+      return true
+    }
   }
   return false
 }

@@ -1,3 +1,5 @@
+import { answerPinNos } from '../../study/pinLogic'
+import { applyPinAdjustments } from '../../triage/pinAdjust'
 import type {
   AdjustPinsRequest,
   AnswerRecord,
@@ -218,6 +220,7 @@ let sessionCounter = 1
 function stripSecretFields(q: QuestionCard): QuestionCard {
   return {
     ...q,
+    pin_targets: answerPinNos(q),
     answer: undefined,
     accepted_answers: undefined,
     answer_basis: undefined,
@@ -274,6 +277,25 @@ function gradeQuestion(
       voided: false,
       affects_scheduling: affectsScheduling,
       note: allHit ? 'all pins hit' : 'pin missed',
+    }
+  }
+  if (q.question_type === 'pin_identify' && sub.kind === 'keys') {
+    const pins = q.stem_blocks.flatMap((b) => (b.type === 'interactive_pins' ? b.pins : []))
+    const targets = answerPinNos(q)
+    const ok =
+      sub.values.length === targets.length &&
+      targets.every((no, index) => {
+        const pin = pins.find((item) => item.no === no)
+        return [pin?.term_primary, pin?.term_secondary].some(
+          (term) => term && normalizeTerm(term) === normalizeTerm(sub.values[index]),
+        )
+      })
+    return {
+      is_correct: ok,
+      scoreable: true,
+      voided: false,
+      affects_scheduling: affectsScheduling,
+      note: ok ? 'all pin terms matched' : 'pin term mismatch',
     }
   }
   if (q.question_type === 'pin_identify' && sub.kind === 'text') {
@@ -1242,32 +1264,7 @@ export async function handleMockRequest(
         }
       }
       const body = JSON.parse(String(init?.body ?? '{}')) as AdjustPinsRequest
-      let adjusted = 0
-      for (const op of proposal.payload.operations) {
-        const blockLists =
-          op.op === 'knowledge_card'
-            ? [op.data.blocks]
-            : op.op === 'question_card'
-              ? [op.data.stem_blocks, op.data.explanation_blocks ?? []]
-              : []
-        for (const blocks of blockLists) {
-          for (const block of blocks) {
-            if (block.type !== 'interactive_pins') continue
-            if (body.resource_id && block.resource_id !== body.resource_id) continue
-            for (const adj of body.pins) {
-              block.pins.forEach((pin, idx) => {
-                const match = adj.no !== undefined ? pin.no === adj.no : adj.index === idx
-                if (!match) return
-                pin.x = adj.x
-                pin.y = adj.y
-                pin.label_x = adj.label_x
-                pin.label_y = adj.label_y
-                adjusted += 1
-              })
-            }
-          }
-        }
-      }
+      const adjusted = applyPinAdjustments(proposal.payload.operations, body)
       if (adjusted === 0) {
         return {
           status: 400,

@@ -76,8 +76,18 @@ struct OperationEditRequest {
 }
 
 #[derive(Debug, Deserialize)]
+struct PinTarget {
+    operation_index: usize,
+    field: String,
+    block_index: usize,
+}
+
+#[derive(Debug, Deserialize)]
 struct AdjustPinsRequest {
     resource_id: Option<ResourceId>,
+    /// Limits the change to one block. Pin numbers repeat between cards that
+    /// share an image, so a resource id alone is ambiguous.
+    target: Option<PinTarget>,
     pins: Vec<PinAdjustment>,
 }
 
@@ -391,19 +401,34 @@ fn apply_adjustments(payload: &mut BatchPayload, request: &AdjustPinsRequest) ->
         ));
     }
     let mut adjusted = 0;
-    for operation in &mut payload.operations {
+    for (operation_index, operation) in payload.operations.iter_mut().enumerate() {
+        if request
+            .target
+            .as_ref()
+            .is_some_and(|target| target.operation_index != operation_index)
+        {
+            continue;
+        }
         let keys: &[&str] = match operation.op {
             reinforce_core::OperationKind::KnowledgeCard => &["blocks"],
             reinforce_core::OperationKind::QuestionCard => {
                 &["blocks", "stem_blocks", "explanation_blocks"]
             }
+            reinforce_core::OperationKind::QuestionGroup => &["shared_stem_blocks"],
             _ => &[],
         };
         for key in keys {
             let Some(Value::Array(blocks)) = operation.data.get_mut(*key) else {
                 continue;
             };
-            for block in blocks.iter_mut() {
+            for (block_index, block) in blocks.iter_mut().enumerate() {
+                if request
+                    .target
+                    .as_ref()
+                    .is_some_and(|target| target.field != *key || target.block_index != block_index)
+                {
+                    continue;
+                }
                 if block.get("type").and_then(Value::as_str) != Some("interactive_pins") {
                     continue;
                 }
