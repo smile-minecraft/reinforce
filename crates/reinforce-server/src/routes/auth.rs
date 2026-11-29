@@ -177,7 +177,7 @@ fn requested_permissions(
         });
     };
     let set: BTreeSet<_> = permissions.into_iter().collect();
-    reinforce_core::auth::validate_permissions(&set).map_err(|error| ApiError::from(error))?;
+    reinforce_core::auth::validate_permissions(&set).map_err(ApiError::from)?;
     Ok(Some(set))
 }
 

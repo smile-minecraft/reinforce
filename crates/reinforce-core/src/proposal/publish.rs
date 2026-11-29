@@ -30,7 +30,8 @@ pub struct AgentTokenIdentity {
 #[derive(Debug, Clone)]
 pub enum AutoSubmitOutcome {
     Accepted {
-        proposal: Proposal,
+        /// Boxed: a `Proposal` dwarfs the rejection variant.
+        proposal: Box<Proposal>,
         published: bool,
         applied: usize,
     },
@@ -42,7 +43,7 @@ pub enum AutoSubmitOutcome {
 impl AutoSubmitOutcome {
     pub fn accepted(proposal: Proposal, published: bool, applied: usize) -> Self {
         Self::Accepted {
-            proposal,
+            proposal: Box::new(proposal),
             published,
             applied,
         }
@@ -69,7 +70,7 @@ impl AutoSubmitOutcome {
 impl From<SubmitOutcome> for AutoSubmitOutcome {
     fn from(outcome: SubmitOutcome) -> Self {
         match outcome {
-            SubmitOutcome::Accepted { proposal } => Self::accepted(proposal, false, 0),
+            SubmitOutcome::Accepted { proposal } => Self::accepted(*proposal, false, 0),
             SubmitOutcome::Rejected { errors } => Self::Rejected { errors },
         }
     }
@@ -154,7 +155,7 @@ pub fn submit_batch_with_optional_publish(
         proposal.updated_at = now;
     }
     Ok(AutoSubmitOutcome::Accepted {
-        proposal,
+        proposal: Box::new(proposal),
         published: auto_publish,
         applied,
     })

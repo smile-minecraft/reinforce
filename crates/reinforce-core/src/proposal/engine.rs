@@ -10,8 +10,13 @@ use super::batch::{self, BatchPayload};
 
 #[derive(Debug, Clone)]
 pub enum SubmitOutcome {
-    Accepted { proposal: Proposal },
-    Rejected { errors: ValidationReport },
+    /// Boxed: a `Proposal` dwarfs the rejection variant.
+    Accepted {
+        proposal: Box<Proposal>,
+    },
+    Rejected {
+        errors: ValidationReport,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -138,7 +143,9 @@ pub fn submit_batch_for_user(
     };
     store::insert_proposal(&transaction, &proposal)?;
     transaction.commit()?;
-    Ok(SubmitOutcome::Accepted { proposal })
+    Ok(SubmitOutcome::Accepted {
+        proposal: Box::new(proposal),
+    })
 }
 
 /// Applies the stored snapshot with full replacement semantics. Every entity

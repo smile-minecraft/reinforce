@@ -292,7 +292,7 @@ async fn submit(
                 Some(&policy),
                 token_identity.as_ref(),
             )? {
-                reinforce_core::AutoSubmitOutcome::Accepted { proposal, .. } => Ok(proposal),
+                reinforce_core::AutoSubmitOutcome::Accepted { proposal, .. } => Ok(*proposal),
                 reinforce_core::AutoSubmitOutcome::Rejected { errors } => Err(ApiError::validation(errors)),
             }
         })
