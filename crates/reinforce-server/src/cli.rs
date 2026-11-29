@@ -155,15 +155,10 @@ fn snapshot_all_len(snapshot: &Snapshot) -> usize {
         + snapshot.edges.len()
 }
 
-fn blob_path(root: &Path, hash: &str) -> PathBuf {
-    let prefix = hash.get(..2).unwrap_or("xx");
-    root.join(prefix).join(hash)
-}
-
 fn publish_assets(root: &Path, assets: Vec<AssetFile>) -> ApiResult<usize> {
     let mut published = 0;
     for asset in assets {
-        let target = blob_path(root, asset.hash.as_str());
+        let target = bundle::blob_path(root, asset.hash.as_str());
         if target.exists() {
             continue;
         }
@@ -204,6 +199,12 @@ impl From<ValidationReport> for ImportFailure {
 pub async fn import(args: ImportArgs) -> ApiResult<()> {
     let operations = bundle::read_operations(&args.bundle)?;
     let assets = bundle::referenced_assets(&args.bundle, &operations)?;
+    let assets_missing = bundle::missing_image_assets(&args.blobs, &operations, &assets);
+    if assets_missing > 0 {
+        eprintln!(
+            "warning: {assets_missing} image resource(s) have no file in assets/ or the blob store"
+        );
+    }
     let actor = match args.mode {
         ImportMode::Staging => Actor::Agent {
             name: IMPORT_AGENT.to_owned(),
@@ -276,6 +277,7 @@ pub async fn import(args: ImportArgs) -> ApiResult<()> {
             "mode": match mode { ImportMode::Staging => "staging", ImportMode::Owner => "owner" },
             "applied": applied,
             "blobs_written": blobs_written,
+            "assets_missing": assets_missing,
         })
     );
     Ok(())

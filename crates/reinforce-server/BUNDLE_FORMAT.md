@@ -120,11 +120,16 @@ A typed relation: `edge_type` is `tests`, `confusable_with`, `prerequisite`, or
 
 ## `assets/` and blob storage
 
-Files in `assets/` are hashed with SHA-256. When a file's digest matches the
-`sha256` of a `resource` operation in the bundle, `reinforce import` copies it
-into the configured blob directory under `<first two hex chars>/<digest>`.
-Unreferenced files are ignored; a bundle without `assets/` imports resource
-metadata only. The same layout is used by `reinforce serve` uploads.
+Every regular file under `assets/` is hashed with SHA-256, including files kept
+in content-addressed subdirectories such as `assets/<first two hex chars>/<digest>`.
+Symbolic links, whether to files or directories, are never followed, so a bundle
+cannot publish bytes that live outside its own tree. When a file's digest matches
+the `sha256` of a `resource` operation in the bundle, `reinforce import` copies it
+into the configured blob directory under `<first two hex chars>/<digest>`, once
+per digest even when several files share it. A digest already present in the blob
+directory is left untouched. Unreferenced files are ignored; a bundle without
+`assets/` imports resource metadata only. The same layout is used by
+`reinforce serve` uploads.
 
 ## Import modes
 
@@ -135,6 +140,12 @@ metadata only. The same layout is used by `reinforce serve` uploads.
   the same run, applying every snapshot. Use it only for trusted migrations.
 - Any validation failure prints every field error as a JSON line on stderr and
   exits non-zero without writing to the store or blob directory.
+- A successful run prints a JSON summary with `proposal`, `mode`, `applied`,
+  `blobs_written`, and `assets_missing`. `assets_missing` counts distinct
+  `kind: "image"` resources whose digest is neither a file under `assets/` nor a
+  blob already stored, so a metadata-only image bundle reports a positive count.
+  A warning line is printed on stderr when the count is greater than zero; the
+  exit code stays 0.
 
 ## Machine-readable schema
 
