@@ -124,9 +124,10 @@ async fn export(
     };
 
     let blobs = state.blobs.clone();
+    let policy = principal.policy.clone();
     let input = state
         .with_db(move |database| {
-            crate::export_scope::select(database.connection(), &scope, owner, &blobs)
+            crate::export_scope::select(database.connection(), &scope, &policy, &blobs)
         })
         .await?;
     if !has_content(&input) {

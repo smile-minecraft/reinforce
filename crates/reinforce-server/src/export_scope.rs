@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::str::FromStr;
 
+use reinforce_core::access::AccessPolicy;
 use reinforce_core::content::OutlineNode;
 use reinforce_core::content_store;
 use reinforce_core::primitives::{CardStatus, EdgeType};
@@ -28,20 +29,8 @@ pub enum ExportScope {
     Weakness { threshold: f64, user_id: UserId },
 }
 
-fn status_is_visible(status: CardStatus, viewer_is_owner: bool) -> bool {
-    if viewer_is_owner {
-        status != CardStatus::Archived
-    } else {
-        status == CardStatus::Published
-    }
-}
-
-fn status_sql(viewer_is_owner: bool) -> &'static str {
-    if viewer_is_owner {
-        "status <> 'archived'"
-    } else {
-        "status = 'published'"
-    }
+fn entity_is_exportable(policy: &AccessPolicy, subject: &str, status: CardStatus) -> bool {
+    status != CardStatus::Archived && policy.can_read_card_status(subject, status)
 }
 
 fn parse_id<T: FromStr>(value: &str, field: &'static str) -> ApiResult<T>
@@ -64,23 +53,29 @@ fn collect_outline_cards(nodes: &[OutlineNode], ids: &mut BTreeSet<String>) {
     }
 }
 
-fn select_notes(connection: &Connection, scope: &ExportScope, owner: bool) -> ApiResult<Vec<Note>> {
+fn select_notes(
+    connection: &Connection,
+    scope: &ExportScope,
+    policy: &AccessPolicy,
+) -> ApiResult<Vec<Note>> {
     let subject = match scope {
         ExportScope::Subject { subject } => subject.clone(),
         _ => return Ok(Vec::new()),
     };
-    let sql = format!(
-        "SELECT id FROM notes WHERE subject = ?1 AND {} ORDER BY id",
-        status_sql(owner)
-    );
-    let mut statement = connection.prepare(&sql)?;
+    if !policy.can_read_subject(&subject) {
+        return Ok(Vec::new());
+    }
+    let mut statement =
+        connection.prepare("SELECT id FROM notes WHERE subject = ?1 AND status <> 'archived' ORDER BY id")?;
     let ids = statement
         .query_map([&subject], |row| row.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut notes = Vec::new();
     for id in ids {
         let id = parse_id::<NoteId>(&id, "note_id")?;
-        if let Some(note) = content_store::get_note(connection, &id)? {
+        if let Some(note) = content_store::get_note(connection, &id)?
+            && entity_is_exportable(policy, &note.subject, note.status)
+        {
             notes.push(note);
         }
     }
@@ -90,12 +85,12 @@ fn select_notes(connection: &Connection, scope: &ExportScope, owner: bool) -> Ap
 fn select_note_scope(
     connection: &Connection,
     note_id: &NoteId,
-    owner: bool,
+    policy: &AccessPolicy,
 ) -> ApiResult<Vec<Note>> {
     let Some(note) = content_store::get_note(connection, note_id)? else {
         return Ok(Vec::new());
     };
-    if !status_is_visible(note.status, owner) {
+    if !entity_is_exportable(policy, &note.subject, note.status) {
         return Ok(Vec::new());
     }
     Ok(vec![note])
@@ -104,7 +99,7 @@ fn select_note_scope(
 fn load_cards(
     connection: &Connection,
     ids: impl IntoIterator<Item = String>,
-    owner: bool,
+    policy: &AccessPolicy,
 ) -> ApiResult<Vec<KnowledgeCard>> {
     let mut cards = Vec::new();
     for id in ids {
@@ -112,7 +107,7 @@ fn load_cards(
         let Some(card) = content_store::get_knowledge_card(connection, &id)? else {
             continue;
         };
-        if status_is_visible(card.status, owner) {
+        if entity_is_exportable(policy, &card.subject, card.status) {
             cards.push(card);
         }
     }
@@ -122,39 +117,41 @@ fn load_cards(
 fn select_subject_cards(
     connection: &Connection,
     subject: &str,
-    owner: bool,
+    policy: &AccessPolicy,
 ) -> ApiResult<Vec<KnowledgeCard>> {
-    let sql = format!(
-        "SELECT id FROM knowledge_cards WHERE subject = ?1 AND {} ORDER BY id",
-        status_sql(owner)
-    );
-    let mut statement = connection.prepare(&sql)?;
+    if !policy.can_read_subject(subject) {
+        return Ok(Vec::new());
+    }
+    let mut statement = connection.prepare(
+        "SELECT id FROM knowledge_cards WHERE subject = ?1 AND status <> 'archived' ORDER BY id",
+    )?;
     let ids = statement
         .query_map([subject], |row| row.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    load_cards(connection, ids, owner)
+    load_cards(connection, ids, policy)
 }
 
 fn select_subject_questions(
     connection: &Connection,
     subject: &str,
-    owner: bool,
+    policy: &AccessPolicy,
 ) -> ApiResult<Vec<QuestionCard>> {
-    let sql = format!(
-        "SELECT id FROM question_cards WHERE subject = ?1 AND {} ORDER BY id",
-        status_sql(owner)
-    );
-    let mut statement = connection.prepare(&sql)?;
+    if !policy.can_read_subject(subject) {
+        return Ok(Vec::new());
+    }
+    let mut statement = connection.prepare(
+        "SELECT id FROM question_cards WHERE subject = ?1 AND status <> 'archived' ORDER BY id",
+    )?;
     let ids = statement
         .query_map([subject], |row| row.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    load_questions(connection, ids, owner)
+    load_questions(connection, ids, policy)
 }
 
 fn load_questions(
     connection: &Connection,
     ids: impl IntoIterator<Item = String>,
-    owner: bool,
+    policy: &AccessPolicy,
 ) -> ApiResult<Vec<QuestionCard>> {
     let mut questions = Vec::new();
     for id in ids {
@@ -162,7 +159,7 @@ fn load_questions(
         let Some(question) = content_store::get_question_card(connection, &id)? else {
             continue;
         };
-        if status_is_visible(question.status, owner) {
+        if entity_is_exportable(policy, &question.subject, question.status) {
             questions.push(question);
         }
     }
@@ -173,7 +170,7 @@ fn select_weakness_cards(
     connection: &Connection,
     threshold: f64,
     user_id: &UserId,
-    owner: bool,
+    policy: &AccessPolicy,
 ) -> ApiResult<Vec<KnowledgeCard>> {
     let report = weakness::build_report(connection, user_id, 10_000)?;
     let ids = report
@@ -182,7 +179,7 @@ fn select_weakness_cards(
         .filter(|entry| entry.score >= threshold)
         .map(|entry| entry.card_id.to_string())
         .collect::<BTreeSet<_>>();
-    load_cards(connection, ids, owner)
+    load_cards(connection, ids, policy)
 }
 
 fn tests_question_ids(
@@ -247,26 +244,26 @@ fn referenced_resource_ids(blocks: &[&ContentBlock]) -> BTreeSet<String> {
 pub fn select(
     connection: &Connection,
     scope: &ExportScope,
-    viewer_is_owner: bool,
+    policy: &AccessPolicy,
     blobs: &Path,
 ) -> ApiResult<ExportInput> {
     let (notes, cards, questions) = match scope {
         ExportScope::Note { note_id } => {
-            let notes = select_note_scope(connection, note_id, viewer_is_owner)?;
+            let notes = select_note_scope(connection, note_id, policy)?;
             let mut card_ids = BTreeSet::new();
             for note in &notes {
                 collect_outline_cards(&note.outline, &mut card_ids);
             }
-            let cards = load_cards(connection, card_ids, viewer_is_owner)?;
+            let cards = load_cards(connection, card_ids, policy)?;
             (notes, cards, Vec::new())
         }
         ExportScope::Subject { subject } => (
-            select_notes(connection, scope, viewer_is_owner)?,
-            select_subject_cards(connection, subject, viewer_is_owner)?,
-            select_subject_questions(connection, subject, viewer_is_owner)?,
+            select_notes(connection, scope, policy)?,
+            select_subject_cards(connection, subject, policy)?,
+            select_subject_questions(connection, subject, policy)?,
         ),
         ExportScope::Weakness { threshold, user_id } => {
-            let cards = select_weakness_cards(connection, *threshold, user_id, viewer_is_owner)?;
+            let cards = select_weakness_cards(connection, *threshold, user_id, policy)?;
             let card_ids = cards
                 .iter()
                 .map(|card| card.id.to_string())
@@ -274,7 +271,7 @@ pub fn select(
             let questions = load_questions(
                 connection,
                 tests_question_ids(connection, &card_ids)?,
-                viewer_is_owner,
+                policy,
             )?;
             (Vec::new(), cards, questions)
         }
@@ -295,17 +292,19 @@ pub fn select(
         let Some(resource) = content_store::get_resource(connection, &id)? else {
             continue;
         };
-        let hash = resource.sha256.as_str();
-        if !seen_hashes.contains(hash) {
-            let prefix = hash.get(..2).unwrap_or("xx");
-            let path = blobs.join(prefix).join(hash);
-            if let Ok(bytes) = std::fs::read(&path) {
-                if ContentHash::from_bytes(&bytes) == resource.sha256 {
-                    seen_hashes.insert(hash.to_owned());
-                    input.blobs.push(ResourceBlob {
-                        sha256: resource.sha256.clone(),
-                        bytes,
-                    });
+        if policy.can_export_resource(resource.export_policy) {
+            let hash = resource.sha256.as_str();
+            if !seen_hashes.contains(hash) {
+                let prefix = hash.get(..2).unwrap_or("xx");
+                let path = blobs.join(prefix).join(hash);
+                if let Ok(bytes) = std::fs::read(&path) {
+                    if ContentHash::from_bytes(&bytes) == resource.sha256 {
+                        seen_hashes.insert(hash.to_owned());
+                        input.blobs.push(ResourceBlob {
+                            sha256: resource.sha256.clone(),
+                            bytes,
+                        });
+                    }
                 }
             }
         }

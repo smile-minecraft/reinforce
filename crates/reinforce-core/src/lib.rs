@@ -30,6 +30,7 @@ pub use primitives::{
 pub use proposal::{
     ApprovalOptions, ApprovalOutcome, BatchOperation, BatchPayload, OperationKind, SubmitOutcome,
     approve_batch, batch_from_proposal, reject_batch, rejected_batches, submit_batch,
+    submit_batch_for_user,
 };
 pub use timestamp::Timestamp;
 pub use validation::{
@@ -38,6 +39,7 @@ pub use validation::{
 };
 
 pub use db::Database;
+pub use db::access;
 pub use db::auth;
 pub use db::catalog as catalog_store;
 pub use db::content as content_store;

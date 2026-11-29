@@ -287,6 +287,7 @@ fn typed_entities_round_trip_through_both_layers() {
         target: ProposalTarget::KnowledgeCard(card.id.clone()),
         payload: json!({"title": "draft"}),
         submitted_by: "agent".to_owned(),
+        submitted_by_user_id: None,
         status: ProposalStatus::Pending,
         review_note: None,
         created_at: now,

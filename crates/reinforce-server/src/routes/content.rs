@@ -11,10 +11,12 @@ use axum::response::Response;
 use axum::routing::{get, patch, put};
 use axum::{Json, Router};
 use futures_util::StreamExt;
+use reinforce_core::access::AccessPolicy;
+use reinforce_core::auth::Role;
 use reinforce_core::content_store;
 use reinforce_core::db::search::{self, SearchHit};
 use reinforce_core::db::{quiz as quiz_store, subject_groups as subject_groups_store};
-use reinforce_core::primitives::{CardStatus, ExportPolicy, ResourceKind};
+use reinforce_core::primitives::{CardStatus, ResourceKind};
 use reinforce_core::{
     Anchor, AnchorId, ContentHash, Edge, EdgeEndpoint, ExamSet, ExamSetId, GraphNode,
     KnowledgeCard, KnowledgeCardId, Note, NoteId, QuestionCard, QuestionCardId, QuestionGroup,
@@ -171,19 +173,37 @@ fn limit_of(value: Option<usize>) -> usize {
     value.unwrap_or(50).clamp(1, 200)
 }
 
-fn requested_status(query: &ListQuery, principal: &Principal) -> ApiResult<Option<CardStatus>> {
-    match query.status.as_deref() {
-        None => Ok(None),
-        Some("published") => Ok(Some(CardStatus::Published)),
-        Some(_) if !principal.is_owner() => Err(ApiError::forbidden(
-            "learners can only read published content",
-        )),
-        Some(value) => {
-            Ok(Some(CardStatus::from_str(value).map_err(|error| {
-                ApiError::bad_request("status", error.to_string())
-            })?))
+fn requested_status(query: &ListQuery, policy: &AccessPolicy) -> ApiResult<Option<CardStatus>> {
+    let Some(raw) = query.status.as_deref() else {
+        return Ok(None);
+    };
+    let status = CardStatus::from_str(raw)
+        .map_err(|error| ApiError::bad_request("status", error.to_string()))?;
+    if let Some(subject) = query.subject.as_deref() {
+        if !policy.can_read_card_status(subject, status) {
+            return Err(ApiError::forbidden(
+                "insufficient permissions to read the requested status for this subject",
+            ));
         }
+        return Ok(Some(status));
     }
+    let allowed = match status {
+        CardStatus::Published => true,
+        CardStatus::Draft | CardStatus::Staging => {
+            policy.base_role >= Role::Contributor
+                || policy
+                    .subject_roles
+                    .values()
+                    .any(|role| *role >= Role::Contributor)
+        }
+        CardStatus::Archived => policy.can_review_any_proposal(),
+    };
+    if !allowed {
+        return Err(ApiError::forbidden(
+            "learners can only read published content",
+        ));
+    }
+    Ok(Some(status))
 }
 
 fn select_ids<T>(
@@ -191,7 +211,7 @@ fn select_ids<T>(
     table: &'static str,
     subject: Option<&str>,
     status: Option<CardStatus>,
-    limit: usize,
+    limit: Option<usize>,
 ) -> ApiResult<Vec<T>>
 where
     T: rusqlite::types::FromSql,
@@ -206,8 +226,11 @@ where
         values.push(SqlValue::Text(status.as_str().to_owned()));
         sql.push_str(&format!(" AND status = ?{}", values.len()));
     }
-    values.push(SqlValue::Integer(i64::try_from(limit).unwrap_or(200)));
-    sql.push_str(&format!(" ORDER BY id LIMIT ?{}", values.len()));
+    sql.push_str(" ORDER BY id");
+    if let Some(limit) = limit {
+        values.push(SqlValue::Integer(i64::try_from(limit).unwrap_or(200)));
+        sql.push_str(&format!(" LIMIT ?{}", values.len()));
+    }
     let mut statement = connection.prepare(&sql)?;
     let ids = statement
         .query_map(params_from_iter(values.iter()), |row| row.get::<_, T>(0))?
@@ -215,8 +238,8 @@ where
     Ok(ids)
 }
 
-fn ensure_visible(status: CardStatus, principal: &Principal) -> ApiResult<()> {
-    if principal.is_owner() || status == CardStatus::Published {
+fn ensure_visible(subject: &str, status: CardStatus, policy: &AccessPolicy) -> ApiResult<()> {
+    if policy.can_read_card_status(subject, status) {
         Ok(())
     } else {
         Err(ApiError::not_found("content"))
@@ -229,28 +252,24 @@ async fn list_notes(
     principal: Principal,
 ) -> ApiResult<Json<Vec<Note>>> {
     let subject = query.subject.clone();
-    let status = requested_status(&query, &principal)?;
-    let owner = principal.is_owner();
-    let effective = if owner {
-        status
-    } else {
-        Some(CardStatus::Published)
-    };
+    let status = requested_status(&query, &principal.policy)?;
+    let limit = limit_of(query.limit);
+    let policy = principal.policy;
     let notes = state
         .with_db(move |database| {
             let connection = database.connection();
-            select_ids::<NoteId>(
-                connection,
-                "notes",
-                subject.as_deref(),
-                effective,
-                limit_of(query.limit),
-            )?
-            .into_iter()
-            .map(|id| content_store::get_note(connection, &id))
-            .collect::<reinforce_core::Result<Vec<_>>>()
-            .map(|items| items.into_iter().flatten().collect())
-            .map_err(Into::into)
+            let mut results = Vec::new();
+            for id in select_ids::<NoteId>(connection, "notes", subject.as_deref(), status, None)? {
+                if let Some(note) = content_store::get_note(connection, &id)?
+                    && policy.can_read_card_status(&note.subject, note.status)
+                {
+                    results.push(note);
+                    if results.len() >= limit {
+                        break;
+                    }
+                }
+            }
+            Ok(results)
         })
         .await?;
     Ok(Json(notes))
@@ -265,7 +284,7 @@ async fn get_note(
         .with_db(move |database| Ok(content_store::get_note(database.connection(), &id)?))
         .await?
         .ok_or_else(|| ApiError::not_found("note"))?;
-    ensure_visible(note.status, &principal)?;
+    ensure_visible(&note.subject, note.status, &principal.policy)?;
     Ok(Json(note))
 }
 
@@ -305,14 +324,6 @@ struct CanvasViewport {
 struct FieldError {
     field: String,
     message: String,
-}
-
-fn require_owner(principal: &Principal, action: &str) -> ApiResult<()> {
-    if principal.is_owner() {
-        Ok(())
-    } else {
-        Err(ApiError::forbidden(format!("only the owner can {action}")))
-    }
 }
 
 fn invalid_view_settings(errors: Vec<FieldError>) -> ApiError {
@@ -425,8 +436,6 @@ async fn update_note_view_settings(
     principal: Principal,
     body: Result<Bytes, BytesRejection>,
 ) -> ApiResult<Json<Note>> {
-    require_owner(&principal, "update note view settings")?;
-
     let body = body.map_err(|error| {
         invalid_view_settings(vec![FieldError {
             field: "view_settings".to_owned(),
@@ -449,11 +458,17 @@ async fn update_note_view_settings(
             }])
         })?;
 
+    let policy = principal.policy;
     let updated = state
         .with_db(move |database| {
             let connection = database.connection();
             let mut note = content_store::get_note(connection, &id)?
                 .ok_or_else(|| ApiError::not_found("note"))?;
+            if !policy.can_edit_note_view_settings(&note.subject) {
+                return Err(ApiError::forbidden(
+                    "reviewer or owner access is required to update note view settings",
+                ));
+            }
             let outline_cards: HashSet<KnowledgeCardId> =
                 note.outline_card_ids().into_iter().collect();
 
@@ -493,22 +508,22 @@ async fn list_note_edges(
     PathParam(id): PathParam<NoteId>,
     principal: Principal,
 ) -> ApiResult<Json<Vec<Edge>>> {
-    let owner = principal.is_owner();
+    let policy = principal.policy;
     let edges = state
         .with_db(move |database| {
             let connection = database.connection();
             let note = content_store::get_note(connection, &id)?
                 .ok_or_else(|| ApiError::not_found("note"))?;
-            ensure_visible(note.status, &principal)?;
+            ensure_visible(&note.subject, note.status, &policy)?;
             let card_ids = note.outline_card_ids();
             let edges = content_store::list_edges_between_cards(connection, &card_ids)?;
-            if owner {
+            if policy.is_owner() {
                 return Ok(edges);
             }
             let mut visible = Vec::with_capacity(edges.len());
             for edge in edges {
-                if endpoint_is_published(connection, &edge.from)?
-                    && endpoint_is_published(connection, &edge.to)?
+                if endpoint_is_visible(connection, &edge.from, &policy)?
+                    && endpoint_is_visible(connection, &edge.to, &policy)?
                 {
                     visible.push(edge);
                 }
@@ -525,27 +540,30 @@ async fn list_knowledge_cards(
     principal: Principal,
 ) -> ApiResult<Json<Vec<KnowledgeCard>>> {
     let subject = query.subject.clone();
-    let status = requested_status(&query, &principal)?;
-    let effective = if principal.is_owner() {
-        status
-    } else {
-        Some(CardStatus::Published)
-    };
+    let status = requested_status(&query, &principal.policy)?;
+    let limit = limit_of(query.limit);
+    let policy = principal.policy;
     let cards = state
         .with_db(move |database| {
             let connection = database.connection();
-            select_ids::<KnowledgeCardId>(
+            let mut results = Vec::new();
+            for id in select_ids::<KnowledgeCardId>(
                 connection,
                 "knowledge_cards",
                 subject.as_deref(),
-                effective,
-                limit_of(query.limit),
-            )?
-            .into_iter()
-            .map(|id| content_store::get_knowledge_card(connection, &id))
-            .collect::<reinforce_core::Result<Vec<_>>>()
-            .map(|items| items.into_iter().flatten().collect())
-            .map_err(Into::into)
+                status,
+                None,
+            )? {
+                if let Some(card) = content_store::get_knowledge_card(connection, &id)?
+                    && policy.can_read_card_status(&card.subject, card.status)
+                {
+                    results.push(card);
+                    if results.len() >= limit {
+                        break;
+                    }
+                }
+            }
+            Ok(results)
         })
         .await?;
     Ok(Json(cards))
@@ -565,7 +583,7 @@ async fn get_knowledge_card(
         })
         .await?
         .ok_or_else(|| ApiError::not_found("knowledge card"))?;
-    ensure_visible(card.status, &principal)?;
+    ensure_visible(&card.subject, card.status, &principal.policy)?;
     Ok(Json(card))
 }
 
@@ -575,27 +593,30 @@ async fn list_questions(
     principal: Principal,
 ) -> ApiResult<Json<Vec<QuestionCard>>> {
     let subject = query.subject.clone();
-    let status = requested_status(&query, &principal)?;
-    let effective = if principal.is_owner() {
-        status
-    } else {
-        Some(CardStatus::Published)
-    };
+    let status = requested_status(&query, &principal.policy)?;
+    let limit = limit_of(query.limit);
+    let policy = principal.policy;
     let cards = state
         .with_db(move |database| {
             let connection = database.connection();
-            select_ids::<QuestionCardId>(
+            let mut results = Vec::new();
+            for id in select_ids::<QuestionCardId>(
                 connection,
                 "question_cards",
                 subject.as_deref(),
-                effective,
-                limit_of(query.limit),
-            )?
-            .into_iter()
-            .map(|id| content_store::get_question_card(connection, &id))
-            .collect::<reinforce_core::Result<Vec<_>>>()
-            .map(|items| items.into_iter().flatten().collect())
-            .map_err(Into::into)
+                status,
+                None,
+            )? {
+                if let Some(card) = content_store::get_question_card(connection, &id)?
+                    && policy.can_read_card_status(&card.subject, card.status)
+                {
+                    results.push(card);
+                    if results.len() >= limit {
+                        break;
+                    }
+                }
+            }
+            Ok(results)
         })
         .await?;
     Ok(Json(cards))
@@ -615,7 +636,7 @@ async fn get_question(
         })
         .await?
         .ok_or_else(|| ApiError::not_found("question card"))?;
-    ensure_visible(card.status, &principal)?;
+    ensure_visible(&card.subject, card.status, &principal.policy)?;
     Ok(Json(card))
 }
 
@@ -626,19 +647,24 @@ async fn list_knowledge_card_questions(
     principal: Principal,
 ) -> ApiResult<Json<Value>> {
     let limit = limit_of(query.limit);
+    let policy = principal.policy;
     let (question_ids, count) = state
         .with_db(move |database| {
             let connection = database.connection();
             let card = content_store::get_knowledge_card(connection, &id)?
                 .ok_or_else(|| ApiError::not_found("knowledge card"))?;
-            ensure_visible(card.status, &principal)?;
+            ensure_visible(&card.subject, card.status, &policy)?;
             let ids = quiz_store::topic_question_ids(connection, std::slice::from_ref(&id), limit)?;
-            Ok((
-                ids.iter()
-                    .map(QuestionCardId::as_str)
-                    .collect::<Vec<String>>(),
-                ids.len(),
-            ))
+            let mut visible_ids = Vec::new();
+            for qid in ids {
+                if let Some(q) = content_store::get_question_card(connection, &qid)?
+                    && policy.can_read_card_status(&q.subject, q.status)
+                {
+                    visible_ids.push(qid.as_str());
+                }
+            }
+            let count = visible_ids.len();
+            Ok((visible_ids, count))
         })
         .await?;
     Ok(Json(
@@ -646,13 +672,27 @@ async fn list_knowledge_card_questions(
     ))
 }
 
-fn question_group_is_visible(connection: &Connection, id: &QuestionGroupId) -> ApiResult<bool> {
-    Ok(connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM question_cards
-             WHERE question_group_id = ?1 AND status = 'published')",
-        rusqlite::params![id],
-        |row| row.get::<_, i64>(0),
-    )? != 0)
+fn question_group_is_visible(
+    connection: &Connection,
+    id: &QuestionGroupId,
+    policy: &AccessPolicy,
+) -> ApiResult<bool> {
+    if policy.is_owner() {
+        return Ok(true);
+    }
+    let mut statement = connection.prepare(
+        "SELECT subject, status FROM question_cards WHERE question_group_id = ?1",
+    )?;
+    let rows = statement.query_map(rusqlite::params![id], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, CardStatus>(1)?))
+    })?;
+    for row in rows {
+        let (subject, status) = row?;
+        if policy.can_read_card_status(&subject, status) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 async fn list_question_groups(
@@ -660,34 +700,33 @@ async fn list_question_groups(
     QueryParams(query): QueryParams<QuestionGroupQuery>,
     principal: Principal,
 ) -> ApiResult<Json<Vec<QuestionGroup>>> {
-    let owner = principal.is_owner();
+    let policy = principal.policy;
     let exam_set_id = query.exam_set_id;
     let limit = limit_of(query.limit);
     let groups = state
         .with_db(move |database| {
             let connection = database.connection();
-            let mut sql =
-                "SELECT id FROM question_groups WHERE (?1 IS NULL OR exam_set_id = ?1)".to_owned();
-            if !owner {
-                sql.push_str(
-                    " AND EXISTS (SELECT 1 FROM question_cards q
-                       WHERE q.question_group_id = question_groups.id
-                         AND q.status = 'published')",
-                );
-            }
-            sql.push_str(" ORDER BY id LIMIT ?2");
-            let mut statement = connection.prepare(&sql)?;
+            let mut statement = connection.prepare(
+                "SELECT id FROM question_groups WHERE (?1 IS NULL OR exam_set_id = ?1) ORDER BY id",
+            )?;
             let ids = statement
-                .query_map(
-                    rusqlite::params![exam_set_id, i64::try_from(limit).unwrap_or(50)],
-                    |row| row.get::<_, QuestionGroupId>(0),
-                )?
+                .query_map(rusqlite::params![exam_set_id], |row| {
+                    row.get::<_, QuestionGroupId>(0)
+                })?
                 .collect::<std::result::Result<Vec<_>, _>>()?;
-            ids.into_iter()
-                .map(|id| content_store::get_question_group(connection, &id))
-                .collect::<reinforce_core::Result<Vec<_>>>()
-                .map(|items| items.into_iter().flatten().collect())
-                .map_err(Into::into)
+            let mut results = Vec::new();
+            for id in ids {
+                if !question_group_is_visible(connection, &id, &policy)? {
+                    continue;
+                }
+                if let Some(group) = content_store::get_question_group(connection, &id)? {
+                    results.push(group);
+                    if results.len() >= limit {
+                        break;
+                    }
+                }
+            }
+            Ok(results)
         })
         .await?;
     Ok(Json(groups))
@@ -698,13 +737,13 @@ async fn get_question_group(
     PathParam(id): PathParam<QuestionGroupId>,
     principal: Principal,
 ) -> ApiResult<Json<QuestionGroup>> {
-    let owner = principal.is_owner();
+    let policy = principal.policy;
     let group = state
         .with_db(move |database| {
             let connection = database.connection();
             let group = content_store::get_question_group(connection, &id)?
                 .ok_or_else(|| ApiError::not_found("question group"))?;
-            if !owner && !question_group_is_visible(connection, &id)? {
+            if !question_group_is_visible(connection, &id, &policy)? {
                 return Err(ApiError::not_found("question group"));
             }
             Ok(group)
@@ -715,13 +754,27 @@ async fn get_question_group(
 
 async fn list_subject_groups(
     State(state): State<AppState>,
-    _principal: Principal,
+    principal: Principal,
 ) -> ApiResult<Json<Vec<SubjectGroup>>> {
+    let policy = principal.policy;
     let groups = state
         .with_db(move |database| {
-            Ok(subject_groups_store::list_subject_groups(
-                database.connection(),
-            )?)
+            let all = subject_groups_store::list_subject_groups(database.connection())?;
+            if policy.has_unrestricted_subject_read() {
+                return Ok(all);
+            }
+            let filtered = all
+                .iter()
+                .filter(|group| policy.can_view_subject_group(group, &all))
+                .cloned()
+                .map(|mut group| {
+                    group
+                        .subjects
+                        .retain(|subject| policy.can_read_subject(subject));
+                    group
+                })
+                .collect();
+            Ok(filtered)
         })
         .await?;
     Ok(Json(groups))
@@ -732,7 +785,18 @@ async fn create_subject_group(
     principal: Principal,
     JsonBody(request): JsonBody<CreateSubjectGroupRequest>,
 ) -> ApiResult<Json<SubjectGroup>> {
-    require_owner(&principal, "create subject groups")?;
+    if !principal
+        .policy
+        .can_edit_subject_group(request.parent_id.as_ref())
+        || !request
+            .subjects
+            .iter()
+            .all(|subject| principal.policy.can_review_proposal_for_subject(subject))
+    {
+        return Err(ApiError::forbidden(
+            "reviewer or owner access is required to create subject groups",
+        ));
+    }
     let now = Timestamp::now();
     let group = state
         .with_db(move |database| {
@@ -755,7 +819,20 @@ async fn update_subject_group(
     principal: Principal,
     JsonBody(request): JsonBody<UpdateSubjectGroupRequest>,
 ) -> ApiResult<Json<SubjectGroup>> {
-    require_owner(&principal, "update subject groups")?;
+    if !principal.policy.can_edit_subject_group(Some(&id)) {
+        return Err(ApiError::forbidden(
+            "reviewer or owner access is required to update subject groups",
+        ));
+    }
+    if let Some(subjects) = &request.subjects
+        && !subjects
+            .iter()
+            .all(|subject| principal.policy.can_review_proposal_for_subject(subject))
+    {
+        return Err(ApiError::forbidden(
+            "reviewer access for all target subjects is required",
+        ));
+    }
     let now = Timestamp::now();
     let group = state
         .with_db(move |database| {
@@ -785,7 +862,11 @@ async fn delete_subject_group(
     PathParam(id): PathParam<SubjectGroupId>,
     principal: Principal,
 ) -> ApiResult<Json<Value>> {
-    require_owner(&principal, "delete subject groups")?;
+    if !principal.policy.can_edit_subject_group(Some(&id)) {
+        return Err(ApiError::forbidden(
+            "reviewer or owner access is required to delete subject groups",
+        ));
+    }
     let deleted = state
         .with_db(move |database| {
             Ok(subject_groups_store::delete_subject_group(
@@ -797,32 +878,39 @@ async fn delete_subject_group(
     Ok(Json(json!({ "ok": deleted })))
 }
 
-fn has_published_question(connection: &Connection, set: &ExamSet) -> ApiResult<bool> {
-    Ok(connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM question_cards
-             WHERE exam_set_id = ?1 AND status = 'published')",
-        rusqlite::params![set.id],
-        |row| row.get::<_, i64>(0),
-    )? != 0)
+fn has_visible_question(
+    connection: &Connection,
+    set: &ExamSet,
+    policy: &AccessPolicy,
+) -> ApiResult<bool> {
+    let mut statement =
+        connection.prepare("SELECT subject, status FROM question_cards WHERE exam_set_id = ?1")?;
+    let rows = statement.query_map(rusqlite::params![set.id], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, CardStatus>(1)?))
+    })?;
+    for row in rows {
+        let (subject, status) = row?;
+        if policy.can_read_card_status(&subject, status) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
-fn public_exam_set(connection: &Connection, set: ExamSet, owner: bool) -> ApiResult<ExamSet> {
-    if !owner {
-        if !has_published_question(connection, &set)? {
-            return Err(ApiError::not_found("exam set"));
-        }
-        let mut set = set;
-        if let Some(id) = set.source_resource_id.clone() {
-            let hidden = content_store::get_resource(connection, &id)?
-                .is_none_or(|resource| resource.export_policy == ExportPolicy::OwnerOnly);
-            if hidden {
-                set.source_resource_id = None;
-            }
-        }
-        Ok(set)
-    } else {
-        Ok(set)
+fn visible_exam_set(
+    connection: &Connection,
+    set: ExamSet,
+    policy: &AccessPolicy,
+) -> ApiResult<ExamSet> {
+    if !policy.can_read_subject(&set.subject) {
+        return Err(ApiError::not_found("exam set"));
     }
+    if policy.effective_role_for_subject(&set.subject) < Role::Contributor
+        && !has_visible_question(connection, &set, policy)?
+    {
+        return Err(ApiError::not_found("exam set"));
+    }
+    Ok(set)
 }
 
 async fn list_exam_sets(
@@ -831,7 +919,8 @@ async fn list_exam_sets(
     principal: Principal,
 ) -> ApiResult<Json<Vec<ExamSet>>> {
     let subject = query.subject.clone();
-    let owner = principal.is_owner();
+    let limit = limit_of(query.limit);
+    let policy = principal.policy;
     let sets = state
         .with_db(move |database| {
             let connection = database.connection();
@@ -841,30 +930,25 @@ async fn list_exam_sets(
                 values.push(SqlValue::Text(subject.to_owned()));
                 sql.push_str(&format!(" AND subject = ?{}", values.len()));
             }
-            if !owner {
-                sql.push_str(
-                    " AND EXISTS (SELECT 1 FROM question_cards q
-                       WHERE q.exam_set_id = exam_sets.id AND q.status = 'published')",
-                );
-            }
-            values.push(SqlValue::Integer(
-                i64::try_from(limit_of(query.limit)).unwrap_or(50),
-            ));
-            sql.push_str(&format!(" ORDER BY id LIMIT ?{}", values.len()));
+            sql.push_str(" ORDER BY id");
             let mut statement = connection.prepare(&sql)?;
             let ids = statement
                 .query_map(params_from_iter(values.iter()), |row| {
                     row.get::<_, ExamSetId>(0)
                 })?
                 .collect::<std::result::Result<Vec<_>, _>>()?;
-            ids.into_iter()
-                .map(|id| {
-                    content_store::get_exam_set(connection, &id)?
-                        .map(|set| public_exam_set(connection, set, owner))
-                        .transpose()
-                })
-                .collect::<ApiResult<Vec<_>>>()
-                .map(|items| items.into_iter().flatten().collect())
+            let mut results = Vec::new();
+            for id in ids {
+                if let Some(set) = content_store::get_exam_set(connection, &id)?
+                    && let Ok(visible) = visible_exam_set(connection, set, &policy)
+                {
+                    results.push(visible);
+                    if results.len() >= limit {
+                        break;
+                    }
+                }
+            }
+            Ok(results)
         })
         .await?;
     Ok(Json(sets))
@@ -875,13 +959,13 @@ async fn get_exam_set(
     PathParam(id): PathParam<ExamSetId>,
     principal: Principal,
 ) -> ApiResult<Json<ExamSet>> {
-    let owner = principal.is_owner();
+    let policy = principal.policy;
     let set = state
         .with_db(move |database| {
             let connection = database.connection();
             content_store::get_exam_set(connection, &id)?
                 .ok_or_else(|| ApiError::not_found("exam set"))
-                .and_then(|set| public_exam_set(connection, set, owner))
+                .and_then(|set| visible_exam_set(connection, set, &policy))
         })
         .await?;
     Ok(Json(set))
@@ -897,50 +981,55 @@ async fn search_content(
         return Err(ApiError::bad_request("q", "cannot be empty"));
     }
     let limit = limit_of(query.limit);
-    let owner = principal.is_owner();
+    let policy = principal.policy;
     let hits = state
         .with_db(move |database| {
             let connection = database.connection();
             let mut results = Vec::new();
-            for hit in search::search_cards_visible(connection, &term, limit, !owner)? {
+            let only_published = !policy.can_submit_any_proposal() && !policy.can_review_any_proposal();
+            for hit in search::search_cards_visible(connection, &term, limit.saturating_mul(4), only_published)? {
                 match hit {
                     SearchHit::KnowledgeCard(id) => {
-                        let card = content_store::get_knowledge_card(connection, &id)?;
-                        if let Some(card) = card {
-                            if owner || card.status == CardStatus::Published {
-                                results.push(json!({ "kind": "knowledge_card", "id": id, "title": card.title }));
-                            }
+                        if let Some(card) = content_store::get_knowledge_card(connection, &id)?
+                            && policy.can_read_card_status(&card.subject, card.status)
+                        {
+                            results.push(json!({ "kind": "knowledge_card", "id": id, "title": card.title }));
                         }
                     }
                     SearchHit::QuestionCard(id) => {
-                        let card = content_store::get_question_card(connection, &id)?;
-                        if let Some(card) = card {
-                            if owner || card.status == CardStatus::Published {
-                                results.push(json!({ "kind": "question_card", "id": id, "title": card.stem_blocks }));
-                            }
+                        if let Some(card) = content_store::get_question_card(connection, &id)?
+                            && policy.can_read_card_status(&card.subject, card.status)
+                        {
+                            results.push(json!({ "kind": "question_card", "id": id, "title": card.stem_blocks }));
                         }
                     }
+                }
+                if results.len() >= limit {
+                    break;
                 }
             }
             let escaped = term
                 .replace('\\', "\\\\")
                 .replace('%', "\\%")
                 .replace('_', "\\_");
-            let status_filter = if owner { "" } else { " AND status = 'published'" };
-            let mut statement = connection.prepare(&format!(
+            let mut statement = connection.prepare(
                 "SELECT id, title FROM notes WHERE (title LIKE ?1 ESCAPE '\\'
-                    OR subject LIKE ?1 ESCAPE '\\'){status_filter} ORDER BY id LIMIT ?2"
-            ))?;
+                    OR subject LIKE ?1 ESCAPE '\\') ORDER BY id",
+            )?;
             let notes = statement
-                .query_map(rusqlite::params![format!("%{escaped}%"), i64::try_from(limit).unwrap_or(50)], |row| {
+                .query_map(rusqlite::params![format!("%{escaped}%")], |row| {
                     Ok((row.get::<_, NoteId>(0)?, row.get::<_, String>(1)?))
                 })?
                 .collect::<std::result::Result<Vec<_>, _>>()?;
+            let mut note_count = 0_usize;
             for (id, title) in notes {
-                let note = content_store::get_note(connection, &id)?;
-                if let Some(note) = note {
-                    if owner || note.status == CardStatus::Published {
-                        results.push(json!({ "kind": "note", "id": id, "title": title }));
+                if let Some(note) = content_store::get_note(connection, &id)?
+                    && policy.can_read_card_status(&note.subject, note.status)
+                {
+                    results.push(json!({ "kind": "note", "id": id, "title": title }));
+                    note_count += 1;
+                    if note_count >= limit {
+                        break;
                     }
                 }
             }
@@ -958,7 +1047,7 @@ async fn graph_neighbors(
 ) -> ApiResult<Json<Vec<GraphNode>>> {
     let depth = query.depth.unwrap_or(1).min(16);
     let requested_key = query.key;
-    let owner = principal.is_owner();
+    let policy = principal.policy;
     let nodes = state
         .with_db(move |database| {
             let connection = database.connection();
@@ -995,14 +1084,14 @@ async fn graph_neighbors(
                     ));
                 }
             };
-            if !owner && !endpoint_is_published(connection, &endpoint)? {
+            if !endpoint_is_visible(connection, &endpoint, &policy)? {
                 return Err(ApiError::not_found("content"));
             }
-            if owner {
+            if policy.is_owner() {
                 search::graph_neighbors(connection, &endpoint, depth)
             } else {
                 let visible = |candidate: &EdgeEndpoint| {
-                    endpoint_is_published(connection, candidate).unwrap_or(false)
+                    endpoint_is_visible(connection, candidate, &policy).unwrap_or(false)
                 };
                 search::graph_neighbors_filtered(connection, &endpoint, depth, visible)
             }
@@ -1012,13 +1101,17 @@ async fn graph_neighbors(
     Ok(Json(nodes))
 }
 
-fn endpoint_is_published(connection: &Connection, endpoint: &EdgeEndpoint) -> ApiResult<bool> {
+fn endpoint_is_visible(
+    connection: &Connection,
+    endpoint: &EdgeEndpoint,
+    policy: &AccessPolicy,
+) -> ApiResult<bool> {
     match endpoint {
         EdgeEndpoint::Card { id } => Ok(content_store::get_knowledge_card(connection, id)?
-            .is_some_and(|card| card.status == CardStatus::Published)),
+            .is_some_and(|card| policy.can_read_card_status(&card.subject, card.status))),
         EdgeEndpoint::Question { id } | EdgeEndpoint::Option { id, .. } => {
             Ok(content_store::get_question_card(connection, id)?
-                .is_some_and(|card| card.status == CardStatus::Published))
+                .is_some_and(|card| policy.can_read_card_status(&card.subject, card.status)))
         }
     }
 }
@@ -1028,13 +1121,19 @@ async fn get_resource(
     PathParam(id): PathParam<ResourceId>,
     principal: Principal,
 ) -> ApiResult<Json<Resource>> {
+    let policy = principal.policy;
     let resource = state
-        .with_db(move |database| Ok(content_store::get_resource(database.connection(), &id)?))
-        .await?
-        .ok_or_else(|| ApiError::not_found("resource"))?;
-    if !principal.is_owner() && resource.export_policy == ExportPolicy::OwnerOnly {
-        return Err(ApiError::forbidden("this resource is owner-only"));
-    }
+        .with_db(move |database| {
+            let resource = content_store::get_resource(database.connection(), &id)?
+                .ok_or_else(|| ApiError::not_found("resource"))?;
+            if !policy.can_preview_resource(database.connection(), &resource.id)? {
+                return Err(ApiError::forbidden(
+                    "you do not have permission to preview this resource",
+                ));
+            }
+            Ok(resource)
+        })
+        .await?;
     Ok(Json(resource))
 }
 
@@ -1043,23 +1142,22 @@ async fn get_anchor(
     PathParam(id): PathParam<AnchorId>,
     principal: Principal,
 ) -> ApiResult<Json<Anchor>> {
+    let policy = principal.policy;
     let anchor = state
-        .with_db(move |database| Ok(content_store::get_anchor(database.connection(), &id)?))
-        .await?
-        .ok_or_else(|| ApiError::not_found("anchor"))?;
-    let resource_id = anchor.resource_id.clone();
-    let resource = state
         .with_db(move |database| {
-            Ok(content_store::get_resource(
-                database.connection(),
-                &resource_id,
-            )?)
+            let anchor = content_store::get_anchor(database.connection(), &id)?
+                .ok_or_else(|| ApiError::not_found("anchor"))?;
+            let resource =
+                content_store::get_resource(database.connection(), &anchor.resource_id)?
+                    .ok_or_else(|| ApiError::not_found("resource"))?;
+            if !policy.can_preview_resource(database.connection(), &resource.id)? {
+                return Err(ApiError::forbidden(
+                    "you do not have permission to preview this resource",
+                ));
+            }
+            Ok(anchor)
         })
-        .await?
-        .ok_or_else(|| ApiError::not_found("resource"))?;
-    if !principal.is_owner() && resource.export_policy == ExportPolicy::OwnerOnly {
-        return Err(ApiError::forbidden("this resource is owner-only"));
-    }
+        .await?;
     Ok(Json(anchor))
 }
 
@@ -1102,8 +1200,10 @@ async fn upload_resource(
     principal: Principal,
     MultipartBody(mut multipart): MultipartBody,
 ) -> ApiResult<Json<Resource>> {
-    if !principal.is_owner() {
-        return Err(ApiError::forbidden("only the owner can upload resources"));
+    if !principal.policy.can_submit_any_proposal() {
+        return Err(ApiError::forbidden(
+            "contributor or owner access is required to upload resources",
+        ));
     }
     let mut fields = UploadFields::default();
     let mut uploaded: Option<(String, TempUpload, u64)> = None;
@@ -1260,21 +1360,19 @@ async fn stream_blob(
         .get(header::RANGE)
         .and_then(|value| value.to_str().ok())
         .map(str::to_owned);
+    let policy = principal.policy;
     let resource = state
-        .with_db(move |database| Ok(content_store::get_resource(database.connection(), &id)?))
-        .await?
-        .ok_or_else(|| ApiError::not_found("resource"))?;
-    if !principal.is_owner() {
-        match resource.export_policy {
-            ExportPolicy::OwnerOnly => {
-                return Err(ApiError::forbidden("this resource is owner-only"));
+        .with_db(move |database| {
+            let resource = content_store::get_resource(database.connection(), &id)?
+                .ok_or_else(|| ApiError::not_found("resource"))?;
+            if !policy.can_preview_resource(database.connection(), &resource.id)? {
+                return Err(ApiError::forbidden(
+                    "you do not have permission to preview this resource",
+                ));
             }
-            ExportPolicy::Redact => {
-                return Err(ApiError::forbidden("this resource is redacted"));
-            }
-            ExportPolicy::Allow => {}
-        }
-    }
+            Ok(resource)
+        })
+        .await?;
     let path = state.blob_path(resource.sha256.as_str());
     if !path.exists() {
         return Err(ApiError::not_found("resource blob"));
@@ -1303,6 +1401,7 @@ async fn stream_blob(
     let mut builder = Response::builder()
         .status(status)
         .header(header::CONTENT_TYPE, content_type)
+        .header(header::CONTENT_DISPOSITION, "inline")
         .header("x-content-type-options", "nosniff")
         .header(header::ACCEPT_RANGES, "bytes")
         .header(header::CONTENT_LENGTH, length.to_string());

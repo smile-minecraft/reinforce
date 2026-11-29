@@ -3,21 +3,25 @@ use axum::extract::State;
 use axum::http::{HeaderMap, header};
 use axum::routing::{delete, get, post};
 use axum::{Router, response::IntoResponse};
-use reinforce_core::Timestamp;
 use reinforce_core::auth::{
-    credential_by_username, delete_session, get_setting, insert_credential, insert_invite,
-    insert_session, owner_exists, register_with_invite,
+    AgentTokenScope, InviteGrantSpec, NewInvite, Role, credential_by_user_id,
+    credential_by_username, delete_invite_by_id, delete_session, delete_user_sessions,
+    get_account, get_setting, insert_credential, insert_invite_with_template, insert_session,
+    list_accounts, list_invites, owner_exists, register_with_invite, replace_user_grants,
+    set_account_disabled, update_account_role, update_password_hash,
 };
+use reinforce_core::{SubjectGroupId, Timestamp, UserId, subject_groups_store};
 use serde::Deserialize;
 use serde_json::json;
 
 use crate::auth::{
-    OptionalPrincipal, Principal, SESSION_COOKIE, create_named_agent_token, expired_cookie,
-    hash_password, hash_token, list_agent_tokens, random_token, revoke_agent_token,
-    revoke_agent_token_by_id, session_cookie, session_ttl, verify_password,
+    OptionalPrincipal, Principal, SESSION_COOKIE, create_agent_token_for_user, expired_cookie,
+    hash_password, hash_token, list_agent_tokens, list_user_agent_tokens, random_token,
+    revoke_agent_token_by_id_for_user, revoke_agent_token_for_user, session_cookie, session_ttl,
+    verify_password,
 };
 use crate::config::AuthMode;
-use crate::error::{ApiError, ApiResult, JsonBody, PathParam};
+use crate::error::{ApiError, ApiResult, JsonBody, PathParam, QueryParams};
 use crate::state::AppState;
 
 const SETUP_TOKEN_SETTING: &str = "owner_setup_token_hash";
@@ -28,11 +32,22 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/auth/status", get(status))
         .route("/auth/owner/setup", post(setup_owner))
-        .route("/auth/invites", post(create_invite))
+        .route("/auth/invites", get(list_invites_route).post(create_invite))
+        .route("/auth/invites/{id}", delete(revoke_invite_route))
         .route("/auth/register", post(register))
         .route("/auth/login", post(login))
         .route("/auth/logout", post(logout))
         .route("/auth/session", get(current_session))
+        .route("/auth/password", post(change_password))
+        .route("/auth/users", get(list_users_route))
+        .route(
+            "/auth/users/{id}",
+            get(get_user_route).patch(update_user_route),
+        )
+        .route(
+            "/auth/users/{id}/sessions",
+            delete(revoke_user_sessions_route),
+        )
         .route(
             "/auth/agent-tokens",
             get(list_agent_tokens_route)
@@ -57,10 +72,16 @@ fn default_owner_name() -> String {
     "owner".to_owned()
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 struct CreateInvite {
     #[serde(default)]
     expires_in_secs: Option<i64>,
+    #[serde(default)]
+    role: Option<Role>,
+    #[serde(default)]
+    grants: Vec<InviteGrantSpec>,
+    #[serde(default)]
+    note: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -76,10 +97,36 @@ struct Login {
     password: String,
 }
 
+#[derive(Deserialize)]
+struct ChangePassword {
+    current_password: String,
+    new_password: String,
+}
+
+#[derive(Deserialize)]
+struct UpdateUser {
+    #[serde(default)]
+    role: Option<Role>,
+    #[serde(default)]
+    disabled: Option<bool>,
+    #[serde(default)]
+    grants: Option<Vec<InviteGrantSpec>>,
+}
+
+#[derive(Deserialize, Default)]
+struct ListAgentTokensQuery {
+    #[serde(default)]
+    all: bool,
+}
+
 #[derive(Deserialize, Default)]
 struct CreateAgentToken {
     #[serde(default)]
     name: Option<String>,
+    #[serde(default)]
+    scope: Option<AgentTokenScope>,
+    #[serde(default)]
+    subject_group_id: Option<SubjectGroupId>,
 }
 
 #[derive(Deserialize)]
@@ -115,6 +162,9 @@ async fn current_session(principal: Principal) -> Json<serde_json::Value> {
     Json(json!({
         "user_id": principal.user_id,
         "role": principal.role.as_str(),
+        "can_manage_tokens": principal.policy.can_manage_own_agent_tokens(),
+        "can_review": principal.policy.can_review_any_proposal(),
+        "can_submit_proposals": principal.policy.can_submit_any_proposal(),
     }))
 }
 
@@ -149,7 +199,7 @@ async fn setup_owner(
                 &owner_id,
                 &username,
                 &stored_hash,
-                reinforce_core::auth::Role::Owner,
+                Role::Owner,
                 now,
             )?;
             reinforce_core::auth::delete_setting(&transaction, SETUP_TOKEN_SETTING)?;
@@ -160,12 +210,23 @@ async fn setup_owner(
     Ok(Json(json!({ "user_id": user_id })))
 }
 
+async fn list_invites_route(
+    State(state): State<AppState>,
+    principal: Principal,
+) -> ApiResult<Json<serde_json::Value>> {
+    require_system_admin(&principal)?;
+    let invites = state
+        .with_db(move |database| Ok(list_invites(database.connection(), Timestamp::now())?))
+        .await?;
+    Ok(Json(json!({ "invites": invites })))
+}
+
 async fn create_invite(
     State(state): State<AppState>,
     principal: Principal,
     JsonBody(request): JsonBody<CreateInvite>,
 ) -> ApiResult<Json<serde_json::Value>> {
-    require_owner(&principal)?;
+    require_system_admin(&principal)?;
     let seconds = request.expires_in_secs.unwrap_or(DEFAULT_INVITE_SECONDS);
     if !(60..=MAX_INVITE_SECONDS).contains(&seconds) {
         return Err(ApiError::bad_request(
@@ -173,23 +234,56 @@ async fn create_invite(
             "must be between 60 and 2592000 seconds",
         ));
     }
+    let role = request.role.unwrap_or(Role::Member);
+    if role == Role::Owner {
+        return Err(ApiError::bad_request(
+            "role",
+            "invites cannot grant the owner role",
+        ));
+    }
     let code = random_token(18);
     let code_hash = hash_token(&code);
     let owner_id = principal.user_id.clone();
-    let expires_at = state
+    let grants = request.grants;
+    let note = request.note;
+    let summary = state
         .with_db(move |database| {
             let now = Timestamp::now();
-            insert_invite(
+            let expires_at = now.plus_days(seconds as f64 / 86_400.0);
+            Ok(insert_invite_with_template(
                 database.connection(),
-                &code_hash,
-                &owner_id,
-                now,
-                now.plus_days(seconds as f64 / 86_400.0),
-            )?;
-            Ok(Timestamp::now().plus_days(seconds as f64 / 86_400.0))
+                &NewInvite {
+                    code_hash: &code_hash,
+                    role,
+                    grants: &grants,
+                    note: note.as_deref(),
+                    created_by: &owner_id,
+                    created_at: now,
+                    expires_at,
+                },
+            )?)
         })
         .await?;
-    Ok(Json(json!({ "code": code, "expires_at": expires_at })))
+    Ok(Json(json!({
+        "id": summary.id,
+        "code": code,
+        "role": summary.role.as_str(),
+        "grants": summary.grants,
+        "note": summary.note,
+        "expires_at": summary.expires_at,
+    })))
+}
+
+async fn revoke_invite_route(
+    State(state): State<AppState>,
+    principal: Principal,
+    PathParam(id): PathParam<String>,
+) -> ApiResult<Json<serde_json::Value>> {
+    require_system_admin(&principal)?;
+    let revoked = state
+        .with_db(move |database| Ok(delete_invite_by_id(database.connection(), &id)?))
+        .await?;
+    Ok(Json(json!({ "ok": true, "revoked": revoked })))
 }
 
 async fn register(
@@ -237,6 +331,9 @@ async fn login(
         .with_db(move |database| Ok(credential_by_username(database.connection(), &username)?))
         .await?
         .ok_or_else(ApiError::unauthorized)?;
+    if credential.disabled_at.is_some() {
+        return Err(ApiError::forbidden("this account has been disabled"));
+    }
     if !verify_password(request.password.clone(), credential.password_hash.clone()).await {
         return Err(ApiError::unauthorized());
     }
@@ -279,8 +376,111 @@ async fn logout(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<
     ))
 }
 
+async fn change_password(
+    State(state): State<AppState>,
+    principal: Principal,
+    JsonBody(request): JsonBody<ChangePassword>,
+) -> ApiResult<Json<serde_json::Value>> {
+    if state.auth_mode != AuthMode::Invite {
+        return Err(ApiError::forbidden(
+            "password changes are only available in invite auth mode",
+        ));
+    }
+    validate_password(&request.new_password)?;
+    let user_id = principal.user_id.clone();
+    let credential = state
+        .with_db(move |database| Ok(credential_by_user_id(database.connection(), &user_id)?))
+        .await?
+        .ok_or_else(ApiError::unauthorized)?;
+    if !verify_password(request.current_password, credential.password_hash).await {
+        return Err(ApiError::unauthorized());
+    }
+    let new_hash = hash_password(request.new_password).await?;
+    let user_id = principal.user_id;
+    state
+        .with_db(move |database| {
+            update_password_hash(database.connection(), &user_id, &new_hash)?;
+            Ok(())
+        })
+        .await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn list_users_route(
+    State(state): State<AppState>,
+    principal: Principal,
+) -> ApiResult<Json<serde_json::Value>> {
+    require_system_admin(&principal)?;
+    let users = state
+        .with_db(move |database| Ok(list_accounts(database.connection())?))
+        .await?;
+    Ok(Json(json!({ "users": users })))
+}
+
+async fn get_user_route(
+    State(state): State<AppState>,
+    principal: Principal,
+    PathParam(id): PathParam<UserId>,
+) -> ApiResult<Json<serde_json::Value>> {
+    require_system_admin(&principal)?;
+    let user = state
+        .with_db(move |database| Ok(get_account(database.connection(), &id)?))
+        .await?
+        .ok_or_else(|| ApiError::not_found("user"))?;
+    Ok(Json(json!(user)))
+}
+
+async fn update_user_route(
+    State(state): State<AppState>,
+    principal: Principal,
+    PathParam(id): PathParam<UserId>,
+    JsonBody(request): JsonBody<UpdateUser>,
+) -> ApiResult<Json<serde_json::Value>> {
+    require_system_admin(&principal)?;
+    let actor_id = principal.user_id.clone();
+    let account = state
+        .with_db(move |database| {
+            let Some(_) = get_account(database.connection(), &id)? else {
+                return Err(ApiError::not_found("user"));
+            };
+            if let Some(role) = request.role {
+                update_account_role(database.connection(), &id, role)?;
+            }
+            if let Some(disabled) = request.disabled {
+                let disabled_at = disabled.then(Timestamp::now);
+                set_account_disabled(database.connection(), &id, disabled_at)?;
+            }
+            if let Some(grants) = request.grants {
+                replace_user_grants(
+                    database.connection_mut(),
+                    &id,
+                    &grants,
+                    Some(&actor_id),
+                    Timestamp::now(),
+                )?;
+            }
+            get_account(database.connection(), &id)?
+                .ok_or_else(|| ApiError::not_found("user"))
+        })
+        .await?;
+    Ok(Json(json!(account)))
+}
+
+async fn revoke_user_sessions_route(
+    State(state): State<AppState>,
+    principal: Principal,
+    PathParam(id): PathParam<UserId>,
+) -> ApiResult<Json<serde_json::Value>> {
+    require_system_admin(&principal)?;
+    let revoked = state
+        .with_db(move |database| Ok(delete_user_sessions(database.connection(), &id)?))
+        .await?;
+    Ok(Json(json!({ "ok": true, "revoked": revoked })))
+}
+
 async fn list_agent_tokens_route(
     State(state): State<AppState>,
+    QueryParams(query): QueryParams<ListAgentTokensQuery>,
     principal: Principal,
 ) -> ApiResult<Json<serde_json::Value>> {
     if state.auth_mode != AuthMode::Invite {
@@ -288,9 +488,17 @@ async fn list_agent_tokens_route(
             "agent tokens are only available in invite auth mode",
         ));
     }
-    require_owner(&principal)?;
+    require_agent_token_manager(&principal)?;
+    let show_all = query.all && principal.policy.can_manage_system();
+    let user_id = principal.user_id.clone();
     let tokens = state
-        .with_db(move |database| list_agent_tokens(database.connection()))
+        .with_db(move |database| {
+            if show_all {
+                list_agent_tokens(database.connection())
+            } else {
+                list_user_agent_tokens(database.connection(), &user_id)
+            }
+        })
         .await?;
     Ok(Json(json!({ "tokens": tokens })))
 }
@@ -305,21 +513,67 @@ async fn create_agent_token_route(
             "agent tokens are only available in invite auth mode",
         ));
     }
-    require_owner(&principal)?;
-    let name = if body.is_empty() {
-        None
+    require_agent_token_manager(&principal)?;
+    let parsed: CreateAgentToken = if body.is_empty() {
+        CreateAgentToken::default()
     } else {
-        let parsed: CreateAgentToken = serde_json::from_slice(&body)
-            .map_err(|error| ApiError::bad_request("body", format!("invalid JSON: {error}")))?;
-        parsed.name
+        serde_json::from_slice(&body)
+            .map_err(|error| ApiError::bad_request("body", format!("invalid JSON: {error}")))?
     };
+    let scope = parsed.scope.unwrap_or(AgentTokenScope::Propose);
+    let subject_group_id = parsed.subject_group_id;
+    let name = parsed.name;
+    let user_id = principal.user_id.clone();
+    let policy = principal.policy.clone();
+
     let created = state
-        .with_db(move |database| create_named_agent_token(database.connection(), name.as_deref()))
+        .with_db(move |database| {
+            if let Some(group_id) = &subject_group_id {
+                let all_groups = subject_groups_store::list_subject_groups(database.connection())?;
+                let group = all_groups
+                    .iter()
+                    .find(|group| &group.id == group_id)
+                    .ok_or_else(|| {
+                        ApiError::bad_request(
+                            "subject_group_id",
+                            format!("subject group {group_id} does not exist"),
+                        )
+                    })?;
+                if !policy.can_view_subject_group(group, &all_groups) {
+                    return Err(ApiError::forbidden(
+                        "cannot scope an agent token to a subject group you cannot access",
+                    ));
+                }
+                if scope == AgentTokenScope::Propose {
+                    let subjects =
+                        subject_groups_store::resolve_group_subjects(database.connection(), group_id)?;
+                    let can_propose = policy.is_owner()
+                        || subjects
+                            .iter()
+                            .any(|subject| policy.can_submit_proposal_for_subject(subject));
+                    if !can_propose {
+                        return Err(ApiError::forbidden(
+                            "cannot create a propose token for a subject group without contributor access",
+                        ));
+                    }
+                }
+            }
+            create_agent_token_for_user(
+                database.connection(),
+                &user_id,
+                name.as_deref(),
+                scope,
+                subject_group_id.as_ref(),
+            )
+        })
         .await?;
     Ok(Json(json!({
         "id": created.id,
+        "user_id": created.user_id,
         "name": created.name,
         "token": created.token,
+        "scope": created.scope,
+        "subject_group_id": created.subject_group_id,
         "created_at": created.created_at,
     })))
 }
@@ -334,10 +588,17 @@ async fn revoke_agent_token_route(
             "agent tokens are only available in invite auth mode",
         ));
     }
-    require_owner(&principal)?;
+    require_agent_token_manager(&principal)?;
+    let owner_filter = (!principal.policy.can_manage_system()).then(|| principal.user_id.clone());
     if let Some(id) = request.id {
         let revoked = state
-            .with_db(move |database| revoke_agent_token_by_id(database.connection(), &id))
+            .with_db(move |database| {
+                revoke_agent_token_by_id_for_user(
+                    database.connection(),
+                    &id,
+                    owner_filter.as_ref(),
+                )
+            })
             .await?;
         return Ok(Json(json!({ "ok": true, "revoked": revoked })));
     }
@@ -347,13 +608,12 @@ async fn revoke_agent_token_route(
             "either id or token must be provided",
         ));
     };
-    state
+    let revoked = state
         .with_db(move |database| {
-            revoke_agent_token(database.connection(), &token)?;
-            Ok(())
+            revoke_agent_token_for_user(database.connection(), &token, owner_filter.as_ref())
         })
         .await?;
-    Ok(Json(json!({ "ok": true })))
+    Ok(Json(json!({ "ok": true, "revoked": revoked })))
 }
 
 async fn revoke_agent_token_by_id_route(
@@ -366,19 +626,42 @@ async fn revoke_agent_token_by_id_route(
             "agent tokens are only available in invite auth mode",
         ));
     }
-    require_owner(&principal)?;
+    require_agent_token_manager(&principal)?;
+    let owner_filter = (!principal.policy.can_manage_system()).then(|| principal.user_id.clone());
     let revoked = state
-        .with_db(move |database| revoke_agent_token_by_id(database.connection(), &id))
+        .with_db(move |database| {
+            revoke_agent_token_by_id_for_user(database.connection(), &id, owner_filter.as_ref())
+        })
         .await?;
     Ok(Json(json!({ "ok": true, "revoked": revoked })))
 }
 
-fn require_owner(principal: &Principal) -> ApiResult<()> {
-    if principal.is_owner() {
+fn require_system_admin(principal: &Principal) -> ApiResult<()> {
+    if principal.policy.can_manage_system() {
         Ok(())
     } else {
         Err(ApiError::forbidden("owner access is required"))
     }
+}
+
+fn require_agent_token_manager(principal: &Principal) -> ApiResult<()> {
+    if principal.policy.can_manage_own_agent_tokens() {
+        Ok(())
+    } else {
+        Err(ApiError::forbidden(
+            "contributor or owner access is required to manage agent tokens",
+        ))
+    }
+}
+
+fn validate_password(password: &str) -> ApiResult<()> {
+    if password.len() < 8 || password.len() > 256 {
+        return Err(ApiError::bad_request(
+            "password",
+            "must be between 8 and 256 bytes",
+        ));
+    }
+    Ok(())
 }
 
 fn validate_credentials(username: &str, password: &str) -> ApiResult<()> {
@@ -392,13 +675,7 @@ fn validate_credentials(username: &str, password: &str) -> ApiResult<()> {
             "must be 3-64 characters of letters, digits, '_' or '-'",
         ));
     }
-    if password.len() < 8 || password.len() > 256 {
-        return Err(ApiError::bad_request(
-            "password",
-            "must be between 8 and 256 bytes",
-        ));
-    }
-    Ok(())
+    validate_password(password)
 }
 
 fn cookie_from_headers(headers: &HeaderMap) -> Option<String> {

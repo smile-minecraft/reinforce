@@ -314,9 +314,9 @@ async fn content_snapshot(
     QueryParams(query): QueryParams<ContentQuery>,
     principal: Principal,
 ) -> ApiResult<Json<Value>> {
-    let viewer_is_owner = principal.is_owner();
+    let policy = principal.policy;
     let mut snapshot = state
-        .with_db(move |database| sync_content::snapshot(database.connection(), viewer_is_owner))
+        .with_db(move |database| sync_content::snapshot_for_policy(database.connection(), &policy))
         .await?;
     // Whether a blob exists is a filesystem question; keep it out of the
     // database lock so a slow disk does not block other requests.

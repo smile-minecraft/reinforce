@@ -1,4 +1,4 @@
-pub const SCHEMA_VERSION: u32 = 4;
+pub const SCHEMA_VERSION: u32 = 5;
 
 pub const SCHEMA: &str = r#"
 -- Content Store: shared, source-grounded entities.
@@ -170,12 +170,15 @@ CREATE TABLE IF NOT EXISTS proposals (
     target_id TEXT NOT NULL,
     payload_json TEXT NOT NULL,
     submitted_by TEXT NOT NULL,
+    submitted_by_user_id TEXT REFERENCES users(id),
     status TEXT NOT NULL CHECK (status IN ('pending','approved','rejected')),
     review_note TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     sync_cursor INTEGER NOT NULL DEFAULT 0
 );
+
+CREATE INDEX IF NOT EXISTS proposals_submitted_by_user_id ON proposals (submitted_by_user_id);
 
 -- Study Store: per-user, append-only and deterministically derivable.
 CREATE TABLE IF NOT EXISTS users (
@@ -193,8 +196,9 @@ CREATE TABLE IF NOT EXISTS credentials (
     user_id TEXT PRIMARY KEY REFERENCES users(id),
     username TEXT NOT NULL UNIQUE,
     password_hash TEXT NOT NULL,
-    role TEXT NOT NULL CHECK (role IN ('owner','member')),
-    created_at TEXT NOT NULL
+    role TEXT NOT NULL CHECK (role IN ('owner','reviewer','contributor','member','none')),
+    created_at TEXT NOT NULL,
+    disabled_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS sessions (
@@ -208,10 +212,41 @@ CREATE INDEX IF NOT EXISTS sessions_user_id ON sessions (user_id);
 
 CREATE TABLE IF NOT EXISTS invites (
     code_hash TEXT PRIMARY KEY,
+    id TEXT NOT NULL UNIQUE,
+    role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('reviewer','contributor','member','none')),
+    grants_json TEXT NOT NULL DEFAULT '[]',
+    note TEXT,
     created_by TEXT NOT NULL REFERENCES users(id),
     created_at TEXT NOT NULL,
     expires_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS user_scope_grants (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    scope_kind TEXT NOT NULL CHECK (scope_kind IN ('subject_group','subject')),
+    scope_id TEXT NOT NULL,
+    role TEXT NOT NULL CHECK (role IN ('member','contributor','reviewer')),
+    granted_by TEXT REFERENCES users(id),
+    created_at TEXT NOT NULL,
+    UNIQUE (user_id, scope_kind, scope_id)
+);
+
+CREATE INDEX IF NOT EXISTS user_scope_grants_user ON user_scope_grants (user_id);
+CREATE INDEX IF NOT EXISTS user_scope_grants_scope ON user_scope_grants (scope_kind, scope_id);
+
+CREATE TABLE IF NOT EXISTS agent_tokens (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    scope TEXT NOT NULL CHECK (scope IN ('read_only','propose')),
+    subject_group_id TEXT REFERENCES subject_groups(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL,
+    last_used_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS agent_tokens_user ON agent_tokens (user_id);
 
 CREATE TABLE IF NOT EXISTS attempt_logs (
     id TEXT PRIMARY KEY,

@@ -9,7 +9,7 @@ use reinforce_core::primitives::{ProposalId, ProposalStatus};
 use reinforce_core::proposal::batch::snapshot_from_payload;
 use reinforce_core::proposal::{
     ApprovalOptions, BatchOperation, SubmitOutcome, approve_batch, batch_from_proposal,
-    reject_batch, submit_batch,
+    reject_batch, submit_batch_for_user,
 };
 use reinforce_core::validation::{
     Actor, ValidationError, ValidationReport, ValidationRule, validate_snapshot,
@@ -81,12 +81,12 @@ struct AdjustPinsRequest {
     pins: Vec<PinAdjustment>,
 }
 
-fn require_owner(principal: &Principal) -> ApiResult<()> {
-    if principal.is_owner() {
-        Ok(())
-    } else {
-        Err(ApiError::forbidden("only the owner can review proposals"))
-    }
+fn can_edit_pending_proposal(principal: &Principal, proposal: &Proposal) -> bool {
+    principal.policy.can_review_proposal(proposal)
+        || proposal
+            .submitted_by_user_id
+            .as_ref()
+            .is_some_and(|id| id == &principal.user_id)
 }
 
 async fn list_proposals(
@@ -94,18 +94,24 @@ async fn list_proposals(
     QueryParams(query): QueryParams<ListQuery>,
     principal: Principal,
 ) -> ApiResult<Json<Vec<Proposal>>> {
-    require_owner(&principal)?;
+    if !principal.policy.can_review_any_proposal() && !principal.policy.can_submit_any_proposal() {
+        return Err(ApiError::forbidden(
+            "contributor or reviewer access is required to view proposals",
+        ));
+    }
     let status = match query.status.as_deref() {
         None => ProposalStatus::Pending,
         Some(value) => ProposalStatus::from_str(value)
             .map_err(|error| ApiError::bad_request("status", error.to_string()))?,
     };
+    let policy = principal.policy;
     let proposals = state
         .with_db(move |database| {
-            Ok(content_store::list_proposals(
-                database.connection(),
-                status,
-            )?)
+            let all = content_store::list_proposals(database.connection(), status)?;
+            Ok(all
+                .into_iter()
+                .filter(|proposal| policy.can_view_proposal(proposal))
+                .collect())
         })
         .await?;
     Ok(Json(proposals))
@@ -116,11 +122,18 @@ async fn get_proposal(
     PathParam(id): PathParam<ProposalId>,
     principal: Principal,
 ) -> ApiResult<Json<Proposal>> {
-    require_owner(&principal)?;
+    if !principal.policy.can_review_any_proposal() && !principal.policy.can_submit_any_proposal() {
+        return Err(ApiError::forbidden(
+            "contributor or reviewer access is required to view proposals",
+        ));
+    }
     let proposal = state
         .with_db(move |database| Ok(content_store::get_proposal(database.connection(), &id)?))
         .await?
         .ok_or_else(|| ApiError::not_found("proposal"))?;
+    if !principal.policy.can_view_proposal(&proposal) {
+        return Err(ApiError::forbidden("you do not have access to this proposal"));
+    }
     Ok(Json(proposal))
 }
 
@@ -130,12 +143,16 @@ async fn edit_operation(
     principal: Principal,
     JsonBody(request): JsonBody<OperationEditRequest>,
 ) -> ApiResult<Json<Proposal>> {
-    require_owner(&principal)?;
     let OperationPath { id, index } = path;
     let proposal = state
         .with_db(move |database| {
             let mut proposal = content_store::get_proposal(database.connection(), &id)?
                 .ok_or_else(|| ApiError::not_found("proposal"))?;
+            if !can_edit_pending_proposal(&principal, &proposal) {
+                return Err(ApiError::forbidden(
+                    "you do not have permission to edit this proposal",
+                ));
+            }
             if proposal.status != ProposalStatus::Pending {
                 return Err(ApiError::conflict("only a pending proposal can be edited"));
             }
@@ -145,6 +162,17 @@ async fn edit_operation(
             };
             operation.data = request.data;
             let temp_ref = operation.temp_ref.clone();
+            if let Some(subject) = operation
+                .data
+                .get("subject")
+                .and_then(serde_json::Value::as_str)
+                && !principal.policy.can_review_proposal_for_subject(subject)
+                && !principal.policy.can_submit_proposal_for_subject(subject)
+            {
+                return Err(ApiError::forbidden(
+                    "you do not have permission for the target subject",
+                ));
+            }
             let snapshot = match snapshot_from_payload(&payload) {
                 Ok(snapshot) => snapshot,
                 Err(CoreError::InvalidValue(_, message)) => {
@@ -182,10 +210,27 @@ async fn submit(
     principal: Principal,
     JsonBody(request): JsonBody<SubmitBatch>,
 ) -> ApiResult<Json<Proposal>> {
-    require_owner(&principal)?;
+    if !principal.policy.can_submit_operations(&request.operations) {
+        return Err(ApiError::forbidden(
+            "contributor access for all target subjects is required to submit proposals",
+        ));
+    }
+    let actor = if principal.policy.is_owner() {
+        Actor::Owner
+    } else {
+        Actor::Agent {
+            name: format!("user:{}", principal.user_id),
+        }
+    };
+    let submitter_id = principal.user_id.clone();
     let proposal = state
         .with_db(move |database| {
-            match submit_batch(database.connection_mut(), Actor::Owner, request.operations)? {
+            match submit_batch_for_user(
+                database.connection_mut(),
+                actor,
+                Some(submitter_id),
+                request.operations,
+            )? {
                 SubmitOutcome::Accepted { proposal } => Ok(proposal),
                 SubmitOutcome::Rejected { errors } => Err(ApiError::validation(errors)),
             }
@@ -200,9 +245,15 @@ async fn approve(
     principal: Principal,
     JsonBody(request): JsonBody<ApproveRequest>,
 ) -> ApiResult<Json<Proposal>> {
-    require_owner(&principal)?;
     let proposal = state
         .with_db(move |database| {
+            let existing = content_store::get_proposal(database.connection(), &id)?
+                .ok_or_else(|| ApiError::not_found("proposal"))?;
+            if !principal.policy.can_review_proposal(&existing) {
+                return Err(ApiError::forbidden(
+                    "reviewer access for all proposal subjects is required to approve",
+                ));
+            }
             match approve_batch(
                 database.connection_mut(),
                 &id,
@@ -227,12 +278,18 @@ async fn reject(
     principal: Principal,
     JsonBody(request): JsonBody<RejectRequest>,
 ) -> ApiResult<Json<Proposal>> {
-    require_owner(&principal)?;
     if request.review_note.trim().is_empty() {
         return Err(ApiError::bad_request("review_note", "cannot be empty"));
     }
     let proposal = state
         .with_db(move |database| {
+            let existing = content_store::get_proposal(database.connection(), &id)?
+                .ok_or_else(|| ApiError::not_found("proposal"))?;
+            if !principal.policy.can_review_proposal(&existing) {
+                return Err(ApiError::forbidden(
+                    "reviewer access for all proposal subjects is required to reject",
+                ));
+            }
             Ok(reject_batch(
                 database.connection(),
                 &id,
@@ -249,11 +306,15 @@ async fn adjust_pins(
     principal: Principal,
     JsonBody(request): JsonBody<AdjustPinsRequest>,
 ) -> ApiResult<Json<Value>> {
-    require_owner(&principal)?;
     let result = state
         .with_db(move |database| {
             let mut proposal = content_store::get_proposal(database.connection(), &id)?
                 .ok_or_else(|| ApiError::not_found("proposal"))?;
+            if !can_edit_pending_proposal(&principal, &proposal) {
+                return Err(ApiError::forbidden(
+                    "you do not have permission to adjust pins on this proposal",
+                ));
+            }
             if proposal.status != ProposalStatus::Pending {
                 return Err(ApiError::conflict(
                     "only a pending proposal can be adjusted",

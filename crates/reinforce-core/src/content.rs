@@ -326,6 +326,8 @@ pub struct Proposal {
     pub target: ProposalTarget,
     pub payload: Value,
     pub submitted_by: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub submitted_by_user_id: Option<crate::primitives::UserId>,
     pub status: ProposalStatus,
     pub review_note: Option<String>,
     pub created_at: Timestamp,

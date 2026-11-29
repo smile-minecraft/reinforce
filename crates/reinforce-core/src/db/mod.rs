@@ -1,9 +1,12 @@
 use std::path::Path;
 
-use rusqlite::{Connection, Transaction};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use serde::Deserialize;
 
 use crate::primitives::{Error, Result};
+use crate::timestamp::Timestamp;
 
+pub mod access;
 pub mod auth;
 pub mod catalog;
 pub mod content;
@@ -53,7 +56,13 @@ impl Database {
         }
 
         let transaction = self.connection.transaction()?;
+        if version > 0 && version < 5 {
+            upgrade_pre_v5_tables(&transaction)?;
+        }
         transaction.execute_batch(schema::SCHEMA)?;
+        if version > 0 && version < 5 {
+            migrate_legacy_agent_tokens(&transaction)?;
+        }
         transaction.pragma_update(None, "user_version", i64::from(schema::SCHEMA_VERSION))?;
         transaction.commit()?;
         Ok(())
@@ -77,6 +86,151 @@ impl Database {
             .query_row("PRAGMA user_version", [], |row| row.get(0))?;
         Ok(u32::try_from(version).unwrap_or(u32::MAX))
     }
+}
+
+fn table_has_column(connection: &Connection, table: &str, column: &str) -> Result<bool> {
+    let mut statement = connection.prepare(&format!("PRAGMA table_info({table})"))?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        let name: String = row.get(1)?;
+        if name == column {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn upgrade_pre_v5_tables(transaction: &Transaction<'_>) -> Result<()> {
+    if !table_has_column(transaction, "proposals", "submitted_by_user_id")? {
+        transaction.execute(
+            "ALTER TABLE proposals ADD COLUMN submitted_by_user_id TEXT REFERENCES users(id)",
+            [],
+        )?;
+    }
+
+    if !table_has_column(transaction, "credentials", "disabled_at")? {
+        transaction.execute_batch(
+            "CREATE TABLE credentials_v5 (
+                 user_id TEXT PRIMARY KEY REFERENCES users(id),
+                 username TEXT NOT NULL UNIQUE,
+                 password_hash TEXT NOT NULL,
+                 role TEXT NOT NULL CHECK (role IN ('owner','reviewer','contributor','member','none')),
+                 created_at TEXT NOT NULL,
+                 disabled_at TEXT
+             );
+             INSERT INTO credentials_v5 (user_id, username, password_hash, role, created_at, disabled_at)
+             SELECT user_id, username, password_hash, role, created_at, NULL FROM credentials;
+             DROP TABLE credentials;
+             ALTER TABLE credentials_v5 RENAME TO credentials;",
+        )?;
+    }
+
+    if !table_has_column(transaction, "invites", "id")? {
+        transaction.execute_batch(
+            "CREATE TABLE invites_v5 (
+                 code_hash TEXT PRIMARY KEY,
+                 id TEXT NOT NULL UNIQUE,
+                 role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('reviewer','contributor','member','none')),
+                 grants_json TEXT NOT NULL DEFAULT '[]',
+                 note TEXT,
+                 created_by TEXT NOT NULL REFERENCES users(id),
+                 created_at TEXT NOT NULL,
+                 expires_at TEXT NOT NULL
+             );
+             INSERT INTO invites_v5 (code_hash, id, role, grants_json, note, created_by, created_at, expires_at)
+             SELECT code_hash, 'legacy-' || substr(code_hash, 1, 24), 'member', '[]', NULL, created_by, created_at, expires_at
+             FROM invites;
+             DROP TABLE invites;
+             ALTER TABLE invites_v5 RENAME TO invites;",
+        )?;
+    }
+
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct LegacyNamedAgentToken {
+    id: String,
+    name: String,
+    hash: String,
+    created_at: Timestamp,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum LegacyAgentTokenEntry {
+    Named(LegacyNamedAgentToken),
+    LegacyHash(String),
+}
+
+fn migrate_legacy_agent_tokens(transaction: &Transaction<'_>) -> Result<()> {
+    const SETTING_KEY: &str = "agent_token_hashes";
+    let Some(raw): Option<String> = transaction
+        .query_row(
+            "SELECT value FROM app_settings WHERE key = ?1",
+            params![SETTING_KEY],
+            |row| row.get(0),
+        )
+        .optional()?
+    else {
+        return Ok(());
+    };
+
+    let owner_id: Option<String> = transaction
+        .query_row(
+            "SELECT user_id FROM credentials WHERE role = 'owner' ORDER BY created_at LIMIT 1",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?
+        .or(transaction
+            .query_row(
+                "SELECT id FROM users ORDER BY created_at LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?);
+
+    let Some(owner_id) = owner_id else {
+        return Ok(());
+    };
+
+    let entries: Vec<LegacyAgentTokenEntry> = match serde_json::from_str(&raw) {
+        Ok(entries) => entries,
+        Err(_) => return Ok(()),
+    };
+    let fallback_epoch = "1970-01-01T00:00:00.000000Z";
+    for entry in entries {
+        let (id, name, hash, created_at) = match entry {
+            LegacyAgentTokenEntry::Named(record) => (
+                record.id,
+                record.name,
+                record.hash,
+                record.created_at.as_str().to_owned(),
+            ),
+            LegacyAgentTokenEntry::LegacyHash(hash) => {
+                let prefix = &hash[..hash.len().min(12)];
+                (
+                    format!("legacy-{prefix}"),
+                    "mcp-http".to_owned(),
+                    hash,
+                    fallback_epoch.to_owned(),
+                )
+            }
+        };
+        transaction.execute(
+            "INSERT OR IGNORE INTO agent_tokens (
+                 id, user_id, name, token_hash, scope, subject_group_id, created_at, last_used_at
+             ) VALUES (?1, ?2, ?3, ?4, 'propose', NULL, ?5, NULL)",
+            params![id, owner_id, name, hash, created_at],
+        )?;
+    }
+
+    transaction.execute(
+        "DELETE FROM app_settings WHERE key = ?1",
+        params![SETTING_KEY],
+    )?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -113,6 +267,8 @@ mod tests {
             "credentials",
             "sessions",
             "invites",
+            "user_scope_grants",
+            "agent_tokens",
             "attempt_logs",
             "card_scheduling",
             "user_card_meta",
@@ -182,7 +338,9 @@ mod tests {
         database
             .connection()
             .execute_batch(
-                "DROP TABLE subject_group_subjects;
+                "DROP TABLE agent_tokens;
+                 DROP TABLE user_scope_grants;
+                 DROP TABLE subject_group_subjects;
                  DROP TABLE subject_groups;
                  PRAGMA user_version = 3;",
             )
@@ -219,5 +377,92 @@ mod tests {
                 .expect("read")
                 .is_some()
         );
+    }
+
+    #[test]
+    fn version_four_database_upgrades_to_five_and_migrates_legacy_tokens() {
+        let mut database = Database::open_in_memory().unwrap();
+        let now: crate::Timestamp = "2026-01-01T00:00:00.000000Z".parse().unwrap();
+        let owner = auth::create_user(database.connection(), "owner", now).unwrap();
+
+        // Simulate a v4 database layout with old credentials, invites, and
+        // legacy agent_token_hashes in app_settings.
+        database
+            .connection()
+            .execute_batch(
+                "DROP TABLE agent_tokens;
+                 DROP TABLE user_scope_grants;
+                 DROP TABLE invites;
+                 DROP TABLE credentials;
+                 CREATE TABLE credentials (
+                     user_id TEXT PRIMARY KEY REFERENCES users(id),
+                     username TEXT NOT NULL UNIQUE,
+                     password_hash TEXT NOT NULL,
+                     role TEXT NOT NULL CHECK (role IN ('owner','member')),
+                     created_at TEXT NOT NULL
+                 );
+                 CREATE TABLE invites (
+                     code_hash TEXT PRIMARY KEY,
+                     created_by TEXT NOT NULL REFERENCES users(id),
+                     created_at TEXT NOT NULL,
+                     expires_at TEXT NOT NULL
+                 );
+                 PRAGMA user_version = 4;",
+            )
+            .unwrap();
+
+        database
+            .connection()
+            .execute(
+                "INSERT INTO credentials (user_id, username, password_hash, role, created_at)
+                 VALUES (?1, 'owner', 'pw-hash', 'owner', ?2)",
+                params![owner, now],
+            )
+            .unwrap();
+        database
+            .connection()
+            .execute(
+                "INSERT INTO invites (code_hash, created_by, created_at, expires_at)
+                 VALUES ('legacy-invite-hash', ?1, ?2, ?3)",
+                params![owner, now, now.plus_days(7.0)],
+            )
+            .unwrap();
+        auth::set_setting(
+            database.connection(),
+            "agent_token_hashes",
+            r#"[{"id":"tok-named","name":"claude","hash":"hash-named","created_at":"2026-01-01T00:00:00.000000Z"},"hash-legacy-only"]"#,
+        )
+        .unwrap();
+
+        database.migrate().unwrap();
+        assert_eq!(database.schema_version().unwrap(), 5);
+
+        // New roles can now be inserted into credentials.
+        let reviewer = auth::create_user(database.connection(), "rev", now).unwrap();
+        auth::insert_credential(
+            database.connection(),
+            &reviewer,
+            "rev",
+            "pw",
+            auth::Role::Reviewer,
+            now,
+        )
+        .unwrap();
+
+        // Existing invite was preserved with a generated id and member default role.
+        let invites = auth::list_invites(database.connection(), now).unwrap();
+        assert_eq!(invites.len(), 1);
+        assert_eq!(invites[0].role, auth::Role::Member);
+
+        // Legacy agent_token_hashes were migrated into agent_tokens and cleared.
+        assert!(
+            auth::get_setting(database.connection(), "agent_token_hashes")
+                .unwrap()
+                .is_none()
+        );
+        let tokens = auth::list_agent_tokens_for_user(database.connection(), &owner).unwrap();
+        assert_eq!(tokens.len(), 2);
+        assert!(tokens.iter().any(|token| token.id == "tok-named" && token.name == "claude"));
+        assert!(tokens.iter().any(|token| token.name == "mcp-http"));
     }
 }

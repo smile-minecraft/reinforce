@@ -770,15 +770,16 @@ fn proposal_target(kind: ProposalTargetKind, id: &str) -> Result<ProposalTarget>
 pub fn insert_proposal(connection: &Connection, proposal: &Proposal) -> Result<()> {
     connection.execute(
         "INSERT INTO proposals (
-            id, target_kind, target_id, payload_json, submitted_by, status,
+            id, target_kind, target_id, payload_json, submitted_by, submitted_by_user_id, status,
             review_note, created_at, updated_at, sync_cursor
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
         params![
             proposal.id,
             proposal.target.kind(),
             proposal.target.id(),
             to_json(&proposal.payload)?,
             proposal.submitted_by,
+            proposal.submitted_by_user_id,
             proposal.status,
             proposal.review_note,
             proposal.created_at,
@@ -792,8 +793,8 @@ pub fn insert_proposal(connection: &Connection, proposal: &Proposal) -> Result<(
 pub fn get_proposal(connection: &Connection, id: &ProposalId) -> Result<Option<Proposal>> {
     connection
         .query_row(
-            "SELECT id, target_kind, target_id, payload_json, submitted_by, status,
-                    review_note, created_at, updated_at, sync_cursor
+            "SELECT id, target_kind, target_id, payload_json, submitted_by, submitted_by_user_id,
+                    status, review_note, created_at, updated_at, sync_cursor
              FROM proposals WHERE id = ?1",
             params![id],
             |row| {
@@ -804,11 +805,12 @@ pub fn get_proposal(connection: &Connection, id: &ProposalId) -> Result<Option<P
                     target: proposal_target(kind, &target_id)?,
                     payload: from_json(&row.get::<_, String>(3)?)?,
                     submitted_by: row.get(4)?,
-                    status: row.get::<_, ProposalStatus>(5)?,
-                    review_note: row.get(6)?,
-                    created_at: row.get(7)?,
-                    updated_at: row.get::<_, Timestamp>(8)?,
-                    sync_cursor: row.get(9)?,
+                    submitted_by_user_id: row.get(5)?,
+                    status: row.get::<_, ProposalStatus>(6)?,
+                    review_note: row.get(7)?,
+                    created_at: row.get(8)?,
+                    updated_at: row.get::<_, Timestamp>(9)?,
+                    sync_cursor: row.get(10)?,
                 })
             },
         )
@@ -818,8 +820,8 @@ pub fn get_proposal(connection: &Connection, id: &ProposalId) -> Result<Option<P
 
 pub fn list_proposals(connection: &Connection, status: ProposalStatus) -> Result<Vec<Proposal>> {
     let mut statement = connection.prepare(
-        "SELECT id, target_kind, target_id, payload_json, submitted_by, status,
-                review_note, created_at, updated_at, sync_cursor
+        "SELECT id, target_kind, target_id, payload_json, submitted_by, submitted_by_user_id,
+                status, review_note, created_at, updated_at, sync_cursor
          FROM proposals WHERE status = ?1 ORDER BY sync_cursor, id",
     )?;
     let rows = statement.query_map(params![status], |row| {
@@ -830,11 +832,44 @@ pub fn list_proposals(connection: &Connection, status: ProposalStatus) -> Result
             target: proposal_target(kind, &target_id)?,
             payload: from_json(&row.get::<_, String>(3)?)?,
             submitted_by: row.get(4)?,
-            status: row.get::<_, ProposalStatus>(5)?,
-            review_note: row.get(6)?,
-            created_at: row.get(7)?,
-            updated_at: row.get(8)?,
-            sync_cursor: row.get(9)?,
+            submitted_by_user_id: row.get(5)?,
+            status: row.get::<_, ProposalStatus>(6)?,
+            review_note: row.get(7)?,
+            created_at: row.get(8)?,
+            updated_at: row.get(9)?,
+            sync_cursor: row.get(10)?,
+        })
+    })?;
+    rows.collect::<std::result::Result<Vec<_>, rusqlite::Error>>()
+        .map_err(Error::from)
+}
+
+pub fn list_proposals_by_user(
+    connection: &Connection,
+    status: ProposalStatus,
+    user_id: &crate::primitives::UserId,
+) -> Result<Vec<Proposal>> {
+    let mut statement = connection.prepare(
+        "SELECT id, target_kind, target_id, payload_json, submitted_by, submitted_by_user_id,
+                status, review_note, created_at, updated_at, sync_cursor
+         FROM proposals
+         WHERE status = ?1 AND submitted_by_user_id = ?2
+         ORDER BY sync_cursor, id",
+    )?;
+    let rows = statement.query_map(params![status, user_id], |row| {
+        let kind: ProposalTargetKind = row.get(1)?;
+        let target_id: String = row.get(2)?;
+        Ok(Proposal {
+            id: row.get(0)?,
+            target: proposal_target(kind, &target_id)?,
+            payload: from_json(&row.get::<_, String>(3)?)?,
+            submitted_by: row.get(4)?,
+            submitted_by_user_id: row.get(5)?,
+            status: row.get::<_, ProposalStatus>(6)?,
+            review_note: row.get(7)?,
+            created_at: row.get(8)?,
+            updated_at: row.get(9)?,
+            sync_cursor: row.get(10)?,
         })
     })?;
     rows.collect::<std::result::Result<Vec<_>, rusqlite::Error>>()
