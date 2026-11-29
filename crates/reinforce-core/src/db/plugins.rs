@@ -405,6 +405,7 @@ mod tests {
             target: crate::content::ProposalTarget::Note(crate::NoteId::generate()),
             payload: json!({}),
             submitted_by: "agent:test".to_owned(),
+            submitted_by_user_id: None,
             status: crate::primitives::ProposalStatus::Pending,
             review_note: None,
             created_at: now,

@@ -1002,9 +1002,12 @@ async fn mcp_read_tools_return_full_entities_and_previews() {
     let proposal_id = proposal_id_str.parse::<ProposalId>().expect("parse id");
 
     let fetched_proposal = server
-        .proposal_get(Parameters(ProposalGetParams {
-            id: proposal_id_str.clone(),
-        }))
+        .proposal_get(
+            Extensions::default(),
+            Parameters(ProposalGetParams {
+                id: proposal_id_str.clone(),
+            }),
+        )
         .await
         .expect("proposal_get")
         .structured_content
@@ -1038,10 +1041,13 @@ async fn mcp_read_tools_return_full_entities_and_previews() {
         .expect("approve and seed subject group");
 
     let resources = server
-        .resource_list(Parameters(ResourceListParams {
-            kind: Some("pdf".to_owned()),
-            limit: None,
-        }))
+        .resource_list(
+            Extensions::default(),
+            Parameters(ResourceListParams {
+                kind: Some("pdf".to_owned()),
+                limit: None,
+            }),
+        )
         .await
         .expect("resource_list")
         .structured_content
@@ -1052,10 +1058,13 @@ async fn mcp_read_tools_return_full_entities_and_previews() {
         .to_owned();
 
     let page = server
-        .resource_read_page(Parameters(ResourcePageParams {
-            resource_id,
-            page: 3,
-        }))
+        .resource_read_page(
+            Extensions::default(),
+            Parameters(ResourcePageParams {
+                resource_id,
+                page: 3,
+            }),
+        )
         .await
         .expect("resource_read_page")
         .structured_content
@@ -1063,10 +1072,13 @@ async fn mcp_read_tools_return_full_entities_and_previews() {
     assert_eq!(page["anchors"].as_array().map(Vec::len), Some(1));
 
     let search = server
-        .card_search(Parameters(CardSearchParams {
-            q: "Newton".to_owned(),
-            limit: None,
-        }))
+        .card_search(
+            Extensions::default(),
+            Parameters(CardSearchParams {
+                q: "Newton".to_owned(),
+                limit: None,
+            }),
+        )
         .await
         .expect("card_search")
         .structured_content
@@ -1087,9 +1099,12 @@ async fn mcp_read_tools_return_full_entities_and_previews() {
     let question_id = question_hit["id"].as_str().expect("question id").to_owned();
 
     let card = server
-        .card_get(Parameters(CardGetParams {
-            id: card_id.clone(),
-        }))
+        .card_get(
+            Extensions::default(),
+            Parameters(CardGetParams {
+                id: card_id.clone(),
+            }),
+        )
         .await
         .expect("card_get")
         .structured_content
@@ -1097,9 +1112,12 @@ async fn mcp_read_tools_return_full_entities_and_previews() {
     assert_eq!(card["card"]["title"], "Newton Second Law");
 
     let question = server
-        .question_get(Parameters(QuestionGetParams {
-            id: question_id.clone(),
-        }))
+        .question_get(
+            Extensions::default(),
+            Parameters(QuestionGetParams {
+                id: question_id.clone(),
+            }),
+        )
         .await
         .expect("question_get")
         .structured_content
@@ -1107,11 +1125,14 @@ async fn mcp_read_tools_return_full_entities_and_previews() {
     assert_eq!(question["question"]["answer"], json!(["A"]));
 
     let notes = server
-        .note_list(Parameters(NoteListParams {
-            subject: Some("physics".to_owned()),
-            status: Some("published".to_owned()),
-            limit: None,
-        }))
+        .note_list(
+            Extensions::default(),
+            Parameters(NoteListParams {
+                subject: Some("physics".to_owned()),
+                status: Some("published".to_owned()),
+                limit: None,
+            }),
+        )
         .await
         .expect("note_list")
         .structured_content
@@ -1123,7 +1144,10 @@ async fn mcp_read_tools_return_full_entities_and_previews() {
         .to_owned();
 
     let note = server
-        .note_get(Parameters(NoteGetParams { id: note_id }))
+        .note_get(
+            Extensions::default(),
+            Parameters(NoteGetParams { id: note_id }),
+        )
         .await
         .expect("note_get")
         .structured_content
@@ -1133,10 +1157,13 @@ async fn mcp_read_tools_return_full_entities_and_previews() {
     assert_eq!(note["cards"][0]["id"], card_id);
 
     let exam_sets = server
-        .exam_set_list(Parameters(ExamSetListParams {
-            subject: Some("physics".to_owned()),
-            limit: None,
-        }))
+        .exam_set_list(
+            Extensions::default(),
+            Parameters(ExamSetListParams {
+                subject: Some("physics".to_owned()),
+                limit: None,
+            }),
+        )
         .await
         .expect("exam_set_list")
         .structured_content
@@ -1145,7 +1172,7 @@ async fn mcp_read_tools_return_full_entities_and_previews() {
     assert_eq!(exam_sets["exam_sets"][0]["question_count"], 1);
 
     let groups = server
-        .subject_group_list(Parameters(SubjectGroupListParams {}))
+        .subject_group_list(Extensions::default(), Parameters(SubjectGroupListParams {}))
         .await
         .expect("subject_group_list")
         .structured_content
@@ -1154,12 +1181,15 @@ async fn mcp_read_tools_return_full_entities_and_previews() {
     assert_eq!(groups["groups"][0]["name"], "STEM");
 
     let graph = server
-        .card_get_graph(Parameters(GraphParams {
-            kind: "question".to_owned(),
-            id: question_id,
-            depth: Some(1),
-            key: None,
-        }))
+        .card_get_graph(
+            Extensions::default(),
+            Parameters(GraphParams {
+                kind: "question".to_owned(),
+                id: question_id,
+                depth: Some(1),
+                key: None,
+            }),
+        )
         .await
         .expect("card_get_graph")
         .structured_content
@@ -1167,10 +1197,13 @@ async fn mcp_read_tools_return_full_entities_and_previews() {
     assert_eq!(graph["nodes"].as_array().map(Vec::len), Some(1));
 
     let weakness = server
-        .study_weakness_report(Parameters(WeaknessParams {
-            user_id: None,
-            limit: None,
-        }))
+        .study_weakness_report(
+            Extensions::default(),
+            Parameters(WeaknessParams {
+                user_id: None,
+                limit: None,
+            }),
+        )
         .await
         .expect("study_weakness_report")
         .structured_content

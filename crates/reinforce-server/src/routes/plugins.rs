@@ -32,7 +32,7 @@ pub fn router() -> Router<AppState> {
 
 /// Queueing work runs an external program, so it stays owner-only.
 fn require_owner(principal: &Principal) -> ApiResult<()> {
-    if principal.is_owner() {
+    if principal.policy.can_manage_system() {
         Ok(())
     } else {
         Err(ApiError::forbidden("only the owner can use plugins"))

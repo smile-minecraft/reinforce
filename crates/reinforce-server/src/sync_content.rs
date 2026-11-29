@@ -19,15 +19,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::str::FromStr;
 
+use reinforce_core::access::AccessPolicy;
+use reinforce_core::auth::Role;
 use reinforce_core::content::{
     Anchor, ContentBlock, DiagramNodeBinding, Edge, EdgeEndpoint, ExamSet, KnowledgeCard, Note,
     OutlineNode, Pin, QuestionCard, QuestionGroup, Resource,
 };
 use reinforce_core::content_store;
-use reinforce_core::primitives::{AnswerSourceKind, Error, ExportPolicy};
+use reinforce_core::primitives::{AnswerSourceKind, CardStatus, Error, ExportPolicy};
 use reinforce_core::{
     AnchorId, BatchOperation, ContentHash, ExamSetId, KnowledgeCardId, NoteId, OperationKind,
-    QuestionCardId, QuestionGroupId, ResourceId,
+    QuestionCardId, QuestionGroupId, ResourceId, UserId,
 };
 use rusqlite::Connection;
 
@@ -50,12 +52,8 @@ pub struct ContentSnapshot {
     pub snapshot_sha256: String,
 }
 
-fn status_sql(owner: bool) -> &'static str {
-    if owner {
-        "status <> 'archived'"
-    } else {
-        "status = 'published'"
-    }
+fn entity_visible_in_snapshot(policy: &AccessPolicy, subject: &str, status: CardStatus) -> bool {
+    status != CardStatus::Archived && policy.can_read_card_status(subject, status)
 }
 
 fn query_ids<T: FromStr<Err = Error>>(connection: &Connection, sql: &str) -> ApiResult<Vec<T>> {
@@ -70,57 +68,65 @@ fn query_ids<T: FromStr<Err = Error>>(connection: &Connection, sql: &str) -> Api
     Ok(ids)
 }
 
-fn list_notes(connection: &Connection, owner: bool) -> ApiResult<Vec<Note>> {
-    let sql = format!(
-        "SELECT id FROM notes WHERE {} ORDER BY id",
-        status_sql(owner)
-    );
+fn list_notes(connection: &Connection, policy: &AccessPolicy) -> ApiResult<Vec<Note>> {
     let mut notes = Vec::new();
-    for id in query_ids::<NoteId>(connection, &sql)? {
-        if let Some(note) = content_store::get_note(connection, &id)? {
+    for id in query_ids::<NoteId>(
+        connection,
+        "SELECT id FROM notes WHERE status <> 'archived' ORDER BY id",
+    )? {
+        if let Some(note) = content_store::get_note(connection, &id)?
+            && entity_visible_in_snapshot(policy, &note.subject, note.status)
+        {
             notes.push(note);
         }
     }
     Ok(notes)
 }
 
-fn list_knowledge_cards(connection: &Connection, owner: bool) -> ApiResult<Vec<KnowledgeCard>> {
-    let sql = format!(
-        "SELECT id FROM knowledge_cards WHERE {} ORDER BY id",
-        status_sql(owner)
-    );
+fn list_knowledge_cards(
+    connection: &Connection,
+    policy: &AccessPolicy,
+) -> ApiResult<Vec<KnowledgeCard>> {
     let mut cards = Vec::new();
-    for id in query_ids::<KnowledgeCardId>(connection, &sql)? {
-        if let Some(card) = content_store::get_knowledge_card(connection, &id)? {
+    for id in query_ids::<KnowledgeCardId>(
+        connection,
+        "SELECT id FROM knowledge_cards WHERE status <> 'archived' ORDER BY id",
+    )? {
+        if let Some(card) = content_store::get_knowledge_card(connection, &id)?
+            && entity_visible_in_snapshot(policy, &card.subject, card.status)
+        {
             cards.push(card);
         }
     }
     Ok(cards)
 }
 
-fn list_question_cards(connection: &Connection, owner: bool) -> ApiResult<Vec<QuestionCard>> {
-    let sql = format!(
-        "SELECT id FROM question_cards WHERE {} ORDER BY id",
-        status_sql(owner)
-    );
+fn list_question_cards(
+    connection: &Connection,
+    policy: &AccessPolicy,
+) -> ApiResult<Vec<QuestionCard>> {
     let mut questions = Vec::new();
-    for id in query_ids::<QuestionCardId>(connection, &sql)? {
-        if let Some(card) = content_store::get_question_card(connection, &id)? {
+    for id in query_ids::<QuestionCardId>(
+        connection,
+        "SELECT id FROM question_cards WHERE status <> 'archived' ORDER BY id",
+    )? {
+        if let Some(card) = content_store::get_question_card(connection, &id)?
+            && entity_visible_in_snapshot(policy, &card.subject, card.status)
+        {
             questions.push(card);
         }
     }
     Ok(questions)
 }
 
-/// Owners receive every exam set; learners only sets that carry a published
-/// question (mirroring `/api/exam_sets`) plus the sets referenced by the groups
-/// that are pulled in.
+/// Owners receive every exam set; non-owners receive sets in readable subjects
+/// that either carry a visible question or are referenced by visible groups.
 fn select_exam_sets(
     connection: &Connection,
-    owner: bool,
+    policy: &AccessPolicy,
     referenced: &BTreeSet<ExamSetId>,
 ) -> ApiResult<Vec<ExamSet>> {
-    let mut ids = if owner {
+    let mut ids = if policy.is_owner() {
         query_ids::<ExamSetId>(connection, "SELECT id FROM exam_sets ORDER BY id")?
     } else {
         query_ids::<ExamSetId>(
@@ -139,7 +145,9 @@ fn select_exam_sets(
     ids.sort();
     let mut sets = Vec::with_capacity(ids.len());
     for id in ids {
-        if let Some(set) = content_store::get_exam_set(connection, &id)? {
+        if let Some(set) = content_store::get_exam_set(connection, &id)?
+            && policy.can_read_subject(&set.subject)
+        {
             sets.push(set);
         }
     }
@@ -369,9 +377,27 @@ fn blob_path(blobs: &Path, hash: &str) -> std::path::PathBuf {
 /// are not checked here: [`retain_stored_assets`] filters them after the
 /// database lock is released.
 pub fn snapshot(connection: &Connection, viewer_is_owner: bool) -> ApiResult<ContentSnapshot> {
-    let notes = list_notes(connection, viewer_is_owner)?;
-    let cards = list_knowledge_cards(connection, viewer_is_owner)?;
-    let questions = list_question_cards(connection, viewer_is_owner)?;
+    let policy = if viewer_is_owner {
+        AccessPolicy::owner(UserId::generate())
+    } else {
+        AccessPolicy {
+            user_id: UserId::generate(),
+            base_role: Role::Member,
+            subject_roles: std::collections::HashMap::new(),
+            group_roles: std::collections::HashMap::new(),
+            token_restriction: None,
+        }
+    };
+    snapshot_for_policy(connection, &policy)
+}
+
+pub fn snapshot_for_policy(
+    connection: &Connection,
+    policy: &AccessPolicy,
+) -> ApiResult<ContentSnapshot> {
+    let notes = list_notes(connection, policy)?;
+    let cards = list_knowledge_cards(connection, policy)?;
+    let questions = list_question_cards(connection, policy)?;
 
     let group_ids: BTreeSet<QuestionGroupId> = questions
         .iter()
@@ -384,7 +410,7 @@ pub fn snapshot(connection: &Connection, viewer_is_owner: bool) -> ApiResult<Con
         .filter_map(|question| question.exam_set_id.clone())
         .collect();
     set_ids.extend(groups.iter().filter_map(|group| group.exam_set_id.clone()));
-    let mut sets = select_exam_sets(connection, viewer_is_owner, &set_ids)?;
+    let mut sets = select_exam_sets(connection, policy, &set_ids)?;
 
     let mut resource_ids: BTreeSet<ResourceId> = BTreeSet::new();
     let mut anchor_ids: BTreeSet<AnchorId> = BTreeSet::new();
@@ -424,7 +450,7 @@ pub fn snapshot(connection: &Connection, viewer_is_owner: bool) -> ApiResult<Con
     let mut included_resources: BTreeSet<ResourceId> = BTreeSet::new();
     let mut restricted: BTreeMap<ResourceId, ExportPolicy> = BTreeMap::new();
     for resource in &resources {
-        if viewer_is_owner || resource.export_policy == ExportPolicy::Allow {
+        if policy.can_export_resource(resource.export_policy) {
             included_resources.insert(resource.id.clone());
         } else {
             restricted.insert(resource.id.clone(), resource.export_policy);

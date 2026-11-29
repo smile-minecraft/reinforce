@@ -9,20 +9,65 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# paths-filter reads the changed files of a pull request through the API.
+permissions:
+  contents: read
+  pull-requests: read
+
 env:
   CARGO_TERM_COLOR: always
-  RUSTFLAGS: -D warnings
+  # Test binaries carry no debug info in CI: this cuts compile and link time
+  # substantially and keeps the cache smaller. Local builds keep default debug.
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  # Incremental compilation only wastes time and disk on a clean CI runner.
+  CARGO_INCREMENTAL: 0
+  RUSTFLAGS: -D warnings -C link-arg=-fuse-ld=lld
 
 jobs:
+  changes:
+    name: Detect changed paths
+    runs-on: ubuntu-latest
+    outputs:
+      rust: ${{ steps.filter.outputs.rust }}
+      web: ${{ steps.filter.outputs.web }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            rust:
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'rust-toolchain.toml'
+              - 'crates/**'
+              - 'plugins/**'
+              - 'bindings/**'
+              - 'fixtures/**'
+              - 'scripts/**'
+              - '.github/workflows/ci.yml'
+            web:
+              - 'web/**'
+              - '.github/workflows/ci.yml'
+
   rust:
     name: Rust (fmt, clippy, test)
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      # Keep this version in sync with rust-toolchain.toml. Upgrading Rust is a
+      # dedicated PR so a new compiler or clippy release cannot turn unrelated
+      # pull requests red overnight.
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: 1.98.1
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+      - name: Install lld
+        run: sudo apt-get update -y && sudo apt-get install -y lld
       - run: cargo fmt --all --check
       # The GPUI desktop crate needs macOS and a Metal toolchain; it is checked
       # by scripts/check-desktop.sh on a Mac instead of every Linux run.
@@ -30,7 +75,13 @@ jobs:
       - run: cargo test --workspace --exclude reinforce-desktop --locked
 
   web:
+    # This name is the required status check context in the main branch
+    # protection rule. Renaming it leaves every pull request waiting for a
+    # check that no run reports, so keep it stable even though the job now
+    # runs the web unit tests as well.
     name: Web (lint, build)
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -46,5 +97,6 @@ jobs:
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
+      - run: pnpm test
       - run: pnpm lint
       - run: pnpm build

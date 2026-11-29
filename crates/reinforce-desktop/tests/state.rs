@@ -335,6 +335,135 @@ fn note_check_state_animates_collapse_smoothly_and_resets() {
     assert_eq!(state.checked_count(&note_id), 0);
 }
 
+const FRAME_60HZ: f32 = 1.0 / 60.0;
+const FRAME_120HZ: f32 = 1.0 / 120.0;
+
+fn note_check_fixture() -> (
+    reinforce_core::NoteId,
+    reinforce_core::KnowledgeCardId,
+    reinforce_desktop::model::NoteCheckState,
+) {
+    (
+        NOTE_ID.parse().unwrap(),
+        KNOWLEDGE_CARD_ID.parse().unwrap(),
+        reinforce_desktop::model::NoteCheckState::default(),
+    )
+}
+
+#[test]
+fn note_check_animation_values_stay_finite_and_bounded() {
+    let (note_id, card_id, mut state) = note_check_fixture();
+
+    assert!(state.toggle(&note_id, &card_id));
+    for frame in 0..120 {
+        state.step_animations(FRAME_60HZ);
+        let factor = state.factor(&note_id, &card_id);
+        assert!(factor.is_finite(), "frame {frame}: factor is {factor}");
+        assert!(
+            (0.0..=1.0).contains(&factor),
+            "frame {frame}: factor left 0..=1: {factor}"
+        );
+    }
+
+    // Unusable frame deltas (paused window, backwards or non-finite clock)
+    // must be no-ops instead of poisoning the animation with NaN or overshoot.
+    assert!(!state.toggle(&note_id, &card_id));
+    for dt in [0.0, -1.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        let before = state.factor(&note_id, &card_id);
+        state.step_animations(dt);
+        let after = state.factor(&note_id, &card_id);
+        assert!(
+            after.is_finite() && (0.0..=1.0).contains(&after),
+            "dt {dt} produced {after}"
+        );
+        assert_eq!(after, before, "dt {dt} must not move the animation");
+    }
+}
+
+#[test]
+fn note_check_animation_terminates_in_bounded_time() {
+    let (note_id, card_id, mut state) = note_check_fixture();
+    state.toggle(&note_id, &card_id);
+
+    let mut frames = 0;
+    while state.step_animations(FRAME_60HZ) {
+        frames += 1;
+        assert!(frames < 60, "collapse animation never stopped");
+    }
+    // ~0.23s at 60fps, matching the intended 240ms duration.
+    assert!((12..=18).contains(&frames), "settled after {frames} frames");
+    assert_eq!(state.factor(&note_id, &card_id), 0.0);
+
+    // An empty state reports "nothing animating" so the window loop can stop.
+    assert!(!reinforce_desktop::model::NoteCheckState::default().step_animations(FRAME_60HZ));
+}
+
+#[test]
+fn note_check_animation_is_frame_rate_independent() {
+    let (note_id, card_id, mut sixty_hz) = note_check_fixture();
+    let (_, _, mut one_twenty_hz) = note_check_fixture();
+    let (_, _, mut single_step) = note_check_fixture();
+
+    sixty_hz.toggle(&note_id, &card_id);
+    one_twenty_hz.toggle(&note_id, &card_id);
+    single_step.toggle(&note_id, &card_id);
+
+    // Same 150ms of wall time, split into 9, 18 and 1 steps.
+    for _ in 0..9 {
+        sixty_hz.step_animations(FRAME_60HZ);
+    }
+    for _ in 0..18 {
+        one_twenty_hz.step_animations(FRAME_120HZ);
+    }
+    single_step.step_animations(9.0 * FRAME_60HZ);
+
+    let expected = sixty_hz.factor(&note_id, &card_id);
+    assert!(
+        (0.05..0.2).contains(&expected),
+        "unexpected midpoint {expected}"
+    );
+    assert!((one_twenty_hz.factor(&note_id, &card_id) - expected).abs() < 1e-4);
+    assert!((single_step.factor(&note_id, &card_id) - expected).abs() < 1e-4);
+
+    // Every frame rate also settles on the same final value.
+    for state in [&mut sixty_hz, &mut one_twenty_hz, &mut single_step] {
+        while state.step_animations(FRAME_60HZ) {}
+        assert_eq!(state.factor(&note_id, &card_id), 0.0);
+    }
+}
+
+#[test]
+fn note_check_animation_reverses_from_current_progress() {
+    let (note_id, card_id, mut state) = note_check_fixture();
+    state.toggle(&note_id, &card_id);
+    for _ in 0..5 {
+        state.step_animations(FRAME_60HZ);
+    }
+    let midway = state.factor(&note_id, &card_id);
+    assert!((0.1..0.9).contains(&midway), "unexpected midpoint {midway}");
+
+    // Un-checking mid-collapse continues from the current value instead of
+    // snapping back to fully expanded.
+    state.toggle(&note_id, &card_id);
+    assert_eq!(state.factor(&note_id, &card_id), midway);
+
+    let mut previous = midway;
+    for _ in 0..120 {
+        state.step_animations(FRAME_60HZ);
+        let factor = state.factor(&note_id, &card_id);
+        assert!(
+            factor >= previous,
+            "factor moved away from target: {previous} -> {factor}"
+        );
+        assert!(
+            factor - previous < 0.25,
+            "animation jumped: {previous} -> {factor}"
+        );
+        previous = factor;
+    }
+    assert_eq!(previous, 1.0);
+}
+
 #[test]
 fn nested_subject_groups_filter_library_and_build_scoped_exam() {
     use reinforce_desktop::model::{build_subject_group_tree, is_descendant_or_self};

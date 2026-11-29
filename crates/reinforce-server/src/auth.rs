@@ -4,12 +4,16 @@ use argon2::password_hash::{PasswordHasher, PasswordVerifier};
 use axum::extract::FromRequestParts;
 use axum::http::header::COOKIE;
 use axum::http::request::Parts;
+use reinforce_core::access::AccessPolicy;
 use reinforce_core::auth::{
-    Role, SessionAuth, delete_setting, get_setting, session_by_token_hash, set_setting,
+    AgentTokenRecord, AgentTokenScope, NewAgentToken, Role, SessionAuth,
+    delete_agent_token_by_hash, delete_agent_token_by_id, insert_agent_token,
+    list_agent_tokens_for_user as core_list_user_tokens, list_all_agent_tokens,
+    resolve_agent_token_by_hash, session_by_token_hash, touch_agent_token_last_used,
 };
-use reinforce_core::{ContentHash, Timestamp, UserId};
-use rusqlite::Connection;
-use serde::{Deserialize, Serialize};
+use reinforce_core::{ContentHash, SubjectGroupId, Timestamp, UserId};
+use rusqlite::{Connection, OptionalExtension};
+use serde::Serialize;
 use tokio::task::spawn_blocking;
 use uuid::Uuid;
 
@@ -19,19 +23,19 @@ use crate::state::AppState;
 
 pub const SESSION_COOKIE: &str = "reinforce_session";
 const SESSION_TTL_SECONDS: i64 = 7 * 24 * 60 * 60;
-/// Only SHA-256 hashes are persisted; the plaintext token is shown once.
-const AGENT_TOKENS_SETTING: &str = "agent_token_hashes";
+const DEFAULT_AGENT_TOKEN_NAME: &str = "mcp-http";
 
 #[derive(Debug, Clone)]
 pub struct Principal {
     pub user_id: UserId,
     pub role: Role,
     pub mode: AuthMode,
+    pub policy: AccessPolicy,
 }
 
 impl Principal {
     pub fn is_owner(&self) -> bool {
-        self.role == Role::Owner
+        self.policy.is_owner()
     }
 }
 
@@ -57,28 +61,37 @@ impl FromRequestParts<AppState> for Principal {
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
         if state.auth_mode == AuthMode::Single {
+            let policy = AccessPolicy::owner(state.owner_id.clone());
             return Ok(Self {
                 user_id: state.owner_id.clone(),
                 role: Role::Owner,
                 mode: state.auth_mode,
+                policy,
             });
         }
         let token = cookie_value(parts, SESSION_COOKIE).ok_or_else(ApiError::unauthorized)?;
         let token_hash = hash_token(&token);
-        let session: Option<SessionAuth> = state
+        let resolved: Option<(SessionAuth, AccessPolicy)> = state
             .with_db(move |database| {
-                Ok(session_by_token_hash(
-                    database.connection(),
-                    &token_hash,
-                    Timestamp::now(),
-                )?)
+                let Some(session) =
+                    session_by_token_hash(database.connection(), &token_hash, Timestamp::now())?
+                else {
+                    return Ok(None);
+                };
+                let Some(policy) =
+                    AccessPolicy::resolve(database.connection(), &session.user_id, None, None)?
+                else {
+                    return Ok(None);
+                };
+                Ok(Some((session, policy)))
             })
             .await?;
-        let session = session.ok_or_else(ApiError::unauthorized)?;
+        let (session, policy) = resolved.ok_or_else(ApiError::unauthorized)?;
         Ok(Self {
             user_id: session.user_id,
             role: session.role,
             mode: state.auth_mode,
+            policy,
         })
     }
 }
@@ -99,42 +112,43 @@ pub fn random_token(byte_count: usize) -> String {
     text
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct StoredAgentToken {
-    id: String,
-    name: String,
-    hash: String,
-    created_at: Timestamp,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(untagged)]
-enum StoredAgentTokenEntry {
-    Named(StoredAgentToken),
-    LegacyHash(String),
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AgentTokenSummary {
     pub id: String,
+    pub user_id: UserId,
     pub name: String,
+    pub scope: AgentTokenScope,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subject_group_id: Option<SubjectGroupId>,
     pub created_at: Timestamp,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_used_at: Option<Timestamp>,
+}
+
+impl From<AgentTokenRecord> for AgentTokenSummary {
+    fn from(record: AgentTokenRecord) -> Self {
+        Self {
+            id: record.id,
+            user_id: record.user_id,
+            name: record.name,
+            scope: record.scope,
+            subject_group_id: record.subject_group_id,
+            created_at: record.created_at,
+            last_used_at: record.last_used_at,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CreatedAgentToken {
     pub id: String,
+    pub user_id: UserId,
     pub name: String,
     pub token: String,
+    pub scope: AgentTokenScope,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subject_group_id: Option<SubjectGroupId>,
     pub created_at: Timestamp,
-}
-
-const DEFAULT_AGENT_TOKEN_NAME: &str = "mcp-http";
-
-fn legacy_epoch() -> Timestamp {
-    "1970-01-01T00:00:00.000000Z"
-        .parse()
-        .expect("static unix epoch timestamp is valid")
 }
 
 fn validate_agent_token_name(name: Option<&str>) -> ApiResult<String> {
@@ -158,40 +172,59 @@ fn validate_agent_token_name(name: Option<&str>) -> ApiResult<String> {
     Ok(trimmed.to_owned())
 }
 
-fn stored_agent_tokens(connection: &Connection) -> ApiResult<Vec<StoredAgentToken>> {
-    let Some(value) = get_setting(connection, AGENT_TOKENS_SETTING)? else {
-        return Ok(Vec::new());
-    };
-    let entries: Vec<StoredAgentTokenEntry> = serde_json::from_str(&value)
-        .map_err(|error| ApiError::internal(format!("invalid agent token registry: {error}")))?;
-    Ok(entries
-        .into_iter()
-        .map(|entry| match entry {
-            StoredAgentTokenEntry::Named(record) => record,
-            StoredAgentTokenEntry::LegacyHash(hash) => {
-                let prefix = &hash[..hash.len().min(12)];
-                StoredAgentToken {
-                    id: format!("legacy-{prefix}"),
-                    name: DEFAULT_AGENT_TOKEN_NAME.to_owned(),
-                    hash,
-                    created_at: legacy_epoch(),
-                }
-            }
-        })
-        .collect())
+fn default_owner_user_id(connection: &Connection) -> ApiResult<UserId> {
+    let owner: Option<UserId> = connection
+        .query_row(
+            "SELECT user_id FROM credentials WHERE role = 'owner' AND disabled_at IS NULL ORDER BY created_at LIMIT 1",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?
+        .or(connection
+            .query_row(
+                "SELECT id FROM users ORDER BY created_at LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?);
+    owner.ok_or_else(|| ApiError::internal("no owner user exists in database"))
 }
 
-fn save_agent_tokens(connection: &Connection, tokens: &[StoredAgentToken]) -> ApiResult<()> {
-    if tokens.is_empty() {
-        delete_setting(connection, AGENT_TOKENS_SETTING)?;
-    } else {
-        set_setting(
-            connection,
-            AGENT_TOKENS_SETTING,
-            &serde_json::to_string(tokens)?,
-        )?;
-    }
-    Ok(())
+/// Creates a user-bound MCP agent token with an explicit scope and optional
+/// subject group cap. Only the SHA-256 hash is stored.
+pub fn create_agent_token_for_user(
+    connection: &Connection,
+    user_id: &UserId,
+    name: Option<&str>,
+    scope: AgentTokenScope,
+    subject_group_id: Option<&SubjectGroupId>,
+) -> ApiResult<CreatedAgentToken> {
+    let name = validate_agent_token_name(name)?;
+    let token = random_token(32);
+    let id = Uuid::now_v7().to_string();
+    let created_at = Timestamp::now();
+    let token_hash = hash_token(&token);
+    let record = insert_agent_token(
+        connection,
+        &NewAgentToken {
+            id: &id,
+            user_id,
+            name: &name,
+            token_hash: &token_hash,
+            scope,
+            subject_group_id,
+            created_at,
+        },
+    )?;
+    Ok(CreatedAgentToken {
+        id: record.id,
+        user_id: record.user_id,
+        name: record.name,
+        token,
+        scope: record.scope,
+        subject_group_id: record.subject_group_id,
+        created_at: record.created_at,
+    })
 }
 
 /// Creates a named owner API token for remote MCP clients. Only its hash is stored.
@@ -199,24 +232,8 @@ pub fn create_named_agent_token(
     connection: &Connection,
     name: Option<&str>,
 ) -> ApiResult<CreatedAgentToken> {
-    let name = validate_agent_token_name(name)?;
-    let token = random_token(32);
-    let id = Uuid::now_v7().to_string();
-    let created_at = Timestamp::now();
-    let mut records = stored_agent_tokens(connection)?;
-    records.push(StoredAgentToken {
-        id: id.clone(),
-        name: name.clone(),
-        hash: hash_token(&token),
-        created_at,
-    });
-    save_agent_tokens(connection, &records)?;
-    Ok(CreatedAgentToken {
-        id,
-        name,
-        token,
-        created_at,
-    })
+    let owner_id = default_owner_user_id(connection)?;
+    create_agent_token_for_user(connection, &owner_id, name, AgentTokenScope::Propose, None)
 }
 
 /// Creates an owner API token for remote MCP clients. Only its hash is stored.
@@ -224,15 +241,22 @@ pub fn create_agent_token(connection: &Connection) -> ApiResult<String> {
     Ok(create_named_agent_token(connection, None)?.token)
 }
 
-/// Lists configured agent tokens without exposing plaintext secrets or hashes.
+/// Lists all configured agent tokens without exposing plaintext secrets or hashes.
 pub fn list_agent_tokens(connection: &Connection) -> ApiResult<Vec<AgentTokenSummary>> {
-    Ok(stored_agent_tokens(connection)?
+    Ok(list_all_agent_tokens(connection)?
         .into_iter()
-        .map(|record| AgentTokenSummary {
-            id: record.id,
-            name: record.name,
-            created_at: record.created_at,
-        })
+        .map(AgentTokenSummary::from)
+        .collect())
+}
+
+/// Lists agent tokens owned by a specific user.
+pub fn list_user_agent_tokens(
+    connection: &Connection,
+    user_id: &UserId,
+) -> ApiResult<Vec<AgentTokenSummary>> {
+    Ok(core_list_user_tokens(connection, user_id)?
+        .into_iter()
+        .map(AgentTokenSummary::from)
         .collect())
 }
 
@@ -240,22 +264,31 @@ pub fn list_agent_tokens(connection: &Connection) -> ApiResult<Vec<AgentTokenSum
 /// no-op so revocation is safe to retry.
 pub fn revoke_agent_token(connection: &Connection, token: &str) -> ApiResult<()> {
     let hash = hash_token(token);
-    let mut records = stored_agent_tokens(connection)?;
-    records.retain(|record| record.hash != hash);
-    save_agent_tokens(connection, &records)
+    delete_agent_token_by_hash(connection, &hash, None)?;
+    Ok(())
+}
+
+pub fn revoke_agent_token_for_user(
+    connection: &Connection,
+    token: &str,
+    user_id: Option<&UserId>,
+) -> ApiResult<bool> {
+    let hash = hash_token(token);
+    Ok(delete_agent_token_by_hash(connection, &hash, user_id)?)
 }
 
 /// Removes a token by its stored identifier. Returns whether a matching token
 /// was removed.
 pub fn revoke_agent_token_by_id(connection: &Connection, id: &str) -> ApiResult<bool> {
-    let mut records = stored_agent_tokens(connection)?;
-    let before = records.len();
-    records.retain(|record| record.id != id);
-    let removed = records.len() < before;
-    if removed {
-        save_agent_tokens(connection, &records)?;
-    }
-    Ok(removed)
+    Ok(delete_agent_token_by_id(connection, id, None)?)
+}
+
+pub fn revoke_agent_token_by_id_for_user(
+    connection: &Connection,
+    id: &str,
+    user_id: Option<&UserId>,
+) -> ApiResult<bool> {
+    Ok(delete_agent_token_by_id(connection, id, user_id)?)
 }
 
 pub fn resolve_agent_token(
@@ -263,14 +296,32 @@ pub fn resolve_agent_token(
     token: &str,
 ) -> ApiResult<Option<AgentTokenSummary>> {
     let hash = hash_token(token);
-    Ok(stored_agent_tokens(connection)?
-        .into_iter()
-        .find(|record| record.hash == hash)
-        .map(|record| AgentTokenSummary {
-            id: record.id,
-            name: record.name,
-            created_at: record.created_at,
-        }))
+    let Some(record) = resolve_agent_token_by_hash(connection, &hash)? else {
+        return Ok(None);
+    };
+    let _ = touch_agent_token_last_used(connection, &record.id, Timestamp::now());
+    Ok(Some(AgentTokenSummary::from(record)))
+}
+
+pub fn resolve_agent_policy(
+    connection: &Connection,
+    token: &str,
+) -> ApiResult<Option<(AgentTokenSummary, AccessPolicy)>> {
+    let hash = hash_token(token);
+    let Some(record) = resolve_agent_token_by_hash(connection, &hash)? else {
+        return Ok(None);
+    };
+    let Some(policy) = AccessPolicy::resolve(
+        connection,
+        &record.user_id,
+        Some(record.scope),
+        record.subject_group_id.as_ref(),
+    )?
+    else {
+        return Ok(None);
+    };
+    let _ = touch_agent_token_last_used(connection, &record.id, Timestamp::now());
+    Ok(Some((AgentTokenSummary::from(record), policy)))
 }
 
 pub fn verify_agent_token(connection: &Connection, token: &str) -> ApiResult<bool> {

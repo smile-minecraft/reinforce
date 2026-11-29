@@ -10,6 +10,7 @@ import {
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useParams } from 'react-router'
+import { isCardCollapsed, isChapterCollapsed } from '../anim/collapse'
 import { ApiError } from '../api/client'
 import { useKnowledgeCardsByIds } from '../api/hooks/useKnowledgeCards'
 import { useNote } from '../api/hooks/useNotes'
@@ -481,7 +482,7 @@ function NotePageContent({ id }: { id: string | undefined }) {
               (entry) => showChecked || !checkedKeys.has(entry.key),
             )
             const chapterHidden =
-              chapter.cards.length > 0 && visibleCards.length === 0 && !showChecked
+              isChapterCollapsed(chapter.cards.length, visibleCards.length, showChecked)
 
             return (
               <section
@@ -511,7 +512,7 @@ function NotePageContent({ id }: { id: string | undefined }) {
                   <div>
                     {chapter.cards.map((entry) => {
                       const isChecked = checkedKeys.has(entry.key)
-                      const isCollapsed = isChecked && !showChecked
+                      const isCollapsed = isCardCollapsed(isChecked, showChecked)
                       const queryEntry = cardMap.get(entry.cardId)
 
                       return (

@@ -8,5 +8,5 @@ pub use batch::{
 };
 pub use engine::{
     ApprovalOptions, ApprovalOutcome, SubmitOutcome, approve_batch, reject_batch, rejected_batches,
-    submit_batch,
+    submit_batch, submit_batch_for_user,
 };
