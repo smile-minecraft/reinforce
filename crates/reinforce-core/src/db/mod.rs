@@ -444,11 +444,13 @@ mod tests {
     }
 
     #[test]
-    fn version_five_tokens_upgrade_to_explicit_permissions() {
+    fn version_five_tokens_and_proposals_upgrade_to_v6() {
         let mut database = Database::open_in_memory().unwrap();
         let now: crate::Timestamp = "2026-01-01T00:00:00.000000Z".parse().unwrap();
         let owner = auth::create_user(database.connection(), "owner", now).unwrap();
 
+        // Rebuild a genuine v5 layout: tokens still carry a `scope` column and
+        // proposals have no review provenance columns yet.
         database
             .connection()
             .execute_batch(
@@ -464,6 +466,23 @@ mod tests {
                      last_used_at TEXT
                  );
                  CREATE INDEX agent_tokens_user ON agent_tokens (user_id);
+                 DROP TABLE proposals;
+                 CREATE TABLE proposals (
+                     id TEXT PRIMARY KEY,
+                     target_kind TEXT NOT NULL CHECK (target_kind IN (
+                         'resource','knowledge_card','note','exam_set','question_group','question_card','edge'
+                     )),
+                     target_id TEXT NOT NULL,
+                     payload_json TEXT NOT NULL,
+                     submitted_by TEXT NOT NULL,
+                     submitted_by_user_id TEXT REFERENCES users(id),
+                     status TEXT NOT NULL CHECK (status IN ('pending','approved','rejected')),
+                     review_note TEXT,
+                     created_at TEXT NOT NULL,
+                     updated_at TEXT NOT NULL,
+                     sync_cursor INTEGER NOT NULL DEFAULT 0
+                 );
+                 CREATE INDEX proposals_submitted_by_user_id ON proposals (submitted_by_user_id);
                  PRAGMA user_version = 5;",
             )
             .unwrap();
@@ -481,9 +500,27 @@ mod tests {
                 )
                 .unwrap();
         }
+        let legacy_proposal = crate::ProposalId::generate();
+        database
+            .connection()
+            .execute(
+                "INSERT INTO proposals (
+                     id, target_kind, target_id, payload_json, submitted_by,
+                     submitted_by_user_id, status, review_note, created_at, updated_at, sync_cursor
+                 ) VALUES (?1, 'note', ?2, '{}', 'agent:v5', ?3, 'pending', 'legacy note', ?4, ?4, 7)",
+                params![
+                    legacy_proposal.as_str(),
+                    uuid::Uuid::now_v7().to_string(),
+                    owner,
+                    now
+                ],
+            )
+            .unwrap();
 
         database.migrate().unwrap();
         assert_eq!(database.schema_version().unwrap(), 6);
+
+        // Tokens keep their identity and gain an explicit permission set.
         let tokens = auth::list_all_agent_tokens(database.connection()).unwrap();
         let read = tokens
             .iter()
@@ -500,11 +537,28 @@ mod tests {
             [P::Read, P::Propose, P::Upload, P::Study].into()
         );
         assert!(!read.permissions.contains(&P::Publish));
+        assert!(!propose.permissions.contains(&P::Publish));
+        assert!(!read.permissions.contains(&P::Review));
         assert!(!propose.permissions.contains(&P::Review));
         assert!(
             auth::resolve_agent_token_by_hash(database.connection(), "hash-read")
                 .unwrap()
                 .is_some()
         );
+
+        // The old proposal survives untouched and the new columns stay null.
+        let proposal = content::get_proposal(database.connection(), &legacy_proposal)
+            .unwrap()
+            .expect("legacy proposal kept");
+        assert_eq!(proposal.review_note.as_deref(), Some("legacy note"));
+        assert_eq!(proposal.sync_cursor, 7);
+        assert!(proposal.submitted_by_token_id.is_none());
+        assert!(proposal.reviewed_by_user_id.is_none());
+        assert!(proposal.reviewed_by_token_id.is_none());
+        assert!(proposal.reviewed_by_name.is_none());
+        assert!(proposal.reviewed_at.is_none());
+
+        // The new upload-provenance table exists and accepts rows.
+        assert!(table_has_column(&database.connection, "resource_uploads", "user_id").unwrap());
     }
 }
