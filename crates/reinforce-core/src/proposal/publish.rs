@@ -49,7 +49,13 @@ impl AutoSubmitOutcome {
     }
 
     pub fn is_published(&self) -> bool {
-        matches!(self, Self::Accepted { published: true, .. })
+        matches!(
+            self,
+            Self::Accepted {
+                published: true,
+                ..
+            }
+        )
     }
 
     pub fn applied(&self) -> usize {
@@ -122,8 +128,12 @@ pub fn submit_batch_with_optional_publish(
         },
         review_note: auto_publish.then(|| AUTO_PUBLISH_NOTE.to_owned()),
         reviewed_by_user_id: auto_publish.then(|| submitted_by_user_id.clone()).flatten(),
-        reviewed_by_token_id: auto_publish.then(|| submitted_by_token_id.clone()).flatten(),
-        reviewed_by_name: auto_publish.then(|| token.map(|identity| identity.name.clone())).flatten(),
+        reviewed_by_token_id: auto_publish
+            .then(|| submitted_by_token_id.clone())
+            .flatten(),
+        reviewed_by_name: auto_publish
+            .then(|| token.map(|identity| identity.name.clone()))
+            .flatten(),
         reviewed_at: auto_publish.then(Timestamp::now),
         created_at: now,
         updated_at: now,

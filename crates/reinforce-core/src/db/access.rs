@@ -12,9 +12,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
 
 use crate::content::{ContentBlock, EdgeEndpoint, Proposal};
-use crate::db::auth::{
-    AgentPermission, Role, ScopeKind, credential_by_user_id, list_user_grants,
-};
+use crate::db::auth::{AgentPermission, Role, ScopeKind, credential_by_user_id, list_user_grants};
 use crate::db::content as content_store;
 use crate::db::subject_groups::{SubjectGroup, list_subject_groups};
 use crate::primitives::{
@@ -258,7 +256,8 @@ impl AccessPolicy {
     }
 
     pub fn can_submit_proposal_for_subject(&self, subject: &str) -> bool {
-        if self.token_restriction.is_some() && !self.token_has_permission(AgentPermission::Propose) {
+        if self.token_restriction.is_some() && !self.token_has_permission(AgentPermission::Propose)
+        {
             return false;
         }
         self.effective_role_for_subject(subject) >= Role::Contributor
@@ -266,7 +265,8 @@ impl AccessPolicy {
 
     /// Whether the caller can submit proposals at all (for at least one scope).
     pub fn can_submit_any_proposal(&self) -> bool {
-        if self.token_restriction.is_some() && !self.token_has_permission(AgentPermission::Propose) {
+        if self.token_restriction.is_some() && !self.token_has_permission(AgentPermission::Propose)
+        {
             return false;
         }
         if let Some(allowed) = self

@@ -8,20 +8,19 @@ use axum::{Router, response::IntoResponse};
 use reinforce_core::auth::{
     AgentPermission, AgentTokenScope, InviteGrantSpec, NewInvite, Role, credential_by_user_id,
     credential_by_username, delete_invite_by_id, delete_session, delete_user_sessions, get_account,
-    get_setting, get_agent_token_by_id, insert_credential, insert_invite_with_template,
-    insert_session, list_accounts,
-    list_invites, owner_exists, register_with_invite, replace_user_grants_in_tx,
-    set_account_disabled, update_account_role, update_password_hash,
+    get_agent_token_by_id, get_setting, insert_credential, insert_invite_with_template,
+    insert_session, list_accounts, list_invites, owner_exists, register_with_invite,
+    replace_user_grants_in_tx, set_account_disabled, update_account_role, update_password_hash,
 };
 use reinforce_core::{SubjectGroupId, Timestamp, UserId, subject_groups_store};
 use serde::Deserialize;
 use serde_json::json;
 
 use crate::auth::{
-    AgentTokenSummary, OptionalPrincipal, Principal, SESSION_COOKIE, create_agent_token_for_user, expired_cookie,
-    hash_password, hash_token, list_agent_tokens, list_user_agent_tokens, random_token,
-    revoke_agent_token_by_id_for_user, revoke_agent_token_for_user, session_cookie, session_ttl,
-    update_agent_token_record, verify_password,
+    AgentTokenSummary, OptionalPrincipal, Principal, SESSION_COOKIE, create_agent_token_for_user,
+    expired_cookie, hash_password, hash_token, list_agent_tokens, list_user_agent_tokens,
+    random_token, revoke_agent_token_by_id_for_user, revoke_agent_token_for_user, session_cookie,
+    session_ttl, update_agent_token_record, verify_password,
 };
 use crate::config::AuthMode;
 use crate::error::{ApiError, ApiResult, JsonBody, PathParam, QueryParams};
@@ -178,8 +177,7 @@ fn requested_permissions(
         });
     };
     let set: BTreeSet<_> = permissions.into_iter().collect();
-    reinforce_core::auth::validate_permissions(&set)
-        .map_err(|error| ApiError::from(error))?;
+    reinforce_core::auth::validate_permissions(&set).map_err(|error| ApiError::from(error))?;
     Ok(Some(set))
 }
 
@@ -222,8 +220,7 @@ fn validate_subject_group_grant(
             AgentPermission::Propose | AgentPermission::Upload | AgentPermission::Publish
         )
     }) {
-        let subjects =
-            subject_groups_store::resolve_group_subjects(connection, group_id)?;
+        let subjects = subject_groups_store::resolve_group_subjects(connection, group_id)?;
         let can_write = policy.is_owner()
             || subjects
                 .iter()
@@ -256,11 +253,16 @@ fn widens_subject_cap(
     current: Option<&SubjectGroupId>,
     next: Option<&SubjectGroupId>,
 ) -> ApiResult<bool> {
-    Ok(match (group_subjects(connection, current)?, group_subjects(connection, next)?) {
-        (None, _) => false,
-        (Some(_), None) => true,
-        (Some(current), Some(next)) => !current.is_subset(&next),
-    })
+    Ok(
+        match (
+            group_subjects(connection, current)?,
+            group_subjects(connection, next)?,
+        ) {
+            (None, _) => false,
+            (Some(_), None) => true,
+            (Some(current), Some(next)) => !current.is_subset(&next),
+        },
+    )
 }
 
 async fn status(
@@ -649,8 +651,12 @@ async fn create_agent_token_route(
         serde_json::from_slice(&body)
             .map_err(|error| ApiError::bad_request("body", format!("invalid JSON: {error}")))?
     };
-    let permissions = requested_permissions(parsed.permissions, parsed.scope, Some(AgentPermission::default_set()))?
-        .expect("create always has permissions");
+    let permissions = requested_permissions(
+        parsed.permissions,
+        parsed.scope,
+        Some(AgentPermission::default_set()),
+    )?
+    .expect("create always has permissions");
     require_owner_for_review(&principal, &permissions)?;
     if !principal.policy.can_grant_agent_permissions(&permissions) {
         return Err(ApiError::forbidden(

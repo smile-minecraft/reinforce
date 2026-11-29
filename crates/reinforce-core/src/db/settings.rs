@@ -21,7 +21,11 @@ pub fn review_required(connection: &Connection) -> bool {
 }
 
 pub fn set_review_required(connection: &Connection, required: bool) -> Result<()> {
-    set_setting(connection, REVIEW_REQUIRED_SETTING, if required { "true" } else { "false" })
+    set_setting(
+        connection,
+        REVIEW_REQUIRED_SETTING,
+        if required { "true" } else { "false" },
+    )
 }
 
 #[cfg(test)]

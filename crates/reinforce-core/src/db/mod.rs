@@ -485,7 +485,10 @@ mod tests {
         database.migrate().unwrap();
         assert_eq!(database.schema_version().unwrap(), 6);
         let tokens = auth::list_all_agent_tokens(database.connection()).unwrap();
-        let read = tokens.iter().find(|token| token.id == "read-token").unwrap();
+        let read = tokens
+            .iter()
+            .find(|token| token.id == "read-token")
+            .unwrap();
         let propose = tokens
             .iter()
             .find(|token| token.id == "propose-token")
@@ -498,8 +501,10 @@ mod tests {
         );
         assert!(!read.permissions.contains(&P::Publish));
         assert!(!propose.permissions.contains(&P::Review));
-        assert!(auth::resolve_agent_token_by_hash(database.connection(), "hash-read")
-            .unwrap()
-            .is_some());
+        assert!(
+            auth::resolve_agent_token_by_hash(database.connection(), "hash-read")
+                .unwrap()
+                .is_some()
+        );
     }
 }

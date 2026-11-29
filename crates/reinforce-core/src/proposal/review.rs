@@ -35,22 +35,11 @@ pub struct AgentReviewParams<'a> {
 
 #[derive(Debug, Clone)]
 pub enum AgentReviewOutcome {
-    Approved {
-        proposal: Proposal,
-        applied: usize,
-    },
-    Rejected {
-        proposal: Proposal,
-    },
-    Conflict {
-        proposal: Proposal,
-    },
-    Ineligible {
-        proposal: Proposal,
-    },
-    ValidationFailed {
-        errors: ValidationReport,
-    },
+    Approved { proposal: Proposal, applied: usize },
+    Rejected { proposal: Proposal },
+    Conflict { proposal: Proposal },
+    Ineligible { proposal: Proposal },
+    ValidationFailed { errors: ValidationReport },
 }
 
 /// Reviews one pending proposal in a single transaction. A stale
@@ -124,7 +113,10 @@ pub fn review_proposal_as_agent(
     proposal.review_note = if params.decision == AgentReviewDecision::Reject {
         params.note.map(str::to_owned)
     } else {
-        params.note.map(str::to_owned).or(proposal.review_note.clone())
+        params
+            .note
+            .map(str::to_owned)
+            .or(proposal.review_note.clone())
     };
     proposal.reviewed_by_user_id = Some(params.holder_user_id.clone());
     proposal.reviewed_by_token_id = Some(params.token_id.to_owned());

@@ -6,10 +6,9 @@ use std::str::FromStr;
 use axum::body::{Body, Bytes};
 use axum::extract::rejection::BytesRejection;
 use axum::extract::{Request, State};
-use axum::middleware::from_fn;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::Response;
-use axum::routing::{get, patch, put};
+use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
 use futures_util::StreamExt;
 use reinforce_core::access::AccessPolicy;
@@ -33,7 +32,7 @@ use tokio::fs::File;
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio_util::io::ReaderStream;
 
-use crate::auth::{Principal, require_read_bearer, require_upload_bearer};
+use crate::auth::Principal;
 use crate::error::{ApiError, ApiResult, JsonBody, MultipartBody, PathParam, QueryParams};
 use crate::state::AppState;
 
@@ -70,24 +69,21 @@ pub fn router() -> Router<AppState> {
         .route("/graph/{kind}/{id}/neighbors", get(graph_neighbors))
         .route("/resources/{id}", get(get_resource))
         .route("/resources/{id}/blob", get(stream_blob))
-        .route("/anchors/{id}", get(get_anchor))
-        .layer(from_fn(require_read_bearer));
+        .route("/anchors/{id}", get(get_anchor));
 
     Router::new()
         .merge(reads)
+        .route(
+            "/resources/upload",
+            // The handler enforces the real per-file cap; this only lifts
+            // axum's 2 MiB default so textbook-sized PDFs can reach it.
+            post(upload_resource).layer(axum::extract::DefaultBodyLimit::max(UPLOAD_BODY_LIMIT)),
+        )
         .route("/notes/{id}/view_settings", put(update_note_view_settings))
         .route("/subject_groups", post(create_subject_group))
         .route(
             "/subject_groups/{id}",
             patch(update_subject_group).delete(delete_subject_group),
-        )
-        .route(
-            "/resources/upload",
-            axum::routing::post(upload_resource)
-                .layer(from_fn(require_upload_bearer))
-                // The handler enforces the real per-file cap; this only lifts
-                // axum's 2 MiB default so textbook-sized PDFs can reach it.
-                .layer(axum::extract::DefaultBodyLimit::max(UPLOAD_BODY_LIMIT)),
         )
 }
 

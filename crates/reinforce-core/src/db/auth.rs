@@ -242,7 +242,10 @@ fn encode_permissions(permissions: &BTreeSet<AgentPermission>) -> Result<String>
     Ok(serde_json::to_string(permissions)?)
 }
 
-fn decode_permissions(raw: &str, column: usize) -> std::result::Result<BTreeSet<AgentPermission>, rusqlite::Error> {
+fn decode_permissions(
+    raw: &str,
+    column: usize,
+) -> std::result::Result<BTreeSet<AgentPermission>, rusqlite::Error> {
     let permissions: BTreeSet<AgentPermission> = serde_json::from_str(raw)
         .map_err(|error| sql_conversion_error(column, Error::from(error)))?;
     validate_permissions(&permissions).map_err(|error| sql_conversion_error(column, error))?;
@@ -1475,9 +1478,15 @@ mod tests {
         ]
         .into();
         assert!(validate_permissions(&valid).is_ok());
-        assert_eq!(AgentTokenScope::from_permissions(&valid), AgentTokenScope::Propose);
+        assert_eq!(
+            AgentTokenScope::from_permissions(&valid),
+            AgentTokenScope::Propose
+        );
         let read_only = AgentPermission::for_scope(AgentTokenScope::ReadOnly);
-        assert_eq!(read_only, [AgentPermission::Read, AgentPermission::Study].into());
+        assert_eq!(
+            read_only,
+            [AgentPermission::Read, AgentPermission::Study].into()
+        );
     }
 
     #[test]
@@ -1485,7 +1494,15 @@ mod tests {
         let mut database = Database::open_in_memory().unwrap();
         let now = Timestamp::now();
         let owner = create_user(database.connection(), "owner", now).unwrap();
-        insert_credential(database.connection(), &owner, "owner", "hash", Role::Owner, now).unwrap();
+        insert_credential(
+            database.connection(),
+            &owner,
+            "owner",
+            "hash",
+            Role::Owner,
+            now,
+        )
+        .unwrap();
         let group = create_subject_group(
             database.connection(),
             None,

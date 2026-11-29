@@ -10,8 +10,7 @@ use crate::error::{ApiError, ApiResult, JsonBody};
 use crate::state::AppState;
 
 pub fn router() -> Router<AppState> {
-    Router::new()
-        .route("/settings", get(get_settings).put(put_settings))
+    Router::new().route("/settings", get(get_settings).put(put_settings))
 }
 
 #[derive(Debug, Deserialize)]
@@ -20,9 +19,16 @@ struct SettingsUpdate {
     review_required: bool,
 }
 
-async fn get_settings(State(state): State<AppState>, _principal: Principal) -> Json<serde_json::Value> {
+async fn get_settings(
+    State(state): State<AppState>,
+    _principal: Principal,
+) -> Json<serde_json::Value> {
     let review_required = state
-        .with_db(move |database| Ok(reinforce_core::settings_store::review_required(database.connection())))
+        .with_db(move |database| {
+            Ok(reinforce_core::settings_store::review_required(
+                database.connection(),
+            ))
+        })
         .await
         .unwrap_or(true);
     Json(json!({ "review_required": review_required }))

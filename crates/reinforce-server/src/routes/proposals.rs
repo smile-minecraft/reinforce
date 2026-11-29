@@ -3,7 +3,6 @@ use std::str::FromStr;
 use axum::Json;
 use axum::Router;
 use axum::extract::State;
-use axum::middleware::from_fn;
 use axum::routing::{get, patch, post};
 use reinforce_core::auth::AgentPermission;
 use reinforce_core::content_store;
@@ -19,25 +18,16 @@ use reinforce_core::{BatchPayload, Error as CoreError, Proposal, ResourceId, Tim
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::auth::{
-    MaybeTokenPrincipal, Principal, require_propose_bearer, require_read_bearer,
-};
+use crate::auth::{MaybeTokenPrincipal, Principal};
 use crate::error::{ApiError, ApiResult, JsonBody, PathParam, QueryParams};
 use crate::state::AppState;
 
 pub fn router() -> Router<AppState> {
-    // Token-aware routes are listed explicitly. Approve, reject and edit
-    // handlers below remain cookie-only.
-    let token_reads = Router::new()
-        .route("/proposals", get(list_proposals))
-        .route("/proposals/{id}", get(get_proposal))
-        .layer(from_fn(require_read_bearer));
-    let token_submit = Router::new()
-        .route("/proposals", post(submit))
-        .layer(from_fn(require_propose_bearer));
+    // `auth::agent_token_gate` decides which of these accept an agent token;
+    // approve, reject, pins and edit stay cookie-only.
     Router::new()
-        .merge(token_reads)
-        .merge(token_submit)
+        .route("/proposals", get(list_proposals).post(submit))
+        .route("/proposals/{id}", get(get_proposal))
         .route("/proposals/{id}/approve", post(approve))
         .route("/proposals/{id}/reject", post(reject))
         .route("/proposals/{id}/pins", patch(adjust_pins))
@@ -132,9 +122,7 @@ async fn list_proposals(
     QueryParams(query): QueryParams<ListQuery>,
     principal: Principal,
 ) -> ApiResult<Json<Vec<Proposal>>> {
-    let token_can_read = principal
-        .policy
-        .has_agent_permission(AgentPermission::Read)
+    let token_can_read = principal.policy.has_agent_permission(AgentPermission::Read)
         && principal.policy.token_restriction.is_some();
     if !token_can_read
         && !principal.policy.can_review_any_proposal()
@@ -171,9 +159,7 @@ async fn get_proposal(
     PathParam(id): PathParam<ProposalId>,
     principal: Principal,
 ) -> ApiResult<Json<Proposal>> {
-    let token_can_read = principal
-        .policy
-        .has_agent_permission(AgentPermission::Read)
+    let token_can_read = principal.policy.has_agent_permission(AgentPermission::Read)
         && principal.policy.token_restriction.is_some();
     if !token_can_read
         && !principal.policy.can_review_any_proposal()
@@ -288,10 +274,7 @@ async fn submit(
     };
     let submitter_id = principal.user_id.clone();
     let policy = principal.policy.clone();
-    let token_identity = token_principal
-        .0
-        .as_ref()
-        .map(|token| token.1.clone());
+    let token_identity = token_principal.as_ref().map(|token| token.1.clone());
     let proposal = state
         .with_db(move |database| {
             if !policy
@@ -336,12 +319,9 @@ async fn approve(
                     "reviewer access for all proposal subjects is required to approve",
                 ));
             }
-            let reviewer_name = reinforce_core::auth::user_by_id(
-                database.connection(),
-                &user_id,
-            )?
-            .map(|user| user.display_name)
-            .unwrap_or_else(|| format!("user:{user_id}"));
+            let reviewer_name = reinforce_core::auth::user_by_id(database.connection(), &user_id)?
+                .map(|user| user.display_name)
+                .unwrap_or_else(|| format!("user:{user_id}"));
             match approve_batch(
                 database.connection_mut(),
                 &id,
@@ -388,17 +368,10 @@ async fn reject(
                     "reviewer access for all proposal subjects is required to reject",
                 ));
             }
-            let mut proposal = reject_batch(
-                database.connection(),
-                &id,
-                &request.review_note,
-            )?;
-            let reviewer_name = reinforce_core::auth::user_by_id(
-                database.connection(),
-                &user_id,
-            )?
-            .map(|user| user.display_name)
-            .unwrap_or_else(|| format!("user:{user_id}"));
+            let mut proposal = reject_batch(database.connection(), &id, &request.review_note)?;
+            let reviewer_name = reinforce_core::auth::user_by_id(database.connection(), &user_id)?
+                .map(|user| user.display_name)
+                .unwrap_or_else(|| format!("user:{user_id}"));
             proposal.reviewed_by_user_id = Some(user_id);
             proposal.reviewed_by_name = Some(reviewer_name);
             proposal.reviewed_at = Some(proposal.updated_at);
