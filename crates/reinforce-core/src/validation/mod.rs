@@ -219,6 +219,17 @@ pub(crate) fn staged_resource<'a>(snapshot: &'a Snapshot, id: &ResourceId) -> Op
         .map(|entry| &entry.value)
 }
 
+pub(crate) fn resource_for(
+    snapshot: &Snapshot,
+    view: &dyn StoreView,
+    id: &ResourceId,
+) -> Result<Option<Resource>> {
+    Ok(match staged_resource(snapshot, id) {
+        Some(resource) => Some(resource.clone()),
+        None => view.resource(id)?,
+    })
+}
+
 pub(crate) fn resource_exists(
     snapshot: &Snapshot,
     view: &dyn StoreView,

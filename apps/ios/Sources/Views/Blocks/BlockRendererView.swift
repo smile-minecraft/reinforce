@@ -29,6 +29,13 @@ struct BlockRendererView: View {
                 blobURL: resolveBlobURL(resourceId),
                 l10n: l10n
             )
+        case .image(let resourceId, let alt, let caption):
+            ImageViewBlockView(
+                resourceId: resourceId,
+                alt: alt,
+                caption: caption,
+                blobURL: resolveBlobURL(resourceId)
+            )
         case .interactivePins(let resourceId, let overlayResourceId, let pins):
             InteractivePinsBlockView(
                 resourceId: resourceId,

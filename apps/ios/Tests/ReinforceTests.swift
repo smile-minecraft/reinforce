@@ -68,6 +68,35 @@ final class ReinforceTests: XCTestCase {
         XCTAssertFalse(neighbors.isEmpty)
     }
 
+    func testImageContentBlockDecodeAndRoundTrip() throws {
+        let resourceId = "01a21714-c98c-7bfe-8cf8-a60b84573f56"
+        let json = """
+        [{"type":"image","resource_id":"\(resourceId)","alt":"示意圖","caption":"圖 1"}]
+        """
+        let blocks = ContentBlock.decodeArray(from: json)
+        XCTAssertEqual(blocks.count, 1)
+        guard case .image(let parsedId, let alt, let caption) = blocks.first else {
+            return XCTFail("Expected image block")
+        }
+        XCTAssertEqual(parsedId, resourceId)
+        XCTAssertEqual(alt, "示意圖")
+        XCTAssertEqual(caption, "圖 1")
+        XCTAssertEqual(blocks.first?.plainSummary, "示意圖")
+
+        let defaults = ContentBlock.decodeArray(
+            from: #"[{"type":"image","resource_id":"01a21714-c98c-7bfe-8cf8-a60b84573f56"}]"#
+        )
+        guard case .image(_, let emptyAlt, let nilCaption) = defaults.first else {
+            return XCTFail("Expected image block with defaults")
+        }
+        XCTAssertEqual(emptyAlt, "")
+        XCTAssertNil(nilCaption)
+
+        let data = try JSONEncoder().encode(blocks)
+        let roundTrip = try JSONDecoder().decode([ContentBlock].self, from: data)
+        XCTAssertEqual(roundTrip, blocks)
+    }
+
     func testAllFiveQuizModesAndPersistenceAcrossReopen() throws {
         let dbPath = tempDir.appendingPathComponent("persist.db").path
         let blobsPath = tempDir.appendingPathComponent("blobs").path

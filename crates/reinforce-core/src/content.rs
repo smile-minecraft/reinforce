@@ -102,6 +102,13 @@ pub enum ContentBlock {
         resource_id: ResourceId,
         masks: Vec<OcclusionMask>,
     },
+    Image {
+        resource_id: ResourceId,
+        #[serde(default)]
+        alt: String,
+        #[serde(default)]
+        caption: Option<String>,
+    },
     InteractivePins {
         resource_id: ResourceId,
         overlay_resource_id: Option<ResourceId>,
@@ -248,6 +255,10 @@ pub fn search_text_for_blocks(blocks: &[ContentBlock]) -> String {
             ContentBlock::Diagram { source, .. } => parts.push(source),
             ContentBlock::ImageOcclusion { masks, .. } => {
                 parts.extend(masks.iter().map(|mask| mask.group_id.as_str()));
+            }
+            ContentBlock::Image { alt, caption, .. } => {
+                parts.push(alt);
+                parts.extend(caption.as_deref());
             }
             ContentBlock::InteractivePins { pins, .. } => {
                 for pin in pins {
@@ -441,6 +452,11 @@ mod tests {
                     },
                 }],
             },
+            ContentBlock::Image {
+                resource_id: ResourceId::generate(),
+                alt: "橫斷面示意圖".to_owned(),
+                caption: Some("圖 1：細胞結構".to_owned()),
+            },
             ContentBlock::InteractivePins {
                 resource_id: ResourceId::generate(),
                 overlay_resource_id: None,
@@ -465,6 +481,8 @@ mod tests {
             "\\alpha",
             "A --> B",
             "外膜",
+            "橫斷面示意圖",
+            "圖 1：細胞結構",
             "鈉幫浦",
             "Na/K ATPase",
             "消耗 ATP",
@@ -477,9 +495,11 @@ mod tests {
             "math",
             "diagram",
             "image_occlusion",
+            "image",
             "interactive_pins",
             "resource_id",
             "svg_cache",
+            "caption",
             "type",
         ] {
             assert!(
@@ -487,5 +507,26 @@ mod tests {
                 "unexpected JSON token {absent} in {text}"
             );
         }
+    }
+
+    #[test]
+    fn image_block_defaults_alt_and_caption() {
+        let id = ResourceId::generate();
+        let json = format!(r#"{{"type":"image","resource_id":"{}"}}"#, id.as_str());
+        let block: ContentBlock = serde_json::from_str(&json).expect("image block");
+        assert_eq!(
+            block,
+            ContentBlock::Image {
+                resource_id: id.clone(),
+                alt: String::new(),
+                caption: None,
+            }
+        );
+
+        let encoded = serde_json::to_value(&block).expect("encoded image block");
+        assert_eq!(encoded["type"], "image");
+        assert_eq!(encoded["resource_id"], id.as_str());
+        assert_eq!(encoded["alt"], "");
+        assert!(encoded["caption"].is_null());
     }
 }

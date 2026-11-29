@@ -238,7 +238,18 @@
         "h": { "type": "number", "minimum": 0, "maximum": 1 }
       }
     },
-    "blocks": { "type": "array", "items": { "type": "object", "required": ["type"] } },
+    "blocks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["type"],
+        "properties": {
+          "type": {
+            "enum": ["markdown", "math", "diagram", "image_occlusion", "image", "interactive_pins"]
+          }
+        }
+      }
+    },
     "endpoint": {
       "type": "object",
       "required": ["kind", "id"],

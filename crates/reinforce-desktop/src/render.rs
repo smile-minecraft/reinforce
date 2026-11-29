@@ -184,6 +184,18 @@ fn sanitize(value: &str) -> String {
         .collect()
 }
 
+/// Fits a content image into the reading column without enlarging it. Images
+/// without a recorded size get a 16:10 box and are letterboxed inside it.
+pub fn figure_size(size: Option<(f32, f32)>) -> (f32, f32) {
+    const MAX_WIDTH: f32 = 620.0;
+    const MAX_HEIGHT: f32 = 520.0;
+    let Some((width, height)) = size else {
+        return (MAX_WIDTH, MAX_WIDTH / 1.6);
+    };
+    let scale = (MAX_WIDTH / width).min(MAX_HEIGHT / height).min(1.0);
+    (width * scale, height * scale)
+}
+
 /// Reads the intrinsic size of an SVG file in points, which is what GPUI uses
 /// to preserve the aspect ratio of pre-rendered math.
 pub fn svg_size(path: &Path) -> Option<(f32, f32)> {
@@ -237,5 +249,14 @@ mod tests {
     #[test]
     fn unknown_latex_is_reported_instead_of_drawn() {
         assert!(math_source("\\begin{unknownenv}", false).is_none());
+    }
+
+    #[test]
+    fn content_images_keep_their_aspect_ratio() {
+        assert_eq!(figure_size(Some((1240.0, 620.0))), (620.0, 310.0));
+        assert_eq!(figure_size(Some((200.0, 100.0))), (200.0, 100.0));
+        let (width, height) = figure_size(Some((1000.0, 2000.0)));
+        assert_eq!((width, height), (260.0, 520.0));
+        assert_eq!(figure_size(None), (620.0, 387.5));
     }
 }

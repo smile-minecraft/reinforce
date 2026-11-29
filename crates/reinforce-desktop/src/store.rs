@@ -311,6 +311,17 @@ impl Store {
         Ok(self.blob_path(resource.sha256.as_str()))
     }
 
+    /// Stored pixel size of a resource, when the importer recorded one.
+    pub fn resource_size(&self, resource_id: &ResourceId) -> Option<(f32, f32)> {
+        let resource = content_store::get_resource(self.connection(), resource_id).ok()??;
+        match (resource.width, resource.height) {
+            (Some(width), Some(height)) if width > 0 && height > 0 => {
+                Some((width as f32, height as f32))
+            }
+            _ => None,
+        }
+    }
+
     /// Publishes a standard bundle (a `bundle.jsonl` file or a directory that
     /// holds one) and copies its referenced assets into the blob directory.
     pub fn import_bundle(&mut self, path: impl AsRef<Path>) -> Result<ImportSummary> {

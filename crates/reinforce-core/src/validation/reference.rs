@@ -1,9 +1,9 @@
 use crate::content::{ContentBlock, EdgeEndpoint, OutlineNode};
-use crate::primitives::{Result, Verification};
+use crate::primitives::{ResourceKind, Result, Verification};
 use crate::validation::{
     Snapshot, Staged, StoreView, ValidationError, ValidationRule, anchor_exists,
     knowledge_card_exists, question_card_exists, question_card_for, resource_dimensions,
-    resource_exists,
+    resource_exists, resource_for,
 };
 
 /// Relative tolerance: base and overlay may differ by at most 1% in width/height ratio.
@@ -33,6 +33,29 @@ fn check_resource<T>(
 ) -> Result<()> {
     if !resource_exists(snapshot, view, id)? {
         push_missing(errors, entry, field_path, "resource", id);
+    }
+    Ok(())
+}
+
+fn check_image_resource<T>(
+    snapshot: &Snapshot,
+    view: &dyn StoreView,
+    entry: &Staged<T>,
+    id: &crate::ResourceId,
+    field_path: impl Into<String>,
+    errors: &mut Vec<ValidationError>,
+) -> Result<()> {
+    let field_path = field_path.into();
+    match resource_for(snapshot, view, id)? {
+        None => push_missing(errors, entry, field_path, "resource", id),
+        Some(resource) if resource.kind != ResourceKind::Image => {
+            errors.push(entry.error(
+                ValidationRule::ReferentialIntegrity,
+                field_path,
+                format!("resource {id} must have kind image"),
+            ));
+        }
+        Some(_) => {}
     }
     Ok(())
 }
@@ -100,6 +123,16 @@ fn check_blocks<T>(
             }
             ContentBlock::ImageOcclusion { resource_id, .. } => {
                 check_resource(
+                    snapshot,
+                    view,
+                    entry,
+                    resource_id,
+                    format!("{prefix}[{index}].resource_id"),
+                    errors,
+                )?;
+            }
+            ContentBlock::Image { resource_id, .. } => {
+                check_image_resource(
                     snapshot,
                     view,
                     entry,

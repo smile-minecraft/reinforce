@@ -76,7 +76,8 @@ A source locator on a resource. `anchor_kind` is `pdf_page`, `rect`, or
 
 An atomic card. `blocks` is an array of tagged blocks: `markdown` (`text`),
 `math` (`latex`, `display`), `diagram` (`source`, `syntax`, `svg_cache`,
-`node_bindings`), `image_occlusion` (`resource_id`, `masks`), and
+`node_bindings`), `image_occlusion` (`resource_id`, `masks`), `image`
+(`resource_id`, `alt`, `caption`; `alt` and `caption` default to empty/absent), and
 `interactive_pins` (`resource_id`, `overlay_resource_id`, `pins`). `status` is
 `draft`, `staging`, `published`, or `archived`; `verification` is `unchecked` or
 `verified`. `topics`, `anchor_ids`, `metadata`, and `unsure_count` complete the
