@@ -539,6 +539,85 @@ async fn dollar_text_round_trips_through_check_build_and_import() {
 }
 
 #[test]
+fn nfd_file_names_and_references_normalize_to_nfc() {
+    const NFC: &str = "café-が";
+    const NFD: &str = "cafe\u{301}-か\u{3099}";
+
+    let directory = tempdir("nfd");
+    let composed = directory.path().join("composed");
+    init_workspace(&composed, "physiology");
+    write_fixture(&composed);
+
+    // Rename the unreferenced extra card to a composed name, then reference it
+    // once with the composed and once with the decomposed spelling.
+    fs::rename(
+        composed.join("content/cards/extra.toml"),
+        composed.join(format!("content/cards/{NFC}.toml")),
+    )
+    .expect("rename card to NFC");
+    let note = composed.join("content/notes/overview.toml");
+    let mut body = fs::read_to_string(&note).expect("read note");
+    body.push_str(&format!(
+        "\n[[outline.children.children]]\ntype = \"card_ref\"\ncard_id = \"$card/{NFC}\"\n\n[[outline.children.children]]\ntype = \"card_ref\"\ncard_id = \"$card/{NFD}\"\n"
+    ));
+    fs::write(&note, body).expect("write note");
+
+    let output = run(&composed, &["check", ".", "--json"]);
+    assert_eq!(output.status.code(), Some(0), "composed check: {output:?}");
+    let composed_out = directory.path().join("out-composed");
+    assert!(build(&composed, &composed_out).status.success());
+    let composed_id = bundle_lines(&composed_out)
+        .into_iter()
+        .find(|line| line["data"]["title"] == "Extra card")
+        .and_then(|line| line["data"]["id"].as_str().map(str::to_owned))
+        .expect("composed card id");
+    assert_uuidv7(&composed_id);
+
+    // Recreate the same workspace with a decomposed file name. APFS keeps the
+    // spelling the file was created with; ext4 does as well.
+    let decomposed = directory.path().join("decomposed");
+    copy_dir(&composed, &decomposed);
+    let composed_path = decomposed.join(format!("content/cards/{NFC}.toml"));
+    let decomposed_path = decomposed.join(format!("content/cards/{NFD}.toml"));
+    let card = fs::read(&composed_path).expect("read composed card");
+    fs::remove_file(&composed_path).expect("remove composed card");
+    fs::write(&decomposed_path, card).expect("write decomposed card");
+    let stored: Vec<String> = fs::read_dir(decomposed.join("content/cards"))
+        .expect("cards dir")
+        .map(|entry| {
+            entry
+                .expect("card entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    assert!(
+        stored.contains(&format!("{NFD}.toml")),
+        "the decomposed file name must reach the scanner: {stored:?}"
+    );
+
+    let output = run(&decomposed, &["check", ".", "--json"]);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "decomposed check: {output:?}"
+    );
+    let decomposed_out = directory.path().join("out-decomposed");
+    assert!(build(&decomposed, &decomposed_out).status.success());
+    let decomposed_id = bundle_lines(&decomposed_out)
+        .into_iter()
+        .find(|line| line["data"]["title"] == "Extra card")
+        .and_then(|line| line["data"]["id"].as_str().map(str::to_owned))
+        .expect("decomposed card id");
+    assert_uuidv7(&decomposed_id);
+    assert_eq!(
+        decomposed_id, composed_id,
+        "NFD and NFC file names must share one id"
+    );
+}
+
+#[test]
 fn unicode_keys_build_safe_aliases_and_references() {
     let directory = tempdir("unicode");
     let workspace = directory.path().join("ws");

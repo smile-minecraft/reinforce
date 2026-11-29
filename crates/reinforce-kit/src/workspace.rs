@@ -132,6 +132,15 @@ pub fn validate_key(key: &str) -> std::result::Result<(), String> {
     Ok(())
 }
 
+/// Normalizes a key to NFC and validates it. File names and references both go
+/// through this so NFD input (macOS gives decompositions such as `e` + U+0301)
+/// is accepted and looked up under the same key as NFC input.
+pub fn canonical_key(key: &str) -> std::result::Result<String, String> {
+    let key = crate::id::normalize_key(key);
+    validate_key(&key)?;
+    Ok(key)
+}
+
 /// Windows reserves device names regardless of extension, so `con.txt` is as
 /// unusable as `con`.
 fn is_windows_reserved(key: &str) -> bool {
@@ -334,11 +343,13 @@ pub fn scan_entities(root: &Path, errors: &mut Vec<Diagnostic>) -> Vec<EntityFil
                     continue;
                 }
             };
-            if let Err(message) = validate_key(&key) {
-                errors.push(Diagnostic::error(Some(display), "", message));
-                continue;
-            }
-            let key = crate::id::normalize_key(&key);
+            let key = match canonical_key(&key) {
+                Ok(key) => key,
+                Err(message) => {
+                    errors.push(Diagnostic::error(Some(display), "", message));
+                    continue;
+                }
+            };
             let identity = crate::id::key_identity(&key);
             if let Some((previous_key, previous_display)) = seen.get(&identity) {
                 errors.push(Diagnostic::error(
@@ -367,6 +378,7 @@ pub struct AssetFile {
     pub path: PathBuf,
     pub display: String,
 }
+
 /// Recursively lists regular files under `assets/`, skipping hidden entries.
 /// Symlinked files are followed only when they stay inside the workspace;
 /// symlinked directories are rejected to keep the walk finite.
@@ -513,5 +525,15 @@ mod tests {
         assert!(validate_key("..a").is_err());
         assert!(validate_key("a/b").is_err());
         assert!(validate_key("a b").is_err());
+    }
+
+    #[test]
+    fn canonical_key_accepts_nfd_and_returns_nfc() {
+        let nfd = "cafe\u{301}-か\u{3099}";
+        let nfc = "café-が";
+        assert_eq!(canonical_key(nfd), Ok(nfc.to_owned()));
+        assert_eq!(canonical_key(nfc), Ok(nfc.to_owned()));
+        // The raw decomposed key is still rejected by the character check.
+        assert!(validate_key(nfd).is_err());
     }
 }

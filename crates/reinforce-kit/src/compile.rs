@@ -505,8 +505,8 @@ fn parse_reference(text: &str) -> Option<(Kind, String)> {
         return None;
     }
     let kind = Kind::from_token(kind_token)?;
-    workspace::validate_key(key).ok()?;
-    Some((kind, crate::id::normalize_key(key)))
+    let key = workspace::canonical_key(key).ok()?;
+    Some((kind, key))
 }
 
 fn resolve_references(
