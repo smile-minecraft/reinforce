@@ -42,7 +42,7 @@ COPY --from=rust-builder /app/target/release/reinforce-plugin-tikz /usr/local/bi
 COPY --from=rust-builder /app/target/release/reinforce-plugin-acp /usr/local/bin/reinforce-plugin-acp
 
 ENV REINFORCE_HOST=0.0.0.0 \
-    REINFORCE_PORT=3000 \
+    REINFORCE_PORT=2486 \
     REINFORCE_DB=/data/reinforce.db \
     REINFORCE_BLOBS=/data/blobs \
     REINFORCE_FONTS=/data/fonts
@@ -51,7 +51,7 @@ USER reinforce
 WORKDIR /data
 
 VOLUME ["/data"]
-EXPOSE 3000
+EXPOSE 2486
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD curl -fsS "http://127.0.0.1:${REINFORCE_PORT}/api/meta" || exit 1
