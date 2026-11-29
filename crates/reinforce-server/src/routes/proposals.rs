@@ -3,13 +3,14 @@ use std::str::FromStr;
 use axum::Json;
 use axum::Router;
 use axum::extract::State;
+use axum::middleware::from_fn;
 use axum::routing::{get, patch, post};
+use reinforce_core::auth::AgentPermission;
 use reinforce_core::content_store;
 use reinforce_core::primitives::{ProposalId, ProposalStatus};
 use reinforce_core::proposal::batch::snapshot_from_payload;
 use reinforce_core::proposal::{
-    ApprovalOptions, BatchOperation, SubmitOutcome, approve_batch, batch_from_proposal,
-    reject_batch, submit_batch_for_user,
+    ApprovalOptions, BatchOperation, approve_batch, batch_from_proposal, reject_batch,
 };
 use reinforce_core::validation::{
     Actor, ValidationError, ValidationReport, ValidationRule, validate_snapshot,
@@ -18,14 +19,25 @@ use reinforce_core::{BatchPayload, Error as CoreError, Proposal, ResourceId, Tim
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::auth::Principal;
+use crate::auth::{
+    MaybeTokenPrincipal, Principal, require_propose_bearer, require_read_bearer,
+};
 use crate::error::{ApiError, ApiResult, JsonBody, PathParam, QueryParams};
 use crate::state::AppState;
 
 pub fn router() -> Router<AppState> {
-    Router::new()
-        .route("/proposals", get(list_proposals).post(submit))
+    // Token-aware routes are listed explicitly. Approve, reject and edit
+    // handlers below remain cookie-only.
+    let token_reads = Router::new()
+        .route("/proposals", get(list_proposals))
         .route("/proposals/{id}", get(get_proposal))
+        .layer(from_fn(require_read_bearer));
+    let token_submit = Router::new()
+        .route("/proposals", post(submit))
+        .layer(from_fn(require_propose_bearer));
+    Router::new()
+        .merge(token_reads)
+        .merge(token_submit)
         .route("/proposals/{id}/approve", post(approve))
         .route("/proposals/{id}/reject", post(reject))
         .route("/proposals/{id}/pins", patch(adjust_pins))
@@ -120,7 +132,14 @@ async fn list_proposals(
     QueryParams(query): QueryParams<ListQuery>,
     principal: Principal,
 ) -> ApiResult<Json<Vec<Proposal>>> {
-    if !principal.policy.can_review_any_proposal() && !principal.policy.can_submit_any_proposal() {
+    let token_can_read = principal
+        .policy
+        .has_agent_permission(AgentPermission::Read)
+        && principal.policy.token_restriction.is_some();
+    if !token_can_read
+        && !principal.policy.can_review_any_proposal()
+        && !principal.policy.can_submit_any_proposal()
+    {
         return Err(ApiError::forbidden(
             "contributor or reviewer access is required to view proposals",
         ));
@@ -152,7 +171,14 @@ async fn get_proposal(
     PathParam(id): PathParam<ProposalId>,
     principal: Principal,
 ) -> ApiResult<Json<Proposal>> {
-    if !principal.policy.can_review_any_proposal() && !principal.policy.can_submit_any_proposal() {
+    let token_can_read = principal
+        .policy
+        .has_agent_permission(AgentPermission::Read)
+        && principal.policy.token_restriction.is_some();
+    if !token_can_read
+        && !principal.policy.can_review_any_proposal()
+        && !principal.policy.can_submit_any_proposal()
+    {
         return Err(ApiError::forbidden(
             "contributor or reviewer access is required to view proposals",
         ));
@@ -250,6 +276,7 @@ async fn edit_operation(
 async fn submit(
     State(state): State<AppState>,
     principal: Principal,
+    MaybeTokenPrincipal(token_principal): MaybeTokenPrincipal,
     JsonBody(request): JsonBody<SubmitBatch>,
 ) -> ApiResult<Json<Proposal>> {
     let actor = if principal.policy.is_owner() {
@@ -260,7 +287,11 @@ async fn submit(
         }
     };
     let submitter_id = principal.user_id.clone();
-    let policy = principal.policy;
+    let policy = principal.policy.clone();
+    let token_identity = token_principal
+        .0
+        .as_ref()
+        .map(|token| token.1.clone());
     let proposal = state
         .with_db(move |database| {
             if !policy
@@ -270,14 +301,16 @@ async fn submit(
                     "contributor access for all target subjects and referenced resources is required",
                 ));
             }
-            match submit_batch_for_user(
+            match reinforce_core::submit_batch_with_optional_publish(
                 database.connection_mut(),
                 actor,
                 Some(submitter_id),
                 request.operations,
+                Some(&policy),
+                token_identity.as_ref(),
             )? {
-                SubmitOutcome::Accepted { proposal } => Ok(proposal),
-                SubmitOutcome::Rejected { errors } => Err(ApiError::validation(errors)),
+                reinforce_core::AutoSubmitOutcome::Accepted { proposal, .. } => Ok(proposal),
+                reinforce_core::AutoSubmitOutcome::Rejected { errors } => Err(ApiError::validation(errors)),
             }
         })
         .await?;
@@ -290,6 +323,7 @@ async fn approve(
     principal: Principal,
     JsonBody(request): JsonBody<ApproveRequest>,
 ) -> ApiResult<Json<Proposal>> {
+    let user_id = principal.user_id.clone();
     let proposal = state
         .with_db(move |database| {
             let existing = content_store::get_proposal(database.connection(), &id)?
@@ -302,6 +336,12 @@ async fn approve(
                     "reviewer access for all proposal subjects is required to approve",
                 ));
             }
+            let reviewer_name = reinforce_core::auth::user_by_id(
+                database.connection(),
+                &user_id,
+            )?
+            .map(|user| user.display_name)
+            .unwrap_or_else(|| format!("user:{user_id}"));
             match approve_batch(
                 database.connection_mut(),
                 &id,
@@ -310,7 +350,13 @@ async fn approve(
                     promote_verified: request.promote_verified,
                 },
             )? {
-                reinforce_core::ApprovalOutcome::Applied { proposal, .. } => Ok(proposal),
+                reinforce_core::ApprovalOutcome::Applied { proposal, .. } => {
+                    let mut proposal = proposal;
+                    proposal.reviewed_by_user_id = Some(user_id);
+                    proposal.reviewed_by_name = Some(reviewer_name);
+                    content_store::update_proposal(database.connection(), &proposal)?;
+                    Ok(proposal)
+                }
                 reinforce_core::ApprovalOutcome::Rejected { errors, .. } => {
                     Err(ApiError::validation(errors))
                 }
@@ -329,6 +375,7 @@ async fn reject(
     if request.review_note.trim().is_empty() {
         return Err(ApiError::bad_request("review_note", "cannot be empty"));
     }
+    let user_id = principal.user_id.clone();
     let proposal = state
         .with_db(move |database| {
             let existing = content_store::get_proposal(database.connection(), &id)?
@@ -341,11 +388,22 @@ async fn reject(
                     "reviewer access for all proposal subjects is required to reject",
                 ));
             }
-            Ok(reject_batch(
+            let mut proposal = reject_batch(
                 database.connection(),
                 &id,
                 &request.review_note,
-            )?)
+            )?;
+            let reviewer_name = reinforce_core::auth::user_by_id(
+                database.connection(),
+                &user_id,
+            )?
+            .map(|user| user.display_name)
+            .unwrap_or_else(|| format!("user:{user_id}"));
+            proposal.reviewed_by_user_id = Some(user_id);
+            proposal.reviewed_by_name = Some(reviewer_name);
+            proposal.reviewed_at = Some(proposal.updated_at);
+            content_store::update_proposal(database.connection(), &proposal)?;
+            Ok(proposal)
         })
         .await?;
     Ok(Json(proposal))

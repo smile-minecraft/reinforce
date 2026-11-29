@@ -339,8 +339,18 @@ pub struct Proposal {
     pub submitted_by: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub submitted_by_user_id: Option<crate::primitives::UserId>,
+    #[serde(default)]
+    pub submitted_by_token_id: Option<String>,
     pub status: ProposalStatus,
     pub review_note: Option<String>,
+    #[serde(default)]
+    pub reviewed_by_user_id: Option<crate::primitives::UserId>,
+    #[serde(default)]
+    pub reviewed_by_token_id: Option<String>,
+    #[serde(default)]
+    pub reviewed_by_name: Option<String>,
+    #[serde(default)]
+    pub reviewed_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     pub sync_cursor: i64,

@@ -24,6 +24,7 @@ use state::AppState;
 pub fn app(state: AppState) -> Router {
     routes::router()
         .merge(mcp::http_router(state.clone()))
+        .layer(axum::middleware::from_fn(crate::auth::bearer_allowlist_gate))
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             guard::check_origin,

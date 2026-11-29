@@ -6,13 +6,15 @@
 //! on `subject_groups` (inherited down the folder tree) and individual
 //! `subject` names, then intersect with any MCP agent token restrictions.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
 
 use crate::content::{ContentBlock, EdgeEndpoint, Proposal};
-use crate::db::auth::{AgentTokenScope, Role, ScopeKind, credential_by_user_id, list_user_grants};
+use crate::db::auth::{
+    AgentPermission, Role, ScopeKind, credential_by_user_id, list_user_grants,
+};
 use crate::db::content as content_store;
 use crate::db::subject_groups::{SubjectGroup, list_subject_groups};
 use crate::primitives::{
@@ -23,7 +25,7 @@ use crate::proposal::{BatchOperation, OperationKind, StoredOperation, batch_from
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TokenRestriction {
-    pub scope: AgentTokenScope,
+    pub permissions: BTreeSet<AgentPermission>,
     pub subject_group_id: Option<SubjectGroupId>,
     /// When `Some`, every subject outside this set resolves to `Role::None`.
     pub allowed_subjects: Option<HashSet<String>>,
@@ -56,7 +58,7 @@ impl AccessPolicy {
     pub fn resolve(
         connection: &Connection,
         user_id: &UserId,
-        token_scope: Option<AgentTokenScope>,
+        token_permissions: Option<BTreeSet<AgentPermission>>,
         token_subject_group_id: Option<&SubjectGroupId>,
     ) -> Result<Option<Self>> {
         let Some(credential) = credential_by_user_id(connection, user_id)? else {
@@ -92,7 +94,7 @@ impl AccessPolicy {
             }
         }
 
-        let token_restriction = token_scope.map(|scope| {
+        let token_restriction = token_permissions.map(|permissions| {
             let allowed_subjects = token_subject_group_id.map(|group_id| {
                 let mut set = HashSet::new();
                 for descendant_id in tree.descendants_inclusive(group_id) {
@@ -103,7 +105,7 @@ impl AccessPolicy {
                 set
             });
             TokenRestriction {
-                scope,
+                permissions,
                 subject_group_id: token_subject_group_id.cloned(),
                 allowed_subjects,
             }
@@ -212,12 +214,51 @@ impl AccessPolicy {
             .all(|subject| allowed.contains(subject))
     }
 
-    pub fn can_submit_proposal_for_subject(&self, subject: &str) -> bool {
-        if self
+    fn token_has_permission(&self, permission: AgentPermission) -> bool {
+        self.token_restriction
+            .as_ref()
+            .is_some_and(|restriction| restriction.permissions.contains(&permission))
+    }
+
+    /// Explicit capability check used by the HTTP bearer-token allowlist.
+    pub fn has_agent_permission(&self, permission: AgentPermission) -> bool {
+        self.token_has_permission(permission)
+    }
+
+    /// True when the caller may read study reports. Human sessions keep their
+    /// existing behavior; agent tokens need the explicit `study` permission.
+    pub fn can_use_study(&self) -> bool {
+        self.token_restriction
+            .as_ref()
+            .is_none_or(|restriction| restriction.permissions.contains(&AgentPermission::Study))
+    }
+
+    /// Resource uploads are a separate capability from proposal submission.
+    pub fn can_upload(&self) -> bool {
+        if self.token_restriction.is_none() {
+            return self.can_submit_any_proposal();
+        }
+        if !self.token_has_permission(AgentPermission::Upload) {
+            return false;
+        }
+        if let Some(allowed) = self
             .token_restriction
             .as_ref()
-            .is_some_and(|restriction| restriction.scope == AgentTokenScope::ReadOnly)
+            .and_then(|restriction| restriction.allowed_subjects.as_ref())
         {
+            return allowed
+                .iter()
+                .any(|subject| self.effective_role_for_subject(subject) >= Role::Contributor);
+        }
+        self.base_role >= Role::Contributor
+            || self
+                .subject_roles
+                .values()
+                .any(|role| *role >= Role::Contributor)
+    }
+
+    pub fn can_submit_proposal_for_subject(&self, subject: &str) -> bool {
+        if self.token_restriction.is_some() && !self.token_has_permission(AgentPermission::Propose) {
             return false;
         }
         self.effective_role_for_subject(subject) >= Role::Contributor
@@ -225,11 +266,7 @@ impl AccessPolicy {
 
     /// Whether the caller can submit proposals at all (for at least one scope).
     pub fn can_submit_any_proposal(&self) -> bool {
-        if self
-            .token_restriction
-            .as_ref()
-            .is_some_and(|restriction| restriction.scope == AgentTokenScope::ReadOnly)
-        {
+        if self.token_restriction.is_some() && !self.token_has_permission(AgentPermission::Propose) {
             return false;
         }
         if let Some(allowed) = self
@@ -479,6 +516,150 @@ impl AccessPolicy {
             return Ok(false);
         }
         self.can_reference_existing_media(connection, &scope)
+    }
+
+    /// Highest role the caller holds globally or on any subject, used when
+    /// deciding which agent permissions they may grant.
+    fn highest_role(&self) -> Role {
+        self.subject_roles
+            .values()
+            .copied()
+            .max()
+            .unwrap_or(Role::None)
+            .max(self.base_role)
+    }
+
+    /// Whether the caller may grant each requested agent permission right now.
+    pub fn can_grant_agent_permissions(&self, permissions: &BTreeSet<AgentPermission>) -> bool {
+        if permissions.contains(&AgentPermission::Review) && !self.is_owner() {
+            return false;
+        }
+        let highest = self.highest_role();
+        if (permissions.contains(&AgentPermission::Propose)
+            || permissions.contains(&AgentPermission::Upload))
+            && highest < Role::Contributor
+        {
+            return false;
+        }
+        if permissions.contains(&AgentPermission::Publish) && highest < Role::Reviewer {
+            return false;
+        }
+        true
+    }
+
+    /// Whether a token may auto-publish a batch. Publishing requires the token
+    /// capability and reviewer rights on every affected subject, including
+    /// subjects of entities the batch overwrites.
+    pub fn can_publish_operations_with_db(
+        &self,
+        connection: &Connection,
+        operations: &[BatchOperation],
+    ) -> Result<bool> {
+        if !self.token_has_permission(AgentPermission::Publish) {
+            return Ok(false);
+        }
+        let stored: Vec<StoredOperation> = operations
+            .iter()
+            .map(|op| StoredOperation {
+                op: op.kind(),
+                temp_ref: op.temp_ref().map(str::to_owned),
+                id: op
+                    .data()
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+                data: op.data().clone(),
+            })
+            .collect();
+        self.can_publish_stored_operations_with_db(connection, &stored)
+    }
+
+    pub fn can_publish_stored_operations_with_db(
+        &self,
+        connection: &Connection,
+        operations: &[StoredOperation],
+    ) -> Result<bool> {
+        if !self.token_has_permission(AgentPermission::Publish)
+            || !self.can_submit_stored_operations_with_db(connection, operations)?
+        {
+            return Ok(false);
+        }
+        let scope = resolve_stored_operations_scope(connection, operations)?;
+        if scope.subjects.is_empty()
+            || scope.has_unscoped_entity
+            || scope.has_unresolved_endpoint
+            || scope.mutates_existing_resource
+        {
+            return Ok(false);
+        }
+        Ok(scope
+            .subjects
+            .iter()
+            .all(|subject| self.effective_role_for_subject(subject) >= Role::Reviewer))
+    }
+
+    /// Same check as [`Self::can_publish_stored_operations_with_db`] for an
+    /// already stored proposal, used by the second publish entry point.
+    pub fn can_publish_proposal_with_db(
+        &self,
+        connection: &Connection,
+        proposal: &Proposal,
+    ) -> Result<bool> {
+        if !self.token_has_permission(AgentPermission::Publish)
+            || !self.can_view_proposal_with_db(connection, proposal)?
+        {
+            return Ok(false);
+        }
+        let scope = resolve_proposal_scope(connection, proposal)?;
+        if scope.subjects.is_empty()
+            || scope.has_unscoped_entity
+            || scope.has_unresolved_endpoint
+            || scope.mutates_existing_resource
+        {
+            return Ok(false);
+        }
+        Ok(scope
+            .subjects
+            .iter()
+            .all(|subject| self.effective_role_for_subject(subject) >= Role::Reviewer))
+    }
+
+    /// Agent-token review is a separate capability from human review. It never
+    /// widens the existing human `can_review_*` methods.
+    pub fn can_agent_review_proposal_with_db(
+        &self,
+        connection: &Connection,
+        proposal: &Proposal,
+        token_id: &str,
+    ) -> Result<bool> {
+        let Some(restriction) = &self.token_restriction else {
+            return Ok(false);
+        };
+        if !restriction.permissions.contains(&AgentPermission::Review) {
+            return Ok(false);
+        }
+        if proposal.submitted_by_token_id.as_deref() == Some(token_id) {
+            return Ok(false);
+        }
+        if proposal.submitted_by_token_id.is_none()
+            && proposal.submitted_by_user_id.as_ref() == Some(&self.user_id)
+        {
+            return Ok(false);
+        }
+        let scope = resolve_proposal_scope(connection, proposal)?;
+        if scope.subjects.is_empty()
+            || scope.has_unscoped_entity
+            || scope.has_unresolved_endpoint
+            || scope.mutates_existing_resource
+            || !self.token_allows_scope(&scope)
+        {
+            return Ok(false);
+        }
+        Ok(scope
+            .subjects
+            .iter()
+            .all(|subject| self.effective_role_for_subject(subject) >= Role::Reviewer))
     }
 
     /// Whether the caller may preview a resource online (metadata, anchors,
@@ -1385,8 +1566,8 @@ mod tests {
     use super::*;
     use crate::content::{Anchor, KnowledgeCard, Resource};
     use crate::db::auth::{
-        NewAgentToken, ScopeRole, create_user, insert_agent_token, insert_credential,
-        resolve_agent_token_by_hash, set_account_disabled, upsert_user_grant,
+        AgentPermission, NewAgentToken, ScopeRole, create_user, insert_agent_token,
+        insert_credential, resolve_agent_token_by_hash, set_account_disabled, upsert_user_grant,
     };
     use crate::db::content::{insert_anchor, insert_knowledge_card, upsert_resource};
     use crate::db::subject_groups::{create_subject_group, delete_subject_group};
@@ -1485,7 +1666,7 @@ mod tests {
                 user_id: &owner,
                 name: "clinical-only",
                 token_hash: "hash-scoped",
-                scope: AgentTokenScope::Propose,
+                permissions: AgentPermission::default_set(),
                 subject_group_id: Some(&child.id),
                 created_at: now,
             },

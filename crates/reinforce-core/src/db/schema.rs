@@ -1,4 +1,4 @@
-pub const SCHEMA_VERSION: u32 = 5;
+pub const SCHEMA_VERSION: u32 = 6;
 
 pub const SCHEMA: &str = r#"
 -- Content Store: shared, source-grounded entities.
@@ -171,8 +171,13 @@ CREATE TABLE IF NOT EXISTS proposals (
     payload_json TEXT NOT NULL,
     submitted_by TEXT NOT NULL,
     submitted_by_user_id TEXT REFERENCES users(id),
+    submitted_by_token_id TEXT,
     status TEXT NOT NULL CHECK (status IN ('pending','approved','rejected')),
     review_note TEXT,
+    reviewed_by_user_id TEXT REFERENCES users(id),
+    reviewed_by_token_id TEXT,
+    reviewed_by_name TEXT,
+    reviewed_at TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     sync_cursor INTEGER NOT NULL DEFAULT 0
@@ -240,7 +245,7 @@ CREATE TABLE IF NOT EXISTS agent_tokens (
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     name TEXT NOT NULL,
     token_hash TEXT NOT NULL UNIQUE,
-    scope TEXT NOT NULL CHECK (scope IN ('read_only','propose')),
+    permissions_json TEXT NOT NULL,
     subject_group_id TEXT REFERENCES subject_groups(id) ON DELETE CASCADE,
     created_at TEXT NOT NULL,
     last_used_at TEXT

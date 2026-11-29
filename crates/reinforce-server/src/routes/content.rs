@@ -6,6 +6,7 @@ use std::str::FromStr;
 use axum::body::{Body, Bytes};
 use axum::extract::rejection::BytesRejection;
 use axum::extract::{Request, State};
+use axum::middleware::from_fn;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::Response;
 use axum::routing::{get, patch, put};
@@ -32,7 +33,7 @@ use tokio::fs::File;
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio_util::io::ReaderStream;
 
-use crate::auth::Principal;
+use crate::auth::{Principal, require_read_bearer, require_upload_bearer};
 use crate::error::{ApiError, ApiResult, JsonBody, MultipartBody, PathParam, QueryParams};
 use crate::state::AppState;
 
@@ -46,11 +47,12 @@ const MAX_CANVAS_ZOOM: f64 = 4.0;
 const CANVAS_VERSION: u32 = 1;
 
 pub fn router() -> Router<AppState> {
-    Router::new()
+    // Only these read endpoints accept an agent token. Every other content
+    // route below keeps the cookie-only Principal extractor.
+    let reads = Router::new()
         .route("/notes", get(list_notes))
         .route("/notes/{id}", get(get_note))
         .route("/notes/{id}/edges", get(list_note_edges))
-        .route("/notes/{id}/view_settings", put(update_note_view_settings))
         .route("/knowledge_cards", get(list_knowledge_cards))
         .route("/knowledge_cards/{id}", get(get_knowledge_card))
         .route(
@@ -63,26 +65,30 @@ pub fn router() -> Router<AppState> {
         .route("/exam_sets/{id}", get(get_exam_set))
         .route("/question_groups", get(list_question_groups))
         .route("/question_groups/{id}", get(get_question_group))
-        .route(
-            "/subject_groups",
-            get(list_subject_groups).post(create_subject_group),
-        )
-        .route(
-            "/subject_groups/{id}",
-            patch(update_subject_group).delete(delete_subject_group),
-        )
+        .route("/subject_groups", get(list_subject_groups))
         .route("/search", get(search_content))
         .route("/graph/{kind}/{id}/neighbors", get(graph_neighbors))
         .route("/resources/{id}", get(get_resource))
         .route("/resources/{id}/blob", get(stream_blob))
+        .route("/anchors/{id}", get(get_anchor))
+        .layer(from_fn(require_read_bearer));
+
+    Router::new()
+        .merge(reads)
+        .route("/notes/{id}/view_settings", put(update_note_view_settings))
+        .route("/subject_groups", post(create_subject_group))
+        .route(
+            "/subject_groups/{id}",
+            patch(update_subject_group).delete(delete_subject_group),
+        )
         .route(
             "/resources/upload",
             axum::routing::post(upload_resource)
+                .layer(from_fn(require_upload_bearer))
                 // The handler enforces the real per-file cap; this only lifts
                 // axum's 2 MiB default so textbook-sized PDFs can reach it.
                 .layer(axum::extract::DefaultBodyLimit::max(UPLOAD_BODY_LIMIT)),
         )
-        .route("/anchors/{id}", get(get_anchor))
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -1207,9 +1213,9 @@ async fn upload_resource(
     principal: Principal,
     MultipartBody(mut multipart): MultipartBody,
 ) -> ApiResult<Json<Resource>> {
-    if !principal.policy.can_submit_any_proposal() {
+    if !principal.policy.can_upload() {
         return Err(ApiError::forbidden(
-            "contributor or owner access is required to upload resources",
+            "contributor access and the upload permission are required to upload resources",
         ));
     }
     let mut fields = UploadFields::default();

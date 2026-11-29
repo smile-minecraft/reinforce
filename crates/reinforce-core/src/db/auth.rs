@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::str::FromStr;
 
 use rusqlite::{Connection, OptionalExtension, params};
@@ -116,6 +117,72 @@ impl FromStr for ScopeKind {
     }
 }
 
+/// Fine-grained capability of an MCP agent token. `read` is mandatory and
+/// `publish` implies `propose`; the holder's live account role is still an
+/// upper bound on every request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentPermission {
+    Read,
+    Propose,
+    Upload,
+    Publish,
+    Study,
+    Review,
+}
+
+impl AgentPermission {
+    pub const ALL: [Self; 6] = [
+        Self::Read,
+        Self::Propose,
+        Self::Upload,
+        Self::Publish,
+        Self::Study,
+        Self::Review,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::Propose => "propose",
+            Self::Upload => "upload",
+            Self::Publish => "publish",
+            Self::Study => "study",
+            Self::Review => "review",
+        }
+    }
+
+    pub fn default_set() -> BTreeSet<Self> {
+        [Self::Read, Self::Propose, Self::Upload, Self::Study]
+            .into_iter()
+            .collect()
+    }
+
+    pub fn for_scope(scope: AgentTokenScope) -> BTreeSet<Self> {
+        match scope {
+            AgentTokenScope::ReadOnly => [Self::Read, Self::Study].into_iter().collect(),
+            AgentTokenScope::Propose => Self::default_set(),
+        }
+    }
+}
+
+impl FromStr for AgentPermission {
+    type Err = Error;
+
+    fn from_str(value: &str) -> Result<Self> {
+        match value {
+            "read" => Ok(Self::Read),
+            "propose" => Ok(Self::Propose),
+            "upload" => Ok(Self::Upload),
+            "publish" => Ok(Self::Publish),
+            "study" => Ok(Self::Study),
+            "review" => Ok(Self::Review),
+            _ => Err(Error::InvalidValue("agent_permission", value.to_owned())),
+        }
+    }
+}
+
+/// Legacy display-only scope derived from a permission set for existing clients.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentTokenScope {
@@ -130,6 +197,14 @@ impl AgentTokenScope {
             Self::Propose => "propose",
         }
     }
+
+    pub fn from_permissions(permissions: &BTreeSet<AgentPermission>) -> Self {
+        if permissions.contains(&AgentPermission::Propose) {
+            Self::Propose
+        } else {
+            Self::ReadOnly
+        }
+    }
 }
 
 impl FromStr for AgentTokenScope {
@@ -142,6 +217,36 @@ impl FromStr for AgentTokenScope {
             _ => Err(Error::InvalidValue("agent_token_scope", value.to_owned())),
         }
     }
+}
+
+pub fn validate_permissions(permissions: &BTreeSet<AgentPermission>) -> Result<()> {
+    if !permissions.contains(&AgentPermission::Read) {
+        return Err(Error::InvalidValue(
+            "permissions",
+            "read is required".to_owned(),
+        ));
+    }
+    if permissions.contains(&AgentPermission::Publish)
+        && !permissions.contains(&AgentPermission::Propose)
+    {
+        return Err(Error::InvalidValue(
+            "permissions",
+            "publish requires propose".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+fn encode_permissions(permissions: &BTreeSet<AgentPermission>) -> Result<String> {
+    validate_permissions(permissions)?;
+    Ok(serde_json::to_string(permissions)?)
+}
+
+fn decode_permissions(raw: &str, column: usize) -> std::result::Result<BTreeSet<AgentPermission>, rusqlite::Error> {
+    let permissions: BTreeSet<AgentPermission> = serde_json::from_str(raw)
+        .map_err(|error| sql_conversion_error(column, Error::from(error)))?;
+    validate_permissions(&permissions).map_err(|error| sql_conversion_error(column, error))?;
+    Ok(permissions)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -205,10 +310,16 @@ pub struct AgentTokenRecord {
     pub id: String,
     pub user_id: UserId,
     pub name: String,
-    pub scope: AgentTokenScope,
+    pub permissions: BTreeSet<AgentPermission>,
     pub subject_group_id: Option<SubjectGroupId>,
     pub created_at: Timestamp,
     pub last_used_at: Option<Timestamp>,
+}
+
+impl AgentTokenRecord {
+    pub fn scope(&self) -> AgentTokenScope {
+        AgentTokenScope::from_permissions(&self.permissions)
+    }
 }
 
 fn sql_conversion_error(column: usize, error: Error) -> rusqlite::Error {
@@ -888,7 +999,7 @@ pub struct NewAgentToken<'a> {
     pub user_id: &'a UserId,
     pub name: &'a str,
     pub token_hash: &'a str,
-    pub scope: AgentTokenScope,
+    pub permissions: BTreeSet<AgentPermission>,
     pub subject_group_id: Option<&'a SubjectGroupId>,
     pub created_at: Timestamp,
 }
@@ -905,16 +1016,17 @@ pub fn insert_agent_token(
             format!("subject group {group_id} does not exist"),
         ));
     }
+    let permissions_json = encode_permissions(&token.permissions)?;
     connection.execute(
         "INSERT INTO agent_tokens (
-             id, user_id, name, token_hash, scope, subject_group_id, created_at, last_used_at
+             id, user_id, name, token_hash, permissions_json, subject_group_id, created_at, last_used_at
          ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL)",
         params![
             token.id,
             token.user_id,
             token.name,
             token.token_hash,
-            token.scope.as_str(),
+            permissions_json,
             token.subject_group_id,
             token.created_at,
         ],
@@ -923,7 +1035,7 @@ pub fn insert_agent_token(
         id: token.id.to_owned(),
         user_id: token.user_id.clone(),
         name: token.name.to_owned(),
-        scope: token.scope,
+        permissions: token.permissions.clone(),
         subject_group_id: token.subject_group_id.cloned(),
         created_at: token.created_at,
         last_used_at: None,
@@ -931,12 +1043,12 @@ pub fn insert_agent_token(
 }
 
 fn map_agent_token_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AgentTokenRecord> {
+    let permissions_json: String = row.get(3)?;
     Ok(AgentTokenRecord {
         id: row.get(0)?,
         user_id: row.get(1)?,
         name: row.get(2)?,
-        scope: AgentTokenScope::from_str(&row.get::<_, String>(3)?)
-            .map_err(|error| sql_conversion_error(3, error))?,
+        permissions: decode_permissions(&permissions_json, 3)?,
         subject_group_id: row.get(4)?,
         created_at: row.get(5)?,
         last_used_at: row.get(6)?,
@@ -1007,9 +1119,16 @@ pub fn migrate_legacy_agent_tokens_setting(connection: &Connection) -> Result<()
         };
         connection.execute(
             "INSERT OR IGNORE INTO agent_tokens (
-                 id, user_id, name, token_hash, scope, subject_group_id, created_at, last_used_at
-             ) VALUES (?1, ?2, ?3, ?4, 'propose', NULL, ?5, NULL)",
-            params![id, owner_id, name, hash, created_at],
+                 id, user_id, name, token_hash, permissions_json, subject_group_id, created_at, last_used_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, NULL, ?6, NULL)",
+            params![
+                id,
+                owner_id,
+                name,
+                hash,
+                serde_json::to_string(&AgentPermission::default_set())?,
+                created_at
+            ],
         )?;
     }
     delete_setting(connection, SETTING_KEY)?;
@@ -1022,7 +1141,7 @@ pub fn list_agent_tokens_for_user(
 ) -> Result<Vec<AgentTokenRecord>> {
     migrate_legacy_agent_tokens_setting(connection)?;
     let mut statement = connection.prepare(
-        "SELECT id, user_id, name, scope, subject_group_id, created_at, last_used_at
+        "SELECT id, user_id, name, permissions_json, subject_group_id, created_at, last_used_at
          FROM agent_tokens
          WHERE user_id = ?1
          ORDER BY created_at, id",
@@ -1035,7 +1154,7 @@ pub fn list_agent_tokens_for_user(
 pub fn list_all_agent_tokens(connection: &Connection) -> Result<Vec<AgentTokenRecord>> {
     migrate_legacy_agent_tokens_setting(connection)?;
     let mut statement = connection.prepare(
-        "SELECT id, user_id, name, scope, subject_group_id, created_at, last_used_at
+        "SELECT id, user_id, name, permissions_json, subject_group_id, created_at, last_used_at
          FROM agent_tokens
          ORDER BY created_at, id",
     )?;
@@ -1051,7 +1170,7 @@ pub fn get_agent_token_by_id(
     migrate_legacy_agent_tokens_setting(connection)?;
     connection
         .query_row(
-            "SELECT id, user_id, name, scope, subject_group_id, created_at, last_used_at
+            "SELECT id, user_id, name, permissions_json, subject_group_id, created_at, last_used_at
              FROM agent_tokens
              WHERE id = ?1",
             params![id],
@@ -1069,7 +1188,7 @@ pub fn resolve_agent_token_by_hash(
     migrate_legacy_agent_tokens_setting(connection)?;
     connection
         .query_row(
-            "SELECT t.id, t.user_id, t.name, t.scope, t.subject_group_id, t.created_at, t.last_used_at
+            "SELECT t.id, t.user_id, t.name, t.permissions_json, t.subject_group_id, t.created_at, t.last_used_at
              FROM agent_tokens t
              LEFT JOIN credentials c ON c.user_id = t.user_id
              WHERE t.token_hash = ?1 AND (c.user_id IS NULL OR c.disabled_at IS NULL)",
@@ -1125,6 +1244,57 @@ pub fn delete_agent_token_by_hash(
         )?,
     };
     Ok(deleted > 0)
+}
+
+pub struct AgentTokenUpdate<'a> {
+    pub name: Option<&'a str>,
+    pub permissions: Option<&'a BTreeSet<AgentPermission>>,
+    /// `None` keeps the current group; `Some(None)` clears it.
+    pub subject_group_id: Option<Option<&'a SubjectGroupId>>,
+}
+
+/// Updates the mutable fields of one token without changing its secret.
+pub fn update_agent_token(
+    connection: &mut Connection,
+    id: &str,
+    update: AgentTokenUpdate<'_>,
+) -> Result<Option<AgentTokenRecord>> {
+    let transaction =
+        connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let Some(existing) = get_agent_token_by_id(&transaction, id)? else {
+        return Ok(None);
+    };
+    let name = update.name.unwrap_or(&existing.name).to_owned();
+    let permissions = update
+        .permissions
+        .cloned()
+        .unwrap_or_else(|| existing.permissions.clone());
+    let subject_group_id = match update.subject_group_id {
+        None => existing.subject_group_id,
+        Some(group) => group.cloned(),
+    };
+    if let Some(group_id) = &subject_group_id
+        && get_subject_group(&transaction, group_id)?.is_none()
+    {
+        return Err(Error::InvalidValue(
+            "subject_group_id",
+            format!("subject group {group_id} does not exist"),
+        ));
+    }
+    transaction.execute(
+        "UPDATE agent_tokens
+         SET name = ?2, permissions_json = ?3, subject_group_id = ?4
+         WHERE id = ?1",
+        params![
+            id,
+            name,
+            encode_permissions(&permissions)?,
+            subject_group_id,
+        ],
+    )?;
+    let updated = get_agent_token_by_id(&transaction, id)?;
+    transaction.commit()?;
+    Ok(updated)
 }
 
 #[cfg(test)]
@@ -1267,7 +1437,7 @@ mod tests {
                 user_id: &member,
                 name: "bob-mcp",
                 token_hash: "tok-hash-1",
-                scope: AgentTokenScope::Propose,
+                permissions: AgentPermission::default_set(),
                 subject_group_id: None,
                 created_at: now,
             },
@@ -1290,5 +1460,82 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn permission_sets_require_read_and_publish_implies_propose() {
+        let without_read: BTreeSet<_> = [AgentPermission::Propose].into();
+        assert!(validate_permissions(&without_read).is_err());
+        let publish_only: BTreeSet<_> = [AgentPermission::Read, AgentPermission::Publish].into();
+        assert!(validate_permissions(&publish_only).is_err());
+        let valid: BTreeSet<_> = [
+            AgentPermission::Read,
+            AgentPermission::Propose,
+            AgentPermission::Publish,
+        ]
+        .into();
+        assert!(validate_permissions(&valid).is_ok());
+        assert_eq!(AgentTokenScope::from_permissions(&valid), AgentTokenScope::Propose);
+        let read_only = AgentPermission::for_scope(AgentTokenScope::ReadOnly);
+        assert_eq!(read_only, [AgentPermission::Read, AgentPermission::Study].into());
+    }
+
+    #[test]
+    fn token_update_changes_only_supplied_fields() {
+        let mut database = Database::open_in_memory().unwrap();
+        let now = Timestamp::now();
+        let owner = create_user(database.connection(), "owner", now).unwrap();
+        insert_credential(database.connection(), &owner, "owner", "hash", Role::Owner, now).unwrap();
+        let group = create_subject_group(
+            database.connection(),
+            None,
+            "Science",
+            &["physics".to_owned()],
+            0,
+            now,
+        )
+        .unwrap();
+        insert_agent_token(
+            database.connection(),
+            &NewAgentToken {
+                id: "tok-update",
+                user_id: &owner,
+                name: "original",
+                token_hash: "hash-update",
+                permissions: AgentPermission::default_set(),
+                subject_group_id: Some(&group.id),
+                created_at: now,
+            },
+        )
+        .unwrap();
+
+        let renamed = update_agent_token(
+            database.connection_mut(),
+            "tok-update",
+            AgentTokenUpdate {
+                name: Some("renamed"),
+                permissions: None,
+                subject_group_id: None,
+            },
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(renamed.name, "renamed");
+        assert_eq!(renamed.permissions, AgentPermission::default_set());
+        assert_eq!(renamed.subject_group_id.as_ref(), Some(&group.id));
+
+        let cleared = update_agent_token(
+            database.connection_mut(),
+            "tok-update",
+            AgentTokenUpdate {
+                name: None,
+                permissions: None,
+                subject_group_id: Some(None),
+            },
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(cleared.name, "renamed");
+        assert!(cleared.subject_group_id.is_none());
     }
 }
