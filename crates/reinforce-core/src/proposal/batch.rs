@@ -233,6 +233,13 @@ fn is_uuid_v7(value: &str) -> bool {
     value.parse::<ResourceId>().is_ok()
 }
 
+/// A `$`-prefixed string in one of these positions names an entity, so an
+/// alias that does not resolve is an error. Everywhere else `$`-prefixed text
+/// is prose, such as LaTeX, and is kept verbatim.
+fn is_reference_key(key: &str) -> bool {
+    key == "id" || key.ends_with("_id") || key.ends_with("_ids")
+}
+
 fn resolve_refs(
     value: &mut Value,
     refs: &HashMap<String, String>,
@@ -240,17 +247,19 @@ fn resolve_refs(
     index: usize,
     temp_ref: Option<&str>,
     errors: &mut Vec<ValidationError>,
+    reference_position: bool,
 ) {
     match value {
         Value::String(text) if text.starts_with('$') => match refs.get(text) {
             Some(id) => *text = id.clone(),
-            None => errors.push(operation_error(
+            None if reference_position => errors.push(operation_error(
                 index,
                 temp_ref.map(str::to_owned),
                 path,
                 ValidationRule::TempRef,
                 format!("unknown temp_ref {text}"),
             )),
+            None => {}
         },
         Value::Object(map) => {
             for (key, child) in map.iter_mut() {
@@ -261,6 +270,7 @@ fn resolve_refs(
                     index,
                     temp_ref,
                     errors,
+                    is_reference_key(key),
                 );
             }
         }
@@ -273,6 +283,7 @@ fn resolve_refs(
                     index,
                     temp_ref,
                     errors,
+                    reference_position,
                 );
             }
         }
@@ -403,6 +414,7 @@ pub fn prepare(
             item.index,
             item.temp_ref.as_deref(),
             &mut errors,
+            false,
         );
     }
     if !errors.is_empty() {
