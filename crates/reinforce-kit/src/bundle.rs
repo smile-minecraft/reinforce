@@ -14,9 +14,16 @@ use crate::report::Diagnostic;
 pub const BUNDLE_FILE: &str = "bundle.jsonl";
 pub const ASSETS_DIR: &str = "assets";
 
+pub struct ParsedOperation {
+    /// 1-based line number in `bundle.jsonl`, counting blank lines so the
+    /// number matches what an editor shows.
+    pub line: usize,
+    pub operation: BatchOperation,
+}
+
 pub struct ParsedBundle {
     pub file: PathBuf,
-    pub operations: Vec<BatchOperation>,
+    pub operations: Vec<ParsedOperation>,
 }
 
 /// Locates `bundle.jsonl` for both accepted input shapes: a directory that
@@ -58,7 +65,10 @@ pub fn read_operations(
             continue;
         }
         match serde_json::from_str::<BatchOperation>(line) {
-            Ok(operation) => operations.push(operation),
+            Ok(operation) => operations.push(ParsedOperation {
+                line: index + 1,
+                operation,
+            }),
             Err(error) => {
                 failed = true;
                 diagnostics.push(Diagnostic::error(

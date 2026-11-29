@@ -54,13 +54,9 @@ fn sharded_bundle_passes_and_reports_metadata_only_assets() {
     assert_eq!(json["ok"], true);
     assert_eq!(json["source"], "bundle");
     assert_eq!(json["stats"]["assets"]["uploaded"], 2);
-    assert_eq!(
-        json["stats"]["assets"]["missing"]
-            .as_array()
-            .expect("missing")
-            .len(),
-        1,
-        "the metadata-only PDF has no blob: {json}"
+    assert!(
+        json["stats"]["assets"]["missing"].is_null(),
+        "only image resources count as missing artwork: {json}"
     );
     assert_eq!(json["warnings"].as_array().expect("warnings").len(), 1);
 }
@@ -85,6 +81,76 @@ fn flat_asset_layout_is_accepted() {
     assert_eq!(output.status.code(), Some(0), "flat: {output:?}");
     let json = stdout_json(&output);
     assert_eq!(json["stats"]["assets"]["uploaded"], 2);
+}
+
+#[test]
+fn arbitrary_subdirectories_are_scanned() {
+    let directory = tempdir("bundle-nested");
+    let (_, bundle) = built_bundle(&directory);
+    let shard = image_shards(&bundle).into_iter().next().expect("shard");
+    let nested = bundle.join("assets/images/figures/figure.png");
+    fs::create_dir_all(nested.parent().expect("nested parent")).expect("nested dirs");
+    fs::rename(&shard, &nested).expect("move asset deeper");
+    let output = check_bundle(&bundle);
+    assert_eq!(output.status.code(), Some(0), "nested: {output:?}");
+    let json = stdout_json(&output);
+    assert_eq!(json["stats"]["assets"]["uploaded"], 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinked_assets_are_not_followed() {
+    use std::os::unix::fs::symlink;
+
+    let directory = tempdir("bundle-symlink");
+    let (_, bundle) = built_bundle(&directory);
+    let shard = image_shards(&bundle).into_iter().next().expect("shard");
+    let outside = directory.path().join("outside.png");
+    fs::rename(&shard, &outside).expect("move image outside the bundle");
+    symlink(&outside, &shard).expect("symlink asset");
+    let output = check_bundle(&bundle);
+    assert_eq!(output.status.code(), Some(1), "symlink: {output:?}");
+    let json = stdout_json(&output);
+    assert!(
+        json["errors"]
+            .as_array()
+            .expect("errors")
+            .iter()
+            .any(|error| error["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("missing from assets/"))),
+        "a symlinked asset must be treated as missing: {json}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinked_asset_directories_are_not_followed() {
+    use std::os::unix::fs::symlink;
+
+    let directory = tempdir("bundle-symlink-dir");
+    let (_, bundle) = built_bundle(&directory);
+    let shard = image_shards(&bundle).into_iter().next().expect("shard");
+    let shard_dir = shard.parent().expect("shard dir").to_path_buf();
+    let outside_dir = directory.path().join("outside-dir");
+    fs::create_dir_all(&outside_dir).expect("outside dir");
+    let moved = outside_dir.join(shard.file_name().expect("digest"));
+    fs::rename(&shard, &moved).expect("move shard outside");
+    fs::remove_dir(&shard_dir).expect("remove empty shard dir");
+    symlink(&outside_dir, &shard_dir).expect("symlink shard dir");
+    let output = check_bundle(&bundle);
+    assert_eq!(output.status.code(), Some(1), "symlink dir: {output:?}");
+    let json = stdout_json(&output);
+    assert!(
+        json["errors"]
+            .as_array()
+            .expect("errors")
+            .iter()
+            .any(|error| error["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("missing from assets/"))),
+        "a symlinked directory must not be traversed: {json}"
+    );
 }
 
 #[test]
@@ -116,24 +182,104 @@ fn missing_image_asset_fails_but_missing_pdf_only_warns() {
 }
 
 #[test]
-fn corrupted_sharded_asset_fails_the_hash_check() {
+fn image_named_as_its_digest_with_wrong_content_is_missing() {
     let directory = tempdir("bundle-corrupt");
     let (_, bundle) = built_bundle(&directory);
     let shard = image_shards(&bundle).into_iter().next().expect("shard");
+    let digest = shard
+        .file_name()
+        .expect("digest")
+        .to_string_lossy()
+        .into_owned();
     fs::write(&shard, b"different bytes").expect("corrupt shard");
     let output = check_bundle(&bundle);
     assert_eq!(output.status.code(), Some(1), "corrupt: {output:?}");
     let json = stdout_json(&output);
+    let errors = json["errors"].as_array().expect("errors");
     assert!(
-        json["errors"]
+        errors.iter().any(|error| error["message"]
+            .as_str()
+            .is_some_and(|message| message.contains(&digest))),
+        "the declared digest must be reported missing: {json}"
+    );
+    assert!(
+        !errors.iter().any(|error| error["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("hashes to"))),
+        "assets are matched by content hash, never by file name: {json}"
+    );
+}
+
+#[test]
+fn missing_image_count_matches_the_real_import_count() {
+    let directory = tempdir("bundle-parity");
+    let (_, bundle) = built_bundle(&directory);
+    let blobs = directory.path().join("blobs");
+
+    let imported_count = |bundle: &Path, blobs: &Path| -> usize {
+        let operations =
+            reinforce_server::bundle::read_operations(bundle).expect("server reads operations");
+        let assets = reinforce_server::bundle::referenced_assets(bundle, &operations)
+            .expect("server reads assets");
+        reinforce_server::bundle::missing_image_assets(blobs, &operations, &assets)
+    };
+    let checked_count = |bundle: &Path| -> (usize, usize) {
+        let output = check_bundle(bundle);
+        let json = stdout_json(&output);
+        let missing = json["stats"]["assets"]["missing"]
+            .as_array()
+            .map_or(0, Vec::len);
+        let reported = json["errors"]
             .as_array()
             .expect("errors")
             .iter()
-            .any(|error| error["message"]
-                .as_str()
-                .is_some_and(|message| message.contains("hashes to"))),
-        "hash mismatch must be reported: {json}"
-    );
+            .filter(|error| {
+                error["message"]
+                    .as_str()
+                    .is_some_and(|message| message.contains("image resource asset"))
+            })
+            .count();
+        (missing, reported)
+    };
+
+    assert_eq!(imported_count(&bundle, &blobs), 0);
+    assert_eq!(checked_count(&bundle), (0, 0));
+
+    let shard = image_shards(&bundle).into_iter().next().expect("shard");
+    fs::remove_file(&shard).expect("remove shard");
+
+    let output = check_bundle(&bundle);
+    assert_eq!(output.status.code(), Some(1), "missing: {output:?}");
+    assert_eq!(imported_count(&bundle, &blobs), 1);
+    assert_eq!(checked_count(&bundle), (1, 1));
+}
+
+#[test]
+fn blank_lines_do_not_shift_reported_line_numbers() {
+    let directory = tempdir("bundle-blank");
+    let (_, bundle) = built_bundle(&directory);
+    let lines: Vec<String> = fs::read_to_string(bundle.join("bundle.jsonl"))
+        .expect("bundle")
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    let broken = directory.path().join("broken");
+    fs::create_dir_all(&broken).expect("broken bundle");
+    // Lines 1 and 2 are blank, line 4 is blank, line 5 is invalid.
+    let content = format!("\n\n{}\n\n{{not json}}\n", lines[0]);
+    fs::write(broken.join("bundle.jsonl"), content).expect("write bundle");
+    let output = check_bundle(&broken);
+    assert_eq!(output.status.code(), Some(1), "parse: {output:?}");
+    let json = stdout_json(&output);
+    assert_eq!(json["errors"][0]["field"], "line 5");
+
+    let padded = directory.path().join("padded");
+    fs::create_dir_all(padded.join("assets")).expect("padded assets");
+    copy_dir(&bundle.join("assets"), &padded.join("assets"));
+    let padded_bundle = format!("\n\n{}\n", lines.join("\n\n"));
+    fs::write(padded.join("bundle.jsonl"), padded_bundle).expect("write padded bundle");
+    let output = check_bundle(&padded);
+    assert_eq!(output.status.code(), Some(0), "padded: {output:?}");
 }
 
 #[test]

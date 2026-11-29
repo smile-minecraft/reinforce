@@ -58,18 +58,18 @@ pub fn compile(workspace: &Workspace) -> Result<CompileResult> {
     let root = &workspace.root;
     let mut report = CheckReport::default();
     let files = workspace::scan_entities(root, &mut report.errors);
+    // References to a file that exists but failed to compile are not reported
+    // again as "not found": that file already has its own diagnostic.
+    let known: BTreeSet<(Kind, String)> = files
+        .iter()
+        .map(|file| (file.kind, file.key.clone()))
+        .collect();
     let mut drafts = Vec::new();
     let mut seen_content: BTreeMap<String, String> = BTreeMap::new();
     for file in &files {
         if let Some(draft) = compile_file(workspace, file, &mut seen_content, &mut report) {
             drafts.push(draft);
         }
-    }
-    if !report.errors.is_empty() {
-        return Ok(CompileResult {
-            compiled: None,
-            report,
-        });
     }
 
     drafts.sort_by(|left, right| {
@@ -78,6 +78,8 @@ pub fn compile(workspace: &Workspace) -> Result<CompileResult> {
             .then_with(|| left.key.cmp(&right.key))
     });
 
+    // Reference resolution still runs when other files have errors so every
+    // broken reference is reported in the same pass.
     let mut lookup: BTreeMap<(Kind, String), String> = BTreeMap::new();
     for draft in &drafts {
         let target = match &draft.alias {
@@ -96,6 +98,7 @@ pub fn compile(workspace: &Workspace) -> Result<CompileResult> {
             &mut draft.data,
             "",
             &lookup,
+            &known,
             &draft.file,
             &mut report.errors,
         );
@@ -490,77 +493,63 @@ fn child_path(parent: &str, child: &str) -> String {
     }
 }
 
-/// Resolves `$kind/key` strings. `$$` escapes a literal leading dollar sign.
+/// Matches only a complete `$<known kind>/<valid key>` reference. Every other
+/// string keeps its literal text: inline math (`$x^2$`), display math
+/// (`$$E=mc^2$$`), prices (`$100`) and unknown kind tokens are content, not
+/// references. A reference whose target file exists but failed to compile is
+/// left as-is; that file already carries the diagnostic.
+fn parse_reference(text: &str) -> Option<(Kind, String)> {
+    let body = text.strip_prefix('$')?;
+    let (kind_token, key) = body.split_once('/')?;
+    if key.contains('/') {
+        return None;
+    }
+    let kind = Kind::from_token(kind_token)?;
+    workspace::validate_key(key).ok()?;
+    Some((kind, crate::id::normalize_key(key)))
+}
+
 fn resolve_references(
     value: &mut Value,
     path: &str,
     lookup: &BTreeMap<(Kind, String), String>,
+    known: &BTreeSet<(Kind, String)>,
     file: &str,
     errors: &mut Vec<Diagnostic>,
 ) {
     match value {
-        Value::String(text) if text.starts_with('$') => {
-            if let Some(literal) = text.strip_prefix("$$") {
-                *text = format!("${literal}");
-                return;
-            }
-            let Some(body) = text.strip_prefix('$') else {
+        Value::String(text) => {
+            let Some((kind, key)) = parse_reference(text) else {
                 return;
             };
-            let Some((kind_token, key)) = body.split_once('/') else {
-                errors.push(Diagnostic::error(
-                    Some(file.to_owned()),
-                    path,
-                    format!("invalid reference `{text}`; expected `$<kind>/<key>`"),
-                ));
-                return;
-            };
-            let Some(kind) = Kind::from_token(kind_token) else {
-                errors.push(Diagnostic::error(
-                    Some(file.to_owned()),
-                    path,
-                    format!(
-                        "reference `{text}` uses unknown kind `{kind_token}`; expected one of {tokens:?}",
-                        tokens = Kind::ALL.map(Kind::token)
-                    ),
-                ));
-                return;
-            };
-            if key.contains('/') {
-                errors.push(Diagnostic::error(
-                    Some(file.to_owned()),
-                    path,
-                    format!("invalid reference `{text}`; keys must not contain `/`"),
-                ));
-                return;
-            }
-            if let Err(message) = workspace::validate_key(key) {
-                errors.push(Diagnostic::error(
-                    Some(file.to_owned()),
-                    path,
-                    format!("invalid reference `{text}`: {message}"),
-                ));
-                return;
-            }
-            match lookup.get(&(kind, key.to_owned())) {
+            match lookup.get(&(kind, key.clone())) {
                 Some(target) => *text = target.clone(),
+                None if known.contains(&(kind, key.clone())) => {}
                 None => errors.push(Diagnostic::error(
                     Some(file.to_owned()),
                     path,
                     format!(
-                        "reference `{text}` does not resolve: no {kind_token} entity with key `{key}`"
+                        "reference `{text}` does not resolve: no {} entity with key `{key}`",
+                        kind.token()
                     ),
                 )),
             }
         }
         Value::Array(items) => {
             for (index, item) in items.iter_mut().enumerate() {
-                resolve_references(item, &format!("{path}[{index}]"), lookup, file, errors);
+                resolve_references(
+                    item,
+                    &format!("{path}[{index}]"),
+                    lookup,
+                    known,
+                    file,
+                    errors,
+                );
             }
         }
         Value::Object(map) => {
             for (key, item) in map.iter_mut() {
-                resolve_references(item, &child_path(path, key), lookup, file, errors);
+                resolve_references(item, &child_path(path, key), lookup, known, file, errors);
             }
         }
         _ => {}
@@ -673,5 +662,40 @@ fn count_markers(value: &Value, counts: &mut BTreeMap<String, usize>) {
             }
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_complete_known_references_are_resolved() {
+        assert_eq!(
+            parse_reference("$card/basics"),
+            Some((Kind::KnowledgeCard, "basics".to_owned()))
+        );
+        assert_eq!(
+            parse_reference("$resource/fig-01").map(|(kind, _)| kind),
+            Some(Kind::Resource)
+        );
+        assert_eq!(
+            parse_reference("$card/細胞膜").map(|(kind, _)| kind),
+            Some(Kind::KnowledgeCard)
+        );
+        for literal in [
+            "$x^2$ is positive",
+            "$$E=mc^2$$",
+            "$100",
+            "$",
+            "$card/",
+            "$card/a/b",
+            "$foo/bar",
+            "$card/..",
+            "$card/a b",
+            "price: $5",
+        ] {
+            assert_eq!(parse_reference(literal), None, "{literal} is content");
+        }
     }
 }

@@ -163,12 +163,21 @@ fn length(text: &str) -> Option<i64> {
     Some(value.round() as i64)
 }
 
-/// Files in a bundle's `assets/` directory, in either supported layout: flat
-/// (`assets/<name>`) or content-addressed (`assets/<first two>/<sha256>`).
+/// Files in a bundle's `assets/` directory.
+///
+/// This mirrors `reinforce import`: every regular file below `assets/` is
+/// hashed, at any depth, and matched by content. Symbolic links are never
+/// followed, for files or directories, so a bundle cannot publish bytes that
+/// live outside its own tree and a symlinked asset is treated as missing.
 #[derive(Debug, Default)]
 pub struct BundleAssets {
-    pub sharded: BTreeMap<String, PathBuf>,
-    pub flat: BTreeMap<String, PathBuf>,
+    files: BTreeMap<String, BundleAsset>,
+}
+
+#[derive(Debug)]
+pub struct BundleAsset {
+    pub path: PathBuf,
+    pub byte_size: i64,
 }
 
 impl BundleAssets {
@@ -177,49 +186,51 @@ impl BundleAssets {
         let Some(directory) = directory else {
             return Ok(assets);
         };
-        let entries =
-            std::fs::read_dir(directory).map_err(|error| Error::io(directory.display(), error))?;
-        for entry in entries {
-            let entry = entry.map_err(|error| Error::io(directory.display(), error))?;
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if name.starts_with('.') {
-                continue;
-            }
-            let path = entry.path();
-            let metadata =
-                std::fs::metadata(&path).map_err(|error| Error::io(path.display(), error))?;
-            if metadata.is_dir() {
-                let shard =
-                    std::fs::read_dir(&path).map_err(|error| Error::io(path.display(), error))?;
-                for file in shard {
-                    let file = file.map_err(|error| Error::io(path.display(), error))?;
-                    let file_name = file.file_name().to_string_lossy().into_owned();
-                    if is_digest(&file_name) {
-                        assets.sharded.insert(file_name, file.path());
-                    }
-                }
-            } else if metadata.is_file() {
-                let hashed =
-                    hash_file(&path).map_err(|message| Error::io(path.display(), message))?;
-                assets.flat.insert(hashed.hash.as_str().to_owned(), path);
-            }
+        let mut files = Vec::new();
+        collect_regular_files(directory, &mut files)?;
+        for path in files {
+            let hashed = hash_file(&path).map_err(|message| Error::io(path.display(), message))?;
+            assets
+                .files
+                .entry(hashed.hash.as_str().to_owned())
+                .or_insert(BundleAsset {
+                    path,
+                    byte_size: hashed.byte_size,
+                });
         }
         Ok(assets)
     }
 
-    pub fn find(&self, sha256: &str) -> Option<&Path> {
-        self.sharded
-            .get(sha256)
-            .or_else(|| self.flat.get(sha256))
-            .map(PathBuf::as_path)
+    pub fn find(&self, sha256: &str) -> Option<&BundleAsset> {
+        self.files.get(sha256)
     }
 }
 
-fn is_digest(name: &str) -> bool {
-    name.len() == 64
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+/// Collects regular files in a deterministic order, never following symlinks.
+fn collect_regular_files(directory: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
+    let mut paths = std::fs::read_dir(directory)
+        .map_err(|error| Error::io(directory.display(), error))?
+        .map(|entry| {
+            entry
+                .map(|entry| entry.path())
+                .map_err(|error| Error::io(directory.display(), error))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    paths.sort();
+    for path in paths {
+        let file_type = std::fs::symlink_metadata(&path)
+            .map_err(|error| Error::io(path.display(), error))?
+            .file_type();
+        if file_type.is_symlink() {
+            continue;
+        }
+        if file_type.is_dir() {
+            collect_regular_files(&path, files)?;
+        } else if file_type.is_file() {
+            files.push(path);
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

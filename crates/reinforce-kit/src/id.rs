@@ -6,7 +6,19 @@
 //! yields the same ids, and deleting `.kit/` loses nothing.
 
 use sha2::{Digest, Sha256};
+use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
+
+/// Canonical key form used for ids, reference lookup and duplicate checks.
+pub fn normalize_key(key: &str) -> String {
+    key.nfc().collect()
+}
+
+/// Identity for "same key on a case-insensitive filesystem": NFC plus
+/// case folding. Two files whose identities match are a duplicate-key error.
+pub fn key_identity(key: &str) -> String {
+    normalize_key(key).to_lowercase()
+}
 
 /// Byte layout hashed to fill the random bits, in order:
 ///
@@ -15,7 +27,11 @@ use uuid::Uuid;
 /// 3. the reference kind token (`resource`, `anchor`, `card`, `note`,
 ///    `exam_set`, `group`, `question`, `edge`) as UTF-8,
 /// 4. one `0x00` separator,
-/// 5. the entity key as UTF-8.
+/// 5. the entity key as UTF-8 in NFC.
+///
+/// NFC makes the id independent of the normalization the filesystem hands
+/// back (macOS stores NFD), so the same key yields the same id on every
+/// machine.
 ///
 /// The SHA-256 digest supplies 74 random bits: `digest[0] & 0x0f` and
 /// `digest[1]` become the 12-bit `rand_a`, then `digest[2] & 0x3f` with
@@ -24,6 +40,7 @@ use uuid::Uuid;
 /// milliseconds, and the version (`0111`) and variant (`10`) bits are set
 /// explicitly.
 pub fn stable_id(namespace: &Uuid, created_at_millis: i64, kind: &str, key: &str) -> Uuid {
+    let key = normalize_key(key);
     let mut hasher = Sha256::new();
     hasher.update(namespace.as_bytes());
     hasher.update([0u8]);
@@ -114,5 +131,20 @@ mod tests {
             base,
             stable_id(&namespace, CREATED_AT_MILLIS + 1, "card", "cell-basics")
         );
+    }
+
+    #[test]
+    fn nfd_and_nfc_keys_share_the_same_id() {
+        let namespace = Uuid::parse_str(NAMESPACE).expect("namespace");
+        let nfc = "café";
+        let nfd = "cafe\u{301}";
+        assert_ne!(nfc, nfd, "the inputs stay distinct strings");
+        assert_eq!(
+            stable_id(&namespace, CREATED_AT_MILLIS, "card", nfc),
+            stable_id(&namespace, CREATED_AT_MILLIS, "card", nfd)
+        );
+        assert_eq!(normalize_key(nfd), nfc);
+        assert_eq!(key_identity("Café"), key_identity("CAFE\u{301}"));
+        assert_eq!(key_identity("Straße"), key_identity("straße"));
     }
 }

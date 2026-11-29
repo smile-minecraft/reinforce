@@ -100,7 +100,7 @@ pub fn workspace_dirs() -> Vec<PathBuf> {
 
 /// Entity keys double as file stems, so they must stay portable: Unicode
 /// letters and digits plus `-`, `_` and `.`, and never a path separator,
-/// `..`, a leading dot or a trailing dot.
+/// `..`, a leading dot, a trailing dot or a reserved Windows device name.
 pub fn validate_key(key: &str) -> std::result::Result<(), String> {
     if key.is_empty() {
         return Err("key is empty".to_owned());
@@ -124,7 +124,27 @@ pub fn validate_key(key: &str) -> std::result::Result<(), String> {
             ));
         }
     }
+    if is_windows_reserved(key) {
+        return Err(format!(
+            "key `{key}` is a reserved file name on Windows; choose another key"
+        ));
+    }
     Ok(())
+}
+
+/// Windows reserves device names regardless of extension, so `con.txt` is as
+/// unusable as `con`.
+fn is_windows_reserved(key: &str) -> bool {
+    let stem = key.split('.').next().unwrap_or(key).to_ascii_lowercase();
+    matches!(stem.as_str(), "con" | "prn" | "aux" | "nul")
+        || matches!(
+            stem.as_str(),
+            "com1" | "com2" | "com3" | "com4" | "com5" | "com6" | "com7" | "com8" | "com9"
+        )
+        || matches!(
+            stem.as_str(),
+            "lpt1" | "lpt2" | "lpt3" | "lpt4" | "lpt5" | "lpt6" | "lpt7" | "lpt8" | "lpt9"
+        )
 }
 
 /// Workspace-relative display path with forward slashes so diagnostics are
@@ -234,7 +254,7 @@ pub fn scan_entities(root: &Path, errors: &mut Vec<Diagnostic>) -> Vec<EntityFil
         }
         names.sort_by(|left, right| left.0.cmp(&right.0));
 
-        let mut seen: std::collections::BTreeMap<String, String> =
+        let mut seen: std::collections::BTreeMap<String, (String, String)> =
             std::collections::BTreeMap::new();
         for (name, entry) in names {
             if name.starts_with('.') {
@@ -318,15 +338,19 @@ pub fn scan_entities(root: &Path, errors: &mut Vec<Diagnostic>) -> Vec<EntityFil
                 errors.push(Diagnostic::error(Some(display), "", message));
                 continue;
             }
-            if let Some(previous) = seen.get(&key) {
+            let key = crate::id::normalize_key(&key);
+            let identity = crate::id::key_identity(&key);
+            if let Some((previous_key, previous_display)) = seen.get(&identity) {
                 errors.push(Diagnostic::error(
                     Some(display.clone()),
                     "",
-                    format!("duplicate key `{key}`; already defined by {previous}"),
+                    format!(
+                        "duplicate key `{key}`; it matches `{previous_key}` in {previous_display} after NFC normalization and case folding"
+                    ),
                 ));
                 continue;
             }
-            seen.insert(key.clone(), display.clone());
+            seen.insert(identity, (key.clone(), display.clone()));
             files.push(EntityFile {
                 kind,
                 key,
@@ -343,7 +367,6 @@ pub struct AssetFile {
     pub path: PathBuf,
     pub display: String,
 }
-
 /// Recursively lists regular files under `assets/`, skipping hidden entries.
 /// Symlinked files are followed only when they stay inside the workspace;
 /// symlinked directories are rejected to keep the walk finite.
@@ -453,5 +476,42 @@ fn walk_assets(
             path: canonical,
             display,
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_reserved_names_are_rejected_case_insensitively() {
+        for key in [
+            "con",
+            "CON",
+            "prn",
+            "aux",
+            "nul",
+            "com1",
+            "COM9",
+            "lpt1",
+            "LPT9",
+            "con.txt",
+            "NUL.backup",
+        ] {
+            assert!(validate_key(key).is_err(), "{key} must be rejected");
+        }
+        for key in ["console", "null", "com10", "lpt", "con-1"] {
+            assert!(validate_key(key).is_ok(), "{key} must be accepted");
+        }
+    }
+
+    #[test]
+    fn keys_stay_portable() {
+        assert!(validate_key("細胞膜").is_ok());
+        assert!(validate_key("café").is_ok());
+        assert!(validate_key("a..b").is_ok());
+        assert!(validate_key("..a").is_err());
+        assert!(validate_key("a/b").is_err());
+        assert!(validate_key("a b").is_err());
     }
 }

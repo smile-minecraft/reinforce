@@ -148,6 +148,134 @@ fn unknown_references_name_the_file_and_field() {
 }
 
 #[test]
+fn dollar_text_is_preserved_verbatim_by_the_compiler() {
+    let directory = tempdir("dollar-text");
+    let workspace = fixture(&directory);
+    let card = workspace.join("content/cards/basics.toml");
+    let body = fs::read_to_string(&card).expect("read card");
+    let replaced = body.replace(
+        "The membrane is a lipid bilayer.〔待核對〕",
+        "Inline math $x^2$ is positive. Display math $$E=mc^2$$ stays. A price $100 is not a reference.〔待核對〕",
+    );
+    assert_ne!(body, replaced, "fixture text must have been replaced");
+    fs::write(&card, replaced).expect("write card");
+
+    let opened = reinforce_kit::manifest::Workspace::open(&workspace).expect("open workspace");
+    let result = reinforce_kit::compile::compile(&opened).expect("compile");
+    assert!(
+        result.report.errors.is_empty(),
+        "literal dollars are content, not references: {:?}",
+        result.report.errors
+    );
+    let compiled = result.compiled.expect("compiled workspace");
+    let operation = compiled
+        .operations
+        .iter()
+        .find(|operation| {
+            operation.data()["title"] == "Membrane basics"
+                && operation.kind() == reinforce_core::OperationKind::KnowledgeCard
+        })
+        .expect("basics card operation");
+    let text = operation.data()["blocks"][0]["text"]
+        .as_str()
+        .expect("markdown text");
+    for literal in [
+        "$x^2$ is positive",
+        "$$E=mc^2$$ stays",
+        "$100 is not a reference",
+    ] {
+        assert!(
+            text.contains(literal),
+            "{literal} must survive verbatim: {text}"
+        );
+    }
+    // Real references still resolve to their alias or deterministic id.
+    let figure = compiled
+        .operations
+        .iter()
+        .find(|operation| operation.data()["title"] == "Figure walkthrough")
+        .expect("figure card");
+    let resource_id = figure.data()["blocks"][0]["resource_id"]
+        .as_str()
+        .expect("resource id");
+    assert!(
+        resource_id.starts_with("$r_"),
+        "the resource reference resolves: {resource_id}"
+    );
+}
+
+#[test]
+fn errors_in_one_file_do_not_hide_references_in_others() {
+    let directory = tempdir("all-errors");
+    let workspace = fixture(&directory);
+    // The anchor file exists but is invalid.
+    let anchor = workspace.join("content/anchors/fig-rect.toml");
+    let mut body = fs::read_to_string(&anchor).expect("read anchor");
+    body.push_str("\ncolr = \"red\"\n");
+    fs::write(&anchor, body).expect("write anchor");
+    // Another file points at a key that does not exist.
+    let note = workspace.join("content/notes/overview.toml");
+    let body = fs::read_to_string(&note)
+        .expect("read note")
+        .replace("$card/figure", "$card/missing");
+    fs::write(&note, body).expect("write note");
+
+    let (json, _) = check_failure(&workspace);
+    let errors = json["errors"].as_array().expect("errors");
+    assert!(
+        errors.iter().any(|error| {
+            error["file"] == "content/anchors/fig-rect.toml" && error["field"] == "colr"
+        }),
+        "the broken anchor must be reported: {json}"
+    );
+    assert!(
+        errors.iter().any(|error| {
+            error["file"] == "content/notes/overview.toml"
+                && error["message"]
+                    .as_str()
+                    .is_some_and(|message| message.contains("$card/missing"))
+        }),
+        "reference errors must still be reported: {json}"
+    );
+    assert!(
+        !errors.iter().any(|error| {
+            error["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("no anchor entity with key `fig-rect`"))
+        }),
+        "a broken target is not reported again as missing: {json}"
+    );
+}
+
+#[test]
+fn mistyped_reference_kind_in_an_id_field_is_a_core_error() {
+    let directory = tempdir("mistyped-kind");
+    let workspace = fixture(&directory);
+    let anchor = workspace.join("content/anchors/fig-rect.toml");
+    let body = fs::read_to_string(&anchor)
+        .expect("read anchor")
+        .replace("$resource/fig", "$ressource/fig");
+    fs::write(&anchor, body).expect("write anchor");
+
+    let (json, _) = check_failure(&workspace);
+    let error = json["errors"]
+        .as_array()
+        .expect("errors")
+        .iter()
+        .find(|error| error["file"] == "content/anchors/fig-rect.toml")
+        .expect("the anchor file must carry the error");
+    let field = error["field"].as_str().expect("field");
+    assert!(
+        !field.starts_with("data"),
+        "internal `data` prefix must not leak: {field}"
+    );
+    assert!(
+        field.is_empty() || field == "resource_id",
+        "field should be the user field once core reports it precisely, got {field}"
+    );
+}
+
+#[test]
 fn every_error_is_reported_in_one_run() {
     let directory = tempdir("many-errors");
     let workspace = fixture(&directory);
@@ -374,15 +502,18 @@ fn core_validation_errors_map_back_to_files_and_fields() {
         .replace("question_no = 1", "question_no = \"one\"");
     fs::write(&question, body).expect("write question");
     let (json, _) = check_failure(&workspace);
+    let decode = json["errors"]
+        .as_array()
+        .expect("errors")
+        .iter()
+        .find(|error| {
+            error["file"] == "content/questions/q1.toml" && error["rule"] == "operation_shape"
+        })
+        .expect("decode error must point at the question file");
+    let field = decode["field"].as_str().expect("field");
     assert!(
-        json["errors"]
-            .as_array()
-            .expect("errors")
-            .iter()
-            .any(|error| {
-                error["file"] == "content/questions/q1.toml" && error["rule"] == "operation_shape"
-            }),
-        "decode error must point at the question file: {json}"
+        !field.starts_with("data"),
+        "internal `data` prefix must not leak: {field}"
     );
 }
 

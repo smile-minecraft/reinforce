@@ -33,6 +33,7 @@ sha2.workspace = true
 thiserror.workspace = true
 time.workspace = true
 toml = "0.8"
+unicode-normalization = "0.1"
 uuid.workspace = true
 
 [dev-dependencies]
