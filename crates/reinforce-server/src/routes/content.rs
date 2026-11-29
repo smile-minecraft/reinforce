@@ -1334,10 +1334,18 @@ async fn upload_resource(
     };
     let target = state.blob_path(sha256.as_str());
     temp.publish(&target).await?;
+    let is_owner = principal.policy.is_owner();
     let stored = state
         .with_db(move |database| {
-            let id = content_store::store_resource(database.connection(), &resource)?;
-            content_store::get_resource(database.connection(), &id)?
+            let connection = database.connection();
+            if !is_owner
+                && let Some(existing) =
+                    content_store::find_resource_by_sha256(connection, resource.sha256.as_str())?
+            {
+                return Ok(existing);
+            }
+            let id = content_store::store_resource(connection, &resource)?;
+            content_store::get_resource(connection, &id)?
                 .ok_or_else(|| ApiError::not_found("resource"))
         })
         .await?;

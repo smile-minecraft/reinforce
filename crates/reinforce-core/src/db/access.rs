@@ -8,15 +8,15 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
 
-use crate::content::{ContentBlock, Proposal};
+use crate::content::{ContentBlock, EdgeEndpoint, Proposal};
 use crate::db::auth::{AgentTokenScope, Role, ScopeKind, credential_by_user_id, list_user_grants};
 use crate::db::content as content_store;
 use crate::db::subject_groups::{SubjectGroup, list_subject_groups};
 use crate::primitives::{
-    AnchorId, CardStatus, ExamSetId, ExportPolicy, KnowledgeCardId, NoteId, ProposalStatus,
+    AnchorId, CardStatus, EdgeId, ExamSetId, ExportPolicy, KnowledgeCardId, NoteId, ProposalStatus,
     QuestionCardId, QuestionGroupId, ResourceId, Result, SubjectGroupId, UserId,
 };
 use crate::proposal::{BatchOperation, OperationKind, StoredOperation, batch_from_proposal};
@@ -362,9 +362,31 @@ impl AccessPolicy {
             .all(|subject| self.effective_role_for_subject(subject) >= Role::Reviewer))
     }
 
+    fn can_reference_existing_media(
+        &self,
+        connection: &Connection,
+        scope: &OperationScope,
+    ) -> Result<bool> {
+        for resource_id in &scope.existing_resource_refs {
+            if !self.can_preview_resource_core(connection, resource_id, false)? {
+                return Ok(false);
+            }
+        }
+        for anchor_id in &scope.existing_anchor_refs {
+            if let Some(anchor) = content_store::get_anchor(connection, anchor_id)?
+                && !self.can_preview_resource_core(connection, &anchor.resource_id, false)?
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     /// Whether the caller may approve, reject, or calibrate a proposal,
-    /// verifying both the proposal's target subjects and any existing entities'
-    /// original subjects in the database.
+    /// verifying both the proposal's target subjects, any existing entities'
+    /// original subjects in the database, and preview access to any referenced
+    /// existing resources/anchors (excluding pending proposals to prevent
+    /// self-bootstrapping).
     pub fn can_review_proposal_with_db(
         &self,
         connection: &Connection,
@@ -377,13 +399,22 @@ impl AccessPolicy {
             return Ok(false);
         }
         let scope = resolve_proposal_scope(connection, proposal)?;
-        if scope.subjects.is_empty() || scope.has_unscoped_entity || scope.has_unresolved_endpoint {
-            return Ok(self.base_role >= Role::Reviewer);
+        if scope.mutates_existing_resource {
+            return Ok(false);
         }
-        Ok(scope
+        if (scope.subjects.is_empty() || scope.has_unscoped_entity || scope.has_unresolved_endpoint)
+            && self.base_role < Role::Reviewer
+        {
+            return Ok(false);
+        }
+        if !scope
             .subjects
             .iter()
-            .all(|subject| self.can_review_proposal_for_subject(subject)))
+            .all(|subject| self.can_review_proposal_for_subject(subject))
+        {
+            return Ok(false);
+        }
+        self.can_reference_existing_media(connection, &scope)
     }
 
     /// Whether the caller may submit a batch of operations as a proposal,
@@ -391,7 +422,8 @@ impl AccessPolicy {
     /// - both new and existing (DB) subjects for every entity to prevent
     ///   cross-subject overwrite hijacking,
     /// - resolved subjects of `QuestionGroup` and `Edge` endpoints,
-    /// - token subject-group cap (never bypassed by unscoped operations), and
+    /// - token subject-group cap (never bypassed by unscoped operations),
+    /// - no mutation of existing `Resource` rows by non-owners, and
     /// - that all referenced existing resources/anchors are already previewable
     ///   by the caller.
     pub fn can_submit_operations_with_db(
@@ -428,6 +460,9 @@ impl AccessPolicy {
             return Ok(true);
         }
         let scope = resolve_stored_operations_scope(connection, operations)?;
+        if scope.mutates_existing_resource {
+            return Ok(false);
+        }
         if !self.token_allows_scope(&scope) {
             return Ok(false);
         }
@@ -443,19 +478,7 @@ impl AccessPolicy {
         {
             return Ok(false);
         }
-        for resource_id in &scope.existing_resource_refs {
-            if !self.can_preview_resource_core(connection, resource_id, false)? {
-                return Ok(false);
-            }
-        }
-        for anchor_id in &scope.existing_anchor_refs {
-            if let Some(anchor) = content_store::get_anchor(connection, anchor_id)?
-                && !self.can_preview_resource_core(connection, &anchor.resource_id, false)?
-            {
-                return Ok(false);
-            }
-        }
-        Ok(true)
+        self.can_reference_existing_media(connection, &scope)
     }
 
     /// Whether the caller may preview a resource online (metadata, anchors,
@@ -590,6 +613,7 @@ struct OperationScope {
     subjects: Vec<String>,
     has_unscoped_entity: bool,
     has_unresolved_endpoint: bool,
+    mutates_existing_resource: bool,
     existing_resource_refs: HashSet<ResourceId>,
     existing_anchor_refs: HashSet<AnchorId>,
 }
@@ -735,17 +759,83 @@ fn resolve_proposal_scope(connection: &Connection, proposal: &Proposal) -> Resul
     resolve_stored_operations_scope(connection, &batch.operations)
 }
 
+fn resource_id_by_sha256(connection: &Connection, sha256: &str) -> Result<Option<ResourceId>> {
+    connection
+        .query_row(
+            "SELECT id FROM resources WHERE sha256 = ?1",
+            params![sha256],
+            |row| row.get::<_, ResourceId>(0),
+        )
+        .optional()
+        .map_err(Into::into)
+}
+
+fn subjects_referencing_anchor(
+    connection: &Connection,
+    anchor_id: &AnchorId,
+) -> Result<Vec<String>> {
+    let mut subjects = Vec::new();
+    let target = HashSet::from([anchor_id.clone()]);
+    {
+        let mut stmt =
+            connection.prepare("SELECT subject, anchor_ids_json FROM knowledge_cards")?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        for row in rows {
+            let (subject, anchors_json) = row?;
+            if json_references_anchor(&anchors_json, &target)
+                && !subjects.iter().any(|s| s == &subject)
+            {
+                subjects.push(subject);
+            }
+        }
+    }
+    {
+        let mut stmt = connection.prepare("SELECT subject, anchor_ids_json FROM question_cards")?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        for row in rows {
+            let (subject, anchors_json) = row?;
+            if json_references_anchor(&anchors_json, &target)
+                && !subjects.iter().any(|s| s == &subject)
+            {
+                subjects.push(subject);
+            }
+        }
+    }
+    Ok(subjects)
+}
+
+fn subject_of_stored_endpoint(
+    connection: &Connection,
+    endpoint: &EdgeEndpoint,
+) -> Result<Option<String>> {
+    match endpoint {
+        EdgeEndpoint::Card { id } => {
+            Ok(content_store::get_knowledge_card(connection, id)?.map(|card| card.subject))
+        }
+        EdgeEndpoint::Question { id } | EdgeEndpoint::Option { id, .. } => {
+            Ok(content_store::get_question_card(connection, id)?.map(|card| card.subject))
+        }
+    }
+}
+
 fn resolve_stored_operations_scope(
     connection: &Connection,
     operations: &[StoredOperation],
 ) -> Result<OperationScope> {
     let mut scope = OperationScope::default();
 
-    // Pre-index entities created or updated within the same batch so temp_ref
-    // links (e.g. QuestionGroup -> $exam_set, Edge -> $card_1) resolve cleanly.
+    // Pre-index newly created entities within the same batch so temp_ref links
+    // resolve cleanly. Existing DB Resource/Anchor rows are NEVER added to
+    // batch_resource_ids / batch_anchor_ids so callers cannot smuggle existing
+    // restricted resources or anchors past preview checks.
     let mut batch_resource_ids: HashSet<String> = HashSet::new();
     let mut batch_anchor_ids: HashSet<String> = HashSet::new();
     let mut batch_exam_set_subjects: HashMap<String, String> = HashMap::new();
+    let mut batch_question_group_exam_sets: HashMap<String, String> = HashMap::new();
     let mut batch_card_subjects: HashMap<String, String> = HashMap::new();
     let mut batch_question_subjects: HashMap<String, String> = HashMap::new();
 
@@ -753,19 +843,45 @@ fn resolve_stored_operations_scope(
         let data_id = op.data.get("id").and_then(Value::as_str);
         match op.op {
             OperationKind::Resource => {
-                if let Some(tr) = &op.temp_ref {
-                    batch_resource_ids.insert(tr.clone());
-                }
-                if let Some(id) = data_id {
-                    batch_resource_ids.insert(id.to_owned());
+                let exists_by_id = data_id
+                    .and_then(|id| id.parse::<ResourceId>().ok())
+                    .map(|id| content_store::get_resource(connection, &id))
+                    .transpose()?
+                    .flatten()
+                    .is_some();
+                let exists_by_sha = op
+                    .data
+                    .get("sha256")
+                    .and_then(Value::as_str)
+                    .map(|sha| resource_id_by_sha256(connection, sha))
+                    .transpose()?
+                    .flatten()
+                    .is_some();
+                if exists_by_id || exists_by_sha {
+                    scope.mutates_existing_resource = true;
+                } else {
+                    if let Some(tr) = &op.temp_ref {
+                        batch_resource_ids.insert(tr.clone());
+                    }
+                    if let Some(id) = data_id {
+                        batch_resource_ids.insert(id.to_owned());
+                    }
                 }
             }
             OperationKind::Anchor => {
-                if let Some(tr) = &op.temp_ref {
-                    batch_anchor_ids.insert(tr.clone());
-                }
-                if let Some(id) = data_id {
-                    batch_anchor_ids.insert(id.to_owned());
+                let exists_by_id = data_id
+                    .and_then(|id| id.parse::<AnchorId>().ok())
+                    .map(|id| content_store::get_anchor(connection, &id))
+                    .transpose()?
+                    .flatten()
+                    .is_some();
+                if !exists_by_id {
+                    if let Some(tr) = &op.temp_ref {
+                        batch_anchor_ids.insert(tr.clone());
+                    }
+                    if let Some(id) = data_id {
+                        batch_anchor_ids.insert(id.to_owned());
+                    }
                 }
             }
             OperationKind::ExamSet => {
@@ -775,6 +891,16 @@ fn resolve_stored_operations_scope(
                     }
                     if let Some(id) = data_id {
                         batch_exam_set_subjects.insert(id.to_owned(), subject.to_owned());
+                    }
+                }
+            }
+            OperationKind::QuestionGroup => {
+                if let Some(set_ref) = op.data.get("exam_set_id").and_then(Value::as_str) {
+                    if let Some(tr) = &op.temp_ref {
+                        batch_question_group_exam_sets.insert(tr.clone(), set_ref.to_owned());
+                    }
+                    if let Some(id) = data_id {
+                        batch_question_group_exam_sets.insert(id.to_owned(), set_ref.to_owned());
                     }
                 }
             }
@@ -798,7 +924,7 @@ fn resolve_stored_operations_scope(
                     }
                 }
             }
-            OperationKind::Note | OperationKind::QuestionGroup | OperationKind::Edge => {}
+            OperationKind::Note | OperationKind::Edge => {}
         }
     }
 
@@ -811,7 +937,6 @@ fn resolve_stored_operations_scope(
                 } else {
                     scope.has_unscoped_entity = true;
                 }
-                // Check existing DB entity's original subject to prevent cross-subject hijack.
                 if let Some(id_str) = data_id
                     && let Ok(id) = id_str.parse::<KnowledgeCardId>()
                     && let Some(existing) = content_store::get_knowledge_card(connection, &id)?
@@ -876,6 +1001,53 @@ fn resolve_stored_operations_scope(
                 {
                     scope.push_subject(&existing.subject);
                 }
+                // Resolve referenced exam_set_id to prevent attaching a card to
+                // an unauthorized subject's exam set.
+                if let Some(set_ref) = op.data.get("exam_set_id").and_then(Value::as_str) {
+                    if let Some(subject) = batch_exam_set_subjects.get(set_ref) {
+                        scope.push_subject(subject);
+                    } else if let Ok(set_id) = set_ref.parse::<ExamSetId>()
+                        && let Some(set) = content_store::get_exam_set(connection, &set_id)?
+                    {
+                        scope.push_subject(&set.subject);
+                    }
+                }
+                // Resolve referenced question_group_id to prevent cross-subject
+                // group stem disclosure via question_group_is_visible.
+                if let Some(group_ref) = op.data.get("question_group_id").and_then(Value::as_str) {
+                    if let Some(set_ref) = batch_question_group_exam_sets.get(group_ref) {
+                        if let Some(subject) = batch_exam_set_subjects.get(set_ref) {
+                            scope.push_subject(subject);
+                        } else if let Ok(set_id) = set_ref.parse::<ExamSetId>()
+                            && let Some(set) = content_store::get_exam_set(connection, &set_id)?
+                        {
+                            scope.push_subject(&set.subject);
+                        }
+                    } else if let Ok(group_id) = group_ref.parse::<QuestionGroupId>()
+                        && let Some(existing_group) =
+                            content_store::get_question_group(connection, &group_id)?
+                    {
+                        let mut resolved_group = false;
+                        if let Some(set_id) = &existing_group.exam_set_id
+                            && let Some(set) = content_store::get_exam_set(connection, set_id)?
+                        {
+                            scope.push_subject(&set.subject);
+                            resolved_group = true;
+                        }
+                        let mut stmt = connection.prepare(
+                            "SELECT DISTINCT subject FROM question_cards WHERE question_group_id = ?1",
+                        )?;
+                        let rows =
+                            stmt.query_map(params![group_id], |row| row.get::<_, String>(0))?;
+                        for row in rows {
+                            scope.push_subject(&row?);
+                            resolved_group = true;
+                        }
+                        if !resolved_group {
+                            scope.has_unscoped_entity = true;
+                        }
+                    }
+                }
                 record_existing_anchors(
                     op.data.get("anchor_ids"),
                     &batch_anchor_ids,
@@ -935,6 +1107,21 @@ fn resolve_stored_operations_scope(
                 );
             }
             OperationKind::Edge => {
+                // Check existing DB edge endpoints first to prevent cross-subject
+                // edge overwrite hijacking.
+                if let Some(id_str) = data_id
+                    && let Ok(edge_id) = id_str.parse::<EdgeId>()
+                    && let Some(existing) = content_store::get_edge(connection, &edge_id)?
+                {
+                    match subject_of_stored_endpoint(connection, &existing.from)? {
+                        Some(sub) => scope.push_subject(&sub),
+                        None => scope.has_unresolved_endpoint = true,
+                    }
+                    match subject_of_stored_endpoint(connection, &existing.to)? {
+                        Some(sub) => scope.push_subject(&sub),
+                        None => scope.has_unresolved_endpoint = true,
+                    }
+                }
                 let from_resolved = resolve_edge_endpoint_subject(
                     connection,
                     op.data.get("from"),
@@ -962,6 +1149,20 @@ fn resolve_stored_operations_scope(
                 }
             }
             OperationKind::Anchor => {
+                if let Some(id_str) = data_id
+                    && let Ok(anchor_id) = id_str.parse::<AnchorId>()
+                    && let Some(existing) = content_store::get_anchor(connection, &anchor_id)?
+                {
+                    scope.existing_resource_refs.insert(existing.resource_id);
+                    let ref_subjects = subjects_referencing_anchor(connection, &anchor_id)?;
+                    if ref_subjects.is_empty() {
+                        scope.has_unscoped_entity = true;
+                    } else {
+                        for subject in ref_subjects {
+                            scope.push_subject(&subject);
+                        }
+                    }
+                }
                 if let Some(res_str) = op.data.get("resource_id").and_then(Value::as_str) {
                     record_existing_resources(
                         &[res_str.to_owned()],

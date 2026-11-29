@@ -1159,3 +1159,398 @@ async fn rbac_security_regressions() {
         StatusCode::FORBIDDEN
     );
 }
+
+#[tokio::test]
+async fn proposal_smuggling_and_cross_subject_hijack_blocked() {
+    use reinforce_core::content::{Edge, EdgeEndpoint, ExamSet, QuestionGroup};
+    use reinforce_core::content_store::{insert_edge, insert_exam_set, insert_question_group};
+    use reinforce_core::primitives::{EdgeId, EdgeType, ExamSetId, QuestionGroupId, SourceKind};
+
+    let dir = TempDir::new();
+    let (app, state) = invite_app(&dir).await;
+    let owner_cookie = setup_and_login_owner(&app, &state).await;
+
+    let (
+        anatomy_res_id,
+        anatomy_res_sha,
+        anatomy_anchor_id,
+        anatomy_edge_id,
+        anatomy_exam_set_id,
+        anatomy_qgroup_id,
+        law_card_a_id,
+        law_card_b_id,
+    ) = state
+        .with_db(move |database| {
+            let conn = database.connection();
+            let now = Timestamp::now();
+
+            let sha = ContentHash::from_bytes(b"secret-anatomy-pdf");
+            let res = Resource {
+                id: ResourceId::generate(),
+                kind: ResourceKind::Pdf,
+                title: "Anatomy Atlas".into(),
+                sha256: sha.clone(),
+                byte_size: 18,
+                page_count: Some(5),
+                width: None,
+                height: None,
+                license: None,
+                attribution_url: None,
+                attribution_notice: None,
+                sensitivity: Sensitivity::Restricted,
+                export_policy: ExportPolicy::OwnerOnly,
+                created_at: now,
+            };
+            upsert_resource(conn, &res)?;
+
+            let anchor = Anchor {
+                id: AnchorId::generate(),
+                resource_id: res.id.clone(),
+                anchor_kind: AnchorKind::PdfPage,
+                pdf_page: Some(1),
+                printed_page: Some(1),
+                legend_pdf_page: None,
+                rect: None,
+                media_span: None,
+            };
+            insert_anchor(conn, &anchor)?;
+
+            let anatomy_card_1 = KnowledgeCard {
+                id: KnowledgeCardId::generate(),
+                subject: "anatomy".into(),
+                topics: vec![],
+                title: "Aorta".into(),
+                blocks: vec![],
+                anchor_ids: vec![anchor.id.clone()],
+                status: CardStatus::Published,
+                verification: Verification::Verified,
+                unsure_count: 0,
+                metadata: json!({}),
+                created_at: now,
+                updated_at: now,
+            };
+            let anatomy_card_2 = KnowledgeCard {
+                id: KnowledgeCardId::generate(),
+                subject: "anatomy".into(),
+                topics: vec![],
+                title: "Vena Cava".into(),
+                blocks: vec![],
+                anchor_ids: vec![],
+                status: CardStatus::Published,
+                verification: Verification::Verified,
+                unsure_count: 0,
+                metadata: json!({}),
+                created_at: now,
+                updated_at: now,
+            };
+            insert_knowledge_card(conn, &anatomy_card_1)?;
+            insert_knowledge_card(conn, &anatomy_card_2)?;
+
+            let edge = Edge {
+                id: EdgeId::generate(),
+                edge_type: EdgeType::ConfusableWith,
+                from: EdgeEndpoint::Card {
+                    id: anatomy_card_1.id.clone(),
+                },
+                to: EdgeEndpoint::Card {
+                    id: anatomy_card_2.id.clone(),
+                },
+                created_at: now,
+            };
+            insert_edge(conn, &edge)?;
+
+            let exam_set = ExamSet {
+                id: ExamSetId::generate(),
+                subject: "anatomy".into(),
+                title: "Anatomy Midterm".into(),
+                source_kind: SourceKind::QuestionBank,
+                exam_year: None,
+                source_resource_id: None,
+                expected_questions: None,
+                metadata: json!({}),
+                is_complete: false,
+            };
+            insert_exam_set(conn, &exam_set)?;
+
+            let qgroup = QuestionGroup {
+                id: QuestionGroupId::generate(),
+                exam_set_id: Some(exam_set.id.clone()),
+                title: Some("Anatomy Case".into()),
+                shared_stem_blocks: vec![],
+            };
+            insert_question_group(conn, &qgroup)?;
+
+            let law_a = KnowledgeCard {
+                id: KnowledgeCardId::generate(),
+                subject: "law".into(),
+                topics: vec![],
+                title: "Tort".into(),
+                blocks: vec![],
+                anchor_ids: vec![],
+                status: CardStatus::Published,
+                verification: Verification::Verified,
+                unsure_count: 0,
+                metadata: json!({}),
+                created_at: now,
+                updated_at: now,
+            };
+            let law_b = KnowledgeCard {
+                id: KnowledgeCardId::generate(),
+                subject: "law".into(),
+                topics: vec![],
+                title: "Contract".into(),
+                blocks: vec![],
+                anchor_ids: vec![],
+                status: CardStatus::Published,
+                verification: Verification::Verified,
+                unsure_count: 0,
+                metadata: json!({}),
+                created_at: now,
+                updated_at: now,
+            };
+            insert_knowledge_card(conn, &law_a)?;
+            insert_knowledge_card(conn, &law_b)?;
+
+            Ok((
+                res.id,
+                sha.as_str().to_owned(),
+                anchor.id,
+                edge.id,
+                exam_set.id,
+                qgroup.id,
+                law_a.id,
+                law_b.id,
+            ))
+        })
+        .await
+        .expect("seed fixtures");
+
+    // Register a law-only reviewer (dave).
+    let invite = expect_json(
+        api_call(
+            &app,
+            Method::POST,
+            "/api/auth/invites",
+            Some(json!({
+                "role": "none",
+                "grants": [{
+                    "scope_kind": "subject",
+                    "scope_id": "law",
+                    "role": "reviewer"
+                }]
+            })),
+            Some(&owner_cookie),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    expect_json(
+        api_call(
+            &app,
+            Method::POST,
+            "/api/auth/register",
+            Some(json!({
+                "invite_code": invite["code"],
+                "username": "dave",
+                "password": "dave-password-123"
+            })),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let dave_login = api_call(
+        &app,
+        Method::POST,
+        "/api/auth/login",
+        Some(json!({ "username": "dave", "password": "dave-password-123" })),
+        None,
+    )
+    .await;
+    let dave_cookie = extract_cookie(&dave_login);
+
+    // Blocker 1: smuggling an existing OwnerOnly Resource (by id or sha256) in a law batch
+    // to downgrade export_policy or unlock preview must be rejected.
+    assert_eq!(
+        api_call(
+            &app,
+            Method::POST,
+            "/api/proposals",
+            Some(json!({
+                "operations": [
+                    {
+                        "op": "resource",
+                        "data": {
+                            "id": anatomy_res_id.as_str(),
+                            "kind": "pdf",
+                            "title": "Downgraded",
+                            "sha256": anatomy_res_sha,
+                            "byte_size": 18,
+                            "sensitivity": "normal",
+                            "export_policy": "allow",
+                            "created_at": "2026-01-01T00:00:00.000000Z"
+                        }
+                    },
+                    {
+                        "op": "knowledge_card",
+                        "temp_ref": "$law_c",
+                        "data": {
+                            "id": "$law_c",
+                            "subject": "law",
+                            "topics": [],
+                            "title": "Smuggled",
+                            "blocks": [{"type": "markdown", "text": "x"}],
+                            "anchor_ids": [],
+                            "status": "draft",
+                            "verification": "unchecked",
+                            "unsure_count": 0,
+                            "metadata": {},
+                            "created_at": "2026-01-01T00:00:00.000000Z",
+                            "updated_at": "2026-01-01T00:00:00.000000Z"
+                        }
+                    }
+                ]
+            })),
+            Some(&dave_cookie),
+        )
+        .await
+        .status(),
+        StatusCode::FORBIDDEN
+    );
+
+    // Blocker 2: law reviewer creates a valid law proposal, then tries to edit_operation
+    // to inject anatomy's unauthorized anchor_id -> must be rejected (403).
+    let valid_law_prop = expect_json(
+        api_call(
+            &app,
+            Method::POST,
+            "/api/proposals",
+            Some(json!({
+                "operations": [{
+                    "op": "knowledge_card",
+                    "temp_ref": "$law_edit",
+                    "data": {
+                        "id": "$law_edit",
+                        "subject": "law",
+                        "topics": [],
+                        "title": "Valid Law",
+                        "blocks": [{"type": "markdown", "text": "v1"}],
+                        "anchor_ids": [],
+                        "status": "draft",
+                        "verification": "unchecked",
+                        "unsure_count": 0,
+                        "metadata": {},
+                        "created_at": "2026-01-01T00:00:00.000000Z",
+                        "updated_at": "2026-01-01T00:00:00.000000Z"
+                    }
+                }]
+            })),
+            Some(&dave_cookie),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let prop_id = valid_law_prop["id"].as_str().unwrap();
+    assert_eq!(
+        api_call(
+            &app,
+            Method::PATCH,
+            &format!("/api/proposals/{prop_id}/operations/0"),
+            Some(json!({
+                "data": {
+                    "id": valid_law_prop["payload"]["operations"][0]["id"],
+                    "subject": "law",
+                    "topics": [],
+                    "title": "Valid Law",
+                    "blocks": [{"type": "markdown", "text": "v2"}],
+                    "anchor_ids": [anatomy_anchor_id.as_str()],
+                    "status": "draft",
+                    "verification": "unchecked",
+                    "unsure_count": 0,
+                    "metadata": {},
+                    "created_at": "2026-01-01T00:00:00.000000Z",
+                    "updated_at": "2026-01-01T00:00:00.000000Z"
+                }
+            })),
+            Some(&dave_cookie),
+        )
+        .await
+        .status(),
+        StatusCode::FORBIDDEN
+    );
+
+    // Blocker 3: hijacking an existing anatomy Edge by overwriting its endpoints to law cards.
+    assert_eq!(
+        api_call(
+            &app,
+            Method::POST,
+            "/api/proposals",
+            Some(json!({
+                "operations": [{
+                    "op": "edge",
+                    "data": {
+                        "id": anatomy_edge_id.as_str(),
+                        "edge_type": "confusable_with",
+                        "from": { "kind": "card", "id": law_card_a_id.as_str() },
+                        "to": { "kind": "card", "id": law_card_b_id.as_str() },
+                        "created_at": "2026-01-01T00:00:00.000000Z"
+                    }
+                }]
+            })),
+            Some(&dave_cookie),
+        )
+        .await
+        .status(),
+        StatusCode::FORBIDDEN
+    );
+
+    // Blocker 4: attaching a law QuestionCard to an existing anatomy ExamSet or QuestionGroup.
+    assert_eq!(
+        api_call(
+            &app,
+            Method::POST,
+            "/api/proposals",
+            Some(json!({
+                "operations": [{
+                    "op": "question_card",
+                    "temp_ref": "$q1",
+                    "data": {
+                        "id": "$q1",
+                        "exam_set_id": anatomy_exam_set_id.as_str(),
+                        "question_group_id": anatomy_qgroup_id.as_str(),
+                        "question_no": 1,
+                        "subject": "law",
+                        "topics": [],
+                        "stem_blocks": [{"type": "markdown", "text": "Q?"}],
+                        "explanation_blocks": [],
+                        "anchor_ids": [],
+                        "question_type": "single_choice",
+                        "grading_mode": "exact",
+                        "options": [
+                            {"key": "A", "content": "a", "explanation": null, "linked_card_ids": []},
+                            {"key": "B", "content": "b", "explanation": null, "linked_card_ids": []}
+                        ],
+                        "answer": ["A"],
+                        "accepted_answers": [],
+                        "answer_source_kind": "official",
+                        "answer_basis": null,
+                        "duplicate_question_id": null,
+                        "status": "draft",
+                        "verification": "unchecked",
+                        "unsure_count": 0,
+                        "metadata": {},
+                        "created_at": "2026-01-01T00:00:00.000000Z",
+                        "updated_at": "2026-01-01T00:00:00.000000Z"
+                    }
+                }]
+            })),
+            Some(&dave_cookie),
+        )
+        .await
+        .status(),
+        StatusCode::FORBIDDEN
+    );
+}

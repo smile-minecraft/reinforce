@@ -126,6 +126,36 @@ pub fn find_resource_by_hash(
         .map_err(Into::into)
 }
 
+pub fn find_resource_by_sha256(connection: &Connection, sha256: &str) -> Result<Option<Resource>> {
+    connection
+        .query_row(
+            "SELECT id, kind, title, sha256, byte_size, page_count, width, height, license,
+                    attribution_url, attribution_notice, sensitivity, export_policy, created_at
+             FROM resources WHERE sha256 = ?1",
+            params![sha256],
+            |row| {
+                Ok(Resource {
+                    id: row.get(0)?,
+                    kind: row.get::<_, ResourceKind>(1)?,
+                    title: row.get(2)?,
+                    sha256: row.get(3)?,
+                    byte_size: row.get(4)?,
+                    page_count: row.get(5)?,
+                    width: row.get(6)?,
+                    height: row.get(7)?,
+                    license: row.get(8)?,
+                    attribution_url: row.get(9)?,
+                    attribution_notice: row.get(10)?,
+                    sensitivity: row.get::<_, Sensitivity>(11)?,
+                    export_policy: row.get::<_, ExportPolicy>(12)?,
+                    created_at: row.get(13)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(Into::into)
+}
+
 pub fn get_resource(connection: &Connection, id: &ResourceId) -> Result<Option<Resource>> {
     connection
         .query_row(

@@ -841,10 +841,48 @@ async fn weakness_report(
 ) -> ApiResult<Json<WeaknessReport>> {
     check_scope(query.user_id.as_ref(), &principal)?;
     let user_id = principal.user_id;
+    let policy = principal.policy;
     let limit = query.limit.unwrap_or(20).clamp(1, 200);
     let report = state
         .with_db(move |database| {
-            weakness::build_report(database.connection(), &user_id, limit).map_err(Into::into)
+            let connection = database.connection();
+            if policy.has_unrestricted_subject_read() {
+                return weakness::build_report(connection, &user_id, limit).map_err(Into::into);
+            }
+            let mut report = weakness::build_report(connection, &user_id, 10_000)?;
+            report.knowledge_cards.retain(|entry| {
+                content_store::get_knowledge_card(connection, &entry.card_id)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|card| policy.can_read_card_status(&card.subject, card.status))
+            });
+            report.knowledge_cards.truncate(limit);
+            report.questions.retain_mut(|entry| {
+                let visible = content_store::get_question_card(connection, &entry.question_id)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|card| policy.can_read_card_status(&card.subject, card.status));
+                if visible {
+                    entry.linked_card_ids.retain(|card_id| {
+                        content_store::get_knowledge_card(connection, card_id)
+                            .ok()
+                            .flatten()
+                            .is_some_and(|card| {
+                                policy.can_read_card_status(&card.subject, card.status)
+                            })
+                    });
+                }
+                visible
+            });
+            report.questions.truncate(limit);
+            report.confusable_pairs.retain(|pair| {
+                content_store::get_question_card(connection, &pair.question_id)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|card| policy.can_read_card_status(&card.subject, card.status))
+            });
+            report.confusable_pairs.truncate(limit);
+            Ok(report)
         })
         .await?;
     Ok(Json(report))
