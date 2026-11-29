@@ -1,0 +1,409 @@
+//! End-to-end workspace behaviour: init, check, build and real owner imports.
+
+mod support;
+
+use std::fs;
+use std::path::PathBuf;
+use std::str::FromStr;
+
+use support::*;
+
+fn assert_uuidv7(id: &str) {
+    let uuid = uuid::Uuid::parse_str(id).expect("id is a UUID");
+    assert_eq!(uuid.get_version_num(), 7, "id {id} is not UUIDv7");
+    reinforce_core::KnowledgeCardId::from_str(id).expect("core accepts the id as UUIDv7");
+}
+
+#[test]
+fn init_creates_the_layout_and_never_overwrites() {
+    let directory = tempdir("init");
+    let workspace = directory.path().join("ws");
+    init_workspace(&workspace, "physiology");
+
+    for relative in [
+        "reinforce-workspace.toml",
+        "sources",
+        "parsed",
+        "assets",
+        ".kit",
+        "content/resources",
+        "content/anchors",
+        "content/cards",
+        "content/notes",
+        "content/exam_sets",
+        "content/groups",
+        "content/questions",
+        "content/edges",
+    ] {
+        assert!(workspace.join(relative).exists(), "missing {relative}");
+    }
+    let manifest =
+        fs::read_to_string(workspace.join("reinforce-workspace.toml")).expect("manifest");
+    assert!(manifest.contains("format = 1"));
+    assert!(manifest.contains("subject = \"physiology\""));
+
+    // A second init must leave the manifest byte-for-byte unchanged.
+    let before = fs::read(workspace.join("reinforce-workspace.toml")).expect("read manifest");
+    let output = run(&workspace, &["init", ".", "--subject", "ignored", "--json"]);
+    assert!(output.status.success());
+    let json = stdout_json(&output);
+    assert_eq!(json["created"], false);
+    let after = fs::read(workspace.join("reinforce-workspace.toml")).expect("read manifest");
+    assert_eq!(before, after);
+}
+
+#[test]
+fn check_accepts_every_entity_and_block_kind() {
+    let directory = tempdir("check");
+    let workspace = directory.path().join("ws");
+    init_workspace(&workspace, "physiology");
+    write_fixture(&workspace);
+
+    let output = run(&workspace, &["check", ".", "--json"]);
+    assert_eq!(output.status.code(), Some(0), "check: {output:?}");
+    let json = stdout_json(&output);
+    assert_eq!(json["ok"], true);
+    assert_eq!(json["source"], "workspace");
+    assert_eq!(json["stats"]["operations"], 20);
+    for (kind, count) in [
+        ("resource", 3),
+        ("anchor", 2),
+        ("card", 4),
+        ("note", 1),
+        ("exam_set", 1),
+        ("group", 1),
+        ("question", 3),
+        ("edge", 5),
+    ] {
+        assert_eq!(
+            json["stats"]["entities"][kind], count,
+            "entity count for {kind}"
+        );
+    }
+    assert_eq!(json["stats"]["unsure_markers"]["〔待核對〕"], 1);
+    assert_eq!(json["stats"]["unsure_markers"]["[unsure]"], 1);
+    assert_eq!(json["stats"]["answer_sources"]["original_authored"], 2);
+    assert_eq!(json["stats"]["answer_sources"]["inferred"], 1);
+    assert_eq!(json["stats"]["assets"]["uploaded"], 2);
+    assert_eq!(json["stats"]["assets"]["metadata_only"], 1);
+    assert_eq!(json["stats"]["exam_sets"][0]["key"], "membrane-quiz");
+    assert_eq!(json["stats"]["exam_sets"][0]["expected"], 2);
+    assert_eq!(json["stats"]["exam_sets"][0]["actual"], 2);
+    assert_eq!(json["warnings"].as_array().expect("warnings").len(), 0);
+}
+
+#[test]
+fn build_is_byte_identical_across_paths_and_kit_removal() {
+    let directory = tempdir("determinism");
+    let first = directory.path().join("first");
+    init_workspace(&first, "physiology");
+    write_fixture(&first);
+    let first_out = directory.path().join("out-first");
+    let output = build(&first, &first_out);
+    assert!(output.status.success(), "build: {output:?}");
+    let bytes = fs::read(first_out.join("bundle.jsonl")).expect("read bundle");
+
+    // Move the workspace: same manifest, same content, different absolute path.
+    let second = directory.path().join("second");
+    copy_dir(&first, &second);
+    let second_out = directory.path().join("out-second");
+    assert!(build(&second, &second_out).status.success());
+    assert_eq!(
+        bytes,
+        fs::read(second_out.join("bundle.jsonl")).expect("read bundle"),
+        "a workspace moved on disk must build the same bundle"
+    );
+
+    // Deleting .kit only loses sync state, never ids.
+    fs::remove_dir_all(second.join(".kit")).expect("remove .kit");
+    let third_out = directory.path().join("out-third");
+    assert!(build(&second, &third_out).status.success());
+    assert_eq!(
+        bytes,
+        fs::read(third_out.join("bundle.jsonl")).expect("read bundle"),
+        "deleting .kit must not change the bundle"
+    );
+
+    let lines = bundle_lines(&first_out);
+    assert_eq!(lines.len(), 20);
+    let manifest = fs::read_to_string(first.join("reinforce-workspace.toml")).expect("manifest");
+    let created_at = manifest
+        .lines()
+        .find_map(|line| line.strip_prefix("created_at = \""))
+        .and_then(|value| value.strip_suffix('"'))
+        .expect("workspace created_at");
+    for line in &lines {
+        if line["op"] == "resource" {
+            let data = line["data"].as_object().expect("resource data");
+            assert!(!data.contains_key("id"), "resource operations omit id");
+            assert_eq!(data["created_at"], created_at);
+            let reference = line["temp_ref"].as_str().expect("resource temp_ref");
+            assert!(
+                reference.starts_with("$r_")
+                    && reference[3..]
+                        .chars()
+                        .all(|character| character.is_ascii_hexdigit()),
+                "resource references must be ASCII content aliases, got {reference}"
+            );
+            continue;
+        }
+        let data = line["data"].as_object().expect("entity data");
+        assert_uuidv7(data["id"].as_str().expect("entity id"));
+        if matches!(
+            line["op"].as_str(),
+            Some("knowledge_card" | "question_card")
+        ) {
+            assert_eq!(
+                data["verification"], "unchecked",
+                "agent output always starts unchecked"
+            );
+        }
+        if let Some(stamp) = data.get("created_at") {
+            assert_eq!(stamp, created_at, "created_at uses the workspace stamp");
+        }
+        if let Some(stamp) = data.get("updated_at") {
+            assert_eq!(stamp, created_at, "updated_at uses the workspace stamp");
+        }
+    }
+    let figure = lines
+        .iter()
+        .find(|line| line["op"] == "resource" && line["data"]["kind"] == "image")
+        .expect("image resource");
+    assert_eq!(figure["data"]["width"], 4);
+    assert_eq!(figure["data"]["height"], 2);
+    let cards = fs::read_dir(first_out.join("assets")).expect("assets");
+    let shards: Vec<PathBuf> = cards
+        .map(|entry| entry.expect("asset entry").path())
+        .filter(|path| path.is_dir())
+        .collect();
+    assert_eq!(shards.len(), 2, "two uploaded image assets in two shards");
+    for shard in shards {
+        for file in fs::read_dir(shard).expect("shard") {
+            let file = file.expect("shard file").path();
+            let digest = file.file_name().expect("file name").to_string_lossy();
+            let prefix = file
+                .parent()
+                .and_then(|parent| parent.file_name())
+                .expect("shard name")
+                .to_string_lossy();
+            assert_eq!(digest.len(), 64);
+            assert_eq!(
+                prefix,
+                &digest[..2],
+                "assets live under their digest prefix"
+            );
+        }
+    }
+    assert!(!first_out.join("assets").join("paper.pdf").exists());
+}
+
+#[test]
+fn namespace_and_key_changes_change_ids() {
+    let directory = tempdir("ids");
+    let workspace = directory.path().join("ws");
+    init_workspace(&workspace, "physiology");
+    write_fixture(&workspace);
+    let out = directory.path().join("out");
+    assert!(build(&workspace, &out).status.success());
+    let baseline = line_ids(&out);
+
+    // Changing the namespace changes every deterministic id.
+    let renamed_ns = directory.path().join("ns");
+    copy_dir(&workspace, &renamed_ns);
+    let manifest_path = renamed_ns.join("reinforce-workspace.toml");
+    let manifest = fs::read_to_string(&manifest_path).expect("manifest");
+    let replaced: Vec<String> = manifest
+        .lines()
+        .map(|line| {
+            if line.starts_with("namespace = ") {
+                "namespace = \"01a21714-c98d-7b1d-92e4-b2d361f54d7f\"".to_owned()
+            } else {
+                line.to_owned()
+            }
+        })
+        .collect();
+    fs::write(&manifest_path, replaced.join("\n")).expect("write manifest");
+    let ns_out = directory.path().join("out-ns");
+    assert!(build(&renamed_ns, &ns_out).status.success());
+    let namespace_ids = line_ids(&ns_out);
+    for (title, id) in &baseline {
+        assert_ne!(
+            namespace_ids.get(title),
+            Some(id),
+            "id for {title} must change with the namespace"
+        );
+    }
+
+    // Renaming one key changes only that entity's id.
+    let renamed_key = directory.path().join("key");
+    copy_dir(&workspace, &renamed_key);
+    fs::rename(
+        renamed_key.join("content/cards/extra.toml"),
+        renamed_key.join("content/cards/extra-renamed.toml"),
+    )
+    .expect("rename entity");
+    let key_out = directory.path().join("out-key");
+    assert!(build(&renamed_key, &key_out).status.success());
+    let key_ids = line_ids(&key_out);
+    for (title, id) in &baseline {
+        if title == "Extra card" {
+            assert_ne!(
+                key_ids.get(title),
+                Some(id),
+                "renamed key must change its id"
+            );
+        } else {
+            assert_eq!(
+                key_ids.get(title),
+                Some(id),
+                "unchanged key {title} keeps its id"
+            );
+        }
+    }
+}
+
+#[test]
+fn unreferenced_assets_only_warn() {
+    let directory = tempdir("unreferenced");
+    let workspace = directory.path().join("ws");
+    init_workspace(&workspace, "physiology");
+    write_fixture(&workspace);
+    fs::copy(
+        workspace.join("assets/paper.pdf"),
+        workspace.join("assets/orphan.pdf"),
+    )
+    .expect("copy orphan asset");
+
+    let output = run(&workspace, &["check", ".", "--json"]);
+    assert_eq!(output.status.code(), Some(0), "warnings stay non-fatal");
+    let json = stdout_json(&output);
+    let warnings = json["warnings"].as_array().expect("warnings");
+    assert_eq!(warnings.len(), 1, "one unreferenced asset: {json}");
+    assert_eq!(warnings[0]["file"], "assets/orphan.pdf");
+    assert_eq!(
+        json["stats"]["assets"]["unreferenced"][0],
+        "assets/orphan.pdf"
+    );
+}
+
+#[test]
+fn human_messages_go_to_stderr_and_json_to_stdout() {
+    let directory = tempdir("streams");
+    let workspace = directory.path().join("ws");
+    init_workspace(&workspace, "physiology");
+    write_fixture(&workspace);
+
+    let human = run(&workspace, &["check", "."]);
+    assert!(human.status.success());
+    assert!(
+        human.stdout.is_empty(),
+        "human runs keep stdout free: {:?}",
+        String::from_utf8_lossy(&human.stdout)
+    );
+    assert!(String::from_utf8_lossy(&human.stderr).contains("reinforce-kit check:"));
+
+    let json = run(&workspace, &["check", ".", "--json"]);
+    let _ = stdout_json(&json);
+    assert!(
+        json.stderr.is_empty(),
+        "--json keeps stderr free: {:?}",
+        String::from_utf8_lossy(&json.stderr)
+    );
+}
+
+#[tokio::test]
+async fn owner_import_twice_keeps_every_row_and_blob() {
+    let directory = tempdir("import");
+    let workspace = directory.path().join("ws");
+    init_workspace(&workspace, "physiology");
+    write_fixture(&workspace);
+    let bundle = directory.path().join("bundle");
+    let output = build(&workspace, &bundle);
+    assert!(output.status.success(), "build: {output:?}");
+
+    let db = directory.path().join("reinforce.db");
+    let blobs = directory.path().join("blobs");
+    import_owner(&bundle, &db, &blobs).await;
+    let first_counts = table_counts(&db);
+    let first_ids = table_ids(&db);
+    for (table, expected) in [
+        ("resources", 3),
+        ("anchors", 2),
+        ("knowledge_cards", 4),
+        ("notes", 1),
+        ("exam_sets", 1),
+        ("question_groups", 1),
+        ("question_cards", 3),
+        ("edges", 5),
+    ] {
+        assert_eq!(
+            first_counts
+                .iter()
+                .find(|(name, _)| name == table)
+                .map(|(_, count)| *count),
+            Some(expected),
+            "row count after first import for {table}"
+        );
+    }
+
+    import_owner(&bundle, &db, &blobs).await;
+    assert_eq!(
+        table_counts(&db),
+        first_counts,
+        "second import is idempotent"
+    );
+    assert_eq!(table_ids(&db), first_ids, "ids survive re-import");
+
+    for line in bundle_lines(&bundle) {
+        if line["op"] != "resource" || line["data"]["kind"] != "image" {
+            continue;
+        }
+        let digest = line["data"]["sha256"].as_str().expect("sha256");
+        let blob = blobs.join(&digest[..2]).join(digest);
+        assert!(blob.is_file(), "image blob {} is missing", blob.display());
+    }
+    let pdf = bundle_lines(&bundle)
+        .into_iter()
+        .find(|line| line["op"] == "resource" && line["data"]["kind"] == "pdf")
+        .expect("pdf resource");
+    let pdf_digest = pdf["data"]["sha256"].as_str().expect("pdf sha256");
+    assert!(
+        !blobs.join(&pdf_digest[..2]).join(pdf_digest).exists(),
+        "upload = false resources must stay metadata only"
+    );
+}
+
+#[test]
+fn unicode_keys_build_safe_aliases_and_references() {
+    let directory = tempdir("unicode");
+    let workspace = directory.path().join("ws");
+    init_workspace(&workspace, "physiology");
+    write_fixture(&workspace);
+    fs::rename(
+        workspace.join("content/cards/extra.toml"),
+        workspace.join("content/cards/細胞膜.toml"),
+    )
+    .expect("rename to a Unicode key");
+
+    let output = run(&workspace, &["check", ".", "--json"]);
+    assert_eq!(output.status.code(), Some(0), "check: {output:?}");
+    let out = directory.path().join("out");
+    assert!(build(&workspace, &out).status.success());
+    let lines = bundle_lines(&out);
+    assert!(lines.iter().any(|line| {
+        line["data"]["title"] == "Extra card" && line["data"]["id"].as_str().is_some()
+    }));
+    for line in lines {
+        if line["op"] == "resource" {
+            let reference = line["temp_ref"].as_str().expect("temp_ref");
+            assert!(
+                reference[1..]
+                    .chars()
+                    .all(|character| character.is_ascii_alphanumeric()
+                        || character == '_'
+                        || character == '-'),
+                "temp_ref {reference} must satisfy the bundle format"
+            );
+        }
+    }
+}
