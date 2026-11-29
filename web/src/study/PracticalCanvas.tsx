@@ -1,5 +1,5 @@
-import { Layers, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react'
-import { useRef, useState, type PointerEvent as ReactPointerEvent, type WheelEvent } from 'react'
+import { ImageOff, Layers, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react'
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { resourceBlobUrl } from '../api/client'
 import type { NormalizedPoint, Pin, PinClick } from '../api/types'
@@ -24,6 +24,7 @@ export function PracticalCanvas({
   mode,
   placedClicks,
   activePinNo,
+  targetNos,
   revealPins = false,
   onPlacePin,
 }: {
@@ -33,6 +34,8 @@ export function PracticalCanvas({
   mode: 'locate' | 'identify' | 'view'
   placedClicks?: PinClick[]
   activePinNo?: number | null
+  /** Pins the question asks about; the others stay hidden until grading. */
+  targetNos?: number[]
   revealPins?: boolean
   onPlacePin?: (point: NormalizedPoint) => void
 }) {
@@ -53,11 +56,27 @@ export function PracticalCanvas({
   const [tx, setTx] = useState(0)
   const [ty, setTy] = useState(0)
   const [showOverlay, setShowOverlay] = useState(false)
+  const [ratio, setRatio] = useState<number | null>(null)
+  const [loadFailed, setLoadFailed] = useState(false)
+  const stageRef = useRef<HTMLDivElement | null>(null)
 
   function resetTransform() {
     setScale(1)
     setTx(0)
     setTy(0)
+  }
+
+  /** Keeps the picture covering the stage so it cannot be dragged out of sight. */
+  function clampPan(value: number, size: number, atScale: number): number {
+    const limit = ((atScale - 1) * size) / 2
+    return clamp(value, -limit, limit)
+  }
+
+  function panTo(x: number, y: number, atScale: number) {
+    const stage = stageRef.current
+    if (!stage) return
+    setTx(clampPan(x, stage.clientWidth, atScale))
+    setTy(clampPan(y, stage.clientHeight, atScale))
   }
 
   function zoomBy(delta: number) {
@@ -118,10 +137,20 @@ export function PracticalCanvas({
         drag.moved = true
       }
       if (scale > 1) {
-        setTx(drag.originTx + dx)
-        setTy(drag.originTy + dy)
+        panTo(drag.originTx + dx, drag.originTy + dy, scale)
       }
     }
+  }
+
+  function releasePointer(pointerId: number) {
+    pointersRef.current.delete(pointerId)
+    if (pointersRef.current.size < 2) pinchStartRef.current = null
+    if (dragStartRef.current?.pointerId === pointerId) dragStartRef.current = null
+  }
+
+  // A cancelled pointer became a page scroll or a system gesture, never a tap.
+  function handlePointerCancel(e: ReactPointerEvent<HTMLDivElement>) {
+    releasePointer(e.pointerId)
   }
 
   function handlePointerUp(e: ReactPointerEvent<HTMLDivElement>) {
@@ -129,13 +158,7 @@ export function PracticalCanvas({
     const wasSingleTap =
       pointersRef.current.size === 1 && drag && drag.pointerId === e.pointerId && !drag.moved
 
-    pointersRef.current.delete(e.pointerId)
-    if (pointersRef.current.size < 2) {
-      pinchStartRef.current = null
-    }
-    if (drag?.pointerId === e.pointerId) {
-      dragStartRef.current = null
-    }
+    releasePointer(e.pointerId)
 
     if (wasSingleTap && mode === 'locate' && onPlacePin && imgRef.current) {
       const rect = imgRef.current.getBoundingClientRect()
@@ -152,11 +175,27 @@ export function PracticalCanvas({
     }
   }
 
-  function handleWheel(e: WheelEvent<HTMLDivElement>) {
-    if (!e.ctrlKey && !e.metaKey) return
-    e.preventDefault()
-    zoomBy(e.deltaY < 0 ? 0.35 : -0.35)
-  }
+  // React registers wheel listeners as passive, which ignores preventDefault
+  // and lets the browser zoom the whole page instead.
+  useEffect(() => {
+    const stage = stageRef.current
+    if (!stage) return
+    function handleWheel(event: WheelEvent) {
+      if (!event.ctrlKey && !event.metaKey) return
+      event.preventDefault()
+      const step = event.deltaY < 0 ? 0.35 : -0.35
+      setScale((prev) => {
+        const next = clamp(Number((prev + step).toFixed(2)), 1, 4)
+        if (next === 1) {
+          setTx(0)
+          setTy(0)
+        }
+        return next
+      })
+    }
+    stage.addEventListener('wheel', handleWheel, { passive: false })
+    return () => stage.removeEventListener('wheel', handleWheel)
+  }, [])
 
   const showAnswerOverlay = Boolean(overlayResourceId && revealPins && showOverlay)
 
@@ -222,30 +261,58 @@ export function PracticalCanvas({
 
       {/* Zoomable Stage: 55svh portrait, 65svh landscape */}
       <div
+        ref={stageRef}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
-        onPointerCancel={handlePointerUp}
-        onWheel={handleWheel}
-        style={{ touchAction: 'none' }}
+        onPointerCancel={handlePointerCancel}
+        style={{ touchAction: scale > 1 ? 'none' : 'pan-y', containerType: 'size' }}
         className={`relative flex h-[55svh] landscape:h-[65svh] w-full items-center justify-center overflow-hidden bg-subtle/40 select-none ${
           mode === 'locate' ? 'cursor-crosshair' : scale > 1 ? 'cursor-grab active:cursor-grabbing' : ''
         }`}
       >
+        {loadFailed && (
+          <div
+            role="alert"
+            className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-2 p-6 text-center text-sm text-ink-muted"
+          >
+            <ImageOff className="h-6 w-6" />
+            <span>{t('blocks.imageLoadFailed')}</span>
+          </div>
+        )}
         <div
           style={{
             transform: `translate3d(${tx}px, ${ty}px, 0) scale(${scale})`,
             transformOrigin: 'center center',
           }}
-          className="relative flex max-h-full max-w-full items-center justify-center"
+          className="flex items-center justify-center"
         >
-          <div className="relative inline-block">
+          {/* Sized from the picture's own ratio, so markers placed in percent
+              always land on the picture and never on letterbox space. */}
+          <div
+            className="relative"
+            style={
+              ratio === null
+                ? { visibility: 'hidden' }
+                : {
+                    width: `min(100cqw, ${100 * ratio}cqh)`,
+                    aspectRatio: String(ratio),
+                  }
+            }
+          >
             <img
               ref={imgRef}
               src={resourceBlobUrl(resourceId)}
               alt=""
               draggable={false}
-              className="block max-h-[55svh] landscape:max-h-[65svh] max-w-full object-contain"
+              onLoad={(event) => {
+                const { naturalWidth, naturalHeight } = event.currentTarget
+                // An SVG without intrinsic size reports zero.
+                setRatio(naturalWidth > 0 && naturalHeight > 0 ? naturalWidth / naturalHeight : 1.6)
+                setLoadFailed(false)
+              }}
+              onError={() => setLoadFailed(true)}
+              className="block h-full w-full"
             />
 
             {showAnswerOverlay && overlayResourceId && (
@@ -259,7 +326,9 @@ export function PracticalCanvas({
 
             {/* Existing pin markers for identify mode or post-grading reveal */}
             {(mode === 'identify' || revealPins) &&
-              pins.map((pin) => (
+              pins
+                .filter((pin) => revealPins || !targetNos?.length || targetNos.includes(pin.no))
+                .map((pin) => (
                 <div
                   key={`pin-marker-${pin.no}`}
                   style={{
@@ -278,7 +347,7 @@ export function PracticalCanvas({
                     {pin.no}
                   </div>
                   {revealPins && (
-                    <div className="mt-1 whitespace-nowrap rounded bg-surface/95 px-1.5 py-0.5 text-center text-[11px] font-medium text-ink shadow">
+                    <div className="absolute top-full left-1/2 mt-1 -translate-x-1/2 whitespace-nowrap rounded bg-surface/95 px-1.5 py-0.5 text-center text-[11px] font-medium text-ink shadow">
                       {pin.term_primary}
                     </div>
                   )}

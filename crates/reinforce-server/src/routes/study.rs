@@ -18,8 +18,8 @@ use reinforce_core::quiz::{
     build_weakness_drill,
 };
 use reinforce_core::{
-    AttemptLog, CardScheduling, ContentBlock, ExamSetId, KnowledgeCardId, QuestionCard,
-    QuestionCardId, QuestionGroupId, SubjectGroupId, Timestamp, UserId, WeaknessReport, weakness,
+    AttemptLog, CardScheduling, ExamSetId, KnowledgeCardId, QuestionCard, QuestionCardId,
+    QuestionGroupId, SubjectGroupId, Timestamp, UserId, WeaknessReport, weakness,
 };
 use rusqlite::Connection;
 use serde::Deserialize;
@@ -142,74 +142,6 @@ fn session_options(request: &CreateSessionRequest) -> ApiResult<BuildOptions> {
     Ok(options)
 }
 
-fn candidate_ids(
-    connection: &Connection,
-    request: &CreateSessionRequest,
-    user_id: &UserId,
-    now: Timestamp,
-    options: &BuildOptions,
-) -> ApiResult<Vec<QuestionCardId>> {
-    let subjects = options.subjects.as_deref();
-    let ids = match request.mode {
-        SessionMode::DailyDue => quiz_store::due_questions_scoped(
-            connection,
-            user_id,
-            now,
-            options.new_card_limit,
-            options.question_limit,
-            subjects,
-        )?
-        .into_iter()
-        .map(|due| due.id)
-        .collect(),
-        SessionMode::FullExam => match request.exam_set_id.as_ref() {
-            Some(exam_set_id) => quiz_store::exam_question_ids_scoped(
-                connection,
-                exam_set_id,
-                options.question_limit,
-                subjects,
-            )?,
-            None => match subjects {
-                Some([]) => Vec::new(),
-                Some(subjects) => {
-                    quiz_store::subject_question_ids(connection, subjects, options.question_limit)?
-                }
-                None => {
-                    return Err(ApiError::bad_request(
-                        "exam_set_id",
-                        "required for a full exam session",
-                    ));
-                }
-            },
-        },
-        SessionMode::TopicDrill => quiz_store::topic_question_ids_scoped(
-            connection,
-            &request.knowledge_card_ids,
-            options.question_limit,
-            subjects,
-        )?,
-        SessionMode::PracticalExam => {
-            if request.question_ids.is_empty() {
-                quiz_store::practical_question_ids_scoped(
-                    connection,
-                    options.question_limit,
-                    subjects,
-                )?
-            } else {
-                request.question_ids.clone()
-            }
-        }
-        SessionMode::WeaknessDrill => {
-            weakness::build_report_scoped(connection, user_id, options.question_limit, subjects)?
-                .questions
-                .into_iter()
-                .map(|entry| entry.question_id)
-                .collect()
-        }
-    };
-    Ok(ids)
-}
-
 /// Resolves the optional `subject_group_id` / `subject` scope of a request.
 fn requested_subjects(
     connection: &Connection,
@@ -229,38 +161,6 @@ fn requested_subjects(
             return Err(ApiError::bad_request("subject", "cannot be empty"));
         }
         return Ok(Some(vec![subject.to_owned()]));
-    }
-    Ok(None)
-}
-
-/// Pin grading derives the image aspect ratio from the stored resource, never
-/// from a client-supplied value.
-fn pin_aspect_ratio(connection: &Connection, ids: &[QuestionCardId]) -> ApiResult<Option<f64>> {
-    for id in ids {
-        let Some(card) = content_store::get_question_card(connection, id)? else {
-            continue;
-        };
-        for block in card
-            .stem_blocks
-            .iter()
-            .chain(card.explanation_blocks.iter())
-        {
-            let resource_id = match block {
-                ContentBlock::InteractivePins { resource_id, .. }
-                | ContentBlock::ImageOcclusion { resource_id, .. } => Some(resource_id),
-                _ => None,
-            };
-            let Some(resource_id) = resource_id else {
-                continue;
-            };
-            if let Some(resource) = content_store::get_resource(connection, resource_id)? {
-                if let (Some(width), Some(height)) = (resource.width, resource.height) {
-                    if width > 0 && height > 0 {
-                        return Ok(Some(width as f64 / height as f64));
-                    }
-                }
-            }
-        }
     }
     Ok(None)
 }
@@ -327,8 +227,6 @@ fn build_session(
         }
     }
 
-    let ids = candidate_ids(connection, request, user_id, now, &options)?;
-    options.pin_aspect_ratio = pin_aspect_ratio(connection, &ids)?;
     let session = match request.mode {
         SessionMode::DailyDue => build_daily_due(connection, user_id, now, &options)?,
         SessionMode::FullExam => match request.exam_set_id.as_ref() {
@@ -380,6 +278,10 @@ fn slot<'a>(
 fn public_question(question: &QuestionCard) -> Value {
     let mut value = json!(question);
     if let Some(object) = value.as_object_mut() {
+        let targets = reinforce_core::quiz::pin_targets(question);
+        if !targets.is_empty() {
+            object.insert("pin_targets".to_owned(), json!(targets));
+        }
         object.remove("answer");
         object.remove("accepted_answers");
         object.remove("answer_basis");

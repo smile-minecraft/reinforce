@@ -2,7 +2,7 @@ use rusqlite::Connection;
 
 use crate::db::{content as store, quiz as quiz_store};
 use crate::primitives::{Error, Result, SessionMode};
-use crate::quiz::grade::{GradingConfig, validate_config};
+use crate::quiz::grade::{GradingConfig, pin_resource, validate_config};
 use crate::quiz::session::{QuizSession, is_practical_question};
 use crate::weakness;
 use crate::{ExamSetId, KnowledgeCardId, QuestionCard, QuestionCardId, Timestamp, UserId};
@@ -66,7 +66,26 @@ fn validate(options: &BuildOptions) -> Result<()> {
     validate_config(&options.grading())
 }
 
+/// Reads the aspect ratio of the image that carries the graded pins, so each
+/// question is measured against its own picture.
+fn pin_aspect_ratio(connection: &Connection, question: &QuestionCard) -> Result<Option<f64>> {
+    let Some(resource_id) = pin_resource(question) else {
+        return Ok(None);
+    };
+    Ok(
+        store::get_resource(connection, resource_id)?.and_then(|resource| {
+            match (resource.width, resource.height) {
+                (Some(width), Some(height)) if width > 0 && height > 0 => {
+                    Some(width as f64 / height as f64)
+                }
+                _ => None,
+            }
+        }),
+    )
+}
+
 fn session(
+    connection: &Connection,
     mode: SessionMode,
     questions: Vec<QuestionCard>,
     options: &BuildOptions,
@@ -74,6 +93,10 @@ fn session(
     seconds_per_question: Option<u16>,
     defer_grading: bool,
 ) -> Result<QuizSession> {
+    let ratios = questions
+        .iter()
+        .map(|question| pin_aspect_ratio(connection, question))
+        .collect::<Result<Vec<_>>>()?;
     QuizSession::new(
         mode,
         questions,
@@ -82,7 +105,8 @@ fn session(
         options.grading(),
         options.affects_scheduling,
         defer_grading,
-    )
+    )?
+    .with_pin_aspect_ratios(ratios)
 }
 
 fn load(
@@ -127,6 +151,7 @@ pub fn build_daily_due(
     .map(|due| due.id)
     .collect();
     session(
+        connection,
         SessionMode::DailyDue,
         load(connection, ids, options.subject_scope())?,
         options,
@@ -150,6 +175,7 @@ pub fn build_full_exam(
         options.subject_scope(),
     )?;
     session(
+        connection,
         SessionMode::FullExam,
         load(connection, ids, options.subject_scope())?,
         options,
@@ -174,6 +200,7 @@ pub fn build_subject_exam(
         quiz_store::subject_question_ids(connection, subjects, options.question_limit)?
     };
     session(
+        connection,
         SessionMode::FullExam,
         load(connection, ids, Some(subjects))?,
         options,
@@ -197,6 +224,7 @@ pub fn build_topic_drill(
         options.subject_scope(),
     )?;
     session(
+        connection,
         SessionMode::TopicDrill,
         load(connection, ids, options.subject_scope())?,
         options,
@@ -228,6 +256,7 @@ pub fn build_practical_exam(
         .take(options.question_limit)
         .collect();
     session(
+        connection,
         SessionMode::PracticalExam,
         questions,
         options,
@@ -247,6 +276,7 @@ pub fn build_weakness_drill(
     validate(options)?;
     if options.has_empty_subject_scope() {
         return session(
+            connection,
             SessionMode::WeaknessDrill,
             Vec::new(),
             options,
@@ -283,6 +313,7 @@ pub fn build_weakness_drill(
     }
     ids.truncate(options.question_limit);
     session(
+        connection,
         SessionMode::WeaknessDrill,
         load(connection, ids, options.subject_scope())?,
         options,

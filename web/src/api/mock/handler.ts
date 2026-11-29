@@ -1,3 +1,5 @@
+import { answerPinNos } from '../../study/pinLogic'
+import { applyPinAdjustments } from '../../triage/pinAdjust'
 import type {
   AdjustPinsRequest,
   AnswerRecord,
@@ -218,6 +220,7 @@ let sessionCounter = 1
 function stripSecretFields(q: QuestionCard): QuestionCard {
   return {
     ...q,
+    pin_targets: answerPinNos(q),
     answer: undefined,
     accepted_answers: undefined,
     answer_basis: undefined,
@@ -1242,32 +1245,7 @@ export async function handleMockRequest(
         }
       }
       const body = JSON.parse(String(init?.body ?? '{}')) as AdjustPinsRequest
-      let adjusted = 0
-      for (const op of proposal.payload.operations) {
-        const blockLists =
-          op.op === 'knowledge_card'
-            ? [op.data.blocks]
-            : op.op === 'question_card'
-              ? [op.data.stem_blocks, op.data.explanation_blocks ?? []]
-              : []
-        for (const blocks of blockLists) {
-          for (const block of blocks) {
-            if (block.type !== 'interactive_pins') continue
-            if (body.resource_id && block.resource_id !== body.resource_id) continue
-            for (const adj of body.pins) {
-              block.pins.forEach((pin, idx) => {
-                const match = adj.no !== undefined ? pin.no === adj.no : adj.index === idx
-                if (!match) return
-                pin.x = adj.x
-                pin.y = adj.y
-                pin.label_x = adj.label_x
-                pin.label_y = adj.label_y
-                adjusted += 1
-              })
-            }
-          }
-        }
-      }
+      const adjusted = applyPinAdjustments(proposal.payload.operations, body)
       if (adjusted === 0) {
         return {
           status: 400,

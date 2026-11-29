@@ -10,7 +10,7 @@ pub use build::{
 };
 pub use grade::{
     AnswerSubmission, GradingConfig, GradingOutcome, NormalizedPoint, PinClick, grade_question,
-    normalize_term,
+    normalize_term, pin_targets,
 };
 pub use session::{
     AnswerRecord, GradedAnswer, QuizAnswer, QuizSession, Score, SessionState, TickOutcome,

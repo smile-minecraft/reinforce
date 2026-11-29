@@ -53,14 +53,18 @@ function OutlinePreview({ nodes, depth = 0 }: { nodes: OutlineNode[]; depth?: nu
   )
 }
 
+type PinField = 'blocks' | 'stem_blocks' | 'explanation_blocks' | 'shared_stem_blocks'
+
 function BlocksPreview({
   blocks,
+  field,
   renderInteractivePins,
 }: {
   blocks: ContentBlock[]
+  field: PinField
   renderInteractivePins?: (
     block: Extract<ContentBlock, { type: 'interactive_pins' }>,
-    blockIndex: number,
+    target: { field: PinField; blockIndex: number },
   ) => ReactNode
 }) {
   return (
@@ -69,7 +73,7 @@ function BlocksPreview({
         if (block.type === 'interactive_pins' && renderInteractivePins) {
           return (
             <div key={`pin-block-${blockIndex}`}>
-              {renderInteractivePins(block, blockIndex)}
+              {renderInteractivePins(block, { field, blockIndex })}
             </div>
           )
         }
@@ -99,7 +103,7 @@ export function OperationPreviewCard({
   onSelectAnchor: (anchorId: string) => void
   renderInteractivePins?: (
     block: Extract<ContentBlock, { type: 'interactive_pins' }>,
-    blockIndex: number,
+    target: { field: PinField; blockIndex: number },
   ) => ReactNode
   editorNode?: ReactNode
 }) {
@@ -203,6 +207,7 @@ export function OperationPreviewCard({
                 <div>
                   <BlocksPreview
                     blocks={op.data.blocks}
+                    field="blocks"
                     renderInteractivePins={renderInteractivePins}
                   />
                   <FieldErrorList errors={getFieldValidationErrors(opErrors, ['blocks'])} />
@@ -264,6 +269,7 @@ export function OperationPreviewCard({
                 <div>
                   <BlocksPreview
                     blocks={op.data.stem_blocks}
+                    field="stem_blocks"
                     renderInteractivePins={renderInteractivePins}
                   />
                   <FieldErrorList errors={getFieldValidationErrors(opErrors, ['stem_blocks'])} />
@@ -376,6 +382,7 @@ export function OperationPreviewCard({
                     </h4>
                     <BlocksPreview
                       blocks={op.data.explanation_blocks}
+                      field="explanation_blocks"
                       renderInteractivePins={renderInteractivePins}
                     />
                     <FieldErrorList
@@ -457,6 +464,7 @@ export function OperationPreviewCard({
                 )}
                 <BlocksPreview
                   blocks={op.data.shared_stem_blocks}
+                  field="shared_stem_blocks"
                   renderInteractivePins={renderInteractivePins}
                 />
               </div>

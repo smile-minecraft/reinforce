@@ -236,6 +236,8 @@ export interface QuestionCard {
   options: QuestionOption[]
   answer?: string[]
   accepted_answers?: string[][]
+  /** Pins a running pin question asks about; sent while the answer is hidden. */
+  pin_targets?: number[]
   answer_source_kind: AnswerSourceKind
   answer_basis?: string | null
   duplicate_question_id?: string | null
@@ -667,8 +669,15 @@ export interface PinAdjustment {
   label_y: number
 }
 
+export interface PinAdjustTarget {
+  operation_index: number
+  field: 'blocks' | 'stem_blocks' | 'explanation_blocks' | 'shared_stem_blocks'
+  block_index: number
+}
+
 export interface AdjustPinsRequest {
   resource_id?: string
+  target?: PinAdjustTarget
   pins: PinAdjustment[]
 }
 
