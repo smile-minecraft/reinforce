@@ -180,7 +180,8 @@ enum ContentBlock: Codable, Equatable, Hashable, Sendable {
             if !alt.isEmpty {
                 return alt
             }
-            return caption ?? "[image]"
+            guard let caption, !caption.isEmpty else { return "[image]" }
+            return caption
         case .interactivePins(_, _, let pins):
             return "[\(pins.count) pins]"
         }

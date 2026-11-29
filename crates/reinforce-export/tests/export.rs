@@ -395,6 +395,14 @@ fn export_policy_is_enforced_in_pdf_and_markdown() {
             .join(format!("{}.md", fixture.input.cards[0].id)),
     )
     .unwrap();
+    let hidden = fixture
+        .input
+        .resources
+        .iter()
+        .find(|resource| resource.export_policy == ExportPolicy::OwnerOnly)
+        .unwrap();
+    assert!(!card_file.contains(&hidden.title));
+    assert!(!card_file.contains(&hidden.id.to_string()));
     assert!(!card_file.contains("Owner secret"));
     assert!(!card_file.contains("Owner caption"));
     assert!(!card_file.contains("Redact caption"));

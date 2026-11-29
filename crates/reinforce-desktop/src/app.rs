@@ -4179,7 +4179,15 @@ impl DesktopApp {
                 caption,
             } => {
                 let figure = match self.renderer.resource(&self.store, resource_id) {
-                    Ok(Figure::Image(path)) => self.image_element(path, 620.0),
+                    Ok(Figure::Image(path)) => {
+                        let (width, height) =
+                            crate::render::figure_size(self.store.resource_size(resource_id));
+                        img(path)
+                            .w(px(width))
+                            .h(px(height))
+                            .object_fit(gpui::ObjectFit::Contain)
+                            .into_any_element()
+                    }
                     Ok(Figure::Unsupported(note)) => self.notice_box(if alt.is_empty() {
                         note
                     } else {

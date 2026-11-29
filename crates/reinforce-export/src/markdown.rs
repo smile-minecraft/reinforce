@@ -80,7 +80,13 @@ fn write_entity<T: Serialize>(root: &Path, file: &EntityFile<'_, T>) -> Result<(
     Ok(())
 }
 
-fn blocked_resources(input: &ExportInput, blocks: &[ContentBlock]) -> Vec<Resource> {
+/// Records of the resources a block list refers to, without the ones the
+/// viewer must not learn about.
+fn blocked_resources(
+    input: &ExportInput,
+    blocks: &[ContentBlock],
+    options: &MarkdownOptions,
+) -> Vec<Resource> {
     let mut ids = Vec::new();
     for block in blocks {
         let resource_ids: Vec<&reinforce_core::ResourceId> = match block {
@@ -106,7 +112,9 @@ fn blocked_resources(input: &ExportInput, blocks: &[ContentBlock]) -> Vec<Resour
     input
         .resources
         .iter()
-        .filter(|resource| ids.contains(&&resource.id))
+        .filter(|resource| {
+            ids.contains(&&resource.id) && sanitized_resource_policy(resource, options)
+        })
         .cloned()
         .collect()
 }
@@ -114,8 +122,10 @@ fn blocked_resources(input: &ExportInput, blocks: &[ContentBlock]) -> Vec<Resour
 fn markdown_alt_text(value: &str) -> String {
     value
         .replace('\\', "\\\\")
+        .replace('[', "\\[")
         .replace(']', "\\]")
-        .replace('\n', " ")
+        .replace("\r\n", " ")
+        .replace(['\r', '\n'], " ")
 }
 
 fn block_to_markdown(block: &ContentBlock, input: &ExportInput) -> String {
@@ -363,7 +373,7 @@ pub fn export_markdown(input: &ExportInput, options: &MarkdownOptions, out: &Pat
     }
 
     for card in &input.cards {
-        let resources = blocked_resources(input, &card.blocks);
+        let resources = blocked_resources(input, &card.blocks, options);
         let visible = visible_blocks(input, &card.blocks, options.viewer_is_owner);
         let record = KnowledgeCard {
             blocks: visible.clone(),
@@ -388,7 +398,7 @@ pub fn export_markdown(input: &ExportInput, options: &MarkdownOptions, out: &Pat
     for question in &input.questions {
         let mut blocks = question.stem_blocks.clone();
         blocks.extend(question.explanation_blocks.iter().cloned());
-        let resources = blocked_resources(input, &blocks);
+        let resources = blocked_resources(input, &blocks, options);
         let record = QuestionCard {
             stem_blocks: visible_blocks(input, &question.stem_blocks, options.viewer_is_owner),
             explanation_blocks: visible_blocks(
@@ -581,5 +591,27 @@ mod tests {
         let (parsed, body) = split_front_matter(&text).unwrap();
         assert_eq!(parsed.record, matter.record);
         assert_eq!(body, "");
+    }
+
+    #[test]
+    fn image_alt_text_stays_one_image_for_any_input() {
+        for alt in [
+            "see [fig 1",
+            "see [link](https://example.test) here",
+            "line1\r\n\r\nline2",
+            "a\r\rb",
+            "back\\slash ] end",
+        ] {
+            let source = format!("![{}](../assets/x)", markdown_alt_text(alt));
+            let images = pulldown_cmark::Parser::new(&source)
+                .filter(|event| {
+                    matches!(
+                        event,
+                        pulldown_cmark::Event::Start(pulldown_cmark::Tag::Image { .. })
+                    )
+                })
+                .count();
+            assert_eq!(images, 1, "{source:?}");
+        }
     }
 }

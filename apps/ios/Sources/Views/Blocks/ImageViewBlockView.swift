@@ -11,13 +11,7 @@ struct ImageViewBlockView: View {
     }
 
     private var accessibilityText: String {
-        if !alt.isEmpty {
-            return alt
-        }
-        if let caption, !caption.isEmpty {
-            return caption
-        }
-        return ""
+        alt
     }
 
     var body: some View {

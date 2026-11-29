@@ -587,7 +587,32 @@ impl AccessPolicy {
             }
         }
 
-        // 4. Structurally referenced by a pending proposal the caller has
+        // 4. Structurally referenced by the shared stem of a question group
+        // that holds a readable question.
+        {
+            let mut statement = connection.prepare(
+                "SELECT q.subject, q.status, g.shared_stem_blocks_json
+                 FROM question_groups g
+                 JOIN question_cards q ON q.question_group_id = g.id",
+            )?;
+            let rows = statement.query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, CardStatus>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })?;
+            for row in rows {
+                let (subject, status, blocks_json) = row?;
+                if self.can_read_card_status(&subject, status)
+                    && blocks_json_references_resource(&blocks_json, resource_id)
+                {
+                    return Ok(true);
+                }
+            }
+        }
+
+        // 5. Structurally referenced by a pending proposal the caller has
         // REVIEW permission over (never unlocked by a contributor's own
         // unreviewed draft referencing an unauthorized existing resource).
         if include_reviewable_proposals && self.can_review_any_proposal() {
