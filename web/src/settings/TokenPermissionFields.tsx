@@ -70,7 +70,7 @@ export function TokenPermissionFields({
       )}
 
       <div className="space-y-1.5">
-        <label htmlFor={groupInput} className="text-sm font-medium text-ink">
+        <label htmlFor={groupInput} className="block text-sm font-medium text-ink">
           {t('settings.tokens.group')}
         </label>
         <select

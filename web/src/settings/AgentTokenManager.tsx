@@ -12,7 +12,7 @@ import type { AgentTokenSummary, CreatedAgentToken } from '../api/types'
 import { formatShortTimestamp } from '../triage/proposalHelpers'
 import { CopyButton } from './CopyButton'
 import { TokenPermissionFields } from './TokenPermissionFields'
-import { DEFAULT_PERMISSIONS, SENSITIVE_PERMISSIONS, samePermissions } from './permissions'
+import { AGENT_PERMISSIONS, DEFAULT_PERMISSIONS, SENSITIVE_PERMISSIONS, samePermissions } from './permissions'
 import { buildHttpConfig } from './settingsLogic'
 
 export function AgentTokenManager({ origin, isOwner }: { origin: string; isOwner: boolean }) {
@@ -149,7 +149,7 @@ function CreateTokenForm({
   return (
     <form onSubmit={submit} className="space-y-4 rounded-xl bg-canvas p-5">
       <div className="space-y-1.5">
-        <label htmlFor={nameId} className="text-sm font-medium text-ink">
+        <label htmlFor={nameId} className="block text-sm font-medium text-ink">
           {t('settings.tokens.nameLabel')}
         </label>
         <input
@@ -214,7 +214,8 @@ function TokenRow({
         <div className="min-w-0 space-y-1">
           <p className="truncate text-sm font-semibold text-ink">{label}</p>
           <p className="text-sm text-ink-muted">
-            {token.permissions.map((permission, index) => (
+            {AGENT_PERMISSIONS.filter((item) => token.permissions.includes(item)).map(
+              (permission, index) => (
               <span key={permission}>
                 {index > 0 && t('settings.tokens.separator')}
                 <span
@@ -295,7 +296,7 @@ function EditTokenForm({
   return (
     <form onSubmit={submit} className="mt-4 space-y-4 rounded-xl bg-canvas p-5">
       <div className="space-y-1.5">
-        <label htmlFor={nameId} className="text-sm font-medium text-ink">
+        <label htmlFor={nameId} className="block text-sm font-medium text-ink">
           {t('settings.tokens.nameLabel')}
         </label>
         <input
