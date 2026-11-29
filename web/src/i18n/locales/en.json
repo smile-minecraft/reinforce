@@ -25,8 +25,7 @@
     "label": "Main navigation",
     "learnSection": "Learn",
     "manageSection": "Manage",
-    "agents": "Agents and tokens",
-    "plugins": "Plugins"
+    "agents": "Agents and tokens"
   },
   "workspace": {
     "tabs": {
@@ -582,7 +581,7 @@
       "revoking": "Revoking…",
       "confirmRevokeShort": "Agents using it lose access.",
       "permissions": "Permissions",
-      "sensitive": "This token can change the library or run programs without asking you. Revoke it at once if it leaks.",
+      "sensitive": "This token can change the library without asking you. Revoke it at once if it leaks.",
       "group": "Subjects it can reach",
       "allSubjects": "All subjects",
       "groupLocked": "This token can review, so only the owner may change its subjects.",
@@ -595,14 +594,15 @@
     },
     "plugins": {
       "title": "Plugins",
-      "subtitle": "Turn plugins on, set their limits and follow their jobs. Results arrive in triage.",
+      "subtitle": "Queue work for the plugins declared in the owner manifest. Results arrive as pending proposals for review.",
       "loadFailed": "Could not load plugins: {{message}}",
       "listLabel": "Configured plugins",
+      "capabilities": "Capabilities",
       "limits": "Timeout {{timeout}}s · up to {{attempts}} attempts",
       "emptyTitle": "No plugins are configured on this server.",
       "emptyManifest": "Write a manifest file such as plugins.json that declares each plugin and its capabilities:",
       "emptyServe": "Then restart the server with the manifest:",
-      "emptyBoundary": "The command can only be changed in the server manifest file.",
+      "emptyBoundary": "Plugins can only be added or changed by editing that file; this page can queue work but never edit the manifest.",
       "submitTitle": "Queue a job",
       "plugin": "Plugin",
       "capability": "Capability",
@@ -614,20 +614,7 @@
       "submit": "Queue job",
       "submitting": "Queueing…",
       "submitted": "Job {{id}} queued.",
-      "submitFailed": "Could not queue the job: {{message}}",
-      "enabled": "On",
-      "disabled": "Off",
-      "configure": "Run limits",
-      "command": "Command",
-      "commandMissing": "No executable program at {{command}}",
-      "manifestValue": "Manifest value: {{value}}",
-      "outOfRange": "Enter a number from {{min}} to {{max}}",
-      "allDisabled": "Turn on at least one plugin to queue a job.",
-      "field": {
-        "timeout_secs": "Timeout (seconds)",
-        "max_output_bytes": "Output limit (MiB)",
-        "max_attempts": "Maximum attempts"
-      }
+      "submitFailed": "Could not queue the job: {{message}}"
     },
     "jobs": {
       "title": "Job queue",
@@ -690,10 +677,6 @@
       "review": {
         "name": "Review",
         "hint": "Approve or reject submissions from other people and agents."
-      },
-      "run_plugins": {
-        "name": "Run plugins",
-        "hint": "Queue jobs for enabled plugins."
       }
     }
   },

@@ -1,7 +1,6 @@
 import {
   CheckCircle2,
   ChevronRight,
-  ClipboardCheck,
   Clock,
   Lock,
   MapPin,
@@ -13,8 +12,8 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useLocation, useNavigate } from 'react-router'
 import { ApiError } from '../api/client'
-import { useAuthStatus } from '../api/hooks/useAuth'
 import { useProposals } from '../api/hooks/useProposals'
+import { PageHeader } from '../components/PageHeader'
 import type { ProposalStatus } from '../api/types'
 import {
   formatShortTimestamp,
@@ -33,13 +32,9 @@ export function TriageListPage() {
   const navState = location.state as { notice?: string } | null
   const [status, setStatus] = useState<ProposalStatus>('pending')
 
-  const { data: authStatus } = useAuthStatus()
-  const isNonOwner = Boolean(authStatus?.role && authStatus.role !== 'owner')
-
   const { data: proposals = [], isLoading, error, refetch } = useProposals(status)
 
-  const forbidden =
-    isNonOwner || (error instanceof ApiError && error.status === 403)
+  const forbidden = error instanceof ApiError && error.status === 403
 
   if (forbidden) {
     return (
@@ -55,27 +50,23 @@ export function TriageListPage() {
 
   return (
     <div className="mx-auto max-w-5xl space-y-6 px-4 py-5 sm:px-6 lg:py-8">
-      {/* Header */}
-      <section className="flex flex-col justify-between gap-4 rounded-xl border border-border bg-surface p-4 sm:flex-row sm:items-center sm:p-5">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2 text-lg font-semibold text-ink">
-            <ClipboardCheck className="h-5 w-5 text-accent" />
-            <h1>{t('triage.title')}</h1>
-          </div>
-          <p className="mt-0.5 text-sm text-ink-muted">{t('triage.subtitle')}</p>
-        </div>
-
-        {status === 'pending' && proposals.length > 0 && (
-          <button
-            type="button"
-            onClick={() => void navigate(`/triage/${encodeURIComponent(proposals[0].id)}`)}
-            className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-lg bg-accent px-4 text-sm font-medium text-on-accent hover:bg-accent-hover"
-          >
-            <Play className="h-4 w-4 fill-current" />
-            <span>{t('triage.startTriaging')}</span>
-          </button>
-        )}
-      </section>
+      <PageHeader
+        title={t('triage.title')}
+        description={t('triage.subtitle')}
+        actions={
+          status === 'pending' &&
+          proposals.length > 0 && (
+            <button
+              type="button"
+              onClick={() => void navigate(`/triage/${encodeURIComponent(proposals[0].id)}`)}
+              className="rf-btn rf-btn-primary"
+            >
+              <Play className="h-4 w-4 fill-current" />
+              <span>{t('triage.startTriaging')}</span>
+            </button>
+          )
+        }
+      />
 
       {navState?.notice && (
         <div className="flex items-center gap-2 rounded-xl border border-ok/40 bg-ok-soft px-4 py-3 text-sm font-medium text-ok">
@@ -85,28 +76,22 @@ export function TriageListPage() {
       )}
 
       {/* Status tabs */}
-      <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label={t('triage.title')}>
+      <div className="rf-segments" role="group" aria-label={t('triage.title')}>
         {STATUS_TABS.map((tab) => {
           const active = status === tab
           return (
             <button
               key={tab}
               type="button"
-              role="tab"
-              aria-selected={active}
               onClick={() => setStatus(tab)}
-              className={`inline-flex min-h-11 items-center gap-2 rounded-lg border px-4 text-sm font-medium transition-colors ${
-                active
-                  ? 'border-accent bg-accent-soft text-accent'
-                  : 'border-border bg-surface text-ink-muted hover:bg-subtle hover:text-ink'
-              }`}
+              aria-pressed={active}
             >
               {tab === 'pending' && <Clock className="h-4 w-4" />}
               {tab === 'approved' && <CheckCircle2 className="h-4 w-4" />}
               {tab === 'rejected' && <XCircle className="h-4 w-4" />}
               <span>{t(`triage.status.${tab}`)}</span>
               {active && !isLoading && (
-                <span className="rounded-full bg-accent/15 px-2 py-0.5 font-mono text-xs">
+                <span className="text-ink-muted tabular-nums">
                   {proposals.length}
                 </span>
               )}
@@ -138,7 +123,7 @@ export function TriageListPage() {
               : t('triage.emptyRejected')}
         </div>
       ) : (
-        <ul className="space-y-3">
+        <ul className="divide-y divide-border border-y border-border">
           {proposals.map((proposal) => {
             const title = getProposalSummaryTitle(proposal)
             const opCounts = getProposalOpCounts(proposal)
@@ -149,21 +134,10 @@ export function TriageListPage() {
               <li key={proposal.id}>
                 <Link
                   to={`/triage/${encodeURIComponent(proposal.id)}`}
-                  className="group flex flex-col gap-3 rounded-xl border border-border bg-surface p-4 transition-colors hover:border-accent/60 hover:bg-subtle/30 sm:flex-row sm:items-center sm:justify-between"
+                  className="group -mx-3 flex flex-col gap-3 rounded-lg px-3 py-4 transition-colors hover:bg-subtle/60 sm:flex-row sm:items-center sm:justify-between"
                 >
                   <div className="min-w-0 flex-1 space-y-2">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span
-                        className={`rounded-md px-2 py-0.5 text-xs font-medium ${
-                          proposal.status === 'pending'
-                            ? 'bg-warn-soft text-warn'
-                            : proposal.status === 'approved'
-                              ? 'bg-ok-soft text-ok'
-                              : 'bg-bad-soft text-bad'
-                        }`}
-                      >
-                        {t(`triage.status.${proposal.status}`)}
-                      </span>
                       <span className="text-xs text-ink-muted">
                         {t('triage.opCount', { count: totalOps })}
                       </span>

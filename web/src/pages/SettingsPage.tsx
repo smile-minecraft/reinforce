@@ -6,6 +6,7 @@ import { useAuthStatus, useLogout, useMeta } from '../api/hooks/useAuth'
 import { useTheme, type ThemePreference } from '../components/themeContext'
 import { SUPPORTED_LANGUAGES, type Language } from '../i18n'
 import { PageHeader } from '../components/PageHeader'
+import { PluginsSection } from '../settings/PluginsSection'
 import { ReviewPolicySection } from '../settings/ReviewPolicySection'
 import { deriveSettingsAccess } from '../settings/settingsLogic'
 import { useWorkspace } from '../workspace/workspaceContextValue'
@@ -144,6 +145,8 @@ export function SettingsPage() {
 
         {access.isOwner && <ReviewPolicySection />}
         </div>
+
+        {access.isOwner && <PluginsSection />}
       </div>
     </div>
   )

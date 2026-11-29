@@ -25,8 +25,7 @@
     "label": "主要導覽",
     "learnSection": "學習",
     "manageSection": "管理",
-    "agents": "代理與權杖",
-    "plugins": "外掛"
+    "agents": "代理與權杖"
   },
   "workspace": {
     "tabs": {
@@ -79,7 +78,7 @@
       "guessed": "亂猜"
     },
     "groups": {
-      "title": "巢狀科目分組",
+      "title": "科目分組",
       "allGroups": "全部科目",
       "createRoot": "新增分組",
       "createChild": "新增子分組",
@@ -582,7 +581,7 @@
       "revoking": "撤銷中…",
       "confirmRevokeShort": "使用它的代理會失去存取權。",
       "permissions": "權限",
-      "sensitive": "這組權杖可以不經你確認就改變題庫或執行程式。權杖外洩時，請立刻撤銷。",
+      "sensitive": "這組權杖可以不經你確認就改變題庫。權杖外洩時，請立刻撤銷。",
       "group": "可存取的科目",
       "allSubjects": "全部科目",
       "groupLocked": "這組權杖有審核權限，只有擁有者能更改科目範圍。",
@@ -595,14 +594,15 @@
     },
     "plugins": {
       "title": "外掛",
-      "subtitle": "啟用外掛、調整執行限制，並查看工作進度。結果會送到審核台。",
+      "subtitle": "為擁有者設定檔中宣告的外掛排入任務。結果會以待審核提案的形式送達。",
       "loadFailed": "無法載入外掛：{{message}}",
       "listLabel": "已設定的外掛",
+      "capabilities": "功能",
       "limits": "逾時 {{timeout}} 秒 · 最多嘗試 {{attempts}} 次",
       "emptyTitle": "這台伺服器尚未設定任何外掛。",
       "emptyManifest": "撰寫一份設定檔（例如 plugins.json），宣告每個外掛與它提供的功能：",
       "emptyServe": "接著帶著這份設定檔重新啟動伺服器：",
-      "emptyBoundary": "執行指令只能在伺服器的設定檔修改。",
+      "emptyBoundary": "外掛只能透過編輯該檔案新增或修改；這個頁面只能排入任務，不會修改設定檔。",
       "submitTitle": "排入任務",
       "plugin": "外掛",
       "capability": "功能",
@@ -614,20 +614,7 @@
       "submit": "排入任務",
       "submitting": "排入中…",
       "submitted": "已排入任務 {{id}}。",
-      "submitFailed": "無法排入任務：{{message}}",
-      "enabled": "已啟用",
-      "disabled": "已停用",
-      "configure": "執行限制",
-      "command": "執行指令",
-      "commandMissing": "找不到可執行的程式：{{command}}",
-      "manifestValue": "設定檔的值：{{value}}",
-      "outOfRange": "請填 {{min}} 到 {{max}} 之間的數字",
-      "allDisabled": "啟用至少一個外掛，才能送出工作。",
-      "field": {
-        "timeout_secs": "逾時（秒）",
-        "max_output_bytes": "輸出上限（MiB）",
-        "max_attempts": "最多嘗試次數"
-      }
+      "submitFailed": "無法排入任務：{{message}}"
     },
     "jobs": {
       "title": "任務佇列",
@@ -690,10 +677,6 @@
       "review": {
         "name": "審核",
         "hint": "核准或退回其他人與其他代理的提交。"
-      },
-      "run_plugins": {
-        "name": "執行外掛",
-        "hint": "送出已啟用外掛的工作。"
       }
     }
   },

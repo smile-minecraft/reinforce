@@ -11,7 +11,6 @@ import {
   PanelLeft,
   PanelRight,
   Plus,
-  Puzzle,
   Settings,
   User,
   X,
@@ -44,8 +43,6 @@ function tabIcon(kind: WorkspaceTabKind): ComponentType<{ className?: string }> 
       return FileOutput
     case 'agents':
       return Bot
-    case 'plugins':
-      return Puzzle
     case 'settings':
       return Settings
     case 'login':
@@ -192,14 +189,6 @@ export function AppShell() {
           label: t('nav.agents'),
           icon: Bot,
           match: (p: string) => p === '/manage/agents',
-        },
-        manage.plugins && {
-          id: 'plugins',
-          kind: 'plugins' as const,
-          path: '/manage/plugins',
-          label: t('nav.plugins'),
-          icon: Puzzle,
-          match: (p: string) => p === '/manage/plugins',
         },
       ].filter((item) => item !== false),
     },
@@ -482,7 +471,12 @@ export function AppShell() {
               style={{ width: `${rightWidth}px` }}
               className="hidden shrink-0 flex-col overflow-hidden bg-canvas lg:flex"
             >
-              <div ref={setRightPortalNode} className="flex min-h-0 flex-1 flex-col overflow-hidden" />
+              <div
+                ref={setRightPortalNode}
+                className={
+                  hasCustomRightSidebar ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : 'hidden'
+                }
+              />
               {!hasCustomRightSidebar && (
                 <div className="flex flex-1 flex-col p-4 text-xs text-ink-muted">
                   <div className="font-semibold text-ink">
@@ -557,7 +551,9 @@ export function AppShell() {
             </div>
             <div
               ref={setMobileRightPortalNode}
-              className="flex min-h-0 flex-1 flex-col overflow-hidden"
+              className={
+                hasCustomRightSidebar ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : 'hidden'
+              }
             />
             {!hasCustomRightSidebar && (
               <div className="flex flex-1 flex-col p-4 text-xs text-ink-muted">

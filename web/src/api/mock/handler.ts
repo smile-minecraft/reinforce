@@ -25,7 +25,6 @@ import type {
   SubjectGroup,
   ServerSettings,
   SubmitPluginJobRequest,
-  UpdatePluginRequest,
   UpdateNoteViewSettingsRequest,
   UpdateOperationRequest,
   UpdateSubjectGroupRequest,
@@ -401,10 +400,6 @@ const MOCK_PLUGINS: PluginSummary[] = [
     timeout_secs: 600,
     max_output_bytes: 16_777_216,
     max_attempts: 3,
-    enabled: true,
-    command_available: true,
-    defaults: { timeout_secs: 600, max_output_bytes: 16_777_216, max_attempts: 3 },
-    overrides: { timeout_secs: null, max_output_bytes: null, max_attempts: null },
   },
   {
     name: 'tikz',
@@ -415,10 +410,6 @@ const MOCK_PLUGINS: PluginSummary[] = [
     timeout_secs: 60,
     max_output_bytes: 4_194_304,
     max_attempts: 2,
-    enabled: true,
-    command_available: true,
-    defaults: { timeout_secs: 60, max_output_bytes: 4_194_304, max_attempts: 2 },
-    overrides: { timeout_secs: null, max_output_bytes: null, max_attempts: null },
   },
 ]
 
@@ -767,20 +758,6 @@ export async function handleMockRequest(
   if (pathname === '/api/settings') {
     if (method === 'PUT') mockSettings = JSON.parse(String(init?.body)) as ServerSettings
     return { status: 200, body: mockSettings }
-  }
-  const pluginMatch = pathname.match(/^\/api\/plugins\/([^/]+)$/)
-  if (pluginMatch && method === 'PATCH') {
-    const plugin = MOCK_PLUGINS.find((item) => item.name === decodeURIComponent(pluginMatch[1]))
-    if (!plugin) {
-      return { status: 404, body: { error: { code: 'not_found', message: 'plugin not configured' } } }
-    }
-    const { enabled, ...limits } = JSON.parse(String(init?.body ?? '{}')) as UpdatePluginRequest
-    if (enabled !== undefined) plugin.enabled = enabled
-    Object.assign(plugin.overrides, limits)
-    for (const key of ['timeout_secs', 'max_output_bytes', 'max_attempts'] as const) {
-      plugin[key] = plugin.overrides[key] ?? plugin.defaults[key]
-    }
-    return { status: 200, body: structuredClone(plugin) }
   }
 
   // Plugin endpoints (single mode treats the caller as owner)

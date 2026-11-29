@@ -22,7 +22,7 @@ import {
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate, useParams } from 'react-router'
 import { ApiError, extractValidationReport } from '../api/client'
-import { useAuthStatus } from '../api/hooks/useAuth'
+import { useAuthSession, useAuthStatus } from '../api/hooks/useAuth'
 import {
   useApproveProposal,
   useProposal,
@@ -74,7 +74,8 @@ function TriageDetailWorkspace({
   const navigate = useNavigate()
 
   const { data: authStatus } = useAuthStatus()
-  const isNonOwner = Boolean(authStatus?.role && authStatus.role !== 'owner')
+  const { data: session } = useAuthSession(Boolean(authStatus?.authenticated))
+  const canReview = authStatus?.auth_mode !== 'invite' || Boolean(session?.can_review)
 
   const { data: proposal, isLoading, error, refetch } = useProposal(id)
   const { data: pendingList = [] } = useProposals('pending')
@@ -150,7 +151,7 @@ function TriageDetailWorkspace({
   )
 
   const handleApprove = useCallback(async () => {
-    if (!proposal || !isPendingProposal || isBusy) return
+    if (!proposal || !canReview || !isPendingProposal || isBusy) return
     setActionError(null)
     setValidationReport(null)
     try {
@@ -167,11 +168,11 @@ function TriageDetailWorkspace({
         setActionError(err instanceof Error ? err.message : t('common.errorGeneric'))
       }
     }
-  }, [advanceAfterDecision, approveMutation, isBusy, isPendingProposal, promoteVerified, proposal, t])
+  }, [advanceAfterDecision, approveMutation, canReview, isBusy, isPendingProposal, promoteVerified, proposal, t])
 
   const handleRejectConfirm = useCallback(
     async (reviewNote: string) => {
-      if (!proposal || !isPendingProposal || isBusy) return
+      if (!proposal || !canReview || !isPendingProposal || isBusy) return
       setActionError(null)
       try {
         await rejectMutation.mutateAsync({
@@ -184,12 +185,12 @@ function TriageDetailWorkspace({
         setActionError(err instanceof Error ? err.message : t('common.errorGeneric'))
       }
     },
-    [advanceAfterDecision, isBusy, isPendingProposal, proposal, rejectMutation, t],
+    [advanceAfterDecision, canReview, isBusy, isPendingProposal, proposal, rejectMutation, t],
   )
 
   // Spacebar quick-approve shortcut (ignored while typing, editing, or in modal)
   useEffect(() => {
-    if (!isPendingProposal || rejectOpen || editingOpIndex !== null) return
+    if (!canReview || !isPendingProposal || rejectOpen || editingOpIndex !== null) return
     function onKeyDown(e: KeyboardEvent) {
       if (e.code !== 'Space' && e.key !== ' ') return
       if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
@@ -199,10 +200,10 @@ function TriageDetailWorkspace({
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [editingOpIndex, handleApprove, isPendingProposal, rejectOpen])
+  }, [canReview, editingOpIndex, handleApprove, isPendingProposal, rejectOpen])
 
   function handleSwipePointerDown(e: ReactPointerEvent<HTMLDivElement>) {
-    if (!isPendingProposal || isBusy || rejectOpen || editingOpIndex !== null) return
+    if (!canReview || !isPendingProposal || isBusy || rejectOpen || editingOpIndex !== null) return
     const target = e.target as HTMLElement | null
     if (
       target?.closest(
@@ -258,7 +259,7 @@ function TriageDetailWorkspace({
   }
 
   const forbidden =
-    isNonOwner || (error instanceof ApiError && error.status === 403)
+    error instanceof ApiError && error.status === 403
 
   if (forbidden) {
     return (
@@ -554,7 +555,7 @@ function TriageDetailWorkspace({
           </div>
 
           {/* Sticky Decision Bar */}
-          {isPendingProposal && (
+          {isPendingProposal && canReview && (
             <div
               data-no-swipe="true"
               className="sticky bottom-16 z-20 rounded-xl border border-border bg-surface/95 p-4 shadow-lg backdrop-blur lg:bottom-4"

@@ -789,7 +789,6 @@ export type AgentPermission =
   | 'upload'
   | 'publish'
   | 'review'
-  | 'run_plugins'
   | 'study'
 
 export interface AgentTokenSummary {
@@ -843,22 +842,6 @@ export interface PluginSummary {
   timeout_secs: number
   max_output_bytes: number
   max_attempts: number
-  enabled: boolean
-  /** The program named by the manifest exists and may be executed. */
-  command_available: boolean
-  defaults: PluginLimits
-  overrides: { [K in keyof PluginLimits]: number | null }
-}
-
-export interface PluginLimits {
-  timeout_secs: number
-  max_output_bytes: number
-  max_attempts: number
-}
-
-/** `null` returns a limit to its manifest value. */
-export type UpdatePluginRequest = { enabled?: boolean } & {
-  [K in keyof PluginLimits]?: number | null
 }
 
 export type PluginJobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'

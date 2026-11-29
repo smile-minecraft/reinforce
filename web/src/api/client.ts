@@ -5,7 +5,6 @@ import type {
   CreateAgentTokenRequest,
   ServerSettings,
   UpdateAgentTokenRequest,
-  UpdatePluginRequest,
   CreatedAgentToken,
   PluginJob,
   PluginJobStatus,
@@ -300,11 +299,6 @@ export const api = {
 
   // Plugins
   listPlugins: () => apiFetch<PluginSummary[]>('/api/plugins'),
-  updatePlugin: ({ name, body }: { name: string; body: UpdatePluginRequest }) =>
-    apiFetch<PluginSummary>(`/api/plugins/${encodeURIComponent(name)}`, {
-      method: 'PATCH',
-      body: JSON.stringify(body),
-    }),
   listPluginJobs: (params?: { status?: PluginJobStatus; plugin?: string; limit?: number }) =>
     apiFetch<PluginJob[]>(`/api/plugins/jobs${buildQuery(params ?? {})}`),
   submitPluginJob: (plugin: string, body: SubmitPluginJobRequest) =>

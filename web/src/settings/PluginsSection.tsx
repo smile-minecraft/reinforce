@@ -1,4 +1,4 @@
-import { Ban, ExternalLink, Info, RefreshCw, Send } from 'lucide-react'
+import { Ban, ExternalLink, Info, Puzzle, RefreshCw, Send } from 'lucide-react'
 import { useId, useState, type SubmitEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
@@ -10,7 +10,6 @@ import {
   useSubmitPluginJob,
 } from '../api/hooks/usePlugins'
 import type { PluginJob, PluginJobStatus, PluginSummary } from '../api/types'
-import { PluginRow } from './PluginRow'
 import { formatShortTimestamp } from '../triage/proposalHelpers'
 import {
   canCancelJob,
@@ -49,8 +48,21 @@ export function PluginsSection() {
   const jobs = usePluginJobs(true)
 
   return (
-    <div className="divide-y divide-border">
-      <div className="py-6">
+    <section
+      aria-labelledby="settings-plugins-heading"
+      className="space-y-4 rounded-2xl border border-border bg-canvas/40 p-5"
+    >
+      <header>
+        <h2
+          id="settings-plugins-heading"
+          className="flex items-center gap-2 text-sm font-semibold text-ink"
+        >
+          <Puzzle className="h-4 w-4 text-accent" />
+          <span>{t('settings.plugins.title')}</span>
+        </h2>
+        <p className="mt-1 text-xs text-ink-muted">{t('settings.plugins.subtitle')}</p>
+      </header>
+
       {plugins.isLoading ? (
         <p className="text-xs text-ink-muted">{t('common.loading')}</p>
       ) : plugins.isError ? (
@@ -75,18 +87,10 @@ export function PluginsSection() {
       ) : (plugins.data ?? []).length === 0 ? (
         <EnableInstructions />
       ) : (
-        <ul className="divide-y divide-border border-y border-border" aria-label={t('settings.plugins.listLabel')}>
-          {(plugins.data ?? []).map((plugin) => (
-            <PluginRow key={plugin.name} plugin={plugin} />
-          ))}
-        </ul>
-      )}
-      </div>
-
-      {(plugins.data ?? []).length > 0 && (
-        <div className="py-6">
+        <>
+          <PluginList plugins={plugins.data ?? []} />
           <SubmitJobForm plugins={plugins.data ?? []} />
-        </div>
+        </>
       )}
 
       <JobQueue
@@ -96,14 +100,14 @@ export function PluginsSection() {
         isFetching={jobs.isFetching}
         onRefresh={() => void jobs.refetch()}
       />
-    </div>
+    </section>
   )
 }
 
 function EnableInstructions() {
   const { t } = useTranslation()
   return (
-    <div className="max-w-[65ch] space-y-3 text-sm text-ink-muted">
+    <div className="space-y-2 rounded-xl border border-border bg-surface p-3 text-xs text-ink-muted">
       <p className="flex items-start gap-2 text-ink">
         <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent" />
         <span>{t('settings.plugins.emptyTitle')}</span>
@@ -121,9 +125,42 @@ function EnableInstructions() {
   )
 }
 
-function SubmitJobForm({ plugins: allPlugins }: { plugins: PluginSummary[] }) {
+function PluginList({ plugins }: { plugins: PluginSummary[] }) {
   const { t } = useTranslation()
-  const plugins = allPlugins.filter((plugin) => plugin.enabled)
+  return (
+    <ul className="grid gap-2 sm:grid-cols-2" aria-label={t('settings.plugins.listLabel')}>
+      {plugins.map((plugin) => (
+        <li key={plugin.name} className="space-y-2 rounded-xl border border-border bg-surface p-3">
+          <div className="flex items-center justify-between gap-2">
+            <p className="truncate font-mono text-sm font-semibold text-ink">{plugin.name}</p>
+            <span className="rounded-full bg-subtle px-2 py-0.5 text-xs uppercase tracking-wide text-ink-muted">
+              {plugin.transport}
+            </span>
+          </div>
+          <ul className="flex flex-wrap gap-1" aria-label={t('settings.plugins.capabilities')}>
+            {plugin.capabilities.map((capability) => (
+              <li
+                key={capability}
+                className="rounded-md bg-accent-soft px-1.5 py-0.5 font-mono text-xs text-accent"
+              >
+                {capability}
+              </li>
+            ))}
+          </ul>
+          <p className="text-xs text-ink-muted">
+            {t('settings.plugins.limits', {
+              timeout: plugin.timeout_secs,
+              attempts: plugin.max_attempts,
+            })}
+          </p>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function SubmitJobForm({ plugins }: { plugins: PluginSummary[] }) {
+  const { t } = useTranslation()
   const ids = {
     plugin: useId(),
     capability: useId(),
@@ -177,21 +214,18 @@ function SubmitJobForm({ plugins: allPlugins }: { plugins: PluginSummary[] }) {
         : null
 
   const selectClass =
-    'rf-field'
+    'h-10 w-full rounded-xl border border-border bg-surface px-3 text-sm text-ink disabled:opacity-60'
 
   return (
     <form
       onSubmit={handleSubmit}
-      className="space-y-4"
+      className="space-y-3 rounded-xl border border-border bg-surface/60 p-3"
       aria-labelledby={`${ids.plugin}-legend`}
       noValidate
     >
-      <h2 id={`${ids.plugin}-legend`} className="text-base font-semibold text-ink">
+      <h3 id={`${ids.plugin}-legend`} className="text-xs font-semibold text-ink">
         {t('settings.plugins.submitTitle')}
-      </h2>
-      {plugins.length === 0 && (
-        <p className="text-sm text-ink-muted">{t('settings.plugins.allDisabled')}</p>
-      )}
+      </h3>
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="space-y-1">
           <label htmlFor={ids.plugin} className="text-xs text-ink-muted">
@@ -301,10 +335,10 @@ function JobQueue({ jobs, isLoading, isFetching, error, onRefresh }: JobQueuePro
   const sorted = jobs ? sortJobsNewestFirst(jobs) : []
 
   return (
-    <div className="space-y-3 py-6">
+    <div className="space-y-2 border-t border-border pt-4">
       <div className="flex items-center justify-between gap-2">
         <div>
-          <h2 className="text-base font-semibold text-ink">{t('settings.jobs.title')}</h2>
+          <h3 className="text-xs font-semibold text-ink">{t('settings.jobs.title')}</h3>
           <p className="mt-0.5 text-xs text-ink-muted" aria-live="polite">
             {polling ? t('settings.jobs.polling') : t('settings.jobs.idle')}
           </p>
@@ -343,7 +377,7 @@ function JobQueue({ jobs, isLoading, isFetching, error, onRefresh }: JobQueuePro
       ) : sorted.length === 0 ? (
         <p className="text-xs text-ink-muted">{t('settings.jobs.empty')}</p>
       ) : (
-        <ul className="divide-y divide-border border-y border-border" aria-label={t('settings.jobs.listLabel')}>
+        <ul className="space-y-2" aria-label={t('settings.jobs.listLabel')}>
           {sorted.map((job) => (
             <JobRow
               key={job.id}
@@ -373,7 +407,7 @@ function JobRow({
   const title = `${job.plugin} · ${job.capability}`
 
   return (
-    <li className="space-y-2 py-4">
+    <li className="space-y-2 rounded-xl border border-border bg-surface p-3">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           <p className="truncate font-mono text-xs font-semibold text-ink">{title}</p>
@@ -435,7 +469,7 @@ function JobRow({
       {job.error && (
         <p className="rounded-lg bg-bad-soft px-2.5 py-1.5 text-xs text-bad">
           <span className="font-mono font-semibold">{job.error.code}</span>
-          {job.error.message ? `: ${job.error.message}` : ''}
+          {job.error.message ? ` — ${job.error.message}` : ''}
         </p>
       )}
 

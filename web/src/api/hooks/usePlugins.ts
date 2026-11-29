@@ -48,13 +48,3 @@ export function useCancelPluginJob() {
     },
   })
 }
-
-export function useUpdatePlugin() {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: api.updatePlugin,
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: pluginKeys.list })
-    },
-  })
-}

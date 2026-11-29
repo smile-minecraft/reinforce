@@ -11,7 +11,7 @@ import {
   FolderOpen,
   Loader2,
   PenTool,
-  Sparkles,
+  MapPin,
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -20,6 +20,7 @@ import { useExportContent } from '../api/hooks/useExport'
 import { useKnowledgeCards } from '../api/hooks/useKnowledgeCards'
 import { useNotes } from '../api/hooks/useNotes'
 import { useWeaknessReport } from '../api/hooks/useStudySession'
+import { PageHeader } from '../components/PageHeader'
 import type { ExportFormat, ExportPreset, ExportRequest, ExportScope } from '../api/types'
 
 type ScopeKind = ExportScope['kind']
@@ -185,14 +186,7 @@ export function ExportCenterPage() {
 
   return (
     <div className="mx-auto max-w-6xl space-y-6 px-4 py-5 sm:px-6 lg:py-8">
-      {/* Header */}
-      <section className="rounded-xl border border-border bg-surface p-4 sm:p-5">
-        <div className="flex items-center gap-2 text-lg font-semibold text-ink">
-          <FileOutput className="h-5 w-5 text-accent" />
-          <h1>{t('export.title')}</h1>
-        </div>
-        <p className="mt-0.5 text-sm text-ink-muted">{t('export.subtitle')}</p>
-      </section>
+      <PageHeader title={t('export.title')} description={t('export.subtitle')} />
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] lg:items-start">
         {/* Left: Configuration form */}
@@ -369,7 +363,7 @@ export function ExportCenterPage() {
                 <div className="space-y-2">
                   {PRESETS.map((p) => {
                     const active = preset === p
-                    const Icon = p === 'goodnotes' ? PenTool : p === 'worksheet' ? Sparkles : FileText
+                    const Icon = p === 'goodnotes' ? PenTool : p === 'worksheet' ? MapPin : FileText
                     return (
                       <button
                         key={p}

@@ -6,7 +6,7 @@ import {
   FolderOpen,
   Layers,
   Play,
-  Sparkles,
+  CalendarCheck,
   Timer,
 } from 'lucide-react'
 import { useMemo, useState, type ComponentType } from 'react'
@@ -25,7 +25,7 @@ import { useWorkspace } from '../workspace/workspaceContextValue'
 import { resolveGroupSubjects } from '../workspace/workspaceLogic'
 
 const MODES: Array<{ id: SessionMode; icon: ComponentType<{ className?: string }> }> = [
-  { id: 'daily_due', icon: Sparkles },
+  { id: 'daily_due', icon: CalendarCheck },
   { id: 'full_exam', icon: FileSpreadsheet },
   { id: 'topic_drill', icon: Layers },
   { id: 'practical_exam', icon: Timer },
@@ -194,7 +194,7 @@ export function StudyHubPage({ defaultMode }: { defaultMode?: SessionMode }) {
         <div className="mx-auto max-w-4xl space-y-6">
           <header className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <h1 className="text-2xl font-bold tracking-tight text-ink">{t('study.title')}</h1>
+              <h1 className="text-2xl font-semibold tracking-tight text-ink">{t('study.title')}</h1>
               <p className="mt-1 text-sm text-ink-muted">{t('study.subtitle')}</p>
             </div>
 

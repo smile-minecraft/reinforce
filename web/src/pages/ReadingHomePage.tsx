@@ -1,4 +1,4 @@
-import { BookOpen, Flame, FolderOpen, Layers, Play, Search, Sparkles, X } from 'lucide-react'
+import { Flame, FolderOpen, Play, Search, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ApiError } from '../api/client'
@@ -132,15 +132,14 @@ export function ReadingHomePage() {
       <div className="rf-pane-scroll flex-1 overflow-y-auto px-5 py-5 sm:px-8">
         <div className="mx-auto max-w-4xl space-y-6">
           {/* Quick Study Strip */}
-          <section className="flex flex-col justify-between gap-4 rounded-2xl border border-border bg-canvas/70 p-4 sm:flex-row sm:items-center sm:p-5">
+          <section className="flex flex-col justify-between gap-4 pb-2 sm:flex-row sm:items-end">
             <div className="min-w-0">
-              <div className="flex items-center gap-2 text-base font-semibold text-ink">
-                <Sparkles className="h-4 w-4 text-accent" />
-                <h1>
+              <div>
+                <h1 className="text-2xl font-semibold tracking-tight text-ink">
                   {activeGroup ? activeGroup.name : t('reading.dailyDueBannerTitle')}
                 </h1>
               </div>
-              <p className="mt-0.5 text-xs text-ink-muted">
+              <p className="mt-1 text-sm text-ink-muted">
                 {activeGroup
                   ? groupSubjects && groupSubjects.length > 0
                     ? t('workspace.groups.selectedGroupSummary', {
@@ -345,8 +344,7 @@ export function ReadingHomePage() {
               {/* Notes List */}
               <section className="space-y-3">
                 <div className="flex items-center justify-between">
-                  <h2 className="flex items-center gap-2 text-sm font-semibold text-ink">
-                    <BookOpen className="h-4 w-4 text-accent" />
+                  <h2 className="text-base font-semibold text-ink">
                     <span>{t('reading.notesHeading')}</span>
                   </h2>
                   <span className="text-xs text-ink-muted">
@@ -410,8 +408,7 @@ export function ReadingHomePage() {
               {/* Knowledge Cards Index */}
               <section className="space-y-3">
                 <div className="flex items-center justify-between">
-                  <h2 className="flex items-center gap-2 text-sm font-semibold text-ink">
-                    <Layers className="h-4 w-4 text-accent" />
+                  <h2 className="text-base font-semibold text-ink">
                     <span>{t('reading.cardsHeading')}</span>
                   </h2>
                   <span className="text-xs text-ink-muted">
