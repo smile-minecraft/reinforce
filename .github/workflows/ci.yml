@@ -75,7 +75,11 @@ jobs:
       - run: cargo test --workspace --exclude reinforce-desktop --locked
 
   web:
-    name: Web (lint, test, build)
+    # This name is the required status check context in the main branch
+    # protection rule. Renaming it leaves every pull request waiting for a
+    # check that no run reports, so keep it stable even though the job now
+    # runs the web unit tests as well.
+    name: Web (lint, build)
     needs: changes
     if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
