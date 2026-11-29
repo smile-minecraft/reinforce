@@ -50,6 +50,49 @@ ttf-parser = "0.25"
 uniffi = "0.33"
 uuid = { version = "1", features = ["serde", "v7"] }
 
+# Third-party crates that burn CPU inside tests (Argon2 password hashing,
+# bundled SQLite, Typst rendering) are worth optimizing in dev/test builds.
+# They compile once and stay in the dependency cache, while unoptimized builds
+# spend seconds per test on pure computation.
+[profile.dev.package.argon2]
+opt-level = 2
+
+[profile.dev.package.blake2]
+opt-level = 2
+
+[profile.dev.package.libsqlite3-sys]
+opt-level = 2
+
+[profile.dev.package.typst]
+opt-level = 2
+
+[profile.dev.package.typst-eval]
+opt-level = 2
+
+[profile.dev.package.typst-library]
+opt-level = 2
+
+[profile.dev.package.typst-layout]
+opt-level = 2
+
+[profile.dev.package.typst-pdf]
+opt-level = 2
+
+[profile.dev.package.typst-realize]
+opt-level = 2
+
+[profile.dev.package.typst-svg]
+opt-level = 2
+
+[profile.dev.package.resvg]
+opt-level = 2
+
+[profile.dev.package.usvg]
+opt-level = 2
+
+[profile.dev.package.tiny-skia]
+opt-level = 2
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 
