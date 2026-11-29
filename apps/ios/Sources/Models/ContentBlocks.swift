@@ -66,6 +66,7 @@ enum ContentBlock: Codable, Equatable, Hashable, Sendable {
     case math(latex: String, display: Bool)
     case diagram(source: String, syntax: DiagramSyntaxKind, svgCache: String?, nodeBindings: [DiagramNodeBinding])
     case imageOcclusion(resourceId: String, masks: [OcclusionMask])
+    case image(resourceId: String, alt: String, caption: String?)
     case interactivePins(resourceId: String, overlayResourceId: String?, pins: [DiagramPin])
 
     private enum CodingKeys: String, CodingKey {
@@ -79,6 +80,8 @@ enum ContentBlock: Codable, Equatable, Hashable, Sendable {
         case nodeBindings = "node_bindings"
         case resourceId = "resource_id"
         case masks
+        case alt
+        case caption
         case overlayResourceId = "overlay_resource_id"
         case pins
     }
@@ -104,6 +107,11 @@ enum ContentBlock: Codable, Equatable, Hashable, Sendable {
             let resourceId = try container.decode(String.self, forKey: .resourceId)
             let masks = try container.decodeIfPresent([OcclusionMask].self, forKey: .masks) ?? []
             self = .imageOcclusion(resourceId: resourceId, masks: masks)
+        case "image":
+            let resourceId = try container.decode(String.self, forKey: .resourceId)
+            let alt = try container.decodeIfPresent(String.self, forKey: .alt) ?? ""
+            let caption = try container.decodeIfPresent(String.self, forKey: .caption)
+            self = .image(resourceId: resourceId, alt: alt, caption: caption)
         case "interactive_pins":
             let resourceId = try container.decode(String.self, forKey: .resourceId)
             let overlayResourceId = try container.decodeIfPresent(String.self, forKey: .overlayResourceId)
@@ -138,6 +146,11 @@ enum ContentBlock: Codable, Equatable, Hashable, Sendable {
             try container.encode("image_occlusion", forKey: .type)
             try container.encode(resourceId, forKey: .resourceId)
             try container.encode(masks, forKey: .masks)
+        case .image(let resourceId, let alt, let caption):
+            try container.encode("image", forKey: .type)
+            try container.encode(resourceId, forKey: .resourceId)
+            try container.encode(alt, forKey: .alt)
+            try container.encodeIfPresent(caption, forKey: .caption)
         case .interactivePins(let resourceId, let overlayResourceId, let pins):
             try container.encode("interactive_pins", forKey: .type)
             try container.encode(resourceId, forKey: .resourceId)
@@ -163,6 +176,12 @@ enum ContentBlock: Codable, Equatable, Hashable, Sendable {
             return "[\(syntax.rawValue)]"
         case .imageOcclusion:
             return "[image occlusion]"
+        case .image(_, let alt, let caption):
+            if !alt.isEmpty {
+                return alt
+            }
+            guard let caption, !caption.isEmpty else { return "[image]" }
+            return caption
         case .interactivePins(_, _, let pins):
             return "[\(pins.count) pins]"
         }

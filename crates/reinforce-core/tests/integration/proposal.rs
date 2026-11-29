@@ -593,3 +593,57 @@ fn database_failure_during_approval_rolls_back_the_whole_batch() {
         .unwrap();
     assert_eq!(stored.status, ProposalStatus::Pending);
 }
+
+#[test]
+fn image_block_survives_submission_and_approval() {
+    let mut database = Database::open_in_memory().unwrap();
+    let image = resource("photo", Some((1200, 800)));
+    let image_id = image.id.clone();
+    let card = knowledge_card("with image");
+    let mut card_value = serde_json::to_value(&card).unwrap();
+    card_value["blocks"] = json!([{
+        "type": "image",
+        "resource_id": "$image",
+        "alt": "cross section",
+        "caption": "Figure 1: cells"
+    }]);
+
+    let operations = vec![
+        entity(OperationKind::Resource, Some("$image"), &image),
+        operation(OperationKind::KnowledgeCard, Some("$card"), card_value),
+    ];
+    let SubmitOutcome::Accepted { proposal } =
+        submit_batch(database.connection_mut(), Actor::Owner, operations).unwrap()
+    else {
+        panic!("submission with an image block must be accepted");
+    };
+    let payload = batch_from_proposal(&proposal).unwrap();
+    let ApprovalOutcome::Applied {
+        proposal: approved, ..
+    } = approve_batch(
+        database.connection_mut(),
+        &proposal.id,
+        ApprovalOptions {
+            reviewer: Actor::Owner,
+            promote_verified: false,
+        },
+    )
+    .unwrap()
+    else {
+        panic!("approval must apply the batch");
+    };
+    assert_eq!(approved.status, ProposalStatus::Approved);
+
+    let saved_id: reinforce_core::KnowledgeCardId = temp_id(&payload, "$card").parse().unwrap();
+    let saved = reinforce_core::content_store::get_knowledge_card(database.connection(), &saved_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        saved.blocks,
+        vec![ContentBlock::Image {
+            resource_id: image_id,
+            alt: "cross section".to_owned(),
+            caption: Some("Figure 1: cells".to_owned()),
+        }]
+    );
+}

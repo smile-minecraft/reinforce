@@ -662,3 +662,58 @@ fn replacing_a_question_inside_a_stored_set_keeps_the_count() {
     let report = validate_snapshot(&snapshot, database.connection()).unwrap();
     assert!(report.is_ok(), "unexpected errors: {:?}", report.errors);
 }
+
+#[test]
+fn image_blocks_require_an_existing_image_resource() {
+    let database = Database::open_in_memory().unwrap();
+    let staged_image = resource("staged image", None);
+    let staged_image_id = staged_image.id.clone();
+    let mut stored_pdf = resource("stored pdf", None);
+    stored_pdf.kind = ResourceKind::Pdf;
+    let stored_pdf_id = stored_pdf.id.clone();
+    content_store::store_resource(database.connection(), &stored_pdf).unwrap();
+
+    let missing_id = reinforce_core::ResourceId::generate();
+    let mut snapshot = Snapshot::new(Actor::Owner);
+    snapshot.push_resource(stage(0, staged_image));
+    let mut card = knowledge_card("images");
+    card.blocks = vec![
+        ContentBlock::Image {
+            resource_id: staged_image_id,
+            alt: "staged".to_owned(),
+            caption: None,
+        },
+        ContentBlock::Image {
+            resource_id: stored_pdf_id.clone(),
+            alt: "wrong kind".to_owned(),
+            caption: None,
+        },
+        ContentBlock::Image {
+            resource_id: missing_id.clone(),
+            alt: "missing".to_owned(),
+            caption: None,
+        },
+    ];
+    snapshot.push_knowledge_card(stage(1, card));
+
+    let report = validate_snapshot(&snapshot, database.connection()).unwrap();
+    let image_errors: Vec<_> = report
+        .errors
+        .iter()
+        .filter(|error| error.field_path.starts_with("blocks["))
+        .collect();
+    assert_eq!(
+        image_errors.len(),
+        2,
+        "unexpected errors: {:?}",
+        report.errors
+    );
+    assert!(image_errors.iter().any(|error| {
+        error.field_path == "blocks[1].resource_id"
+            && error.message.contains("must have kind image")
+    }));
+    assert!(image_errors.iter().any(|error| {
+        error.field_path == "blocks[2].resource_id"
+            && error.message.contains(&missing_id.to_string())
+    }));
+}

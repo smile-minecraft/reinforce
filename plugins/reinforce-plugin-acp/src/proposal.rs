@@ -144,6 +144,13 @@ enum ProposedBlock {
         #[serde(default)]
         display: bool,
     },
+    Image {
+        resource_id: String,
+        #[serde(default)]
+        alt: String,
+        #[serde(default)]
+        caption: Option<String>,
+    },
 }
 
 /// Builds the ACP prompt asking the external agent to return strictly formatted
@@ -163,7 +170,8 @@ pub fn build_prompt(input: &ResolvedJobInput, capability: &str) -> String {
                \"title\": \"<concise title>\",\n\
                \"blocks\": [\n\
                  {\"type\": \"markdown\", \"text\": \"<markdown body>\"},\n\
-                 {\"type\": \"math\", \"latex\": \"<raw latex without $ delimiters>\", \"display\": true}\n\
+                 {\"type\": \"math\", \"latex\": \"<raw latex without $ delimiters>\", \"display\": true},\n\
+                 {\"type\": \"image\", \"resource_id\": \"<uuid of an existing image resource>\", \"alt\": \"<short alt text>\", \"caption\": \"<optional caption>\"}\n\
                ]\n\
              },\n\
              {\n\
@@ -567,6 +575,40 @@ fn validate_blocks(
                     "display": display,
                 }));
             }
+            ProposedBlock::Image {
+                resource_id,
+                alt,
+                caption,
+            } => {
+                let cleaned_id = validate_text(
+                    &resource_id,
+                    &format!("{field_path}[{idx}].resource_id"),
+                    MAX_BLOCK_TEXT_BYTES,
+                )?;
+                let cleaned_alt = if alt.trim().is_empty() {
+                    String::new()
+                } else {
+                    validate_text(
+                        &alt,
+                        &format!("{field_path}[{idx}].alt"),
+                        MAX_BLOCK_TEXT_BYTES,
+                    )?
+                };
+                let cleaned_caption = match caption {
+                    Some(value) => Some(validate_text(
+                        &value,
+                        &format!("{field_path}[{idx}].caption"),
+                        MAX_BLOCK_TEXT_BYTES,
+                    )?),
+                    None => None,
+                };
+                encoded.push(json!({
+                    "type": "image",
+                    "resource_id": cleaned_id,
+                    "alt": cleaned_alt,
+                    "caption": cleaned_caption,
+                }));
+            }
         }
     }
     Ok(encoded)
@@ -755,5 +797,23 @@ mod tests {
             parse_and_convert(math_extra, &input).is_err(),
             "math block with unknown field must be rejected"
         );
+
+        let image_extra = r#"{"cards":[{"kind":"knowledge_card","title":"T","blocks":[{"type":"image","resource_id":"01a21714-c98c-7bfe-8cf8-a60b84573f56","alt":"diagram","unexpected_extra":true}]}]}"#;
+        assert!(
+            parse_and_convert(image_extra, &input).is_err(),
+            "image block with unknown field must be rejected"
+        );
+    }
+
+    #[test]
+    fn accepts_image_block_with_defaults() {
+        let raw = r#"{"cards":[{"kind":"knowledge_card","title":"T","blocks":[{"type":"image","resource_id":"01a21714-c98c-7bfe-8cf8-a60b84573f56","alt":"示意圖","caption":"圖 1"},{"type":"image","resource_id":"01a21714-c98c-7bfe-8cf8-a60b84573f56"}]}]}"#;
+        let ops = parse_and_convert(raw, &sample_input()).expect("image blocks must validate");
+        let blocks = &ops[0].data["blocks"];
+        assert_eq!(blocks[0]["type"], "image");
+        assert_eq!(blocks[0]["alt"], "示意圖");
+        assert_eq!(blocks[0]["caption"], "圖 1");
+        assert_eq!(blocks[1]["alt"], "");
+        assert!(blocks[1]["caption"].is_null());
     }
 }

@@ -164,6 +164,7 @@ pub(crate) fn visible_block(
 ) -> Option<ContentBlock> {
     let resource_ids: Vec<&ResourceId> = match block {
         ContentBlock::ImageOcclusion { resource_id, .. } => vec![resource_id],
+        ContentBlock::Image { resource_id, .. } => vec![resource_id],
         ContentBlock::InteractivePins {
             resource_id,
             overlay_resource_id,
@@ -289,5 +290,42 @@ mod tests {
         };
         assert!(text.contains("Content redacted"));
         assert!(visible_block(&input, &block, true) == Some(block));
+    }
+
+    #[test]
+    fn image_blocks_obey_the_resource_export_policy() {
+        let owner_only = resource(ExportPolicy::OwnerOnly);
+        let owner_only_input = ExportInput {
+            resources: vec![owner_only.clone()],
+            ..Default::default()
+        };
+        let owner_only_block = ContentBlock::Image {
+            resource_id: owner_only.id.clone(),
+            alt: "owner only".to_owned(),
+            caption: None,
+        };
+        assert!(visible_block(&owner_only_input, &owner_only_block, false).is_none());
+        assert_eq!(
+            visible_block(&owner_only_input, &owner_only_block, true),
+            Some(owner_only_block)
+        );
+
+        let redacted = resource(ExportPolicy::Redact);
+        let redacted_input = ExportInput {
+            resources: vec![redacted.clone()],
+            ..Default::default()
+        };
+        let redacted_block = ContentBlock::Image {
+            resource_id: redacted.id.clone(),
+            alt: "hidden alt".to_owned(),
+            caption: None,
+        };
+        let Some(ContentBlock::Markdown { text }) =
+            visible_block(&redacted_input, &redacted_block, false)
+        else {
+            panic!("redacted image should become a markdown notice");
+        };
+        assert!(text.contains("Content redacted"));
+        assert!(!text.contains("hidden alt"));
     }
 }

@@ -429,6 +429,43 @@ fn render_image_occlusion(
     }
 }
 
+fn render_image(
+    input: &crate::ExportInput,
+    resource_id: &ResourceId,
+    caption: Option<&str>,
+    options: &crate::PdfOptions,
+    binaries: &mut Assets,
+    output: &mut String,
+) -> Result<()> {
+    match resource_treatment(input, resource_id, options.viewer_is_owner) {
+        ResourceTreatment::Skip => Ok(()),
+        ResourceTreatment::Redacted(resource) => {
+            output.push_str(&format!(
+                "#block(width: 100%, fill: rgb(225, 225, 225), inset: 10pt, [#text(fill: gray, {})])\n\n",
+                escape_typst_string(&format!(
+                    "Restricted resource: {}. Content redacted for this viewer.",
+                    resource.title
+                ))
+            ));
+            Ok(())
+        }
+        ResourceTreatment::Include(resource) => {
+            let path = resource_image(input, resource, binaries)?;
+            if path.is_empty() {
+                return Ok(());
+            }
+            diagram_frame(&path, aspect_ratio(resource), "", output);
+            if let Some(caption) = caption {
+                output.push_str(&format!(
+                    "#text(size: 9pt, fill: gray, {})\n\n",
+                    escape_typst_string(caption)
+                ));
+            }
+            Ok(())
+        }
+    }
+}
+
 fn render_interactive_pins(
     input: &crate::ExportInput,
     resource_id: &ResourceId,
@@ -562,6 +599,18 @@ fn render_blocks(
             ContentBlock::ImageOcclusion { resource_id, masks } => {
                 render_image_occlusion(input, resource_id, masks, options, binaries, output)?
             }
+            ContentBlock::Image {
+                resource_id,
+                caption,
+                ..
+            } => render_image(
+                input,
+                resource_id,
+                caption.as_deref(),
+                options,
+                binaries,
+                output,
+            )?,
             ContentBlock::InteractivePins {
                 resource_id,
                 overlay_resource_id,

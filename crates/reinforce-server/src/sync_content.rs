@@ -173,6 +173,9 @@ fn block_resource_ids(blocks: &[ContentBlock], ids: &mut BTreeSet<ResourceId>) {
             ContentBlock::ImageOcclusion { resource_id, .. } => {
                 ids.insert(resource_id.clone());
             }
+            ContentBlock::Image { resource_id, .. } => {
+                ids.insert(resource_id.clone());
+            }
             ContentBlock::InteractivePins {
                 resource_id,
                 overlay_resource_id,
@@ -203,6 +206,7 @@ fn restrict_block(
 ) -> Option<ContentBlock> {
     let affected: Vec<&ResourceId> = match block {
         ContentBlock::ImageOcclusion { resource_id, .. } => vec![resource_id],
+        ContentBlock::Image { resource_id, .. } => vec![resource_id],
         ContentBlock::InteractivePins {
             resource_id,
             overlay_resource_id,
@@ -1171,5 +1175,62 @@ mod tests {
 
         let owner_snapshot = snapshot(database.connection(), true).expect("owner");
         assert!(owner_snapshot.bundle_jsonl.contains("chapter-4-secret.pdf"));
+    }
+
+    #[test]
+    fn image_block_follows_the_same_sync_redaction_rules() {
+        let mut database = Database::open_in_memory().expect("database");
+        {
+            let connection = database.connection_mut();
+            content_store::store_resource(
+                connection,
+                &resource(R_OWNER, ExportPolicy::OwnerOnly, "owner-only-image.svg"),
+            )
+            .expect("owner-only resource");
+            content_store::store_resource(
+                connection,
+                &resource(R_REDACT, ExportPolicy::Redact, "redacted-image.svg"),
+            )
+            .expect("redacted resource");
+            let card = knowledge_card(
+                CARD_PUBLISHED,
+                CardStatus::Published,
+                vec![
+                    ContentBlock::Image {
+                        resource_id: R_OWNER.parse().expect("resource"),
+                        alt: "owner image".to_owned(),
+                        caption: Some("owner caption".to_owned()),
+                    },
+                    ContentBlock::Image {
+                        resource_id: R_REDACT.parse().expect("resource"),
+                        alt: "redacted image".to_owned(),
+                        caption: Some("redacted caption".to_owned()),
+                    },
+                ],
+            );
+            content_store::insert_knowledge_card(connection, &card).expect("card");
+        }
+
+        let learner_snapshot = snapshot(database.connection(), false).expect("learner");
+        assert!(
+            learner_snapshot
+                .bundle_jsonl
+                .contains("Content redacted for this viewer")
+        );
+        assert!(!learner_snapshot.bundle_jsonl.contains(R_OWNER));
+        assert!(
+            !learner_snapshot
+                .bundle_jsonl
+                .contains("owner-only-image.svg")
+        );
+        assert!(!learner_snapshot.bundle_jsonl.contains("owner caption"));
+        assert!(!learner_snapshot.bundle_jsonl.contains("redacted caption"));
+        imported_snapshot(&learner_snapshot.bundle_jsonl).expect("learner import");
+
+        let owner_snapshot = snapshot(database.connection(), true).expect("owner");
+        assert!(owner_snapshot.bundle_jsonl.contains(R_OWNER));
+        assert!(owner_snapshot.bundle_jsonl.contains(R_REDACT));
+        assert!(owner_snapshot.bundle_jsonl.contains("owner caption"));
+        assert!(owner_snapshot.bundle_jsonl.contains("redacted caption"));
     }
 }

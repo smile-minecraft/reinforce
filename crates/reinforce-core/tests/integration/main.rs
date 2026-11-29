@@ -3,6 +3,7 @@
 //! All test modules live in this single test binary so Cargo links the large
 //! dependency graph once instead of once per test file.
 
+mod access;
 mod catalog;
 mod proposal;
 mod quiz;
