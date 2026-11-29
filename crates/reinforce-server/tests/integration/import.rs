@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use reinforce_core::ContentHash;
+use reinforce_core::content::ContentBlock;
+use reinforce_core::{ContentHash, Database, content_store};
 use serde_json::{Value, json};
 
 static TEST_SEQUENCE: AtomicUsize = AtomicUsize::new(0);
@@ -319,6 +320,70 @@ fn cli_import_reports_missing_image_assets() {
         run.stderr
     );
     assert!(!blob_file(&blobs, &missing).exists());
+}
+
+#[test]
+fn cli_import_accepts_question_text_starting_with_latex() {
+    let dir = TestDir::new();
+    let question_id = "01a2b4c6-d8ea-7f00-8000-000000000011";
+    let bundle = dir.join("bundle");
+    write_bundle(
+        &bundle,
+        &[json!({
+            "op": "question_card",
+            "data": {
+                "id": question_id,
+                "exam_set_id": null,
+                "question_group_id": null,
+                "question_no": null,
+                "subject": "mathematics",
+                "topics": ["$x^2$"],
+                "stem_blocks": [{"type": "markdown", "text": "$x^2$ is positive"}],
+                "explanation_blocks": [{"type": "math", "latex": "$$E=mc^2$$", "display": true}],
+                "anchor_ids": [],
+                "question_type": "single_choice",
+                "grading_mode": "exact",
+                "options": [
+                    {"key": "A", "content": "$100", "explanation": "$$E=mc^2$$", "linked_card_ids": []},
+                    {"key": "B", "content": "$x^2$", "explanation": null, "linked_card_ids": []}
+                ],
+                "answer": ["A"],
+                "accepted_answers": [],
+                "answer_source_kind": "official",
+                "answer_basis": null,
+                "duplicate_question_id": null,
+                "status": "draft",
+                "verification": "unchecked",
+                "unsure_count": 0,
+                "metadata": {},
+                "created_at": "2026-01-01T00:00:00.000000Z",
+                "updated_at": "2026-01-01T00:00:00.000000Z"
+            }
+        })],
+    );
+
+    let db = dir.join("reinforce.db");
+    let blobs = dir.join("blobs");
+    let run = import(&bundle, &db, &blobs);
+
+    assert!(run.success, "{}", run.stderr);
+    assert_eq!(run.report["applied"], 1, "{}", run.report);
+
+    let database = Database::open(&db).expect("open imported store");
+    let stored = content_store::get_question_card(
+        database.connection(),
+        &question_id.parse().expect("question id"),
+    )
+    .expect("read question")
+    .expect("question is stored");
+    assert_eq!(
+        stored.stem_blocks,
+        vec![ContentBlock::Markdown {
+            text: "$x^2$ is positive".to_owned(),
+        }]
+    );
+    assert_eq!(stored.options[0].content, "$100");
+    assert_eq!(stored.options[1].content, "$x^2$");
 }
 
 #[test]
