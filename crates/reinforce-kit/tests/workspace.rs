@@ -6,6 +6,9 @@ use std::fs;
 use std::path::PathBuf;
 use std::str::FromStr;
 
+use reinforce_core::Database;
+use reinforce_core::content::ContentBlock;
+use reinforce_core::content_store;
 use support::*;
 
 fn assert_uuidv7(id: &str) {
@@ -370,6 +373,168 @@ async fn owner_import_twice_keeps_every_row_and_blob() {
     assert!(
         !blobs.join(&pdf_digest[..2]).join(pdf_digest).exists(),
         "upload = false resources must stay metadata only"
+    );
+}
+
+#[tokio::test]
+async fn dollar_text_round_trips_through_check_build_and_import() {
+    let directory = tempdir("dollar-e2e");
+    let workspace = directory.path().join("ws");
+    init_workspace(&workspace, "mathematics");
+    write_fixture(&workspace);
+
+    let mutate = |relative: &str, pairs: &[(&str, &str)]| {
+        let path = workspace.join(relative);
+        let mut body = fs::read_to_string(&path).expect("read entity");
+        for (from, to) in pairs {
+            let next = body.replace(from, to);
+            assert_ne!(body, next, "{relative} must contain {from:?}");
+            body = next;
+        }
+        fs::write(&path, body).expect("write entity");
+    };
+    mutate(
+        "content/cards/basics.toml",
+        &[
+            (
+                "title = \"Membrane basics\"",
+                "title = \"$$E=mc^2$$ card title\"",
+            ),
+            (
+                "The membrane is a lipid bilayer.〔待核對〕",
+                "$x^2$ is positive. A price of $100 is not a reference.〔待核對〕",
+            ),
+        ],
+    );
+    mutate(
+        "content/exam_sets/membrane-quiz.toml",
+        &[("title = \"Membrane quiz\"", "title = \"$100 exam title\"")],
+    );
+    mutate(
+        "content/questions/q1.toml",
+        &[
+            (
+                "Which layer faces the cytosol?",
+                "$x^2$ stems may start with math.",
+            ),
+            (
+                "content = \"The outer leaflet only\"",
+                "content = \"$100 option A\"\nexplanation = \"$$E=mc^2$$ explains option A\"",
+            ),
+        ],
+    );
+    mutate(
+        "content/questions/q2.toml",
+        &[
+            ("answer = [\"osmosis\"]", "answer = [\"$100\"]"),
+            (
+                "accepted_answers = [[\"osmosis\"], [\"water diffusion\"]]",
+                "accepted_answers = [[\"$100\"], [\"$$E=mc^2$$\"]]",
+            ),
+            (
+                "Water crosses the bilayer by osmosis.",
+                "$$E=mc^2$$ is the explanation.",
+            ),
+            ("alt = \"Membrane sketch\"", "alt = \"$$E=mc^2$$ sketch\""),
+        ],
+    );
+
+    let output = run(&workspace, &["check", ".", "--json"]);
+    assert_eq!(output.status.code(), Some(0), "check: {output:?}");
+    let json = stdout_json(&output);
+    assert_eq!(json["ok"], true, "dollar text is not a reference: {json}");
+
+    let bundle = directory.path().join("bundle");
+    let output = build(&workspace, &bundle);
+    assert!(output.status.success(), "build: {output:?}");
+    let lines = bundle_lines(&bundle);
+
+    let card_id = lines
+        .iter()
+        .find(|line| line["data"]["title"] == "$$E=mc^2$$ card title")
+        .and_then(|line| line["data"]["id"].as_str())
+        .expect("card id");
+    let exam_id = lines
+        .iter()
+        .find(|line| line["data"]["title"] == "$100 exam title")
+        .and_then(|line| line["data"]["id"].as_str())
+        .expect("exam set id");
+    let question_id = lines
+        .iter()
+        .find(|line| line["data"]["answer"][0] == "$100")
+        .and_then(|line| line["data"]["id"].as_str())
+        .expect("question id");
+    let option_question_id = lines
+        .iter()
+        .find(|line| line["data"]["options"][0]["content"] == "$100 option A")
+        .and_then(|line| line["data"]["id"].as_str())
+        .expect("option question id");
+
+    let db = directory.path().join("reinforce.db");
+    let blobs = directory.path().join("blobs");
+    import_owner(&bundle, &db, &blobs).await;
+
+    let database = Database::open(&db).expect("open database");
+    let connection = database.connection();
+    let card =
+        content_store::get_knowledge_card(connection, &card_id.parse().expect("card id parses"))
+            .expect("read card")
+            .expect("card row");
+    assert_eq!(card.title, "$$E=mc^2$$ card title");
+    match &card.blocks[0] {
+        ContentBlock::Markdown { text } => assert_eq!(
+            text,
+            "$x^2$ is positive. A price of $100 is not a reference.〔待核對〕\n"
+        ),
+        other => panic!("unexpected first block: {other:?}"),
+    }
+
+    let exam =
+        content_store::get_exam_set(connection, &exam_id.parse().expect("exam set id parses"))
+            .expect("read exam set")
+            .expect("exam set row");
+    assert_eq!(exam.title, "$100 exam title");
+
+    let question = content_store::get_question_card(
+        connection,
+        &question_id.parse().expect("question id parses"),
+    )
+    .expect("read question")
+    .expect("question row");
+    assert_eq!(question.answer, vec!["$100".to_owned()]);
+    assert_eq!(
+        question.accepted_answers,
+        vec![vec!["$100".to_owned()], vec!["$$E=mc^2$$".to_owned()]]
+    );
+    match &question.stem_blocks[0] {
+        ContentBlock::Image { alt, .. } => assert_eq!(alt, "$$E=mc^2$$ sketch"),
+        other => panic!("unexpected stem block: {other:?}"),
+    }
+    match &question.explanation_blocks[0] {
+        ContentBlock::Markdown { text } => {
+            assert_eq!(text, "$$E=mc^2$$ is the explanation.")
+        }
+        other => panic!("unexpected explanation block: {other:?}"),
+    }
+
+    let option_question = content_store::get_question_card(
+        connection,
+        &option_question_id
+            .parse()
+            .expect("option question id parses"),
+    )
+    .expect("read option question")
+    .expect("option question row");
+    match &option_question.stem_blocks[0] {
+        ContentBlock::Markdown { text } => {
+            assert_eq!(text, "$x^2$ stems may start with math.")
+        }
+        other => panic!("unexpected option stem block: {other:?}"),
+    }
+    assert_eq!(option_question.options[0].content, "$100 option A");
+    assert_eq!(
+        option_question.options[0].explanation.as_deref(),
+        Some("$$E=mc^2$$ explains option A")
     );
 }
 

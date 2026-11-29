@@ -210,6 +210,70 @@ fn image_named_as_its_digest_with_wrong_content_is_missing() {
     );
 }
 
+fn checked_missing_images(bundle: &Path) -> usize {
+    let output = check_bundle(bundle);
+    let json = stdout_json(&output);
+    json["stats"]["assets"]["missing"]
+        .as_array()
+        .map_or(0, Vec::len)
+}
+
+fn image_digests(bundle: &Path) -> Vec<String> {
+    bundle_lines(bundle)
+        .into_iter()
+        .filter(|line| line["op"] == "resource" && line["data"]["kind"] == "image")
+        .filter_map(|line| line["data"]["sha256"].as_str().map(str::to_owned))
+        .collect()
+}
+
+fn missing_from_blobs(bundle: &Path, blobs: &Path) -> usize {
+    image_digests(bundle)
+        .into_iter()
+        .filter(|digest| !blobs.join(&digest[..2]).join(digest).is_file())
+        .count()
+}
+
+#[tokio::test]
+async fn nested_assets_match_the_blob_store_after_real_import() {
+    let directory = tempdir("bundle-import-nested");
+    let (_, bundle) = built_bundle(&directory);
+    let shard = image_shards(&bundle).into_iter().next().expect("shard");
+    let nested = bundle.join("assets/images/figures/figure.png");
+    fs::create_dir_all(nested.parent().expect("nested parent")).expect("nested dirs");
+    fs::rename(&shard, &nested).expect("move asset deeper");
+
+    assert_eq!(checked_missing_images(&bundle), 0);
+    let db = directory.path().join("reinforce.db");
+    let blobs = directory.path().join("blobs");
+    import_owner(&bundle, &db, &blobs).await;
+    assert_eq!(missing_from_blobs(&bundle, &blobs), 0);
+    for digest in image_digests(&bundle) {
+        assert!(
+            blobs.join(&digest[..2]).join(&digest).is_file(),
+            "real import publishes nested assets"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn symlinked_assets_match_the_blob_store_after_real_import() {
+    use std::os::unix::fs::symlink;
+
+    let directory = tempdir("bundle-import-symlink");
+    let (_, bundle) = built_bundle(&directory);
+    let shard = image_shards(&bundle).into_iter().next().expect("shard");
+    let outside = directory.path().join("outside.png");
+    fs::rename(&shard, &outside).expect("move image outside the bundle");
+    symlink(&outside, &shard).expect("symlink asset");
+
+    assert_eq!(checked_missing_images(&bundle), 1);
+    let db = directory.path().join("reinforce.db");
+    let blobs = directory.path().join("blobs");
+    import_owner(&bundle, &db, &blobs).await;
+    assert_eq!(missing_from_blobs(&bundle, &blobs), 1);
+}
+
 #[test]
 fn missing_image_count_matches_the_real_import_count() {
     let directory = tempdir("bundle-parity");

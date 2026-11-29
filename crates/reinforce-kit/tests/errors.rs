@@ -264,14 +264,16 @@ fn mistyped_reference_kind_in_an_id_field_is_a_core_error() {
         .iter()
         .find(|error| error["file"] == "content/anchors/fig-rect.toml")
         .expect("the anchor file must carry the error");
-    let field = error["field"].as_str().expect("field");
-    assert!(
-        !field.starts_with("data"),
-        "internal `data` prefix must not leak: {field}"
+    assert_eq!(
+        error["field"], "resource_id",
+        "core must report the precise field: {json}"
     );
+    assert_eq!(error["rule"], "temp_ref");
     assert!(
-        field.is_empty() || field == "resource_id",
-        "field should be the user field once core reports it precisely, got {field}"
+        error["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("$ressource/fig")),
+        "the typo must be named: {json}"
     );
 }
 
