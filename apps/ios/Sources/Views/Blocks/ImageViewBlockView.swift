@@ -17,7 +17,7 @@ struct ImageViewBlockView: View {
         if let caption, !caption.isEmpty {
             return caption
         }
-        return "圖片"
+        return ""
     }
 
     var body: some View {
@@ -32,6 +32,7 @@ struct ImageViewBlockView: View {
             .background(ReinforceTheme.subtle.opacity(0.3))
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .accessibilityLabel(accessibilityText)
+            .accessibilityHidden(accessibilityText.isEmpty)
             if let caption, !caption.isEmpty {
                 Text(caption)
                     .font(.caption)
