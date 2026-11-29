@@ -25,6 +25,8 @@ use crate::proposal::{BatchOperation, OperationKind, StoredOperation, batch_from
 pub struct TokenRestriction {
     pub permissions: BTreeSet<AgentPermission>,
     pub subject_group_id: Option<SubjectGroupId>,
+    /// Identity of the token, when it was resolved from a stored one.
+    pub token_id: Option<String>,
     /// When `Some`, every subject outside this set resolves to `Role::None`.
     pub allowed_subjects: Option<HashSet<String>>,
 }
@@ -48,6 +50,14 @@ impl AccessPolicy {
             group_roles: HashMap::new(),
             token_restriction: None,
         }
+    }
+
+    /// Ties a token policy to the stored token it came from.
+    pub fn with_token_id(mut self, token_id: &str) -> Self {
+        if let Some(restriction) = &mut self.token_restriction {
+            restriction.token_id = Some(token_id.to_owned());
+        }
+        self
     }
 
     /// Resolves the live policy for a user account (and optional MCP agent
@@ -105,6 +115,7 @@ impl AccessPolicy {
             TokenRestriction {
                 permissions,
                 subject_group_id: token_subject_group_id.cloned(),
+                token_id: None,
                 allowed_subjects,
             }
         });
@@ -665,17 +676,27 @@ impl AccessPolicy {
             return Ok(true);
         }
 
-        // 0. The caller uploaded this file. A contributor can always reference
-        // their own upload before any card links to it; the provenance row is
-        // written once and never reassigned, so uploading identical bytes of
-        // someone else's restricted resource grants nothing. A token capped to
-        // a subject group is excluded: reusing a past upload from outside the
-        // cap would move restricted bytes into another subject's cards.
-        if !self.has_token_subject_cap()
-            && content_store::resource_uploader(connection, resource_id)?
-                .is_some_and(|uploader| uploader == self.user_id)
-        {
-            return Ok(true);
+        // 0. The caller uploaded this file and may still contribute, so a
+        // proposal can use it before any card links to it. A token capped to a
+        // subject group is limited to its own uploads: anything else could
+        // move files from outside the cap into its subjects.
+        if self.highest_role() >= Role::Contributor {
+            let own_token = match &self.token_restriction {
+                Some(restriction) if restriction.allowed_subjects.is_some() => {
+                    Some(restriction.token_id.as_deref().unwrap_or_default())
+                }
+                _ => None,
+            };
+            if own_token != Some("")
+                && content_store::is_resource_uploader(
+                    connection,
+                    resource_id,
+                    &self.user_id,
+                    own_token,
+                )?
+            {
+                return Ok(true);
+            }
         }
 
         // 1. Referenced as an exam set source PDF.

@@ -147,7 +147,8 @@ struct PatchAgentToken {
     permissions: Option<Vec<AgentPermission>>,
     #[serde(default)]
     scope: Option<AgentTokenScope>,
-    #[serde(default)]
+    /// Missing keeps the cap; `null` removes it.
+    #[serde(default, deserialize_with = "present_or_null")]
     subject_group_id: Option<Option<SubjectGroupId>>,
 }
 
@@ -157,6 +158,15 @@ struct RevokeAgentToken {
     id: Option<String>,
     #[serde(default)]
     token: Option<String>,
+}
+
+fn present_or_null<'de, D>(
+    deserializer: D,
+) -> std::result::Result<Option<Option<SubjectGroupId>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<SubjectGroupId>::deserialize(deserializer).map(Some)
 }
 
 fn requested_permissions(
@@ -260,7 +270,7 @@ fn widens_subject_cap(
         ) {
             (None, _) => false,
             (Some(_), None) => true,
-            (Some(current), Some(next)) => !current.is_subset(&next),
+            (Some(current), Some(next)) => !next.is_subset(&current),
         },
     )
 }
@@ -755,12 +765,17 @@ async fn update_agent_token_route(
                 .clone()
                 .unwrap_or_else(|| existing.permissions.clone());
             if requested.is_some() {
-                if effective_permissions.contains(&AgentPermission::Review) && !is_owner {
+                let mut newly_requested = effective_permissions.clone();
+                if existing.permissions.contains(&AgentPermission::Review) {
+                    // Already granted by the owner; keeping it grants nothing.
+                    newly_requested.remove(&AgentPermission::Review);
+                }
+                if newly_requested.contains(&AgentPermission::Review) && !is_owner {
                     return Err(ApiError::forbidden(
                         "only the owner can grant the review permission",
                     ));
                 }
-                if !policy.can_grant_agent_permissions(&effective_permissions) {
+                if !policy.can_grant_agent_permissions(&newly_requested) {
                     return Err(ApiError::forbidden(
                         "the requested permissions exceed your live access",
                     ));

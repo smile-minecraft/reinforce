@@ -501,6 +501,7 @@ pub fn resolve_agent_policy(
     else {
         return Ok(None);
     };
+    let policy = policy.with_token_id(&record.id);
     let _ = touch_agent_token_last_used(connection, &record.id, Timestamp::now());
     Ok(Some((AgentTokenSummary::from(record), policy)))
 }

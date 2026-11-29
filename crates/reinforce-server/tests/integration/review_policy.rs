@@ -1139,3 +1139,215 @@ async fn direct_publish_upserts_a_known_uuid_and_pending_proposals_stay_visible(
         .expect("count");
     assert_eq!(count, 1, "an upsert never duplicates the row");
 }
+
+impl Env {
+    async fn patch_token(&self, cookie: &str, id: &str, body: Value) -> axum::response::Response {
+        json_call(
+            &self.app,
+            Method::PATCH,
+            &format!("/api/auth/agent-tokens/{id}"),
+            Some(body),
+            Some(cookie),
+        )
+        .await
+    }
+
+    async fn group(&self, name: &str, subjects: &[&str]) -> String {
+        let name = name.to_owned();
+        let subjects: Vec<String> = subjects.iter().map(|value| (*value).to_owned()).collect();
+        self.state
+            .with_db(move |database| {
+                let group = subject_groups_store::create_subject_group(
+                    database.connection(),
+                    None,
+                    &name,
+                    &subjects,
+                    0,
+                    Timestamp::now(),
+                )?;
+                Ok(group.id.as_str())
+            })
+            .await
+            .expect("create group")
+    }
+}
+
+#[tokio::test]
+async fn a_null_subject_group_clears_the_cap_and_a_missing_one_keeps_it() {
+    let env = Env::new().await;
+    let token = env
+        .create_token(
+            &env.owner_cookie,
+            json!({ "name": "capped", "subject_group_id": env.medicine }),
+        )
+        .await;
+    let id = token["id"].as_str().expect("id");
+    let renamed = expect_json(
+        env.patch_token(&env.owner_cookie, id, json!({ "name": "renamed" }))
+            .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(renamed["subject_group_id"], json!(env.medicine));
+    let cleared = expect_json(
+        env.patch_token(&env.owner_cookie, id, json!({ "subject_group_id": null }))
+            .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(cleared["subject_group_id"], Value::Null);
+}
+
+#[tokio::test]
+async fn a_holder_may_narrow_but_never_widen_a_review_token() {
+    let env = Env::new().await;
+    let wide = env.group("Wide", &["anatomy", "law"]).await;
+    let grants = json!([{ "scope_kind": "subject_group", "scope_id": wide, "role": "reviewer" }]);
+    let reviewer = env.invite_user("none", grants, "holder").await;
+    let token = env
+        .create_token(
+            &reviewer,
+            json!({ "name": "bot", "subject_group_id": wide }),
+        )
+        .await;
+    let id = token["id"].as_str().expect("id").to_owned();
+    expect_json(
+        env.patch_token(
+            &env.owner_cookie,
+            &id,
+            json!({ "permissions": ["read", "propose", "review"] }),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+
+    // Keeping the review permission the owner granted is not granting it.
+    expect_json(
+        env.patch_token(&reviewer, &id, json!({ "permissions": ["read", "review"] }))
+            .await,
+        StatusCode::OK,
+    )
+    .await;
+
+    let narrow = env.group("Narrow", &["anatomy"]).await;
+    let grant = reinforce_core::auth::ScopeRole::Reviewer;
+    let holder = token["user_id"].as_str().expect("user id").to_owned();
+    for group in [narrow.clone()] {
+        let holder = holder.clone();
+        env.state
+            .with_db(move |database| {
+                reinforce_core::auth::upsert_user_grant(
+                    database.connection(),
+                    &holder.parse().expect("user id"),
+                    reinforce_core::auth::ScopeKind::SubjectGroup,
+                    &group,
+                    grant,
+                    None,
+                    Timestamp::now(),
+                )?;
+                Ok(())
+            })
+            .await
+            .expect("grant");
+    }
+    expect_json(
+        env.patch_token(&reviewer, &id, json!({ "subject_group_id": narrow }))
+            .await,
+        StatusCode::OK,
+    )
+    .await;
+    for wider in [json!(wide), Value::Null] {
+        assert_eq!(
+            env.patch_token(&reviewer, &id, json!({ "subject_group_id": wider }))
+                .await
+                .status(),
+            StatusCode::FORBIDDEN
+        );
+    }
+}
+
+fn image_card(resource_id: &str) -> Value {
+    json!({ "operations": [{
+        "op": "knowledge_card",
+        "temp_ref": "$c1",
+        "data": {
+            "id": "$c1",
+            "subject": "anatomy",
+            "topics": [],
+            "title": "Uses an upload",
+            "blocks": [{ "type": "image", "resource_id": resource_id }],
+            "anchor_ids": [],
+            "status": "draft",
+            "verification": "unchecked",
+            "unsure_count": 0,
+            "metadata": {},
+            "created_at": "2026-01-01T00:00:00.000000Z",
+            "updated_at": "2026-01-01T00:00:00.000000Z"
+        }
+    }] })
+}
+
+#[tokio::test]
+async fn a_capped_token_references_its_own_upload_but_not_another_tokens() {
+    let env = Env::new().await;
+    let reviewer = env.scoped_reviewer("capped-uploader").await;
+    let body = |name: &str| json!({ "name": name, "subject_group_id": env.medicine });
+    let first = env.create_token(&reviewer, body("first")).await;
+    let second = env.create_token(&reviewer, body("second")).await;
+    let secret = |token: &Value| token["token"].as_str().expect("token").to_owned();
+
+    let uploaded = expect_json(
+        env.upload(&secret(&first), "own.svg", b"<svg>capped</svg>")
+            .await,
+        StatusCode::OK,
+    )
+    .await;
+    let resource = uploaded["id"].as_str().expect("id");
+    expect_json(
+        token_post(
+            &env.app,
+            "/api/proposals",
+            image_card(resource),
+            &secret(&first),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(
+        token_post(
+            &env.app,
+            "/api/proposals",
+            image_card(resource),
+            &secret(&second),
+        )
+        .await
+        .status(),
+        StatusCode::FORBIDDEN
+    );
+}
+
+#[tokio::test]
+async fn two_users_can_upload_the_same_ordinary_image() {
+    let env = Env::new().await;
+    let mut ids = Vec::new();
+    for name in ["first-user", "second-user"] {
+        let cookie = env.scoped_reviewer(name).await;
+        let token = env.create_token(&cookie, json!({ "name": name })).await;
+        let secret = token["token"].as_str().expect("token");
+        let uploaded = expect_json(
+            env.upload(secret, "same.svg", b"<svg>same</svg>").await,
+            StatusCode::OK,
+        )
+        .await;
+        let id = uploaded["id"].as_str().expect("id").to_owned();
+        expect_json(
+            token_post(&env.app, "/api/proposals", image_card(&id), secret).await,
+            StatusCode::OK,
+        )
+        .await;
+        ids.push(id);
+    }
+    assert_eq!(ids[0], ids[1]);
+}

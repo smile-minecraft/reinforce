@@ -112,9 +112,8 @@ pub fn upsert_resource(connection: &Connection, resource: &Resource) -> Result<(
     Ok(())
 }
 
-/// Records who introduced a resource file the first time it is stored. Repeat
-/// uploads of identical bytes keep the original uploader so a duplicate upload
-/// can never take over another user's resource.
+/// Records that an account sent the bytes of a resource. Several accounts can
+/// hold the same ordinary file, so this never changes earlier rows.
 pub fn record_resource_upload(
     connection: &Connection,
     resource_id: &ResourceId,
@@ -125,25 +124,32 @@ pub fn record_resource_upload(
     connection.execute(
         "INSERT INTO resource_uploads (resource_id, user_id, token_id, created_at)
          VALUES (?1, ?2, ?3, ?4)
-         ON CONFLICT(resource_id) DO NOTHING",
-        params![resource_id, user_id, token_id, created_at],
+         ON CONFLICT DO NOTHING",
+        params![
+            resource_id,
+            user_id,
+            token_id.unwrap_or_default(),
+            created_at
+        ],
     )?;
     Ok(())
 }
 
-/// The account that uploaded a resource file, if that provenance is known.
-pub fn resource_uploader(
+/// Whether an account uploaded a resource, optionally through one exact token.
+pub fn is_resource_uploader(
     connection: &Connection,
     resource_id: &ResourceId,
-) -> Result<Option<crate::primitives::UserId>> {
-    connection
-        .query_row(
-            "SELECT user_id FROM resource_uploads WHERE resource_id = ?1",
-            params![resource_id],
-            |row| row.get(0),
-        )
-        .optional()
-        .map_err(Into::into)
+    user_id: &crate::primitives::UserId,
+    token_id: Option<&str>,
+) -> Result<bool> {
+    Ok(connection.query_row(
+        "SELECT EXISTS (
+             SELECT 1 FROM resource_uploads
+             WHERE resource_id = ?1 AND user_id = ?2 AND (?3 IS NULL OR token_id = ?3)
+         )",
+        params![resource_id, user_id, token_id],
+        |row| row.get(0),
+    )?)
 }
 
 pub fn find_resource_by_hash(

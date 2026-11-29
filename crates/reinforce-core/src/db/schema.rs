@@ -190,10 +190,12 @@ CREATE INDEX IF NOT EXISTS proposals_submitted_by_user_id ON proposals (submitte
 -- written once on insert and never reassigned, so a duplicate upload of the
 -- same bytes never transfers that access.
 CREATE TABLE IF NOT EXISTS resource_uploads (
-    resource_id TEXT PRIMARY KEY REFERENCES resources(id) ON DELETE CASCADE,
+    resource_id TEXT NOT NULL REFERENCES resources(id) ON DELETE CASCADE,
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    token_id TEXT,
-    created_at TEXT NOT NULL
+    -- Empty for an upload from a browser session.
+    token_id TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (resource_id, user_id, token_id)
 );
 
 CREATE INDEX IF NOT EXISTS resource_uploads_user ON resource_uploads (user_id);
