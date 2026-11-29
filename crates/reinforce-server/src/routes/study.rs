@@ -5,6 +5,8 @@ use axum::Json;
 use axum::Router;
 use axum::extract::State;
 use axum::routing::{get, post};
+use reinforce_core::access::AccessPolicy;
+use reinforce_core::auth::Role;
 use reinforce_core::db::{
     content as content_store, quiz as quiz_store, study as study_store,
     subject_groups as subject_groups_store,
@@ -266,13 +268,65 @@ fn pin_aspect_ratio(connection: &Connection, ids: &[QuestionCardId]) -> ApiResul
 fn build_session(
     connection: &Connection,
     request: &CreateSessionRequest,
-    user_id: &UserId,
+    policy: &AccessPolicy,
     now: Timestamp,
     mut options: BuildOptions,
 ) -> ApiResult<QuizSession> {
+    let user_id = &policy.user_id;
     if let Some(subjects) = requested_subjects(connection, request)? {
-        options.subjects = Some(subjects);
+        let allowed: Vec<String> = subjects
+            .into_iter()
+            .filter(|subject| policy.can_read_subject(subject))
+            .collect();
+        if allowed.is_empty() {
+            return Err(ApiError::forbidden(
+                "you do not have permission to study the requested subject scope",
+            ));
+        }
+        options.subjects = Some(allowed);
+    } else if !policy.has_unrestricted_subject_read() {
+        let mut allowed: Vec<String> = policy
+            .subject_roles
+            .iter()
+            .filter(|(subject, role)| **role >= Role::Member && policy.can_read_subject(subject))
+            .map(|(subject, _)| subject.clone())
+            .collect();
+        allowed.sort();
+        if allowed.is_empty() {
+            return Err(ApiError::forbidden(
+                "you do not have permission to study any subjects",
+            ));
+        }
+        options.subjects = Some(allowed);
     }
+
+    if let Some(exam_set_id) = &request.exam_set_id
+        && let Some(set) = content_store::get_exam_set(connection, exam_set_id)?
+        && !policy.can_read_subject(&set.subject)
+    {
+        return Err(ApiError::forbidden(
+            "you do not have permission to study this exam set",
+        ));
+    }
+    for card_id in &request.knowledge_card_ids {
+        if let Some(card) = content_store::get_knowledge_card(connection, card_id)?
+            && !policy.can_read_card_status(&card.subject, card.status)
+        {
+            return Err(ApiError::forbidden(
+                "you do not have permission to study one or more requested knowledge cards",
+            ));
+        }
+    }
+    for question_id in &request.question_ids {
+        if let Some(question) = content_store::get_question_card(connection, question_id)?
+            && !policy.can_read_card_status(&question.subject, question.status)
+        {
+            return Err(ApiError::forbidden(
+                "you do not have permission to study one or more requested questions",
+            ));
+        }
+    }
+
     let ids = candidate_ids(connection, request, user_id, now, &options)?;
     options.pin_aspect_ratio = pin_aspect_ratio(connection, &ids)?;
     let session = match request.mode {
@@ -399,11 +453,11 @@ async fn create_session(
     JsonBody(request): JsonBody<CreateSessionRequest>,
 ) -> ApiResult<Json<Value>> {
     let options = session_options(&request)?;
-    let user_id = principal.user_id.clone();
+    let policy = principal.policy;
     let now = Timestamp::now();
     let mut session = state
         .with_db(move |database| {
-            build_session(database.connection(), &request, &user_id, now, options)
+            build_session(database.connection(), &request, &policy, now, options)
         })
         .await?;
     session.start(now);
@@ -787,10 +841,48 @@ async fn weakness_report(
 ) -> ApiResult<Json<WeaknessReport>> {
     check_scope(query.user_id.as_ref(), &principal)?;
     let user_id = principal.user_id;
+    let policy = principal.policy;
     let limit = query.limit.unwrap_or(20).clamp(1, 200);
     let report = state
         .with_db(move |database| {
-            weakness::build_report(database.connection(), &user_id, limit).map_err(Into::into)
+            let connection = database.connection();
+            if policy.has_unrestricted_subject_read() {
+                return weakness::build_report(connection, &user_id, limit).map_err(Into::into);
+            }
+            let mut report = weakness::build_report(connection, &user_id, 10_000)?;
+            report.knowledge_cards.retain(|entry| {
+                content_store::get_knowledge_card(connection, &entry.card_id)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|card| policy.can_read_card_status(&card.subject, card.status))
+            });
+            report.knowledge_cards.truncate(limit);
+            report.questions.retain_mut(|entry| {
+                let visible = content_store::get_question_card(connection, &entry.question_id)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|card| policy.can_read_card_status(&card.subject, card.status));
+                if visible {
+                    entry.linked_card_ids.retain(|card_id| {
+                        content_store::get_knowledge_card(connection, card_id)
+                            .ok()
+                            .flatten()
+                            .is_some_and(|card| {
+                                policy.can_read_card_status(&card.subject, card.status)
+                            })
+                    });
+                }
+                visible
+            });
+            report.questions.truncate(limit);
+            report.confusable_pairs.retain(|pair| {
+                content_store::get_question_card(connection, &pair.question_id)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|card| policy.can_read_card_status(&card.subject, card.status))
+            });
+            report.confusable_pairs.truncate(limit);
+            Ok(report)
         })
         .await?;
     Ok(Json(report))

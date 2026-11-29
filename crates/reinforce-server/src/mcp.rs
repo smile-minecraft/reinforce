@@ -11,11 +11,12 @@ use axum::extract::{Request, State};
 use axum::http::header;
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
+use reinforce_core::access::AccessPolicy;
 use reinforce_core::content::collect_outline_card_ids;
 use reinforce_core::db::search::{self, SearchHit};
 use reinforce_core::primitives::{CardStatus, ProposalStatus, ResourceKind};
 use reinforce_core::proposal::{
-    BatchOperation, OperationKind, SubmitOutcome, batch_from_proposal, submit_batch,
+    BatchOperation, OperationKind, SubmitOutcome, batch_from_proposal, submit_batch_for_user,
 };
 use reinforce_core::validation::Actor;
 use reinforce_core::weakness::build_report;
@@ -34,7 +35,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-use crate::auth::resolve_agent_token;
+use crate::auth::resolve_agent_policy;
 use crate::cli;
 use crate::config::{AuthMode, McpArgs, ServeArgs};
 use crate::error::{ApiError, ApiResult};
@@ -155,7 +156,10 @@ pub struct ProposalGetParams {
 }
 
 #[derive(Debug, Clone)]
-struct AgentIdentity(String);
+struct McpAuth {
+    agent_name: String,
+    policy: AccessPolicy,
+}
 
 #[derive(Clone)]
 pub struct McpServer {
@@ -168,13 +172,38 @@ impl McpServer {
         Self { state, agent_name }
     }
 
-    fn actor_from_extensions(&self, extensions: &Extensions) -> Actor {
-        let name = extensions
+    fn auth_from_extensions(&self, extensions: &Extensions) -> McpAuth {
+        extensions
             .get::<axum::http::request::Parts>()
-            .and_then(|parts| parts.extensions.get::<AgentIdentity>())
-            .map(|identity| identity.0.clone())
-            .unwrap_or_else(|| self.agent_name.clone());
-        Actor::Agent { name }
+            .and_then(|parts| parts.extensions.get::<McpAuth>())
+            .cloned()
+            .unwrap_or_else(|| McpAuth {
+                agent_name: self.agent_name.clone(),
+                policy: AccessPolicy::owner(self.state.owner_id.clone()),
+            })
+    }
+
+    fn actor_from_auth(auth: &McpAuth) -> Actor {
+        Actor::Agent {
+            name: auth.agent_name.clone(),
+        }
+    }
+}
+
+fn endpoint_is_visible(
+    connection: &rusqlite::Connection,
+    endpoint: &EdgeEndpoint,
+    policy: &AccessPolicy,
+) -> ApiResult<bool> {
+    match endpoint {
+        EdgeEndpoint::Card { id } => Ok(reinforce_core::content_store::get_knowledge_card(
+            connection, id,
+        )?
+        .is_some_and(|card| policy.can_read_card_status(&card.subject, card.status))),
+        EdgeEndpoint::Question { id } | EdgeEndpoint::Option { id, .. } => Ok(
+            reinforce_core::content_store::get_question_card(connection, id)?
+                .is_some_and(|card| policy.can_read_card_status(&card.subject, card.status)),
+        ),
     }
 }
 
@@ -227,8 +256,10 @@ impl McpServer {
     #[tool(description = "List stored resources with optional kind filter and result limit.")]
     pub async fn resource_list(
         &self,
+        extensions: Extensions,
         Parameters(params): Parameters<ResourceListParams>,
     ) -> Result<CallToolResult, ErrorData> {
+        let auth = self.auth_from_extensions(&extensions);
         let kind = params
             .kind
             .as_deref()
@@ -236,24 +267,31 @@ impl McpServer {
             .transpose()
             .map_err(|error| ErrorData::invalid_params(format!("invalid kind: {error}"), None))?;
         let limit = limit_or(params.limit, 50, 200);
+        let policy = auth.policy;
         let resources = self
             .state
             .with_db(move |database| {
                 let connection = database.connection();
-                let mut ids = cli::ids::<ResourceId>(connection, "resources")?;
-                if let Some(kind) = kind {
-                    ids.retain(|id| {
-                        reinforce_core::content_store::get_resource(connection, id)
-                            .is_ok_and(|resource| resource.is_some_and(|r| r.kind == kind))
-                    });
-                }
-                ids.truncate(limit);
-                ids.into_iter()
-                    .map(|id| {
+                let ids = cli::ids::<ResourceId>(connection, "resources")?;
+                let mut results = Vec::new();
+                for id in ids {
+                    let Some(resource) =
                         reinforce_core::content_store::get_resource(connection, &id)?
-                            .ok_or_else(|| ApiError::not_found("resource"))
-                    })
-                    .collect::<ApiResult<Vec<_>>>()
+                    else {
+                        continue;
+                    };
+                    if kind.is_some_and(|expected| resource.kind != expected) {
+                        continue;
+                    }
+                    if !policy.can_preview_resource(connection, &resource.id)? {
+                        continue;
+                    }
+                    results.push(resource);
+                    if results.len() >= limit {
+                        break;
+                    }
+                }
+                Ok(results)
             })
             .await
             .map_err(mcp_error)?;
@@ -263,17 +301,25 @@ impl McpServer {
     #[tool(description = "Read PDF/image page metadata and source anchors. No OCR is performed.")]
     pub async fn resource_read_page(
         &self,
+        extensions: Extensions,
         Parameters(params): Parameters<ResourcePageParams>,
     ) -> Result<CallToolResult, ErrorData> {
+        let auth = self.auth_from_extensions(&extensions);
         let id = parse_id::<ResourceId>(&params.resource_id, "resource_id")?;
         let page = params.page;
         let blobs = self.state.blobs.clone();
+        let policy = auth.policy;
         let result = self
             .state
             .with_db(move |database| {
                 let connection = database.connection();
                 let resource = reinforce_core::content_store::get_resource(connection, &id)?
                     .ok_or_else(|| ApiError::not_found("resource"))?;
+                if !policy.can_preview_resource(connection, &resource.id)? {
+                    return Err(ApiError::forbidden(
+                        "you do not have permission to preview this resource",
+                    ));
+                }
                 let anchor_ids = cli::ids::<AnchorId>(connection, "anchors")?;
                 let mut anchors = Vec::new();
                 for anchor_id in anchor_ids {
@@ -295,13 +341,14 @@ impl McpServer {
                 }
                 let hash = resource.sha256.as_str();
                 let blob = blobs.join(hash.get(..2).unwrap_or("xx")).join(hash);
+                let expose_path = policy.can_export_resource(resource.export_policy);
                 Ok(json!({
                     "resource": resource,
                     "page": page,
                     "anchors": anchors,
                     "blob": {
                         "sha256": resource.sha256.as_str(),
-                        "path": blob,
+                        "path": expose_path.then_some(blob.clone()),
                         "stored": blob.exists(),
                     }
                 }))
@@ -316,42 +363,56 @@ impl McpServer {
     )]
     pub async fn card_search(
         &self,
+        extensions: Extensions,
         Parameters(params): Parameters<CardSearchParams>,
     ) -> Result<CallToolResult, ErrorData> {
+        let auth = self.auth_from_extensions(&extensions);
         let term = params.q.trim().to_owned();
         if term.is_empty() {
             return Err(ErrorData::invalid_params("q cannot be empty", None));
         }
         let limit = limit_or(params.limit, 50, 200);
+        let policy = auth.policy;
         let hits = self
             .state
             .with_db(move |database| {
                 let connection = database.connection();
                 let mut results = Vec::new();
-                for hit in search::search_cards_visible(connection, &term, limit, false)? {
+                for hit in
+                    search::search_cards_visible(connection, &term, limit.saturating_mul(4), false)?
+                {
                     match hit {
                         SearchHit::KnowledgeCard(id) => {
-                            let card =
-                                reinforce_core::content_store::get_knowledge_card(connection, &id)?;
-                            results.push(json!({
-                                "kind": "knowledge_card",
-                                "id": id,
-                                "subject": card.as_ref().map(|c| c.subject.as_str()),
-                                "title": card.as_ref().map(|c| c.title.as_str()),
-                                "status": card.as_ref().map(|c| c.status),
-                            }));
+                            if let Some(card) =
+                                reinforce_core::content_store::get_knowledge_card(connection, &id)?
+                                && policy.can_read_card_status(&card.subject, card.status)
+                            {
+                                results.push(json!({
+                                    "kind": "knowledge_card",
+                                    "id": id,
+                                    "subject": card.subject,
+                                    "title": card.title,
+                                    "status": card.status,
+                                }));
+                            }
                         }
                         SearchHit::QuestionCard(id) => {
-                            let card =
-                                reinforce_core::content_store::get_question_card(connection, &id)?;
-                            results.push(json!({
-                                "kind": "question_card",
-                                "id": id,
-                                "subject": card.as_ref().map(|c| c.subject.as_str()),
-                                "question_type": card.as_ref().map(|c| c.question_type),
-                                "status": card.as_ref().map(|c| c.status),
-                            }));
+                            if let Some(card) =
+                                reinforce_core::content_store::get_question_card(connection, &id)?
+                                && policy.can_read_card_status(&card.subject, card.status)
+                            {
+                                results.push(json!({
+                                    "kind": "question_card",
+                                    "id": id,
+                                    "subject": card.subject,
+                                    "question_type": card.question_type,
+                                    "status": card.status,
+                                }));
+                            }
                         }
+                    }
+                    if results.len() >= limit {
+                        break;
                     }
                 }
                 Ok(results)
@@ -366,14 +427,22 @@ impl McpServer {
     )]
     pub async fn card_get(
         &self,
+        extensions: Extensions,
         Parameters(params): Parameters<CardGetParams>,
     ) -> Result<CallToolResult, ErrorData> {
+        let auth = self.auth_from_extensions(&extensions);
         let id = parse_id::<KnowledgeCardId>(&params.id, "id")?;
+        let policy = auth.policy;
         let card = self
             .state
             .with_db(move |database| {
-                reinforce_core::content_store::get_knowledge_card(database.connection(), &id)?
-                    .ok_or_else(|| ApiError::not_found("knowledge_card"))
+                let card =
+                    reinforce_core::content_store::get_knowledge_card(database.connection(), &id)?
+                        .ok_or_else(|| ApiError::not_found("knowledge_card"))?;
+                if !policy.can_read_card_status(&card.subject, card.status) {
+                    return Err(ApiError::not_found("knowledge_card"));
+                }
+                Ok(card)
             })
             .await
             .map_err(mcp_error)?;
@@ -385,14 +454,22 @@ impl McpServer {
     )]
     pub async fn question_get(
         &self,
+        extensions: Extensions,
         Parameters(params): Parameters<QuestionGetParams>,
     ) -> Result<CallToolResult, ErrorData> {
+        let auth = self.auth_from_extensions(&extensions);
         let id = parse_id::<QuestionCardId>(&params.id, "id")?;
+        let policy = auth.policy;
         let question = self
             .state
             .with_db(move |database| {
-                reinforce_core::content_store::get_question_card(database.connection(), &id)?
-                    .ok_or_else(|| ApiError::not_found("question_card"))
+                let question =
+                    reinforce_core::content_store::get_question_card(database.connection(), &id)?
+                        .ok_or_else(|| ApiError::not_found("question_card"))?;
+                if !policy.can_read_card_status(&question.subject, question.status) {
+                    return Err(ApiError::not_found("question_card"));
+                }
+                Ok(question)
             })
             .await
             .map_err(mcp_error)?;
@@ -402,8 +479,10 @@ impl McpServer {
     #[tool(description = "List notes with optional subject and status filters.")]
     pub async fn note_list(
         &self,
+        extensions: Extensions,
         Parameters(params): Parameters<NoteListParams>,
     ) -> Result<CallToolResult, ErrorData> {
+        let auth = self.auth_from_extensions(&extensions);
         let status = params
             .status
             .as_deref()
@@ -415,15 +494,26 @@ impl McpServer {
             .map(|value| value.trim().to_owned())
             .filter(|value| !value.is_empty());
         let limit = limit_or(params.limit, 50, 200);
+        let policy = auth.policy;
         let notes = self
             .state
             .with_db(move |database| {
-                Ok(reinforce_core::catalog_store::list_notes(
+                let all = reinforce_core::catalog_store::list_notes(
                     database.connection(),
                     subject.as_deref(),
                     status,
-                    limit,
-                )?)
+                    limit.saturating_mul(4),
+                )?;
+                let mut visible = Vec::new();
+                for note in all {
+                    if policy.can_read_card_status(&note.subject, note.status) {
+                        visible.push(note);
+                        if visible.len() >= limit {
+                            break;
+                        }
+                    }
+                }
+                Ok(visible)
             })
             .await
             .map_err(mcp_error)?;
@@ -435,20 +525,27 @@ impl McpServer {
     )]
     pub async fn note_get(
         &self,
+        extensions: Extensions,
         Parameters(params): Parameters<NoteGetParams>,
     ) -> Result<CallToolResult, ErrorData> {
+        let auth = self.auth_from_extensions(&extensions);
         let id = parse_id::<NoteId>(&params.id, "id")?;
+        let policy = auth.policy;
         let result = self
             .state
             .with_db(move |database| {
                 let connection = database.connection();
                 let note = reinforce_core::content_store::get_note(connection, &id)?
                     .ok_or_else(|| ApiError::not_found("note"))?;
+                if !policy.can_read_card_status(&note.subject, note.status) {
+                    return Err(ApiError::not_found("note"));
+                }
                 let card_ids = collect_outline_card_ids(&note.outline);
                 let mut cards = Vec::with_capacity(card_ids.len());
                 for card_id in card_ids {
                     if let Some(card) =
                         reinforce_core::content_store::get_knowledge_card(connection, &card_id)?
+                        && policy.can_read_card_status(&card.subject, card.status)
                     {
                         cards.push(card);
                     }
@@ -463,23 +560,28 @@ impl McpServer {
     #[tool(description = "List exam sets with question counts and optional subject filter.")]
     pub async fn exam_set_list(
         &self,
+        extensions: Extensions,
         Parameters(params): Parameters<ExamSetListParams>,
     ) -> Result<CallToolResult, ErrorData> {
+        let auth = self.auth_from_extensions(&extensions);
         let subject = params
             .subject
             .map(|value| value.trim().to_owned())
             .filter(|value| !value.is_empty());
         let limit = limit_or(params.limit, 50, 200);
+        let policy = auth.policy;
         let exam_sets = self
             .state
             .with_db(move |database| {
                 let summaries = reinforce_core::catalog_store::list_exam_sets(
                     database.connection(),
                     subject.as_deref(),
-                    limit,
+                    limit.saturating_mul(4),
                 )?;
                 Ok(summaries
                     .into_iter()
+                    .filter(|summary| policy.can_read_subject(&summary.exam_set.subject))
+                    .take(limit)
                     .map(|summary| {
                         json!({
                             "exam_set": summary.exam_set,
@@ -497,14 +599,32 @@ impl McpServer {
     #[tool(description = "List all nested subject groups and their assigned subjects.")]
     pub async fn subject_group_list(
         &self,
+        extensions: Extensions,
         Parameters(_params): Parameters<SubjectGroupListParams>,
     ) -> Result<CallToolResult, ErrorData> {
+        let auth = self.auth_from_extensions(&extensions);
+        let policy = auth.policy;
         let groups = self
             .state
             .with_db(move |database| {
-                Ok(reinforce_core::subject_groups_store::list_subject_groups(
+                let all = reinforce_core::subject_groups_store::list_subject_groups(
                     database.connection(),
-                )?)
+                )?;
+                if policy.has_unrestricted_subject_read() {
+                    return Ok(all);
+                }
+                let filtered = all
+                    .iter()
+                    .filter(|group| policy.can_view_subject_group(group, &all))
+                    .cloned()
+                    .map(|mut group| {
+                        group
+                            .subjects
+                            .retain(|subject| policy.can_read_subject(subject));
+                        group
+                    })
+                    .collect();
+                Ok(filtered)
             })
             .await
             .map_err(mcp_error)?;
@@ -514,8 +634,10 @@ impl McpServer {
     #[tool(description = "Traverse typed semantic edges from a card, question or question option.")]
     pub async fn card_get_graph(
         &self,
+        extensions: Extensions,
         Parameters(params): Parameters<GraphParams>,
     ) -> Result<CallToolResult, ErrorData> {
+        let auth = self.auth_from_extensions(&extensions);
         let depth = params.depth.unwrap_or(1).min(16);
         let endpoint = match params.kind.as_str() {
             "card" => EdgeEndpoint::Card {
@@ -537,13 +659,19 @@ impl McpServer {
                 ));
             }
         };
+        let policy = auth.policy;
         let nodes = self
             .state
             .with_db(move |database| {
-                Ok(search::graph_neighbors(
-                    database.connection(),
-                    &endpoint,
-                    depth,
+                let connection = database.connection();
+                if !endpoint_is_visible(connection, &endpoint, &policy)? {
+                    return Err(ApiError::not_found("content"));
+                }
+                let visible = |candidate: &EdgeEndpoint| {
+                    endpoint_is_visible(connection, candidate, &policy).unwrap_or(false)
+                };
+                Ok(search::graph_neighbors_filtered(
+                    connection, &endpoint, depth, visible,
                 )?)
             })
             .await
@@ -551,25 +679,75 @@ impl McpServer {
         success(json!({ "nodes": nodes }))
     }
 
-    #[tool(description = "Build a study weakness report for a user; defaults to the owner.")]
+    #[tool(description = "Build a study weakness report for a user; defaults to the token owner.")]
     pub async fn study_weakness_report(
         &self,
+        extensions: Extensions,
         Parameters(params): Parameters<WeaknessParams>,
     ) -> Result<CallToolResult, ErrorData> {
-        let user_id = match params.user_id {
-            Some(value) => value,
-            None => self.state.owner_id.as_str().to_owned(),
+        let auth = self.auth_from_extensions(&extensions);
+        let policy = auth.policy;
+        let target_user = match params.user_id {
+            Some(value) => UserId::from_str(&value).map_err(|error| {
+                ErrorData::invalid_params(format!("invalid user_id: {error}"), None)
+            })?,
+            None => policy.user_id.clone(),
         };
+        if target_user != policy.user_id
+            && !(policy.is_owner_account() && policy.has_unrestricted_subject_read())
+        {
+            return Err(mcp_error(ApiError::forbidden(
+                "cannot inspect another user's study weakness report",
+            )));
+        }
         let limit = limit_or(params.limit, 50, 500);
         let report = self
             .state
             .with_db(move |database| {
-                Ok(build_report(
-                    database.connection(),
-                    &UserId::from_str(&user_id)
-                        .map_err(|error| ApiError::bad_request("user_id", error.to_string()))?,
-                    limit,
-                )?)
+                let connection = database.connection();
+                if policy.has_unrestricted_subject_read() {
+                    return Ok(build_report(connection, &target_user, limit)?);
+                }
+                let mut report = build_report(connection, &target_user, 10_000)?;
+                report.knowledge_cards.retain(|entry| {
+                    reinforce_core::content_store::get_knowledge_card(connection, &entry.card_id)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|card| policy.can_read_card_status(&card.subject, card.status))
+                });
+                report.knowledge_cards.truncate(limit);
+
+                report.questions.retain_mut(|entry| {
+                    let visible = reinforce_core::content_store::get_question_card(
+                        connection,
+                        &entry.question_id,
+                    )
+                    .ok()
+                    .flatten()
+                    .is_some_and(|card| policy.can_read_card_status(&card.subject, card.status));
+                    if visible {
+                        entry.linked_card_ids.retain(|card_id| {
+                            reinforce_core::content_store::get_knowledge_card(connection, card_id)
+                                .ok()
+                                .flatten()
+                                .is_some_and(|card| {
+                                    policy.can_read_card_status(&card.subject, card.status)
+                                })
+                        });
+                    }
+                    visible
+                });
+                report.questions.truncate(limit);
+
+                report.confusable_pairs.retain(|pair| {
+                    reinforce_core::content_store::get_question_card(connection, &pair.question_id)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|card| policy.can_read_card_status(&card.subject, card.status))
+                });
+                report.confusable_pairs.truncate(limit);
+
+                Ok(report)
             })
             .await
             .map_err(mcp_error)?;
@@ -584,12 +762,25 @@ impl McpServer {
         extensions: Extensions,
         Parameters(params): Parameters<SubmitBatchParams>,
     ) -> Result<CallToolResult, ErrorData> {
+        let auth = self.auth_from_extensions(&extensions);
         let operations = batch_lines_to_operations(params.operations)?;
-        let actor = self.actor_from_extensions(&extensions);
+        let actor = Self::actor_from_auth(&auth);
+        let policy = auth.policy;
+        let user_id = policy.user_id.clone();
         let outcome = self
             .state
             .with_db(move |database| {
-                Ok(submit_batch(database.connection_mut(), actor, operations)?)
+                if !policy.can_submit_operations_with_db(database.connection(), &operations)? {
+                    return Err(ApiError::forbidden(
+                        "agent token lacks propose permission for one or more target subjects or referenced resources",
+                    ));
+                }
+                Ok(submit_batch_for_user(
+                    database.connection_mut(),
+                    actor,
+                    Some(user_id),
+                    operations,
+                )?)
             })
             .await
             .map_err(mcp_error)?;
@@ -607,19 +798,30 @@ impl McpServer {
     )]
     pub async fn proposal_list(
         &self,
+        extensions: Extensions,
         Parameters(params): Parameters<ProposalListParams>,
     ) -> Result<CallToolResult, ErrorData> {
+        let auth = self.auth_from_extensions(&extensions);
         let status_text = params.status.unwrap_or_else(|| "pending".to_owned());
         let status = ProposalStatus::from_str(&status_text)
             .map_err(|error| ErrorData::invalid_params(format!("invalid status: {error}"), None))?;
         let limit = limit_or(params.limit, 50, 200);
+        let policy = auth.policy;
         let proposals = self
             .state
             .with_db(move |database| {
-                let mut proposals =
-                    reinforce_core::content_store::list_proposals(database.connection(), status)?;
-                proposals.truncate(limit);
-                Ok(proposals)
+                let connection = database.connection();
+                let all = reinforce_core::content_store::list_proposals(connection, status)?;
+                let mut visible = Vec::new();
+                for proposal in all {
+                    if policy.can_view_proposal_with_db(connection, &proposal)? {
+                        visible.push(proposal);
+                        if visible.len() >= limit {
+                            break;
+                        }
+                    }
+                }
+                Ok(visible)
             })
             .await
             .map_err(mcp_error)?;
@@ -629,15 +831,23 @@ impl McpServer {
     #[tool(description = "Read one proposal, its review note and its decoded batch operations.")]
     pub async fn proposal_get(
         &self,
+        extensions: Extensions,
         Parameters(params): Parameters<ProposalGetParams>,
     ) -> Result<CallToolResult, ErrorData> {
+        let auth = self.auth_from_extensions(&extensions);
         let id = parse_id::<ProposalId>(&params.id, "id")?;
+        let policy = auth.policy;
         let result = self
             .state
             .with_db(move |database| {
-                let proposal =
-                    reinforce_core::content_store::get_proposal(database.connection(), &id)?
-                        .ok_or_else(|| ApiError::not_found("proposal"))?;
+                let connection = database.connection();
+                let proposal = reinforce_core::content_store::get_proposal(connection, &id)?
+                    .ok_or_else(|| ApiError::not_found("proposal"))?;
+                if !policy.can_view_proposal_with_db(connection, &proposal)? {
+                    return Err(ApiError::forbidden(
+                        "you do not have access to this proposal",
+                    ));
+                }
                 let operations = batch_from_proposal(&proposal)?.operations;
                 Ok(json!({ "proposal": proposal, "operations": operations }))
             })
@@ -731,11 +941,14 @@ async fn require_agent_token(
         return ApiError::unauthorized().into_response();
     };
     let resolved = state
-        .with_db(move |database| resolve_agent_token(database.connection(), &token))
+        .with_db(move |database| resolve_agent_policy(database.connection(), &token))
         .await;
     match resolved {
-        Ok(Some(summary)) => {
-            request.extensions_mut().insert(AgentIdentity(summary.name));
+        Ok(Some((summary, policy))) => {
+            request.extensions_mut().insert(McpAuth {
+                agent_name: summary.name,
+                policy,
+            });
             next.run(request).await
         }
         Ok(None) => ApiError::unauthorized().into_response(),
@@ -872,10 +1085,13 @@ mod tests {
         assert_eq!(submitted_by, "agent:test-agent");
 
         let listed = server
-            .proposal_list(Parameters(ProposalListParams {
-                status: None,
-                limit: None,
-            }))
+            .proposal_list(
+                Extensions::default(),
+                Parameters(ProposalListParams {
+                    status: None,
+                    limit: None,
+                }),
+            )
             .await
             .expect("list");
         let listed_value = listed.structured_content.expect("list");

@@ -363,9 +363,10 @@ pub async fn export(mut args: ExportArgs) -> ApiResult<()> {
         other => other,
     };
     let blobs = state.blobs.clone();
+    let owner_policy = reinforce_core::access::AccessPolicy::owner(state.owner_id.clone());
     let input = state
         .with_db(move |database| {
-            crate::export_scope::select(database.connection(), &scope, true, &blobs)
+            crate::export_scope::select(database.connection(), &scope, &owner_policy, &blobs)
         })
         .await?;
     if !has_content(&input) {

@@ -778,7 +778,8 @@ async fn content_snapshot_hides_restricted_resources_from_learners() {
     assert_eq!(member_assets[0]["resource_id"], ALLOWED_RESOURCE);
     assert_eq!(member_assets[0]["sha256"], ALLOWED_SHA256);
 
-    // The blob endpoint is the second line of defence for restricted media.
+    // Restricted media stays excluded from offline sync bundles, while inline
+    // online preview remains available for readable subjects.
     let response = call(
         &app,
         Method::GET,
@@ -788,7 +789,14 @@ async fn content_snapshot_hides_restricted_resources_from_learners() {
         None,
     )
     .await;
-    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response
+            .headers()
+            .get(header::CONTENT_DISPOSITION)
+            .and_then(|value| value.to_str().ok()),
+        Some("inline")
+    );
 }
 
 // --- regression tests for the review findings --------------------------------

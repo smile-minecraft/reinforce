@@ -94,6 +94,17 @@ pub fn submit_batch(
     actor: crate::validation::Actor,
     operations: Vec<batch::BatchOperation>,
 ) -> Result<SubmitOutcome> {
+    submit_batch_for_user(connection, actor, None, operations)
+}
+
+/// Validates and stages a batch while recording the owning user account that
+/// submitted it (either directly or via a user-bound MCP agent token).
+pub fn submit_batch_for_user(
+    connection: &mut Connection,
+    actor: crate::validation::Actor,
+    submitted_by_user_id: Option<crate::primitives::UserId>,
+    operations: Vec<batch::BatchOperation>,
+) -> Result<SubmitOutcome> {
     // Validation reads and the proposal write share one transaction so the
     // store cannot change between the check and the insert.
     let transaction =
@@ -113,6 +124,7 @@ pub fn submit_batch(
         target: batch::batch_target(&prepared.payload)?,
         payload: serde_json::to_value(&prepared.payload)?,
         submitted_by: batch::submitted_by(&actor),
+        submitted_by_user_id,
         status: ProposalStatus::Pending,
         review_note: None,
         created_at: now,

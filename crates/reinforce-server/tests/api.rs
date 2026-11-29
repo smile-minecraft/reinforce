@@ -450,17 +450,21 @@ async fn invite_mode_enforces_owner_boundaries_and_resource_policy() {
     )
     .await;
     assert_eq!(metadata["export_policy"], "redact");
+    let preview = json_call(
+        &app,
+        Method::GET,
+        &format!("/api/resources/{OVERLAY_RESOURCE}/blob"),
+        None,
+        Some(&member_cookie),
+    )
+    .await;
+    assert_eq!(preview.status(), StatusCode::OK);
     assert_eq!(
-        json_call(
-            &app,
-            Method::GET,
-            &format!("/api/resources/{OVERLAY_RESOURCE}/blob"),
-            None,
-            Some(&member_cookie),
-        )
-        .await
-        .status(),
-        StatusCode::FORBIDDEN
+        preview
+            .headers()
+            .get(header::CONTENT_DISPOSITION)
+            .and_then(|value| value.to_str().ok()),
+        Some("inline")
     );
     assert_eq!(
         json_call(
@@ -1205,7 +1209,8 @@ async fn exam_sets_require_authentication_and_hide_owner_only_sources() {
         StatusCode::OK,
     )
     .await;
-    assert!(learner_set["source_resource_id"].is_null());
+    // Restricted source resources remain previewable inline for readable subjects.
+    assert_eq!(learner_set["source_resource_id"], owner_only_id.as_str());
     let owner_set = expect_json(
         json_call(
             &app,
