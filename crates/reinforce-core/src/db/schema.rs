@@ -185,6 +185,19 @@ CREATE TABLE IF NOT EXISTS proposals (
 
 CREATE INDEX IF NOT EXISTS proposals_submitted_by_user_id ON proposals (submitted_by_user_id);
 
+-- Who introduced a resource file. A contributor who uploaded a file may
+-- reference it in their own proposals before any card links to it; the row is
+-- written once on insert and never reassigned, so a duplicate upload of the
+-- same bytes never transfers that access.
+CREATE TABLE IF NOT EXISTS resource_uploads (
+    resource_id TEXT PRIMARY KEY REFERENCES resources(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    token_id TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS resource_uploads_user ON resource_uploads (user_id);
+
 -- Study Store: per-user, append-only and deterministically derivable.
 CREATE TABLE IF NOT EXISTS users (
     id TEXT PRIMARY KEY,

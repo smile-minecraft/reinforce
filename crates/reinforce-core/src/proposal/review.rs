@@ -64,16 +64,18 @@ pub fn review_proposal_as_agent(
             "proposal does not exist".to_owned(),
         ));
     };
-    if proposal.status != ProposalStatus::Pending
-        || proposal.updated_at != params.expected_updated_at
-    {
-        return Ok(AgentReviewOutcome::Conflict { proposal });
-    }
+    // Eligibility first: a reviewer check must never disclose payload content to
+    // a caller who may not see the proposal at all.
     if !params
         .policy
         .can_agent_review_proposal_with_db(&transaction, &proposal, params.token_id)?
     {
         return Ok(AgentReviewOutcome::Ineligible { proposal });
+    }
+    if proposal.status != ProposalStatus::Pending
+        || proposal.updated_at != params.expected_updated_at
+    {
+        return Ok(AgentReviewOutcome::Conflict { proposal });
     }
 
     let mut applied = 0;

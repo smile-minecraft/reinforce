@@ -112,6 +112,40 @@ pub fn upsert_resource(connection: &Connection, resource: &Resource) -> Result<(
     Ok(())
 }
 
+/// Records who introduced a resource file the first time it is stored. Repeat
+/// uploads of identical bytes keep the original uploader so a duplicate upload
+/// can never take over another user's resource.
+pub fn record_resource_upload(
+    connection: &Connection,
+    resource_id: &ResourceId,
+    user_id: &crate::primitives::UserId,
+    token_id: Option<&str>,
+    created_at: crate::Timestamp,
+) -> Result<()> {
+    connection.execute(
+        "INSERT INTO resource_uploads (resource_id, user_id, token_id, created_at)
+         VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(resource_id) DO NOTHING",
+        params![resource_id, user_id, token_id, created_at],
+    )?;
+    Ok(())
+}
+
+/// The account that uploaded a resource file, if that provenance is known.
+pub fn resource_uploader(
+    connection: &Connection,
+    resource_id: &ResourceId,
+) -> Result<Option<crate::primitives::UserId>> {
+    connection
+        .query_row(
+            "SELECT user_id FROM resource_uploads WHERE resource_id = ?1",
+            params![resource_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(Into::into)
+}
+
 pub fn find_resource_by_hash(
     connection: &Connection,
     hash: &ContentHash,

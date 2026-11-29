@@ -549,32 +549,9 @@ impl AccessPolicy {
 
     /// Whether a token may auto-publish a batch. Publishing requires the token
     /// capability and reviewer rights on every affected subject, including
-    /// subjects of entities the batch overwrites.
-    pub fn can_publish_operations_with_db(
-        &self,
-        connection: &Connection,
-        operations: &[BatchOperation],
-    ) -> Result<bool> {
-        if !self.token_has_permission(AgentPermission::Publish) {
-            return Ok(false);
-        }
-        let stored: Vec<StoredOperation> = operations
-            .iter()
-            .map(|op| StoredOperation {
-                op: op.kind(),
-                temp_ref: op.temp_ref().map(str::to_owned),
-                id: op
-                    .data()
-                    .get("id")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_owned(),
-                data: op.data().clone(),
-            })
-            .collect();
-        self.can_publish_stored_operations_with_db(connection, &stored)
-    }
-
+    /// subjects of entities the batch overwrites. Callers must pass operations
+    /// that `batch::prepare` has already normalised, otherwise ids replaced by
+    /// `prepare` (sha256 matches, `$alias` ids) still look like new rows.
     pub fn can_publish_stored_operations_with_db(
         &self,
         connection: &Connection,
@@ -685,6 +662,19 @@ impl AccessPolicy {
         include_reviewable_proposals: bool,
     ) -> Result<bool> {
         if self.is_owner_account() && !self.has_token_subject_cap() {
+            return Ok(true);
+        }
+
+        // 0. The caller uploaded this file. A contributor can always reference
+        // their own upload before any card links to it; the provenance row is
+        // written once and never reassigned, so uploading identical bytes of
+        // someone else's restricted resource grants nothing. A token capped to
+        // a subject group is excluded: reusing a past upload from outside the
+        // cap would move restricted bytes into another subject's cards.
+        if !self.has_token_subject_cap()
+            && content_store::resource_uploader(connection, resource_id)?
+                .is_some_and(|uploader| uploader == self.user_id)
+        {
             return Ok(true);
         }
 

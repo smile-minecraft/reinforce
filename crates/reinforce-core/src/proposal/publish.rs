@@ -95,14 +95,6 @@ pub fn submit_batch_with_optional_publish(
 ) -> Result<AutoSubmitOutcome> {
     let transaction =
         connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    let review_required = settings::review_required(&transaction);
-    let auto_publish = !review_required
-        && token.is_some()
-        && policy.is_some_and(|policy| {
-            policy
-                .can_publish_operations_with_db(&transaction, &operations)
-                .unwrap_or(false)
-        });
     let prepared = match batch::prepare(&transaction, actor.clone(), operations)? {
         batch::Preparation::Ready(prepared) => *prepared,
         batch::Preparation::Invalid(errors) => return Ok(AutoSubmitOutcome::Rejected { errors }),
@@ -111,6 +103,18 @@ pub fn submit_batch_with_optional_publish(
     if !errors.is_ok() {
         return Ok(AutoSubmitOutcome::Rejected { errors });
     }
+
+    // Eligibility is graded on the prepared operations: `prepare` has already
+    // replaced temp_ref aliases and sha256 matches with their permanent ids, so
+    // an operation that lands on an existing row is judged by that row's own
+    // subjects instead of whatever the raw request claimed.
+    let auto_publish = !settings::review_required(&transaction)
+        && token.is_some()
+        && policy.is_some_and(|policy| {
+            policy
+                .can_publish_stored_operations_with_db(&transaction, &prepared.payload.operations)
+                .unwrap_or(false)
+        });
 
     let now = Timestamp::now();
     let submitted_by_token_id = token.map(|identity| identity.token_id.clone());

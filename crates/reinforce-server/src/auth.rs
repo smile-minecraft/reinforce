@@ -153,9 +153,6 @@ pub async fn agent_token_gate(
     let Some(token) = bearer_from_headers(request.headers()) else {
         return next.run(request).await;
     };
-    let Some(required) = bearer_requirement(request.method(), request.uri().path()) else {
-        return ApiError::unauthorized().into_response();
-    };
     if state.auth_mode != AuthMode::Invite {
         return ApiError::unauthorized().into_response();
     }
@@ -164,6 +161,13 @@ pub async fn agent_token_gate(
         .await;
     match resolved {
         Ok(Some((summary, policy))) => {
+            let Some(required) = bearer_requirement(request.method(), request.uri().path()) else {
+                // A token is not a session: outside the allowlist it grants
+                // nothing, and the route's own extractor decides (device sync
+                // rejects any Authorization header, everything else needs a
+                // cookie).
+                return next.run(request).await;
+            };
             if !required
                 .iter()
                 .any(|permission| policy.has_agent_permission(*permission))
@@ -207,9 +211,11 @@ fn bearer_requirement(
     // read capability on the content endpoints.
     const READ_OR_PROPOSE: &[AgentPermission] = &[AgentPermission::Read, AgentPermission::Propose];
 
+    if path == "/mcp" {
+        return Some(READ);
+    }
     if method == axum::http::Method::POST {
         return match path {
-            "/mcp" => Some(READ),
             "/api/resources/upload" => Some(UPLOAD),
             "/api/proposals" => Some(PROPOSE),
             _ => None,
@@ -217,9 +223,6 @@ fn bearer_requirement(
     }
     if method != axum::http::Method::GET {
         return None;
-    }
-    if path == "/mcp" {
-        return Some(READ);
     }
     let reads = [
         "/api/notes",

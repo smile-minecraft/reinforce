@@ -32,7 +32,7 @@ use tokio::fs::File;
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio_util::io::ReaderStream;
 
-use crate::auth::Principal;
+use crate::auth::{MaybeTokenPrincipal, Principal};
 use crate::error::{ApiError, ApiResult, JsonBody, MultipartBody, PathParam, QueryParams};
 use crate::state::AppState;
 
@@ -1207,6 +1207,7 @@ impl Drop for TempUpload {
 async fn upload_resource(
     State(state): State<AppState>,
     principal: Principal,
+    MaybeTokenPrincipal(token_principal): MaybeTokenPrincipal,
     MultipartBody(mut multipart): MultipartBody,
 ) -> ApiResult<Json<Resource>> {
     if !principal.policy.can_upload() {
@@ -1337,16 +1338,37 @@ async fn upload_resource(
     let target = state.blob_path(sha256.as_str());
     temp.publish(&target).await?;
     let is_owner = principal.policy.is_owner();
+    let policy = principal.policy.clone();
+    let user_id = principal.user_id.clone();
+    let token_id = token_principal
+        .as_ref()
+        .map(|token| token.1.token_id.clone());
     let stored = state
         .with_db(move |database| {
             let connection = database.connection();
-            if !is_owner
-                && let Some(existing) =
-                    content_store::find_resource_by_sha256(connection, resource.sha256.as_str())?
+            let existing =
+                content_store::find_resource_by_sha256(connection, resource.sha256.as_str())?;
+            if let Some(existing) = existing
+                && !is_owner
             {
+                // Re-uploading the same bytes returns the stored row, but only
+                // when the caller could already open it: the hash must not
+                // become a way to read another user's restricted metadata.
+                if !policy.can_preview_resource(connection, &existing.id)? {
+                    return Err(ApiError::conflict(
+                        "a resource with identical content already exists and you cannot access it",
+                    ));
+                }
                 return Ok(existing);
             }
             let id = content_store::store_resource(connection, &resource)?;
+            content_store::record_resource_upload(
+                connection,
+                &id,
+                &user_id,
+                token_id.as_deref(),
+                resource.created_at,
+            )?;
             content_store::get_resource(connection, &id)?
                 .ok_or_else(|| ApiError::not_found("resource"))
         })
