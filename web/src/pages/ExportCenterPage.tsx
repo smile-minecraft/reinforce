@@ -226,7 +226,7 @@ export function ExportCenterPage() {
                       <Icon className="h-4 w-4 shrink-0" />
                       <span>{title}</span>
                     </div>
-                    <span className="mt-1 text-[11px] leading-snug text-ink-muted">{desc}</span>
+                    <span className="mt-1 text-xs leading-snug text-ink-muted">{desc}</span>
                   </button>
                 )
               })}
@@ -414,7 +414,7 @@ export function ExportCenterPage() {
               placeholder={t('export.deepLinkPlaceholder')}
               className="min-h-11 w-full rounded-lg border border-border bg-canvas px-3 text-xs text-ink placeholder:text-ink-muted"
             />
-            <p className="text-[11px] text-ink-muted">{t('export.deepLinkHint')}</p>
+            <p className="text-xs text-ink-muted">{t('export.deepLinkHint')}</p>
           </div>
 
           {errorState && (
@@ -435,7 +435,7 @@ export function ExportCenterPage() {
             type="button"
             disabled={!canSubmit}
             onClick={() => void handleExport()}
-            className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-accent px-5 text-sm font-semibold text-white hover:bg-accent-hover disabled:opacity-45"
+            className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-accent px-5 text-sm font-semibold text-on-accent hover:bg-accent-hover disabled:opacity-45"
           >
             {exportMutation.isPending ? (
               <>
@@ -475,7 +475,7 @@ export function ExportCenterPage() {
                 <button
                   type="button"
                   onClick={() => triggerDownload(artifact.url, artifact.filename)}
-                  className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-accent px-3 text-xs font-medium text-white hover:bg-accent-hover"
+                  className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-accent px-3 text-xs font-medium text-on-accent hover:bg-accent-hover"
                 >
                   <Download className="h-3.5 w-3.5" />
                   <span>{t('export.downloadPdf')}</span>
@@ -516,7 +516,7 @@ export function ExportCenterPage() {
                 <button
                   type="button"
                   onClick={() => triggerDownload(artifact.url, artifact.filename)}
-                  className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-accent px-4 text-sm font-medium text-white hover:bg-accent-hover"
+                  className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-accent px-4 text-sm font-medium text-on-accent hover:bg-accent-hover"
                 >
                   <Download className="h-4 w-4" />
                   <span>{t('export.downloadAgain')}</span>

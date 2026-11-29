@@ -122,7 +122,7 @@ export function InteractivePinsBlock({
                 }}
                 className={`absolute -translate-x-1/2 -translate-y-1/2 rounded-md border px-2 py-0.5 text-xs font-medium shadow-sm transition-colors ${
                   active
-                    ? 'z-20 border-accent bg-accent text-white'
+                    ? 'z-20 border-accent bg-accent text-on-accent'
                     : 'z-10 border-border bg-surface/95 text-ink hover:border-accent'
                 }`}
               >
@@ -152,7 +152,7 @@ export function InteractivePinsBlock({
               <span
                 className={`flex h-7 w-7 items-center justify-center rounded-full border-2 font-mono text-xs font-bold shadow transition-transform ${
                   active
-                    ? 'scale-110 border-white bg-accent text-white ring-2 ring-accent/40'
+                    ? 'scale-110 border-white bg-accent text-on-accent ring-2 ring-accent/40'
                     : 'border-white bg-ink text-canvas group-hover:scale-105'
                 }`}
               >
@@ -168,7 +168,7 @@ export function InteractivePinsBlock({
         <div className="border-t border-border bg-surface p-4">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <div className="flex flex-wrap items-baseline gap-2">
-              <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-accent font-mono text-xs font-bold text-white">
+              <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-accent font-mono text-xs font-bold text-on-accent">
                 {selectedPin.no}
               </span>
               <span className="text-base font-semibold text-ink">{selectedPin.term_primary}</span>

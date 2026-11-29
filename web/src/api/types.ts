@@ -36,7 +36,7 @@ export type SessionMode =
 export type Confidence = 'certain' | 'split' | 'guessed'
 export type SchedulingState = 'new' | 'learning' | 'review' | 'relearning'
 export type AuthMode = 'single' | 'invite'
-export type UserRole = 'owner' | 'learner'
+export type UserRole = 'owner' | 'reviewer' | 'contributor' | 'member' | 'none'
 
 export interface NormalizedRect {
   x: number
@@ -128,6 +128,12 @@ export type ContentBlock =
       type: 'image_occlusion'
       resource_id: string
       masks: OcclusionMask[]
+    }
+  | {
+      type: 'image'
+      resource_id: string
+      alt?: string
+      caption?: string | null
     }
   | {
       type: 'interactive_pins'
@@ -557,6 +563,9 @@ export interface AuthStatus {
 export interface AuthSession {
   user_id: string
   role: UserRole
+  can_manage_tokens?: boolean
+  can_review?: boolean
+  can_submit_proposals?: boolean
 }
 
 // Proposals & Triage
@@ -633,6 +642,8 @@ export interface Proposal {
   submitted_by: string
   status: ProposalStatus
   review_note: string | null
+  reviewed_by_name?: string | null
+  reviewed_at?: string | null
   created_at: string
   updated_at: string
   sync_cursor: number
@@ -772,10 +783,40 @@ export interface SyncContentUnchanged {
 export type SyncContentResponse = SyncContentSnapshot | SyncContentUnchanged
 
 // MCP agent tokens (invite mode, owner only)
+export type AgentPermission =
+  | 'read'
+  | 'propose'
+  | 'upload'
+  | 'publish'
+  | 'review'
+  | 'run_plugins'
+  | 'study'
+
 export interface AgentTokenSummary {
   id: string
+  user_id?: string
   name: string | null
+  permissions: AgentPermission[]
+  subject_group_id?: string | null
   created_at: string
+  last_used_at?: string | null
+}
+
+export interface CreateAgentTokenRequest {
+  name?: string
+  permissions?: AgentPermission[]
+  subject_group_id?: string | null
+}
+
+export interface UpdateAgentTokenRequest {
+  name?: string
+  permissions?: AgentPermission[]
+  /** `null` removes the subject limit; leaving it out keeps it. */
+  subject_group_id?: string | null
+}
+
+export interface ServerSettings {
+  review_required: boolean
 }
 
 export interface AgentTokenList {
@@ -802,6 +843,22 @@ export interface PluginSummary {
   timeout_secs: number
   max_output_bytes: number
   max_attempts: number
+  enabled: boolean
+  /** The program named by the manifest exists and may be executed. */
+  command_available: boolean
+  defaults: PluginLimits
+  overrides: { [K in keyof PluginLimits]: number | null }
+}
+
+export interface PluginLimits {
+  timeout_secs: number
+  max_output_bytes: number
+  max_attempts: number
+}
+
+/** `null` returns a limit to its manifest value. */
+export type UpdatePluginRequest = { enabled?: boolean } & {
+  [K in keyof PluginLimits]?: number | null
 }
 
 export type PluginJobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'

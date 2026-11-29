@@ -509,7 +509,7 @@ export function StudyHubPage({ defaultMode }: { defaultMode?: SessionMode }) {
                 type="button"
                 onClick={() => void handleStart()}
                 disabled={createSession.isPending}
-                className="inline-flex h-11 items-center gap-2 rounded-full bg-accent px-6 text-sm font-semibold text-white hover:bg-accent-hover disabled:opacity-50"
+                className="inline-flex h-11 items-center gap-2 rounded-full bg-accent px-6 text-sm font-semibold text-on-accent hover:bg-accent-hover disabled:opacity-50"
               >
                 <Play className="h-4 w-4 fill-current" />
                 <span>

@@ -19,6 +19,8 @@ export type WorkspaceTabKind =
   | 'analytics'
   | 'triage'
   | 'export'
+  | 'agents'
+  | 'plugins'
   | 'settings'
   | 'login'
 

@@ -1,6 +1,11 @@
 import type {
   AdjustPinsRequest,
   AgentTokenList,
+  AgentTokenSummary,
+  CreateAgentTokenRequest,
+  ServerSettings,
+  UpdateAgentTokenRequest,
+  UpdatePluginRequest,
   CreatedAgentToken,
   PluginJob,
   PluginJobStatus,
@@ -275,7 +280,15 @@ export const api = {
 
   // MCP agent tokens
   listAgentTokens: () => apiFetch<AgentTokenList>('/api/auth/agent-tokens'),
-  createAgentToken: (body: { name?: string }) =>
+  getServerSettings: () => apiFetch<ServerSettings>('/api/settings'),
+  updateServerSettings: (body: ServerSettings) =>
+    apiFetch<ServerSettings>('/api/settings', { method: 'PUT', body: JSON.stringify(body) }),
+  updateAgentToken: ({ id, body }: { id: string; body: UpdateAgentTokenRequest }) =>
+    apiFetch<AgentTokenSummary>(`/api/auth/agent-tokens/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  createAgentToken: (body: CreateAgentTokenRequest) =>
     apiFetch<CreatedAgentToken>('/api/auth/agent-tokens', {
       method: 'POST',
       body: JSON.stringify(body),
@@ -287,6 +300,11 @@ export const api = {
 
   // Plugins
   listPlugins: () => apiFetch<PluginSummary[]>('/api/plugins'),
+  updatePlugin: ({ name, body }: { name: string; body: UpdatePluginRequest }) =>
+    apiFetch<PluginSummary>(`/api/plugins/${encodeURIComponent(name)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
   listPluginJobs: (params?: { status?: PluginJobStatus; plugin?: string; limit?: number }) =>
     apiFetch<PluginJob[]>(`/api/plugins/jobs${buildQuery(params ?? {})}`),
   submitPluginJob: (plugin: string, body: SubmitPluginJobRequest) =>

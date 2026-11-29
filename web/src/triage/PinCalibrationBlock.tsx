@@ -364,9 +364,9 @@ export function PinCalibrationBlock({
                   readOnly ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing'
                 } ${
                   dragging
-                    ? 'z-30 scale-105 border-accent bg-accent text-white ring-2 ring-accent/40'
+                    ? 'z-30 scale-105 border-accent bg-accent text-on-accent ring-2 ring-accent/40'
                     : active
-                      ? 'z-20 border-accent bg-accent text-white'
+                      ? 'z-20 border-accent bg-accent text-on-accent'
                       : 'z-10 border-border bg-surface/95 text-ink hover:border-accent'
                 }`}
               >
@@ -403,9 +403,9 @@ export function PinCalibrationBlock({
               <span
                 className={`flex h-7 w-7 items-center justify-center rounded-full border-2 font-mono text-xs font-bold shadow transition-transform ${
                   dragging
-                    ? 'scale-125 border-white bg-accent text-white ring-4 ring-accent/40'
+                    ? 'scale-125 border-white bg-accent text-on-accent ring-4 ring-accent/40'
                     : active
-                      ? 'scale-110 border-white bg-accent text-white ring-2 ring-accent/40'
+                      ? 'scale-110 border-white bg-accent text-on-accent ring-2 ring-accent/40'
                       : 'border-white bg-ink text-canvas group-hover:scale-105'
                 }`}
               >
@@ -420,7 +420,7 @@ export function PinCalibrationBlock({
       {selectedPin && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-surface px-4 py-3 text-xs">
           <div className="flex flex-wrap items-baseline gap-2">
-            <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-accent font-mono text-[11px] font-bold text-white">
+            <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-accent font-mono text-xs font-bold text-on-accent">
               {selectedPin.no}
             </span>
             <span className="font-semibold text-ink">{selectedPin.term_primary}</span>
@@ -429,7 +429,7 @@ export function PinCalibrationBlock({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-ink-muted">
+          <div className="flex flex-wrap items-center gap-2 font-mono text-xs text-ink-muted">
             <span className="rounded bg-subtle px-2 py-0.5">
               {t('triage.pins.tipCoords', {
                 x: selectedPin.x.toFixed(3),

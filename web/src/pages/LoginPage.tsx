@@ -100,7 +100,7 @@ export function LoginPage() {
           <button
             type="submit"
             disabled={login.isPending || register.isPending}
-            className="flex min-h-11 w-full items-center justify-center rounded-lg bg-accent px-4 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-50"
+            className="flex min-h-11 w-full items-center justify-center rounded-lg bg-accent px-4 text-sm font-medium text-on-accent hover:bg-accent-hover disabled:opacity-50"
           >
             {mode === 'login' ? t('auth.submitSignIn') : t('auth.submitRegister')}
           </button>

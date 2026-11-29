@@ -69,7 +69,7 @@ export function TriageListPage() {
           <button
             type="button"
             onClick={() => void navigate(`/triage/${encodeURIComponent(proposals[0].id)}`)}
-            className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-lg bg-accent px-4 text-sm font-medium text-white hover:bg-accent-hover"
+            className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-lg bg-accent px-4 text-sm font-medium text-on-accent hover:bg-accent-hover"
           >
             <Play className="h-4 w-4 fill-current" />
             <span>{t('triage.startTriaging')}</span>
@@ -189,6 +189,9 @@ export function TriageListPage() {
                         </span>
                       ))}
                       <span className="ml-1">· {t('triage.submittedBy', { actor: proposal.submitted_by })}</span>
+                      {proposal.reviewed_by_name && (
+                        <span>· {t('triage.reviewedBy', { name: proposal.reviewed_by_name })}</span>
+                      )}
                       <span>· {formatShortTimestamp(proposal.updated_at)}</span>
                     </div>
 

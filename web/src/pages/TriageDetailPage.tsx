@@ -594,7 +594,7 @@ function TriageDetailWorkspace({
                     <span>
                       {approveMutation.isPending ? t('triage.approving') : t('triage.approve')}
                     </span>
-                    <kbd className="hidden rounded bg-white/20 px-1.5 py-0.5 font-mono text-[11px] sm:inline">
+                    <kbd className="hidden rounded bg-white/20 px-1.5 py-0.5 font-mono text-xs sm:inline">
                       {t('triage.approveShortcut')}
                     </kbd>
                   </button>

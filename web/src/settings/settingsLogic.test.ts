@@ -60,7 +60,7 @@ describe('deriveSettingsAccess', () => {
       deriveSettingsAccess({ ...base, authenticated: true, role: 'owner' }).canManageTokens,
       true,
     )
-    const learner = deriveSettingsAccess({ ...base, authenticated: true, role: 'learner' })
+    const learner = deriveSettingsAccess({ ...base, authenticated: true, role: 'member' })
     assert.equal(learner.canManageTokens, false)
     assert.equal(learner.isOwner, false)
     const anonymous = deriveSettingsAccess({ ...base, authenticated: false, role: null })

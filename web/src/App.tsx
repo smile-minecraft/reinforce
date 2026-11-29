@@ -20,6 +20,12 @@ const AnalyticsPage = lazy(() =>
 const SettingsPage = lazy(() =>
   import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })),
 )
+const AgentsPage = lazy(() =>
+  import('./pages/AgentsPage').then((m) => ({ default: m.AgentsPage })),
+)
+const PluginsPage = lazy(() =>
+  import('./pages/PluginsPage').then((m) => ({ default: m.PluginsPage })),
+)
 const LoginPage = lazy(() => import('./pages/LoginPage').then((m) => ({ default: m.LoginPage })))
 const TriageListPage = lazy(() =>
   import('./pages/TriageListPage').then((m) => ({ default: m.TriageListPage })),
@@ -93,6 +99,8 @@ export function App() {
                       </ScrollPane>
                     }
                   />
+                  <Route path="manage/agents" element={<AgentsPage />} />
+                  <Route path="manage/plugins" element={<PluginsPage />} />
                   <Route path="settings" element={<SettingsPage />} />
                   <Route
                     path="login"
