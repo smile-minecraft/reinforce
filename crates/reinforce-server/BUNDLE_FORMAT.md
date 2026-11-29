@@ -27,7 +27,7 @@ field-level `ValidationReport` and leaves the store untouched.
 | Field | Type | Rules |
 | --- | --- | --- |
 | `op` | string | One of the operation names below. |
-| `temp_ref` | string, optional | Starts with `$`, followed by letters, digits, `_` or `-`; unique inside the batch. Any string value in any `data` field may be this alias. |
+| `temp_ref` | string, optional | Starts with `$`, followed by letters, digits, `_` or `-`; unique inside the batch. A `data` string that exactly equals a declared alias is replaced by its id in any field. |
 | `data` | object | Complete entity snapshot for the operation. `id` is either a UUIDv7 string or a `temp_ref` alias. |
 
 References are resolved before validation, so an operation may point at an id
@@ -38,7 +38,11 @@ generated earlier in the same file:
 {"op":"note","data":{"id":"01a2...","outline":[{"type":"card_ref","card_id":"$card_1"}], ... }}
 ```
 
-Unknown aliases, duplicate aliases, and aliases that do not start with `$` are
+A string that exactly equals a declared alias is replaced by its id in any
+`data` field. Other strings that start with `$` are kept verbatim unless they
+sit in a reference position: a value under a key named `id` or ending in `_id`,
+or an element of an array under a key ending in `_ids`. Unknown aliases in those
+positions, duplicate aliases, and aliases that do not start with `$` are
 reported as `TempRef` errors with `op_index`, `temp_ref`, and `field_path`.
 Omitting `id` lets the server generate a UUIDv7; for `resource` operations the
 existing resource with the same `sha256` is reused when present.
