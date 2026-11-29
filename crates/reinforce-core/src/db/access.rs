@@ -639,6 +639,7 @@ fn json_references_anchor(anchors_json: &str, target_anchors: &HashSet<AnchorId>
 fn blocks_reference_resource(blocks: &[ContentBlock], target: &ResourceId) -> bool {
     blocks.iter().any(|block| match block {
         ContentBlock::ImageOcclusion { resource_id, .. } => resource_id == target,
+        ContentBlock::Image { resource_id, .. } => resource_id == target,
         ContentBlock::InteractivePins {
             resource_id,
             overlay_resource_id,
@@ -661,7 +662,7 @@ fn collect_block_resource_refs(value: Option<&Value>, out: &mut Vec<String>) {
     };
     for block in blocks {
         let kind = block.get("type").and_then(Value::as_str);
-        if matches!(kind, Some("image_occlusion" | "interactive_pins")) {
+        if matches!(kind, Some("image" | "image_occlusion" | "interactive_pins")) {
             if let Some(id) = block.get("resource_id").and_then(Value::as_str) {
                 out.push(id.to_owned());
             }

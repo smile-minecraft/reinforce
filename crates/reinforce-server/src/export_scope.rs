@@ -225,6 +225,9 @@ fn referenced_resource_ids(blocks: &[&ContentBlock]) -> BTreeSet<String> {
             ContentBlock::ImageOcclusion { resource_id, .. } => {
                 ids.insert(resource_id.to_string());
             }
+            ContentBlock::Image { resource_id, .. } => {
+                ids.insert(resource_id.to_string());
+            }
             ContentBlock::InteractivePins {
                 resource_id,
                 overlay_resource_id,
@@ -311,4 +314,21 @@ pub fn select(
         input.resources.push(resource);
     }
     Ok(input)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn image_blocks_reference_their_resource_for_export() {
+        let id = ResourceId::generate();
+        let blocks = vec![ContentBlock::Image {
+            resource_id: id.clone(),
+            alt: String::new(),
+            caption: None,
+        }];
+        let refs = referenced_resource_ids(&blocks.iter().collect::<Vec<_>>());
+        assert_eq!(refs, BTreeSet::from([id.to_string()]));
+    }
 }

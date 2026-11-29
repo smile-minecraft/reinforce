@@ -99,6 +99,21 @@ fn fixture() -> Fixture {
                     },
                 }],
             },
+            ContentBlock::Image {
+                resource_id: allow.id.clone(),
+                alt: "allow specimen".to_owned(),
+                caption: Some("Allow caption".to_owned()),
+            },
+            ContentBlock::Image {
+                resource_id: redact.id.clone(),
+                alt: "redact specimen".to_owned(),
+                caption: Some("Redact caption".to_owned()),
+            },
+            ContentBlock::Image {
+                resource_id: owner_only.id.clone(),
+                alt: "owner specimen".to_owned(),
+                caption: Some("Owner caption".to_owned()),
+            },
             ContentBlock::InteractivePins {
                 resource_id: allow.id.clone(),
                 overlay_resource_id: None,
@@ -381,6 +396,60 @@ fn export_policy_is_enforced_in_pdf_and_markdown() {
     )
     .unwrap();
     assert!(!card_file.contains("Owner secret"));
+    assert!(!card_file.contains("Owner caption"));
+    assert!(!card_file.contains("Redact caption"));
+    assert!(!non_owner_source.source.contains("Owner caption"));
+    assert!(!non_owner_source.source.contains("Redact caption"));
+}
+
+#[test]
+fn image_blocks_export_the_image_and_its_caption() {
+    let fonts = fonts();
+    let fixture = fixture();
+    let source = render_typst_source(
+        &fixture.input,
+        &options(PdfPreset::Standard, fonts.path(), true),
+    )
+    .unwrap();
+    assert!(source.source.contains("#image("));
+    assert!(source.source.contains("Allow caption"));
+    assert!(source.source.contains("Owner caption"));
+
+    let output = TempDir::new().unwrap();
+    export_markdown(
+        &fixture.input,
+        &MarkdownOptions {
+            viewer_is_owner: true,
+        },
+        output.path(),
+    )
+    .unwrap();
+    let card_file = std::fs::read_to_string(
+        output
+            .path()
+            .join("cards")
+            .join(format!("{}.md", fixture.input.cards[0].id)),
+    )
+    .unwrap();
+    let allow = fixture
+        .input
+        .resources
+        .iter()
+        .find(|resource| resource.title == "allow specimen")
+        .unwrap();
+    assert!(card_file.contains(&format!(
+        "![allow specimen](../assets/{})",
+        allow.sha256.as_str()
+    )));
+    assert!(card_file.contains("Allow caption"));
+    assert_valid_pdf(
+        &render_pdf(
+            &fixture.input,
+            &options(PdfPreset::Standard, fonts.path(), true),
+        )
+        .unwrap(),
+        1,
+    );
 }
 
 #[test]

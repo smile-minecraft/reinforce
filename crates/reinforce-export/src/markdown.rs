@@ -85,6 +85,7 @@ fn blocked_resources(input: &ExportInput, blocks: &[ContentBlock]) -> Vec<Resour
     for block in blocks {
         let resource_ids: Vec<&reinforce_core::ResourceId> = match block {
             ContentBlock::ImageOcclusion { resource_id, .. } => vec![resource_id],
+            ContentBlock::Image { resource_id, .. } => vec![resource_id],
             ContentBlock::InteractivePins {
                 resource_id,
                 overlay_resource_id,
@@ -110,7 +111,14 @@ fn blocked_resources(input: &ExportInput, blocks: &[ContentBlock]) -> Vec<Resour
         .collect()
 }
 
-fn block_to_markdown(block: &ContentBlock) -> String {
+fn markdown_alt_text(value: &str) -> String {
+    value
+        .replace('\\', "\\\\")
+        .replace(']', "\\]")
+        .replace('\n', " ")
+}
+
+fn block_to_markdown(block: &ContentBlock, input: &ExportInput) -> String {
     match block {
         ContentBlock::Markdown { text } => format!("{text}\n\n"),
         ContentBlock::Math { latex, .. } => format!("```latex\n{latex}\n```\n\n"),
@@ -148,6 +156,26 @@ fn block_to_markdown(block: &ContentBlock) -> String {
             }))
             .unwrap_or_default()
         ),
+        ContentBlock::Image {
+            resource_id,
+            alt,
+            caption,
+        } => {
+            let alt = markdown_alt_text(alt);
+            let mut out = match input
+                .resources
+                .iter()
+                .find(|resource| &resource.id == resource_id)
+            {
+                Some(resource) => format!("![{alt}](../assets/{})\n\n", resource.sha256.as_str()),
+                None => format!("![{alt}](missing-image)\n\n"),
+            };
+            if let Some(caption) = caption {
+                out.push_str(caption);
+                out.push_str("\n\n");
+            }
+            out
+        }
         ContentBlock::InteractivePins {
             resource_id,
             overlay_resource_id,
@@ -208,7 +236,7 @@ fn card_to_markdown(
 ) -> String {
     let mut out = format!("# {}\n\n", card.title);
     for block in visible_blocks(input, &card.blocks, options.viewer_is_owner) {
-        out.push_str(&block_to_markdown(&block));
+        out.push_str(&block_to_markdown(&block, input));
     }
     out
 }
@@ -221,7 +249,7 @@ fn question_to_markdown(
     let mut out = format!("# {}\n\n", question.title_for_export());
     out.push_str("## Stem\n\n");
     for block in visible_blocks(input, &question.stem_blocks, options.viewer_is_owner) {
-        out.push_str(&block_to_markdown(&block));
+        out.push_str(&block_to_markdown(&block, input));
     }
     if !question.options.is_empty() {
         out.push_str("## Options\n\n");
@@ -236,7 +264,7 @@ fn question_to_markdown(
     }
     out.push_str("## Explanation\n\n");
     for block in visible_blocks(input, &question.explanation_blocks, options.viewer_is_owner) {
-        out.push_str(&block_to_markdown(&block));
+        out.push_str(&block_to_markdown(&block, input));
     }
     out
 }
