@@ -132,7 +132,9 @@ async fn get_proposal(
         .await?
         .ok_or_else(|| ApiError::not_found("proposal"))?;
     if !principal.policy.can_view_proposal(&proposal) {
-        return Err(ApiError::forbidden("you do not have access to this proposal"));
+        return Err(ApiError::forbidden(
+            "you do not have access to this proposal",
+        ));
     }
     Ok(Json(proposal))
 }

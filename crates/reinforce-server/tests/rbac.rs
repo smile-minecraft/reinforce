@@ -395,7 +395,14 @@ async fn subject_scoped_roles_restricted_preview_and_bound_mcp_tokens() {
     )
     .await;
     let listed_invites = expect_json(
-        api_call(&app, Method::GET, "/api/auth/invites", None, Some(&owner_cookie)).await,
+        api_call(
+            &app,
+            Method::GET,
+            "/api/auth/invites",
+            None,
+            Some(&owner_cookie),
+        )
+        .await,
         StatusCode::OK,
     )
     .await;
@@ -490,7 +497,14 @@ async fn subject_scoped_roles_restricted_preview_and_bound_mcp_tokens() {
 
     // 2. Subject isolation: alice sees anatomy (not law), bob sees law (not anatomy).
     let alice_cards = expect_json(
-        api_call(&app, Method::GET, "/api/knowledge_cards", None, Some(&alice_cookie)).await,
+        api_call(
+            &app,
+            Method::GET,
+            "/api/knowledge_cards",
+            None,
+            Some(&alice_cookie),
+        )
+        .await,
         StatusCode::OK,
     )
     .await;
@@ -542,7 +556,14 @@ async fn subject_scoped_roles_restricted_preview_and_bound_mcp_tokens() {
         StatusCode::FORBIDDEN
     );
     let alice_sync = expect_json(
-        api_call(&app, Method::GET, "/api/sync/content", None, Some(&alice_cookie)).await,
+        api_call(
+            &app,
+            Method::GET,
+            "/api/sync/content",
+            None,
+            Some(&alice_cookie),
+        )
+        .await,
         StatusCode::OK,
     )
     .await;
@@ -671,13 +692,8 @@ async fn subject_scoped_roles_restricted_preview_and_bound_mcp_tokens() {
         .to_owned();
 
     // read_only token can search anatomy (Heart), cannot see law (Contract), and cannot submit proposals.
-    let (status, search_res) = mcp_session_and_tool(
-        &app,
-        &ro_token,
-        "card_search",
-        json!({ "q": "Heart" }),
-    )
-    .await;
+    let (status, search_res) =
+        mcp_session_and_tool(&app, &ro_token, "card_search", json!({ "q": "Heart" })).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         search_res["result"]["structuredContent"]["hits"]
@@ -686,13 +702,8 @@ async fn subject_scoped_roles_restricted_preview_and_bound_mcp_tokens() {
             .len(),
         1
     );
-    let (_, law_search) = mcp_session_and_tool(
-        &app,
-        &ro_token,
-        "card_search",
-        json!({ "q": "Contract" }),
-    )
-    .await;
+    let (_, law_search) =
+        mcp_session_and_tool(&app, &ro_token, "card_search", json!({ "q": "Contract" })).await;
     assert!(
         law_search["result"]["structuredContent"]["hits"]
             .as_array()
@@ -814,9 +825,15 @@ async fn subject_scoped_roles_restricted_preview_and_bound_mcp_tokens() {
     )
     .await;
     assert_eq!(
-        api_call(&app, Method::GET, "/api/auth/session", None, Some(&alice_cookie))
-            .await
-            .status(),
+        api_call(
+            &app,
+            Method::GET,
+            "/api/auth/session",
+            None,
+            Some(&alice_cookie)
+        )
+        .await
+        .status(),
         StatusCode::UNAUTHORIZED
     );
     let (mcp_status, _) =

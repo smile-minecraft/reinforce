@@ -288,9 +288,7 @@ fn build_session(
         let mut allowed: Vec<String> = policy
             .subject_roles
             .iter()
-            .filter(|(subject, role)| {
-                **role >= Role::Member && policy.can_read_subject(subject)
-            })
+            .filter(|(subject, role)| **role >= Role::Member && policy.can_read_subject(subject))
             .map(|(subject, _)| subject.clone())
             .collect();
         allowed.sort();

@@ -680,9 +680,8 @@ fn question_group_is_visible(
     if policy.is_owner() {
         return Ok(true);
     }
-    let mut statement = connection.prepare(
-        "SELECT subject, status FROM question_cards WHERE question_group_id = ?1",
-    )?;
+    let mut statement = connection
+        .prepare("SELECT subject, status FROM question_cards WHERE question_group_id = ?1")?;
     let rows = statement.query_map(rusqlite::params![id], |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, CardStatus>(1)?))
     })?;
@@ -1147,9 +1146,8 @@ async fn get_anchor(
         .with_db(move |database| {
             let anchor = content_store::get_anchor(database.connection(), &id)?
                 .ok_or_else(|| ApiError::not_found("anchor"))?;
-            let resource =
-                content_store::get_resource(database.connection(), &anchor.resource_id)?
-                    .ok_or_else(|| ApiError::not_found("resource"))?;
+            let resource = content_store::get_resource(database.connection(), &anchor.resource_id)?
+                .ok_or_else(|| ApiError::not_found("resource"))?;
             if !policy.can_preview_resource(database.connection(), &resource.id)? {
                 return Err(ApiError::forbidden(
                     "you do not have permission to preview this resource",

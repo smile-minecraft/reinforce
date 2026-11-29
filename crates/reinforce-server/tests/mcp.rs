@@ -1005,8 +1005,9 @@ async fn mcp_read_tools_return_full_entities_and_previews() {
         .proposal_get(
             Extensions::default(),
             Parameters(ProposalGetParams {
-            id: proposal_id_str.clone(),
-        }))
+                id: proposal_id_str.clone(),
+            }),
+        )
         .await
         .expect("proposal_get")
         .structured_content
@@ -1171,10 +1172,7 @@ async fn mcp_read_tools_return_full_entities_and_previews() {
     assert_eq!(exam_sets["exam_sets"][0]["question_count"], 1);
 
     let groups = server
-        .subject_group_list(
-            Extensions::default(),
-            Parameters(SubjectGroupListParams {}),
-        )
+        .subject_group_list(Extensions::default(), Parameters(SubjectGroupListParams {}))
         .await
         .expect("subject_group_list")
         .structured_content

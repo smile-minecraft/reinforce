@@ -218,14 +218,14 @@ fn endpoint_is_visible(
     policy: &AccessPolicy,
 ) -> ApiResult<bool> {
     match endpoint {
-        EdgeEndpoint::Card { id } => {
-            Ok(reinforce_core::content_store::get_knowledge_card(connection, id)?
-                .is_some_and(|card| policy.can_read_card_status(&card.subject, card.status)))
-        }
-        EdgeEndpoint::Question { id } | EdgeEndpoint::Option { id, .. } => {
-            Ok(reinforce_core::content_store::get_question_card(connection, id)?
-                .is_some_and(|card| policy.can_read_card_status(&card.subject, card.status)))
-        }
+        EdgeEndpoint::Card { id } => Ok(reinforce_core::content_store::get_knowledge_card(
+            connection, id,
+        )?
+        .is_some_and(|card| policy.can_read_card_status(&card.subject, card.status))),
+        EdgeEndpoint::Question { id } | EdgeEndpoint::Option { id, .. } => Ok(
+            reinforce_core::content_store::get_question_card(connection, id)?
+                .is_some_and(|card| policy.can_read_card_status(&card.subject, card.status)),
+        ),
     }
 }
 
@@ -629,8 +629,9 @@ impl McpServer {
         let groups = self
             .state
             .with_db(move |database| {
-                let all =
-                    reinforce_core::subject_groups_store::list_subject_groups(database.connection())?;
+                let all = reinforce_core::subject_groups_store::list_subject_groups(
+                    database.connection(),
+                )?;
                 if policy.has_unrestricted_subject_read() {
                     return Ok(all);
                 }
@@ -709,8 +710,9 @@ impl McpServer {
         let auth = self.auth_from_extensions(&extensions);
         let policy = auth.policy;
         let target_user = match params.user_id {
-            Some(value) => UserId::from_str(&value)
-                .map_err(|error| ErrorData::invalid_params(format!("invalid user_id: {error}"), None))?,
+            Some(value) => UserId::from_str(&value).map_err(|error| {
+                ErrorData::invalid_params(format!("invalid user_id: {error}"), None)
+            })?,
             None => policy.user_id.clone(),
         };
         if target_user != policy.user_id
@@ -728,10 +730,13 @@ impl McpServer {
                 let mut report = build_report(connection, &target_user, limit)?;
                 if !policy.has_unrestricted_subject_read() {
                     report.knowledge_cards.retain(|entry| {
-                        reinforce_core::content_store::get_knowledge_card(connection, &entry.card_id)
-                            .ok()
-                            .flatten()
-                            .is_some_and(|card| policy.can_read_card_status(&card.subject, card.status))
+                        reinforce_core::content_store::get_knowledge_card(
+                            connection,
+                            &entry.card_id,
+                        )
+                        .ok()
+                        .flatten()
+                        .is_some_and(|card| policy.can_read_card_status(&card.subject, card.status))
                     });
                     report.questions.retain(|entry| {
                         reinforce_core::content_store::get_question_card(
@@ -834,7 +839,9 @@ impl McpServer {
                     reinforce_core::content_store::get_proposal(database.connection(), &id)?
                         .ok_or_else(|| ApiError::not_found("proposal"))?;
                 if !can_mcp_view_proposal(&policy, &proposal) {
-                    return Err(ApiError::forbidden("you do not have access to this proposal"));
+                    return Err(ApiError::forbidden(
+                        "you do not have access to this proposal",
+                    ));
                 }
                 let operations = batch_from_proposal(&proposal)?.operations;
                 Ok(json!({ "proposal": proposal, "operations": operations }))

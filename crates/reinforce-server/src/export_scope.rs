@@ -65,8 +65,8 @@ fn select_notes(
     if !policy.can_read_subject(&subject) {
         return Ok(Vec::new());
     }
-    let mut statement =
-        connection.prepare("SELECT id FROM notes WHERE subject = ?1 AND status <> 'archived' ORDER BY id")?;
+    let mut statement = connection
+        .prepare("SELECT id FROM notes WHERE subject = ?1 AND status <> 'archived' ORDER BY id")?;
     let ids = statement
         .query_map([&subject], |row| row.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;

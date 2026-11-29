@@ -11,9 +11,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use rusqlite::{Connection, params};
 
 use crate::content::Proposal;
-use crate::db::auth::{
-    AgentTokenScope, Role, ScopeKind, credential_by_user_id, list_user_grants,
-};
+use crate::db::auth::{AgentTokenScope, Role, ScopeKind, credential_by_user_id, list_user_grants};
 use crate::db::subject_groups::{SubjectGroup, list_subject_groups};
 use crate::primitives::{
     CardStatus, ExportPolicy, ProposalStatus, ResourceId, Result, SubjectGroupId, UserId,
@@ -391,8 +389,8 @@ impl AccessPolicy {
 
         // 1. Referenced as an exam set source PDF.
         {
-            let mut statement =
-                connection.prepare("SELECT subject FROM exam_sets WHERE source_resource_id = ?1")?;
+            let mut statement = connection
+                .prepare("SELECT subject FROM exam_sets WHERE source_resource_id = ?1")?;
             let rows = statement.query_map(params![resource_id], |row| row.get::<_, String>(0))?;
             for row in rows {
                 let subject = row?;
@@ -499,7 +497,9 @@ pub fn operations_subjects(operations: &[BatchOperation]) -> Vec<String> {
             | BatchOperation::QuestionGroup { .. }
             | BatchOperation::Edge { .. } => None,
         };
-        if let Some(subject) = data.and_then(|value| value.get("subject")).and_then(serde_json::Value::as_str)
+        if let Some(subject) = data
+            .and_then(|value| value.get("subject"))
+            .and_then(serde_json::Value::as_str)
             && !subjects.iter().any(|existing| existing == subject)
         {
             subjects.push(subject.to_owned());
@@ -619,8 +619,9 @@ mod tests {
         let connection = database.connection();
         let now = Timestamp::now();
 
-        let parent = create_subject_group(connection, None, "Medicine", &["anatomy".into()], 0, now)
-            .unwrap();
+        let parent =
+            create_subject_group(connection, None, "Medicine", &["anatomy".into()], 0, now)
+                .unwrap();
         let child = create_subject_group(
             connection,
             Some(&parent.id),
@@ -678,9 +679,8 @@ mod tests {
         let connection = database.connection();
         let now = Timestamp::now();
 
-        let med =
-            create_subject_group(connection, None, "Medicine", &["anatomy".into()], 0, now)
-                .unwrap();
+        let med = create_subject_group(connection, None, "Medicine", &["anatomy".into()], 0, now)
+            .unwrap();
         let user = create_user(connection, "owner", now).unwrap();
         insert_credential(connection, &user, "owner", "hash", Role::Owner, now).unwrap();
 
@@ -765,7 +765,15 @@ mod tests {
         insert_knowledge_card(connection, &card).unwrap();
 
         let anatomy_member = create_user(connection, "alice", now).unwrap();
-        insert_credential(connection, &anatomy_member, "alice", "hash", Role::None, now).unwrap();
+        insert_credential(
+            connection,
+            &anatomy_member,
+            "alice",
+            "hash",
+            Role::None,
+            now,
+        )
+        .unwrap();
         upsert_user_grant(
             connection,
             &anatomy_member,
@@ -798,13 +806,21 @@ mod tests {
             .unwrap();
 
         // Alice can read anatomy -> can preview the OwnerOnly resource, but cannot export it.
-        assert!(alice_policy.can_preview_resource(connection, &resource.id).unwrap());
+        assert!(
+            alice_policy
+                .can_preview_resource(connection, &resource.id)
+                .unwrap()
+        );
         assert!(!alice_policy.can_export_resource(ExportPolicy::OwnerOnly));
         assert!(!alice_policy.can_export_resource(ExportPolicy::Redact));
         assert!(alice_policy.can_export_resource(ExportPolicy::Allow));
 
         // Bob has no access to anatomy -> cannot preview the resource at all.
-        assert!(!bob_policy.can_preview_resource(connection, &resource.id).unwrap());
+        assert!(
+            !bob_policy
+                .can_preview_resource(connection, &resource.id)
+                .unwrap()
+        );
 
         // Disabled account yields no policy.
         set_account_disabled(connection, &anatomy_member, Some(now)).unwrap();

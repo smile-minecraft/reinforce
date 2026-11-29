@@ -462,7 +462,11 @@ mod tests {
         );
         let tokens = auth::list_agent_tokens_for_user(database.connection(), &owner).unwrap();
         assert_eq!(tokens.len(), 2);
-        assert!(tokens.iter().any(|token| token.id == "tok-named" && token.name == "claude"));
+        assert!(
+            tokens
+                .iter()
+                .any(|token| token.id == "tok-named" && token.name == "claude")
+        );
         assert!(tokens.iter().any(|token| token.name == "mcp-http"));
     }
 }

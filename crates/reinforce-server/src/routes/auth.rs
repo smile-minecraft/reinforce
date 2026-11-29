@@ -5,10 +5,10 @@ use axum::routing::{delete, get, post};
 use axum::{Router, response::IntoResponse};
 use reinforce_core::auth::{
     AgentTokenScope, InviteGrantSpec, NewInvite, Role, credential_by_user_id,
-    credential_by_username, delete_invite_by_id, delete_session, delete_user_sessions,
-    get_account, get_setting, insert_credential, insert_invite_with_template, insert_session,
-    list_accounts, list_invites, owner_exists, register_with_invite, replace_user_grants,
-    set_account_disabled, update_account_role, update_password_hash,
+    credential_by_username, delete_invite_by_id, delete_session, delete_user_sessions, get_account,
+    get_setting, insert_credential, insert_invite_with_template, insert_session, list_accounts,
+    list_invites, owner_exists, register_with_invite, replace_user_grants, set_account_disabled,
+    update_account_role, update_password_hash,
 };
 use reinforce_core::{SubjectGroupId, Timestamp, UserId, subject_groups_store};
 use serde::Deserialize;
@@ -459,8 +459,7 @@ async fn update_user_route(
                     Timestamp::now(),
                 )?;
             }
-            get_account(database.connection(), &id)?
-                .ok_or_else(|| ApiError::not_found("user"))
+            get_account(database.connection(), &id)?.ok_or_else(|| ApiError::not_found("user"))
         })
         .await?;
     Ok(Json(json!(account)))
@@ -593,11 +592,7 @@ async fn revoke_agent_token_route(
     if let Some(id) = request.id {
         let revoked = state
             .with_db(move |database| {
-                revoke_agent_token_by_id_for_user(
-                    database.connection(),
-                    &id,
-                    owner_filter.as_ref(),
-                )
+                revoke_agent_token_by_id_for_user(database.connection(), &id, owner_filter.as_ref())
             })
             .await?;
         return Ok(Json(json!({ "ok": true, "revoked": revoked })));

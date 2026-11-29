@@ -212,11 +212,7 @@ pub struct AgentTokenRecord {
 }
 
 fn sql_conversion_error(column: usize, error: Error) -> rusqlite::Error {
-    rusqlite::Error::FromSqlConversionFailure(
-        column,
-        rusqlite::types::Type::Text,
-        Box::new(error),
-    )
+    rusqlite::Error::FromSqlConversionFailure(column, rusqlite::types::Type::Text, Box::new(error))
 }
 
 pub fn get_setting(connection: &Connection, key: &str) -> Result<Option<String>> {
@@ -529,10 +525,8 @@ pub fn delete_session(connection: &Connection, token_hash: &str) -> Result<()> {
 }
 
 pub fn delete_user_sessions(connection: &Connection, user_id: &UserId) -> Result<usize> {
-    let deleted = connection.execute(
-        "DELETE FROM sessions WHERE user_id = ?1",
-        params![user_id],
-    )?;
+    let deleted =
+        connection.execute("DELETE FROM sessions WHERE user_id = ?1", params![user_id])?;
     Ok(deleted)
 }
 
