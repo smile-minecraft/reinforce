@@ -718,6 +718,57 @@ async fn the_bearer_allowlist_accepts_only_the_documented_endpoints() {
         StatusCode::UNAUTHORIZED
     );
 
+    // Disabling the holder kills the token immediately.
+    let holder_cookie = env.scoped_reviewer("disable-me").await;
+    let doomed_token = env
+        .create_token(
+            &holder_cookie,
+            json!({"name": "doomed-bot", "permissions": ["read", "propose"]}),
+        )
+        .await["token"]
+        .as_str()
+        .expect("token")
+        .to_owned();
+    assert_eq!(
+        token_get(&env.app, "/api/notes", &doomed_token)
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    let doomed_user = env
+        .state
+        .with_db({
+            let bearer = hash_token(&doomed_token);
+            move |database| {
+                let connection = database.connection();
+                let record =
+                    reinforce_core::auth::resolve_agent_token_by_hash(connection, &bearer)?
+                        .expect("token row");
+                reinforce_core::auth::set_account_disabled(
+                    connection,
+                    &record.user_id,
+                    Some(Timestamp::now()),
+                )?;
+                Ok(record.user_id)
+            }
+        })
+        .await
+        .expect("disable holder");
+    assert_eq!(
+        token_get(&env.app, "/api/notes", &doomed_token)
+            .await
+            .status(),
+        StatusCode::UNAUTHORIZED,
+        "a disabled holder loses every token at once"
+    );
+    env.state
+        .with_db(move |database| {
+            reinforce_core::auth::set_account_disabled(database.connection(), &doomed_user, None)?;
+            Ok(())
+        })
+        .await
+        .expect("reenable holder");
+
     // A cookie and a bearer together use the token's (narrower) policy.
     let reviewer_cookie = env.scoped_reviewer("reviewer3").await;
     let mixed = call(
