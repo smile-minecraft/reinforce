@@ -392,6 +392,15 @@ pub fn resolve_group_subjects_in_memory(
 // Linear Note check-off & smooth collapse animation state
 // ---------------------------------------------------------------------------
 
+/// Exponential easing time constant for the collapse animation. Paired with
+/// the 2% snap threshold below, a full transition settles in roughly 230ms,
+/// matching the intended 240ms feel while staying frame-rate independent.
+const COLLAPSE_TAU_SECS: f32 = 0.06;
+
+/// Animated values snap to their target once they are this close, so the
+/// animation loop always terminates instead of asymptotically approaching it.
+const COLLAPSE_SNAP_EPSILON: f32 = 0.02;
+
 #[derive(Debug, Clone, Default)]
 pub struct NoteCheckState {
     /// Checked knowledge cards per note.
@@ -462,7 +471,16 @@ impl NoteCheckState {
         if self.visibility.is_empty() {
             return false;
         }
-        let speed = (dt_secs / 0.24).clamp(0.02, 1.0);
+        // A paused window or a clock that goes backwards must not move or
+        // corrupt the animation; report it as still running.
+        if !dt_secs.is_finite() || dt_secs <= 0.0 {
+            return true;
+        }
+        // Exponential easing depends only on elapsed time, so a run at 60fps
+        // and one at 120fps cover the same distance in the same wall time.
+        // Scaling a fixed step by `dt` (the previous approach) made the
+        // animation faster on high-refresh displays.
+        let alpha = 1.0 - (-dt_secs / COLLAPSE_TAU_SECS).exp();
         let mut finished = Vec::new();
         let show_checked = self.show_checked;
         let checked_by_note = &self.checked_by_note;
@@ -472,12 +490,11 @@ impl NoteCheckState {
                 .is_some_and(|set| set.contains(&key.1));
             let target = if show_checked || !checked { 1.0 } else { 0.0 };
             let diff = target - *value;
-            if diff.abs() <= 0.02 {
+            if diff.abs() <= COLLAPSE_SNAP_EPSILON {
                 *value = target;
                 finished.push(key.clone());
             } else {
-                // Smooth cubic-like exponential interpolation toward target.
-                *value += diff * (speed * 2.6).min(1.0);
+                *value = (*value + diff * alpha).clamp(0.0, 1.0);
             }
         }
         for key in finished {

@@ -1,0 +1,12 @@
+//! Integration tests for `reinforce-core`.
+//!
+//! All test modules live in this single test binary so Cargo links the large
+//! dependency graph once instead of once per test file.
+
+mod catalog;
+mod proposal;
+mod quiz;
+mod storage;
+mod study_sync;
+mod subject_groups;
+mod validation;
