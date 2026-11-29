@@ -6,11 +6,7 @@ import type {
   ServerSettings,
   UpdateAgentTokenRequest,
   CreatedAgentToken,
-  PluginJob,
-  PluginJobStatus,
-  PluginSummary,
   RevokeAgentTokenResponse,
-  SubmitPluginJobRequest,
   AdjustPinsResponse,
   Anchor,
   ApiMeta,
@@ -295,20 +291,6 @@ export const api = {
   revokeAgentToken: (id: string) =>
     apiFetch<RevokeAgentTokenResponse>(`/api/auth/agent-tokens/${encodeURIComponent(id)}`, {
       method: 'DELETE',
-    }),
-
-  // Plugins
-  listPlugins: () => apiFetch<PluginSummary[]>('/api/plugins'),
-  listPluginJobs: (params?: { status?: PluginJobStatus; plugin?: string; limit?: number }) =>
-    apiFetch<PluginJob[]>(`/api/plugins/jobs${buildQuery(params ?? {})}`),
-  submitPluginJob: (plugin: string, body: SubmitPluginJobRequest) =>
-    apiFetch<PluginJob>(`/api/plugins/${encodeURIComponent(plugin)}/jobs`, {
-      method: 'POST',
-      body: JSON.stringify(body),
-    }),
-  cancelPluginJob: (id: string) =>
-    apiFetch<PluginJob>(`/api/plugins/jobs/${encodeURIComponent(id)}/cancel`, {
-      method: 'POST',
     }),
 
   // Content
