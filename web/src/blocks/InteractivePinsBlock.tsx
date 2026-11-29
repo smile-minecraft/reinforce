@@ -10,11 +10,13 @@ export function InteractivePinsBlock({
   overlayResourceId,
   pins,
   hideLabelsAndTerms = false,
+  hidePins = false,
 }: {
   resourceId: string
   overlayResourceId: string | null
   pins: Pin[]
   hideLabelsAndTerms?: boolean
+  hidePins?: boolean
 }) {
   const { t } = useTranslation()
   const [showOverlay, setShowOverlay] = useState(false)
@@ -131,7 +133,8 @@ export function InteractivePinsBlock({
           })}
 
         {/* Numbered pin buttons (44px touch area centered on pin point) */}
-        {pins.map((pin) => {
+        {!hidePins &&
+          pins.map((pin) => {
           const active = selectedNo === pin.no
           return (
             <button

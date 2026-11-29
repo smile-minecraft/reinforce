@@ -279,6 +279,25 @@ function gradeQuestion(
       note: allHit ? 'all pins hit' : 'pin missed',
     }
   }
+  if (q.question_type === 'pin_identify' && sub.kind === 'keys') {
+    const pins = q.stem_blocks.flatMap((b) => (b.type === 'interactive_pins' ? b.pins : []))
+    const targets = answerPinNos(q)
+    const ok =
+      sub.values.length === targets.length &&
+      targets.every((no, index) => {
+        const pin = pins.find((item) => item.no === no)
+        return [pin?.term_primary, pin?.term_secondary].some(
+          (term) => term && normalizeTerm(term) === normalizeTerm(sub.values[index]),
+        )
+      })
+    return {
+      is_correct: ok,
+      scoreable: true,
+      voided: false,
+      affects_scheduling: affectsScheduling,
+      note: ok ? 'all pin terms matched' : 'pin term mismatch',
+    }
+  }
   if (q.question_type === 'pin_identify' && sub.kind === 'text') {
     const pins = q.stem_blocks.flatMap((b) => (b.type === 'interactive_pins' ? b.pins : []))
     const norm = normalizeTerm(sub.value)

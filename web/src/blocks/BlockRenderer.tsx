@@ -8,9 +8,11 @@ import { MathBlock } from './MathBlock'
 export function BlockRenderer({
   block,
   hidePinTerms = false,
+  hidePins = false,
 }: {
   block: ContentBlock
   hidePinTerms?: boolean
+  hidePins?: boolean
 }) {
   switch (block.type) {
     case 'markdown':
@@ -35,6 +37,7 @@ export function BlockRenderer({
           overlayResourceId={block.overlay_resource_id}
           pins={block.pins}
           hideLabelsAndTerms={hidePinTerms}
+          hidePins={hidePins}
         />
       )
     default: {

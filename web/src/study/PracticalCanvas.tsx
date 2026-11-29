@@ -1,6 +1,7 @@
 import { ImageOff, Layers, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react'
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { useEffect, useEffectEvent, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { useTranslation } from 'react-i18next'
+import { panLimit } from './pinLogic'
 import { resourceBlobUrl } from '../api/client'
 import type { NormalizedPoint, Pin, PinClick } from '../api/types'
 
@@ -66,28 +67,21 @@ export function PracticalCanvas({
     setTy(0)
   }
 
-  /** Keeps the picture covering the stage so it cannot be dragged out of sight. */
-  function clampPan(value: number, size: number, atScale: number): number {
-    const limit = ((atScale - 1) * size) / 2
-    return clamp(value, -limit, limit)
-  }
-
-  function panTo(x: number, y: number, atScale: number) {
+  /** Applies a zoom and pan together, so the picture never leaves the stage. */
+  function applyView(nextScale: number, x: number, y: number) {
     const stage = stageRef.current
-    if (!stage) return
-    setTx(clampPan(x, stage.clientWidth, atScale))
-    setTy(clampPan(y, stage.clientHeight, atScale))
+    const next = clamp(Number(nextScale.toFixed(2)), 1, 4)
+    if (!stage || ratio === null) return
+    const imageWidth = Math.min(stage.clientWidth, stage.clientHeight * ratio)
+    const limitX = panLimit(imageWidth, stage.clientWidth, next)
+    const limitY = panLimit(imageWidth / ratio, stage.clientHeight, next)
+    setScale(next)
+    setTx(clamp(x, -limitX, limitX))
+    setTy(clamp(y, -limitY, limitY))
   }
 
   function zoomBy(delta: number) {
-    setScale((prev) => {
-      const next = clamp(Number((prev + delta).toFixed(2)), 1, 4)
-      if (next === 1) {
-        setTx(0)
-        setTy(0)
-      }
-      return next
-    })
+    applyView(scale + delta, tx, ty)
   }
 
   function handlePointerDown(e: ReactPointerEvent<HTMLDivElement>) {
@@ -116,16 +110,11 @@ export function PracticalCanvas({
 
     if (pointersRef.current.size === 2 && pinchStartRef.current) {
       const [p1, p2] = Array.from(pointersRef.current.values())
-      const nextScale = clamp(
+      applyView(
         pinchStartRef.current.scale * (distance(p1, p2) / pinchStartRef.current.dist),
-        1,
-        4,
+        tx,
+        ty,
       )
-      setScale(nextScale)
-      if (nextScale <= 1.01) {
-        setTx(0)
-        setTy(0)
-      }
       return
     }
 
@@ -137,7 +126,7 @@ export function PracticalCanvas({
         drag.moved = true
       }
       if (scale > 1) {
-        panTo(drag.originTx + dx, drag.originTy + dy, scale)
+        applyView(scale, drag.originTx + dx, drag.originTy + dy)
       }
     }
   }
@@ -175,26 +164,20 @@ export function PracticalCanvas({
     }
   }
 
+  const handleWheel = useEffectEvent((event: WheelEvent) => {
+    if (!event.ctrlKey && !event.metaKey) return
+    event.preventDefault()
+    zoomBy(event.deltaY < 0 ? 0.35 : -0.35)
+  })
+
   // React registers wheel listeners as passive, which ignores preventDefault
   // and lets the browser zoom the whole page instead.
   useEffect(() => {
     const stage = stageRef.current
     if (!stage) return
-    function handleWheel(event: WheelEvent) {
-      if (!event.ctrlKey && !event.metaKey) return
-      event.preventDefault()
-      const step = event.deltaY < 0 ? 0.35 : -0.35
-      setScale((prev) => {
-        const next = clamp(Number((prev + step).toFixed(2)), 1, 4)
-        if (next === 1) {
-          setTx(0)
-          setTy(0)
-        }
-        return next
-      })
-    }
-    stage.addEventListener('wheel', handleWheel, { passive: false })
-    return () => stage.removeEventListener('wheel', handleWheel)
+    const listener = (event: WheelEvent) => handleWheel(event)
+    stage.addEventListener('wheel', listener, { passive: false })
+    return () => stage.removeEventListener('wheel', listener)
   }, [])
 
   const showAnswerOverlay = Boolean(overlayResourceId && revealPins && showOverlay)

@@ -14,18 +14,30 @@ export function answerPinNos(question: QuestionCard): number[] {
   if (question.question_type !== 'pin_locate' && question.question_type !== 'pin_identify') {
     return []
   }
+  if (question.grading_mode === 'voided') return []
   if (question.pin_targets?.length) return question.pin_targets
   if (question.answer?.length) {
-    return question.answer
-      .filter((value) => /^\s*\d+\s*$/.test(value))
-      .map((value) => Number(value.trim()))
+    return unique(
+      question.answer
+        .filter((value) => /^\s*\d+\s*$/.test(value))
+        .map((value) => Number(value.trim())),
+    )
   }
-  // Without an answer list a session question only omits targets when the
-  // answer is a literal term.
-  if (question.question_type === 'pin_identify' && question.answer === undefined) return []
-  return question.stem_blocks.flatMap((block) =>
-    block.type === 'interactive_pins' ? block.pins.map((pin) => pin.no) : [],
+  if (question.question_type === 'pin_identify') return []
+  return unique(
+    question.stem_blocks.flatMap((block) =>
+      block.type === 'interactive_pins' ? block.pins.map((pin) => pin.no) : [],
+    ),
   )
+}
+
+function unique(numbers: number[]): number[] {
+  return Array.from(new Set(numbers))
+}
+
+/** Furthest the picture may move on one axis and still cover the stage. */
+export function panLimit(imageSize: number, stageSize: number, scale: number): number {
+  return Math.max(0, (imageSize * scale - stageSize) / 2)
 }
 
 /** Splits the stem into the image to answer on and everything else. */

@@ -1070,6 +1070,7 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
                           key={`${activeQ.id}-stem-${bIdx}`}
                           block={block}
                           hidePinTerms={!fb?.grading}
+                          hidePins={activeQ.question_type === 'pin_locate' && !fb?.grading}
                         />
                       ))}
                     </div>

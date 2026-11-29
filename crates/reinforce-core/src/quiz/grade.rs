@@ -184,13 +184,23 @@ pub fn pin_targets(question: &QuestionCard) -> Vec<u32> {
     ) {
         return Vec::new();
     }
-    if question.answer.is_empty() {
-        return pins(question).iter().map(|pin| pin.no).collect();
+    if question.grading_mode == GradingMode::Voided {
+        return Vec::new();
     }
-    question
-        .answer
-        .iter()
-        .filter_map(|answer| answer.trim().parse().ok())
+    let numbers: Vec<u32> =
+        if question.answer.is_empty() && question.question_type == QuestionType::PinLocate {
+            pins(question).iter().map(|pin| pin.no).collect()
+        } else {
+            question
+                .answer
+                .iter()
+                .filter_map(|answer| answer.trim().parse().ok())
+                .collect()
+        };
+    let mut seen = BTreeSet::new();
+    numbers
+        .into_iter()
+        .filter(|number| seen.insert(*number))
         .collect()
 }
 
@@ -310,6 +320,23 @@ fn grade_pin_identify(
         .iter()
         .map(|value| normalize_term(value))
         .collect();
+    // Keys answer the asked pins in order, so a name given for the wrong pin
+    // must not count.
+    let targets = pin_targets(question);
+    if matches!(submission, AnswerSubmission::Keys { .. }) && targets.len() == expected_groups.len()
+    {
+        let correct = submitted.len() == expected_groups.len()
+            && expected_groups
+                .iter()
+                .zip(&submitted)
+                .all(|(terms, value)| terms.iter().any(|term| value == &normalize_term(term)));
+        let note = if correct {
+            "all pin terms matched"
+        } else {
+            "pin term mismatch"
+        };
+        return Ok(outcome(correct, false, affects, note));
+    }
     for terms in expected_groups {
         let matched = terms
             .iter()

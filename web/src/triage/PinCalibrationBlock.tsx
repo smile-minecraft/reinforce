@@ -48,6 +48,7 @@ export function PinCalibrationBlock({
   const imgRef = useRef<HTMLImageElement | null>(null)
   const dragRef = useRef<DragSession | null>(null)
   const pendingSaves = useRef(0)
+  const saveFailed = useRef(false)
 
   const [overridePins, setOverridePins] = useState<Pin[] | null>(null)
   const [draggingPinNo, setDraggingPinNo] = useState<number | null>(null)
@@ -129,7 +130,15 @@ export function PinCalibrationBlock({
     return { x: roundCoord(point.x + drag.grabX), y: roundCoord(point.y + drag.grabY) }
   }
 
+  // The local copy stays only while a pin is dragged or saved. Dropping it
+  // earlier would make the other pin jump back; keeping it longer would hide
+  // later changes from the server.
+  function dropLocalCopyWhenIdle() {
+    if (pendingSaves.current === 0 && !dragRef.current) setOverridePins(null)
+  }
+
   async function commitPinUpdate(updatedPin: Pin, snapshot: Pin[]) {
+    if (pendingSaves.current === 0) saveFailed.current = false
     pendingSaves.current += 1
     setSaveState('saving')
     setErrorMessage(null)
@@ -150,7 +159,6 @@ export function PinCalibrationBlock({
           ],
         },
       })
-      setSaveState('saved')
     } catch (err) {
       const previous = snapshot.find((pin) => pin.no === updatedPin.no)
       setOverridePins((current) =>
@@ -158,6 +166,7 @@ export function PinCalibrationBlock({
           pin.no === updatedPin.no && previous ? previous : pin,
         ),
       )
+      saveFailed.current = true
       setSaveState('error')
       const report = extractValidationReport(err)
       if (report && onValidationError) {
@@ -166,9 +175,8 @@ export function PinCalibrationBlock({
       setErrorMessage(err instanceof Error ? err.message : t('triage.pins.saveError'))
     } finally {
       pendingSaves.current -= 1
-      // Drop the local copy only when nothing else is being dragged or saved,
-      // otherwise the second pin would jump back to its old place.
-      if (pendingSaves.current === 0 && !dragRef.current) setOverridePins(null)
+      if (pendingSaves.current === 0 && !saveFailed.current) setSaveState('saved')
+      dropLocalCopyWhenIdle()
     }
   }
 
@@ -179,7 +187,10 @@ export function PinCalibrationBlock({
     dragRef.current = null
     setDraggingPinNo(null)
 
-    if (!drag.moved) return
+    if (!drag.moved) {
+      dropLocalCopyWhenIdle()
+      return
+    }
 
     const pt = draggedPoint(drag, e)
     const base = overridePins ?? drag.snapshot
@@ -205,7 +216,13 @@ export function PinCalibrationBlock({
     e.stopPropagation()
     dragRef.current = null
     setDraggingPinNo(null)
-    setOverridePins(drag.snapshot)
+    const previous = drag.snapshot.find((pin) => pin.no === drag.pinNo)
+    setOverridePins((current) =>
+      (current ?? drag.snapshot).map((pin) =>
+        pin.no === drag.pinNo && previous ? previous : pin,
+      ),
+    )
+    dropLocalCopyWhenIdle()
   }
 
   return (

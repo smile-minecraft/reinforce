@@ -1571,3 +1571,60 @@ fn each_pin_question_uses_the_aspect_ratio_of_its_own_image() {
         assert_eq!(graded.unwrap().is_correct, expected);
     }
 }
+
+#[test]
+fn identify_terms_belong_to_their_own_pin() {
+    let second = Pin {
+        no: 2,
+        ..pin("vena cava", None)
+    };
+    let question = QuestionSpec::new(
+        "identify",
+        QuestionType::PinIdentify,
+        GradingMode::Exact,
+        vec!["1".to_owned(), "2".to_owned()],
+    )
+    .stem(vec![ContentBlock::InteractivePins {
+        resource_id: ResourceId::generate(),
+        overlay_resource_id: None,
+        pins: vec![pin("aorta", None), second],
+    }])
+    .build();
+    for (values, expected) in [
+        (["aorta", "vena cava"], true),
+        (["vena cava", "aorta"], false),
+    ] {
+        let graded = grade_question(
+            &question,
+            &AnswerSubmission::Keys {
+                values: values.map(str::to_owned).to_vec(),
+            },
+            &GradingConfig::default(),
+            true,
+        )
+        .unwrap();
+        assert_eq!(graded.is_correct, expected);
+    }
+}
+
+#[test]
+fn pin_targets_skip_voided_and_unanswered_identify_questions_and_repeats() {
+    let build = |kind, mode, answer: Vec<&str>| {
+        QuestionSpec::new(
+            "pins",
+            kind,
+            mode,
+            answer.into_iter().map(str::to_owned).collect(),
+        )
+        .stem(pin_stem(pin("aorta", None)))
+        .build()
+    };
+    let targets = |question: &QuestionCard| reinforce_core::quiz::pin_targets(question);
+    use GradingMode::{Exact, Voided};
+    use QuestionType::{PinIdentify, PinLocate};
+    assert!(targets(&build(PinIdentify, Voided, vec![])).is_empty());
+    assert!(targets(&build(PinLocate, Voided, vec![])).is_empty());
+    assert!(targets(&build(PinIdentify, Exact, vec![])).is_empty());
+    assert_eq!(targets(&build(PinLocate, Exact, vec![])), vec![1]);
+    assert_eq!(targets(&build(PinLocate, Exact, vec!["1", "1"])), vec![1]);
+}

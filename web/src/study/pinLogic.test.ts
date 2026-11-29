@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { ContentBlock, Pin, QuestionCard } from '../api/types.ts'
-import { answerPinNos, nextPinNo, placePin, stemMedia } from './pinLogic.ts'
+import { answerPinNos, nextPinNo, panLimit, placePin, stemMedia } from './pinLogic.ts'
 
 const pin = (no: number): Pin => ({
   no,
@@ -78,5 +78,22 @@ describe('stem media', () => {
     const result = stemMedia(question({ stem_blocks: blocks, answer: ['3'] }))
     assert.equal(result.media?.resourceId, 'second')
     assert.deepEqual(result.rest, [blocks[0]])
+  })
+})
+
+describe('edge cases', () => {
+  it('asks for no pin on voided or unanswered identify questions', () => {
+    assert.deepEqual(answerPinNos(question({ grading_mode: 'voided', answer: [] })), [])
+    assert.deepEqual(answerPinNos(question({ question_type: 'pin_identify', answer: [] })), [])
+  })
+
+  it('asks for a repeated pin once', () => {
+    assert.deepEqual(answerPinNos(question({ answer: ['1', '1'] })), [1])
+  })
+
+  it('keeps narrow pictures centred until they outgrow the stage', () => {
+    assert.equal(panLimit(125, 800, 4), 0)
+    assert.equal(panLimit(800, 800, 4), 1200)
+    assert.equal(panLimit(800, 800, 1.5), 200)
   })
 })
