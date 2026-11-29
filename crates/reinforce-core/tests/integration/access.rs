@@ -1,6 +1,6 @@
 use reinforce_core::access;
 use reinforce_core::auth::{
-    self, Role, ScopeKind, ScopeRole, create_user, insert_credential, upsert_user_grant,
+    Role, ScopeKind, ScopeRole, create_user, insert_credential, upsert_user_grant,
 };
 use reinforce_core::content_store::{insert_knowledge_card, upsert_resource};
 use reinforce_core::primitives::{

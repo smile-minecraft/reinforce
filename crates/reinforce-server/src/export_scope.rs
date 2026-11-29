@@ -323,7 +323,7 @@ mod tests {
     #[test]
     fn image_blocks_reference_their_resource_for_export() {
         let id = ResourceId::generate();
-        let blocks = vec![ContentBlock::Image {
+        let blocks = [ContentBlock::Image {
             resource_id: id.clone(),
             alt: String::new(),
             caption: None,

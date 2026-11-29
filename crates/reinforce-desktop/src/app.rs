@@ -4173,6 +4173,31 @@ impl DesktopApp {
                 Ok(Figure::Unsupported(note)) => self.notice_box(note),
                 Err(error) => self.notice_box(format!("圖表渲染失敗：{error}")),
             }),
+            ContentBlock::Image {
+                resource_id,
+                alt,
+                caption,
+            } => {
+                let figure = match self.renderer.resource(&self.store, resource_id) {
+                    Ok(Figure::Image(path)) => self.image_element(path, 620.0),
+                    Ok(Figure::Unsupported(note)) => self.notice_box(if alt.is_empty() {
+                        note
+                    } else {
+                        format!("{alt}：{note}")
+                    }),
+                    Err(error) => self.notice_box(format!("載入圖片失敗：{alt}（{error}）")),
+                };
+                let mut container = div().flex().flex_col().gap_1().child(figure);
+                if let Some(caption) = caption {
+                    container = container.child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(muted())
+                            .child(caption.clone()),
+                    );
+                }
+                Some(container.into_any_element())
+            }
             ContentBlock::InteractivePins {
                 resource_id,
                 overlay_resource_id,
