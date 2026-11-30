@@ -95,8 +95,10 @@ content `.kit` recorded as last synced, and what the server holds now.
 - Identical content on both sides: nothing is sent; an identical pending
   proposal is not resubmitted.
 
-A run uploads missing images first (the server deduplicates by SHA-256), then
-groups the changed entities into proposals of at most 256 KiB. Entities that
+A run uploads missing images first (the server deduplicates by SHA-256 and
+rejects a token proposal that references an image whose bytes are not stored,
+so `upload = false` is only for non-image material), then groups the changed
+entities into proposals of at most 256 KiB. Entities that
 reference each other travel in one request because the server resolves
 references inside a batch or against already published rows; a group that would
 exceed the limit, or a single entity that large, is reported by name instead of

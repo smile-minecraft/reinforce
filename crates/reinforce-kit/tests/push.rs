@@ -1196,6 +1196,61 @@ async fn edges_rely_on_the_baseline_and_are_never_silently_reported_as_synced() 
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_image_that_is_not_uploaded_is_refused_before_the_proposal() {
+    let server = Harness::start(true).await;
+    let directory = tempdir("push-metadata-image");
+    let workspace = directory.path().join("ws");
+    init_workspace(&workspace, "physiology");
+    fs::create_dir_all(workspace.join("assets")).expect("assets");
+    let image = image::RgbaImage::from_pixel(2, 2, image::Rgba([1, 2, 3, 255]));
+    image
+        .save(workspace.join("assets/fig.png"))
+        .expect("write png");
+    fs::create_dir_all(workspace.join("content/resources")).expect("resources");
+    fs::create_dir_all(workspace.join("content/cards")).expect("cards");
+    fs::write(
+        workspace.join("content/resources/fig.toml"),
+        "kind = \"image\"\nfile = \"assets/fig.png\"\nupload = false\n",
+    )
+    .expect("resource");
+    fs::write(
+        workspace.join("content/cards/uses.toml"),
+        r#"title = "Uses the figure"
+status = "published"
+
+[[blocks]]
+type = "image"
+resource_id = "$resource/fig"
+alt = "figure"
+"#,
+    )
+    .expect("card");
+
+    let output = kitchen_push(&server, &workspace);
+    assert_eq!(output.status.code(), Some(3), "refused: {output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("upload = false"),
+        "{output:?}"
+    );
+    assert_eq!(server.proposal_total().await, 0);
+    assert_eq!(server.resource_count().await, 0);
+}
+
+/// Runs push against a workspace with a token from `server`.
+fn kitchen_push(server: &Harness, workspace: &Path) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_reinforce-kit"))
+        .current_dir(workspace)
+        .env("REINFORCE_TOKEN", &server.token)
+        .env(
+            "REINFORCE_KIT_CONFIG",
+            server.directory.path().join("cfg.json"),
+        )
+        .args(["push", ".", "--server", &server.origin, "--json"])
+        .output()
+        .expect("run kit")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn plain_http_off_loopback_and_redirects_are_refused() {
     let server = Harness::start(true).await;
     let directory = tempdir("push-transport");

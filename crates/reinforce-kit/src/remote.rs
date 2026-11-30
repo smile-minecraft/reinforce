@@ -232,7 +232,9 @@ impl Client {
                 403 => "the token may not perform this request (HTTP 403)",
                 404 => "the endpoint does not exist on this server (HTTP 404)",
                 413 => "the request body is too large (HTTP 413)",
-                422 => "the server rejected the request contents (HTTP 422)",
+                422 => {
+                    "the server rejected the request contents (HTTP 422); the details name the field. A referenced image must be uploaded before the proposal that uses it"
+                }
                 _ => "the request failed",
             };
             return Err(Error::Environment(format!(

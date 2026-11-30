@@ -634,6 +634,20 @@ fn plan(
         let Some(asset) = &local.resource else {
             continue;
         };
+        // A token submission is rejected when an image has no stored blob, so
+        // refuse the workspace before anything is sent.
+        if !asset.upload
+            && local
+                .data
+                .get("kind")
+                .and_then(Value::as_str)
+                .is_none_or(|kind| kind == "image")
+        {
+            return Err(Error::Environment(format!(
+                "image resource {} is marked upload = false, but the server requires the bytes of every image; remove that line or set upload = true",
+                local.name
+            )));
+        }
         let entity_state = server.entities.get(&local.name);
         let pending = entity_state.is_some_and(|state| !state.pending.is_empty());
         let approved = entity_state
