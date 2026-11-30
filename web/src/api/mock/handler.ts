@@ -1,12 +1,16 @@
-import { answerPinNos } from '../../study/pinLogic'
-import { applyPinAdjustments } from '../../triage/pinAdjust'
+import { answerPinNos } from '../../study/pinLogic.ts'
+import { applyPinAdjustments } from '../../triage/pinAdjust.ts'
 import type {
   AdjustPinsRequest,
   AnswerRecord,
   BatchOperation,
+  CreateInviteRequest,
   CreateSessionRequest,
   CreateSubjectGroupRequest,
   ExamSetMeta,
+  InviteSummary,
+  UserAccount,
+  UpdateUserRequest,
   ExportRequest,
   GradedAnswer,
   GradingOutcome,
@@ -27,12 +31,13 @@ import type {
   UpdateSubjectGroupRequest,
   ValidationErrorItem,
 } from '../types'
-import { isDescendantOrSelf, resolveGroupSubjects } from '../../workspace/workspaceLogic'
+import { isDescendantOrSelf, resolveGroupSubjects } from '../../workspace/workspaceLogic.ts'
 import {
   MOCK_ANCHORS,
   MOCK_EDGES,
   MOCK_EXAM_SETS,
   MOCK_GRAPH,
+  MOCK_INVITES,
   MOCK_KNOWLEDGE_CARDS,
   MOCK_NOTES,
   MOCK_PROPOSALS,
@@ -40,8 +45,9 @@ import {
   MOCK_QUESTIONS,
   MOCK_RESOURCES,
   MOCK_SUBJECT_GROUPS,
+  MOCK_USERS,
   MOCK_WEAKNESS,
-} from './data'
+} from './data.ts'
 
 const mockProposals: Proposal[] = MOCK_PROPOSALS.map((p) => structuredClone(p))
 const mockNotes: Note[] = MOCK_NOTES.map((n) => structuredClone(n))
@@ -388,6 +394,29 @@ function toWireState(state: SessionState): unknown {
 }
 
 let mockSettings: ServerSettings = { review_required: true }
+let mockInvites: InviteSummary[] = MOCK_INVITES.map((invite) => structuredClone(invite))
+let mockUsers: UserAccount[] = MOCK_USERS.map((user) => structuredClone(user))
+let mockAccessCounter = 100
+
+function errorBody(code: string, message: string, status: number): { status: number; body: unknown } {
+  return { status, body: { error: { code, message } } }
+}
+
+function validScopeGroupExists(scopeId: string): boolean {
+  return mockSubjectGroups.some((group) => group.id === scopeId.trim())
+}
+
+function mockChangePassword(body: string): { status: number; body: unknown } {
+  const parsed = JSON.parse(body || '{}') as { current_password?: string; new_password?: string }
+  const bytes = new TextEncoder().encode(parsed.new_password ?? '').length
+  if (bytes < 8 || bytes > 256) {
+    return errorBody('invalid_request', 'new password must be 8-256 bytes', 400)
+  }
+  if (parsed.current_password !== 'current-pass') {
+    return errorBody('unauthorized', 'invalid current password', 401)
+  }
+  return { status: 200, body: { ok: true } }
+}
 
 export async function handleMockRequest(
   path: string,
@@ -411,6 +440,106 @@ export async function handleMockRequest(
       status: 200,
       body: { user_id: '01a21714-0000-7000-8000-000000000001', role: 'owner' },
     }
+  }
+
+  const inviteCollectionMatch = /^\/api\/auth\/invites$/.exec(pathname)
+  if (inviteCollectionMatch) {
+    if (method === 'GET') {
+      return { status: 200, body: { invites: structuredClone(mockInvites) } }
+    }
+    if (method === 'POST') {
+      const body = JSON.parse(String(init?.body ?? '{}')) as CreateInviteRequest
+      const role = body.role ?? 'member'
+      const expires = body.expires_in_secs ?? 86_400
+      if (!['member', 'contributor', 'reviewer'].includes(role)) {
+        return errorBody('invalid_request', 'role cannot be owner', 400)
+      }
+      if (!Number.isInteger(expires) || expires < 60 || expires > 2_592_000) {
+        return errorBody('invalid_request', 'expires_in_secs is out of range', 400)
+      }
+      const grants = (body.grants ?? []).map((grant) => ({
+        scope_kind: grant.scope_kind,
+        scope_id: grant.scope_id.trim(),
+        role: grant.role,
+      }))
+      if (grants.some((grant) => grant.scope_kind !== 'subject_group' || !validScopeGroupExists(grant.scope_id) || !['member', 'contributor', 'reviewer'].includes(grant.role))) {
+        return errorBody('invalid_request', 'invalid subject group grant', 400)
+      }
+      const id = `mock-invite-${++mockAccessCounter}`
+      const expiresAt = new Date(Date.now() + expires * 1000).toISOString()
+      const summary: InviteSummary = {
+        id,
+        role,
+        grants,
+        note: body.note?.trim() || null,
+        created_by: '01a21714-0000-7000-8000-000000000001',
+        created_at: new Date().toISOString(),
+        expires_at: expiresAt,
+      }
+      mockInvites = [...mockInvites, summary]
+      return {
+        status: 200,
+        body: {
+          id,
+          code: `mock-code-${mockAccessCounter}-${Math.random().toString(36).slice(2, 10)}`,
+          role,
+          grants,
+          note: summary.note,
+          expires_at: expiresAt,
+        },
+      }
+    }
+  }
+  const inviteMatch = /^\/api\/auth\/invites\/([^/]+)$/.exec(pathname)
+  if (inviteMatch && method === 'DELETE') {
+    const id = decodeURIComponent(inviteMatch[1])
+    const before = mockInvites.length
+    mockInvites = mockInvites.filter((invite) => invite.id !== id)
+    return { status: 200, body: { ok: true, revoked: before !== mockInvites.length } }
+  }
+  if (pathname === '/api/auth/users' && method === 'GET') {
+    return { status: 200, body: { users: structuredClone(mockUsers) } }
+  }
+  const userSessionsMatch = /^\/api\/auth\/users\/([^/]+)\/sessions$/.exec(pathname)
+  if (userSessionsMatch && method === 'DELETE') {
+    return { status: 200, body: { ok: true, revoked: 2 } }
+  }
+  const userMatch = /^\/api\/auth\/users\/([^/]+)$/.exec(pathname)
+  if (userMatch) {
+    const id = decodeURIComponent(userMatch[1])
+    const existing = mockUsers.find((user) => user.user_id === id)
+    if (!existing) return errorBody('not_found', 'user not found', 404)
+    if (method === 'GET') return { status: 200, body: structuredClone(existing) }
+    if (method === 'PATCH') {
+      const body = JSON.parse(String(init?.body ?? '{}')) as UpdateUserRequest
+      if (body.role && !['none', 'member', 'contributor', 'reviewer', 'owner'].includes(body.role)) {
+        return errorBody('invalid_request', 'invalid role', 400)
+      }
+      const grantsInput = body.grants ?? []
+      if (grantsInput.some((grant) => grant.scope_kind !== 'subject_group' || !validScopeGroupExists(grant.scope_id) || !['member', 'contributor', 'reviewer'].includes(grant.role))) {
+        return errorBody('invalid_request', 'invalid subject group grant', 400)
+      }
+      const grants = grantsInput.map((grant, index) => ({
+        id: `${id}-grant-${index}`,
+        user_id: id,
+        scope_kind: grant.scope_kind,
+        scope_id: grant.scope_id.trim(),
+        role: grant.role,
+        granted_by: '01a21714-0000-7000-8000-000000000001',
+        created_at: new Date().toISOString(),
+      }))
+      const updated: UserAccount = {
+        ...existing,
+        role: body.role ?? existing.role,
+        disabled_at: body.disabled === undefined ? existing.disabled_at : body.disabled ? new Date().toISOString() : null,
+        grants,
+      }
+      mockUsers = mockUsers.map((user) => (user.user_id === id ? updated : user))
+      return { status: 200, body: structuredClone(updated) }
+    }
+  }
+  if (pathname === '/api/auth/password' && method === 'POST') {
+    return mockChangePassword(String(init?.body ?? '{}'))
   }
 
   // Notes

@@ -7,6 +7,7 @@ import { useTheme, type ThemePreference } from '../components/themeContext'
 import { SUPPORTED_LANGUAGES, type Language } from '../i18n'
 import { PageHeader } from '../components/PageHeader'
 import { ReviewPolicySection } from '../settings/ReviewPolicySection'
+import { ChangePasswordSection } from '../settings/ChangePasswordSection'
 import { deriveSettingsAccess } from '../settings/settingsLogic'
 import { useWorkspace } from '../workspace/workspaceContextValue'
 
@@ -141,6 +142,10 @@ export function SettingsPage() {
             <p className="text-xs text-ink-muted">{t('settings.singleMode')}</p>
           )}
         </section>
+
+        {authStatus?.auth_mode === 'invite' && authStatus.authenticated && (
+          <ChangePasswordSection />
+        )}
 
         {access.isInviteMode && access.isOwner && <ReviewPolicySection />}
         </div>

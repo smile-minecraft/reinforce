@@ -24,7 +24,8 @@
     "label": "主要導覽",
     "learnSection": "學習",
     "manageSection": "管理",
-    "agents": "代理與權杖"
+    "agents": "代理與權杖",
+    "access": "存取權管理"
   },
   "workspace": {
     "tabs": {
@@ -38,6 +39,7 @@
       "triage": "審核",
       "export": "匯出",
       "settings": "設定",
+      "access": "存取權",
       "closeTab": "關閉分頁",
       "label": "已開啟的分頁"
     },
@@ -136,6 +138,7 @@
     "retry": "重試",
     "back": "返回",
     "close": "關閉",
+    "remove": "移除",
     "cancel": "取消",
     "reset": "重設",
     "search": "搜尋筆記、知識卡、題目…",
@@ -676,5 +679,82 @@
   "agents": {
     "title": "代理與權杖",
     "description": "決定哪些 AI 代理能連上題庫，以及各自能做什麼。"
+  },
+  "access": {
+    "title": "存取權管理",
+    "subtitle": "管理邀請碼、帳號角色、停用狀態與科目群組授權。",
+    "deniedSingle": "存取權管理僅在邀請制模式下可用。單人模式沒有帳號需要管理。",
+    "deniedAnonymous": "請以擁有者身分登入後管理存取權。",
+    "deniedMember": "只有擁有者可以管理存取權。",
+    "noSubjectGroups": "目前沒有科目群組，請先建立再指派授權。",
+    "roles": {
+      "none": "無存取權",
+      "member": "成員",
+      "contributor": "貢獻者",
+      "reviewer": "審核者",
+      "owner": "擁有者"
+    },
+    "invites": {
+      "title": "邀請碼",
+      "subtitle": "建立一次性邀請，並在離開頁面前複製明文邀請碼。",
+      "role": "帳號角色",
+      "expiresInSecs": "有效秒數",
+      "expiresHint": "範圍為 60 至 2592000 秒。",
+      "expiresAt": "到期時間：{{value}}",
+      "note": "備註",
+      "grants": "科目群組授權",
+      "addGrant": "新增授權",
+      "group": "科目群組",
+      "grantRole": "授權角色",
+      "noGrants": "沒有額外的科目群組存取權。",
+      "create": "建立邀請碼",
+      "createdOnce": "邀請碼已建立。請立即複製，之後不會再顯示。",
+      "createdMeta": "角色：{{role}} · 到期：{{expiresAt}}",
+      "copy": "複製邀請碼",
+      "dismiss": "我已複製",
+      "revoke": "撤銷",
+      "empty": "目前沒有邀請碼。",
+      "unnamed": "未命名邀請"
+    },
+    "users": {
+      "title": "成員",
+      "subtitle": "調整全域角色、停用帳號與科目群組授權。",
+      "role": "全域角色",
+      "disabled": "帳號已停用",
+      "statusActive": "啟用",
+      "statusDisabled": "停用",
+      "grants": "科目群組授權",
+      "grantCount": "{{count}} 個群組授權",
+      "edit": "編輯",
+      "saved": "成員已更新。",
+      "saveFailed": "無法更新這位成員。",
+      "revokeSessions": "撤銷所有登入工作階段",
+      "sessionsRevoked": "已撤銷 {{count}} 個工作階段。",
+      "revokeSessionsFailed": "無法撤銷工作階段。",
+      "empty": "目前沒有帳號。"
+    },
+    "password": {
+      "title": "修改密碼",
+      "subtitle": "新密碼至少需要 8 個位元組。",
+      "current": "目前密碼",
+      "currentRequired": "請輸入目前密碼。",
+      "new": "新密碼",
+      "length": "新密碼必須為 8–256 位元組。",
+      "confirm": "確認新密碼",
+      "mismatch": "兩次輸入的密碼不同。",
+      "submit": "修改密碼",
+      "changed": "密碼已變更。",
+      "failed": "無法變更密碼，請確認目前密碼是否正確。",
+      "hint": "示範模式使用 current-pass 作為目前密碼。"
+    },
+    "error": {
+      "role": "請選擇有效的角色。",
+      "expires_in_secs": "到期秒數必須介於 60 與 2592000 之間。",
+      "grants": "每筆授權都需要有效的科目群組與角色。",
+      "createInviteFailed": "無法建立邀請碼。",
+      "loadInvitesFailed": "無法載入邀請碼。",
+      "loadUsersFailed": "無法載入成員。",
+      "loadUserFailed": "無法載入這位成員。"
+    }
   }
 }
