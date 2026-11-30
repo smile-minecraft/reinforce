@@ -545,6 +545,7 @@ fn descendants(leader: u32, rows: &[ProcessRow]) -> Vec<(u32, ProcessIdentity)> 
 /// Pure selection of remembered pids that still have the same identity. The
 /// current process and pid 1 are never selected, and a reused pid whose start
 /// time or uid differs is dropped.
+#[cfg(unix)]
 fn matching(remembered: &Remembered, rows: &[ProcessRow]) -> Vec<u32> {
     let mut selected = Vec::new();
     for (pid, expected) in remembered {
@@ -994,6 +995,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg(unix)]
     fn a_reused_pid_is_not_selected_for_killing() {
         let rows = vec![
             ProcessRow {
