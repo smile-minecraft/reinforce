@@ -560,7 +560,7 @@ function TriageDetailWorkspace({
               data-no-swipe="true"
               className="sticky bottom-16 z-20 rounded-xl border border-border bg-surface/95 p-4 shadow-lg backdrop-blur lg:bottom-4"
             >
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
                 <label className="inline-flex min-h-11 cursor-pointer items-center gap-2.5 text-sm text-ink select-none">
                   <input
                     type="checkbox"
@@ -571,7 +571,7 @@ function TriageDetailWorkspace({
                   <span>{t('triage.promoteVerified')}</span>
                 </label>
 
-                <div className="flex items-center gap-2">
+                <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">
                   <button
                     type="button"
                     disabled={isBusy}
