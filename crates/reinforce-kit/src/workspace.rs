@@ -143,7 +143,7 @@ pub fn canonical_key(key: &str) -> std::result::Result<String, String> {
 
 /// Windows reserves device names regardless of extension, so `con.txt` is as
 /// unusable as `con`.
-fn is_windows_reserved(key: &str) -> bool {
+pub(crate) fn is_windows_reserved(key: &str) -> bool {
     let stem = key.split('.').next().unwrap_or(key).to_ascii_lowercase();
     matches!(stem.as_str(), "con" | "prn" | "aux" | "nul")
         || matches!(

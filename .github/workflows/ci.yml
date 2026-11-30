@@ -130,4 +130,14 @@ jobs:
       - name: Install lld
         if: runner.os == 'Linux'
         run: sudo apt-get update -y && sudo apt-get install -y lld
+      # The sandbox tests exercise bwrap when it works; where unprivileged user
+      # namespaces are restricted they assert the documented fallback instead.
+      - name: Install bubblewrap
+        if: runner.os == 'Linux'
+        run: sudo apt-get install -y bubblewrap
       - run: cargo test -p reinforce-kit --locked
+        env:
+          # Windows has no sandbox and must exercise the documented fallback.
+          # macOS and the bwrap-equipped Linux runner must prove the sandboxed
+          # path instead of accepting either branch.
+          REINFORCE_KIT_REQUIRE_SANDBOX: ${{ runner.os == 'Windows' && '0' || '1' }}
