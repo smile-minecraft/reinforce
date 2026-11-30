@@ -2,11 +2,19 @@ import type {
   AdjustPinsRequest,
   AgentTokenList,
   AgentTokenSummary,
+  ChangePasswordRequest,
+  CreatedInvite,
+  CreateInviteRequest,
   CreateAgentTokenRequest,
+  InviteList,
+  RevokedResponse,
   ServerSettings,
   UpdateAgentTokenRequest,
   CreatedAgentToken,
   RevokeAgentTokenResponse,
+  UpdateUserRequest,
+  UserAccount,
+  UserList,
   AdjustPinsResponse,
   Anchor,
   ApiMeta,
@@ -272,6 +280,34 @@ export const api = {
       body: JSON.stringify(body),
     }),
   logout: () => apiFetch<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+  changePassword: (body: ChangePasswordRequest) =>
+    apiFetch<{ ok: boolean }>('/api/auth/password', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  // Invites and account administration (owner only)
+  listInvites: () => apiFetch<InviteList>('/api/auth/invites'),
+  createInvite: (body: CreateInviteRequest) =>
+    apiFetch<CreatedInvite>('/api/auth/invites', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  revokeInvite: (id: string) =>
+    apiFetch<RevokedResponse>(`/api/auth/invites/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  listUsers: () => apiFetch<UserList>('/api/auth/users'),
+  getUser: (id: string) => apiFetch<UserAccount>(`/api/auth/users/${encodeURIComponent(id)}`),
+  updateUser: (id: string, body: UpdateUserRequest) =>
+    apiFetch<UserAccount>(`/api/auth/users/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  revokeUserSessions: (id: string) =>
+    apiFetch<RevokedResponse>(`/api/auth/users/${encodeURIComponent(id)}/sessions`, {
+      method: 'DELETE',
+    }),
 
   // MCP agent tokens
   listAgentTokens: () => apiFetch<AgentTokenList>('/api/auth/agent-tokens'),
