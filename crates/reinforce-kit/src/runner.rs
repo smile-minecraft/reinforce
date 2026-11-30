@@ -422,8 +422,8 @@ impl ChildTree {
             // Descendants that started a new session are not in the group.
             // Only pids whose start time and uid still match the snapshot are
             // signalled, so a reused pid is never killed by mistake.
-            let rows = process_table();
-            for pid in matching(remembered, &rows) {
+            let rows = processes::process_table();
+            for pid in processes::matching(remembered, &rows) {
                 let _ = nix::sys::signal::kill(
                     nix::unistd::Pid::from_raw(pid as i32),
                     nix::sys::signal::Signal::SIGKILL,
@@ -450,121 +450,187 @@ impl ChildTree {
     }
 }
 
-/// One process as `ps` reported it: identity is the start time plus the uid, so
-/// a later reuse of the pid cannot be mistaken for the remembered process.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct ProcessRow {
-    pid: u32,
-    ppid: u32,
-    uid: u32,
-    start: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct ProcessIdentity {
-    start: String,
-    uid: u32,
-}
-
-type Remembered = BTreeMap<u32, ProcessIdentity>;
-
+/// Process identities are only needed on Unix: Windows terminates its Job
+/// Object as a unit, so nothing is remembered there.
 #[cfg(unix)]
-fn process_table() -> Vec<ProcessRow> {
-    let output = match Command::new("/bin/ps")
-        .args(["-axo", "pid=,ppid=,uid=,lstart="])
-        .env_clear()
-        .output()
-    {
-        Ok(output) if output.status.success() => output,
-        _ => return Vec::new(),
-    };
-    let text = String::from_utf8_lossy(&output.stdout);
-    let mut rows = Vec::new();
-    for line in text.lines() {
-        // The start time contains spaces, so the first three fields are split
-        // off and the rest of the line is the start time.
-        let mut fields = line.split_whitespace();
-        let (Some(pid), Some(ppid), Some(uid)) = (fields.next(), fields.next(), fields.next())
-        else {
-            continue;
+mod processes {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use super::Command;
+
+    /// One process as `ps` reported it: identity is the start time plus the
+    /// uid, so a later reuse of the pid cannot be mistaken for the remembered
+    /// process.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub(super) struct ProcessRow {
+        pid: u32,
+        ppid: u32,
+        uid: u32,
+        start: String,
+    }
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub(super) struct ProcessIdentity {
+        start: String,
+        uid: u32,
+    }
+
+    pub(super) type Remembered = BTreeMap<u32, ProcessIdentity>;
+
+    pub(super) fn process_table() -> Vec<ProcessRow> {
+        let output = match Command::new("/bin/ps")
+            .args(["-axo", "pid=,ppid=,uid=,lstart="])
+            .env_clear()
+            .output()
+        {
+            Ok(output) if output.status.success() => output,
+            _ => return Vec::new(),
         };
-        let (Ok(pid), Ok(ppid), Ok(uid)) =
-            (pid.parse::<u32>(), ppid.parse::<u32>(), uid.parse::<u32>())
-        else {
-            continue;
-        };
-        let start = fields.collect::<Vec<_>>().join(" ");
-        if start.is_empty() {
-            continue;
+        let text = String::from_utf8_lossy(&output.stdout);
+        let mut rows = Vec::new();
+        for line in text.lines() {
+            // The start time contains spaces, so the first three fields are
+            // split off and the rest of the line is the start time.
+            let mut fields = line.split_whitespace();
+            let (Some(pid), Some(ppid), Some(uid)) = (fields.next(), fields.next(), fields.next())
+            else {
+                continue;
+            };
+            let (Ok(pid), Ok(ppid), Ok(uid)) =
+                (pid.parse::<u32>(), ppid.parse::<u32>(), uid.parse::<u32>())
+            else {
+                continue;
+            };
+            let start = fields.collect::<Vec<_>>().join(" ");
+            if start.is_empty() {
+                continue;
+            }
+            rows.push(ProcessRow {
+                pid,
+                ppid,
+                uid,
+                start,
+            });
         }
-        rows.push(ProcessRow {
-            pid,
-            ppid,
-            uid,
-            start,
-        });
+        rows
     }
-    rows
-}
 
-#[cfg(not(unix))]
-fn process_table() -> Vec<ProcessRow> {
-    Vec::new()
-}
-
-fn identity(rows: &[ProcessRow], pid: u32) -> Option<ProcessIdentity> {
-    rows.iter()
-        .find(|row| row.pid == pid)
-        .map(|row| ProcessIdentity {
-            start: row.start.clone(),
-            uid: row.uid,
-        })
-}
-
-/// Descendants of `leader`, with the identity captured at the same moment.
-fn descendants(leader: u32, rows: &[ProcessRow]) -> Vec<(u32, ProcessIdentity)> {
-    let mut children: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
-    for row in rows {
-        children.entry(row.ppid).or_default().push(row.pid);
+    fn identity(rows: &[ProcessRow], pid: u32) -> Option<ProcessIdentity> {
+        rows.iter()
+            .find(|row| row.pid == pid)
+            .map(|row| ProcessIdentity {
+                start: row.start.clone(),
+                uid: row.uid,
+            })
     }
-    let mut found = Vec::new();
-    let mut queue = vec![leader];
-    while let Some(parent) = queue.pop() {
-        if let Some(ids) = children.get(&parent) {
-            for id in ids {
-                if let Some(identity) = identity(rows, *id) {
-                    found.push((*id, identity));
-                    queue.push(*id);
+
+    /// Descendants of `leader`, with the identity captured at the same moment.
+    /// A visited set makes an inconsistent snapshot with a cycle terminate.
+    pub(super) fn descendants(leader: u32, rows: &[ProcessRow]) -> Vec<(u32, ProcessIdentity)> {
+        let mut children: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+        for row in rows {
+            children.entry(row.ppid).or_default().push(row.pid);
+        }
+        let mut found = Vec::new();
+        let mut visited = BTreeSet::from([leader]);
+        let mut queue = vec![leader];
+        while let Some(parent) = queue.pop() {
+            if let Some(ids) = children.get(&parent) {
+                for id in ids {
+                    if !visited.insert(*id) {
+                        continue;
+                    }
+                    if let Some(identity) = identity(rows, *id) {
+                        found.push((*id, identity));
+                        queue.push(*id);
+                    }
                 }
             }
         }
+        found
     }
-    found
+
+    /// Pure selection of remembered pids that still have the same identity.
+    /// The current process and pid 1 are never selected, and a reused pid
+    /// whose start time or uid differs is dropped.
+    pub(super) fn matching(remembered: &Remembered, rows: &[ProcessRow]) -> Vec<u32> {
+        let mut selected = Vec::new();
+        for (pid, expected) in remembered {
+            if *pid == 1 || *pid == std::process::id() {
+                continue;
+            }
+            if identity(rows, *pid).as_ref() == Some(expected) {
+                selected.push(*pid);
+            }
+        }
+        selected
+    }
+
+    pub(super) fn remember(remembered: &mut Remembered, leader: u32) {
+        let rows = process_table();
+        for (pid, identity) in descendants(leader, &rows) {
+            remembered.insert(pid, identity);
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn row(pid: u32, ppid: u32, uid: u32, start: &str) -> ProcessRow {
+            ProcessRow {
+                pid,
+                ppid,
+                uid,
+                start: start.to_owned(),
+            }
+        }
+
+        #[test]
+        fn a_reused_pid_is_not_selected_for_killing() {
+            let rows = vec![
+                row(40, 1, 501, "Mon Nov 30 03:00:00 2026"),
+                row(41, 1, 501, "Mon Nov 30 04:00:00 2026"),
+            ];
+            let mut remembered = Remembered::new();
+            remembered.insert(
+                40,
+                ProcessIdentity {
+                    start: "Mon Nov 30 03:00:00 2026".to_owned(),
+                    uid: 501,
+                },
+            );
+            remembered.insert(
+                41,
+                ProcessIdentity {
+                    start: "Mon Nov 30 03:00:00 2026".to_owned(),
+                    uid: 501,
+                },
+            );
+            assert_eq!(matching(&remembered, &rows), vec![40]);
+        }
+
+        #[test]
+        fn a_cyclic_snapshot_does_not_loop_forever() {
+            let rows = vec![
+                row(10, 11, 501, "Mon Nov 30 03:00:00 2026"),
+                row(11, 10, 501, "Mon Nov 30 03:00:01 2026"),
+            ];
+            let found = descendants(10, &rows);
+            assert_eq!(found.len(), 1);
+            assert_eq!(found[0].0, 11);
+        }
+    }
 }
 
-/// Pure selection of remembered pids that still have the same identity. The
-/// current process and pid 1 are never selected, and a reused pid whose start
-/// time or uid differs is dropped.
 #[cfg(unix)]
-fn matching(remembered: &Remembered, rows: &[ProcessRow]) -> Vec<u32> {
-    let mut selected = Vec::new();
-    for (pid, expected) in remembered {
-        if *pid == 1 || *pid == std::process::id() {
-            continue;
-        }
-        if identity(rows, *pid).as_ref() == Some(expected) {
-            selected.push(*pid);
-        }
-    }
-    selected
-}
+use processes::{Remembered, remember};
 
-fn remember(remembered: &mut Remembered, leader: u32) {
-    let rows = process_table();
-    for (pid, identity) in descendants(leader, &rows) {
-        remembered.insert(pid, identity);
-    }
-}
+#[cfg(not(unix))]
+type Remembered = std::collections::BTreeMap<u32, ()>;
+
+#[cfg(not(unix))]
+fn remember(_remembered: &mut Remembered, _leader: u32) {}
 
 #[cfg(windows)]
 fn process_alive(pid: u32, started: Option<u64>) -> bool {
@@ -993,41 +1059,6 @@ pub fn pinned_binary(root: &Root, tool: &tool::Tool) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    #[cfg(unix)]
-    fn a_reused_pid_is_not_selected_for_killing() {
-        let rows = vec![
-            ProcessRow {
-                pid: 40,
-                ppid: 1,
-                uid: 501,
-                start: "Mon Nov 30 03:00:00 2026".to_owned(),
-            },
-            ProcessRow {
-                pid: 41,
-                ppid: 1,
-                uid: 501,
-                start: "Mon Nov 30 04:00:00 2026".to_owned(),
-            },
-        ];
-        let mut remembered = Remembered::new();
-        remembered.insert(
-            40,
-            ProcessIdentity {
-                start: "Mon Nov 30 03:00:00 2026".to_owned(),
-                uid: 501,
-            },
-        );
-        remembered.insert(
-            41,
-            ProcessIdentity {
-                start: "Mon Nov 30 03:00:00 2026".to_owned(),
-                uid: 501,
-            },
-        );
-        assert_eq!(matching(&remembered, &rows), vec![40]);
-    }
 
     #[test]
     fn capture_keeps_only_the_tail_but_counts_everything() {
