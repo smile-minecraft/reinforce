@@ -13,9 +13,7 @@ use std::process::Output;
 
 use reinforce_kit::document::FORMAT;
 use reinforce_kit::engine::mineru::{self, MODEL_REVISION, MODEL_ROOT, MODELS, Mineru};
-use reinforce_kit::engine::{
-    self, Engine, MODEL_RECORD_FORMAT, ModelFile, ModelRecord, PageRange, ParseJob,
-};
+use reinforce_kit::engine::{self, Engine, MODEL_RECORD_FORMAT, ModelRecord, PageRange, ParseJob};
 use reinforce_kit::root::Root;
 use reinforce_kit::sandbox::Sandbox;
 use serde_json::{Value, json};

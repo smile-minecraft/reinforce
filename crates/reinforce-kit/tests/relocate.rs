@@ -174,9 +174,10 @@ fn relocate_rebuilds_environments_offline_from_their_recorded_lock() {
     let script = br#"#!/bin/sh
 case "$1" in
   venv)
-    mkdir -p "$4/bin"
-    printf '#!/bin/sh\nexit 0\n' > "$4/bin/python"
-    chmod +x "$4/bin/python"
+    for last; do :; done
+    mkdir -p "$last/bin"
+    printf '#!/bin/sh\nexit 0\n' > "$last/bin/python"
+    chmod +x "$last/bin/python"
     exit 0
     ;;
   pip)

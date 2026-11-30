@@ -21,9 +21,10 @@ use support::{library_root, stdout_json, tempdir};
 const FAKE_UV: &[u8] = br#"#!/bin/sh
 case "$1" in
   venv)
-    mkdir -p "$4/bin"
-    printf '#!/bin/sh\nexit 0\n' > "$4/bin/python"
-    chmod +x "$4/bin/python"
+    for last; do :; done
+    mkdir -p "$last/bin"
+    printf '#!/bin/sh\nexit 0\n' > "$last/bin/python"
+    chmod +x "$last/bin/python"
     exit 0
     ;;
   pip)
@@ -36,9 +37,10 @@ exit 2
 #[cfg(unix)]
 const FAILING_UV: &[u8] = br#"#!/bin/sh
 if [ "$1" = "venv" ]; then
-  mkdir -p "$4/bin"
-  printf '#!/bin/sh\nexit 0\n' > "$4/bin/python"
-  chmod +x "$4/bin/python"
+  for last; do :; done
+  mkdir -p "$last/bin"
+  printf '#!/bin/sh\nexit 0\n' > "$last/bin/python"
+  chmod +x "$last/bin/python"
   exit 0
 fi
 printf 'the lock cannot be resolved\n' >&2
