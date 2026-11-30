@@ -26,12 +26,15 @@ tar = "0.4"
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 # Ctrl-C must stop a child process tree instead of leaving it orphaned.
 ctrlc = "3"
-# Standards-compliant URL parsing for download and lock-file checks: a
+# Standards-compliant URL parsing for download, push and lock-file checks: a
 # hand-written splitter cannot see userinfo or a non-default port.
 url = "2"
 # Pure-Rust PDF reader for the text-layer engine. The parser is not trusted
 # with hostile input: it only ever runs inside the isolated child process.
 lopdf = { version = "0.42", default-features = false }
+# The .kit state file is replaced atomically; `persist` is the portable
+# replace-on-rename that std cannot express on Windows.
+tempfile = "3"
 # Strips the Windows `\\?\` prefix from canonical paths when the plain form is
 # still valid, so stored paths stay usable by other programs.
 dunce = "1"
@@ -58,6 +61,20 @@ toml = "0.8"
 unicode-normalization = "0.1"
 uuid.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# The macOS Keychain. Tokens are only ever read from here when
+# REINFORCE_TOKEN is unset.
+keyring = { version = "3.6", default-features = false, features = ["apple-native"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+# The Windows Credential Manager.
+keyring = { version = "3.6", default-features = false, features = ["windows-native"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# The kernel keyutils store: no D-Bus, no extra runtime. Where keyctl is
+# unavailable (some containers) the CLI reports it instead of writing a file.
+keyring = { version = "3.6", default-features = false, features = ["linux-native"] }
+
 [target.'cfg(unix)'.dependencies]
 # Signal delivery to a child process group; the safe wrappers keep this crate
 # free of `unsafe`.
@@ -73,6 +90,9 @@ process-wrap = { version = "11", default-features = false, features = [
 ] }
 
 [dev-dependencies]
+# The push tests start the real server on a loopback port and talk to it over
+# HTTP; nothing below is part of the kit's normal dependency tree.
+axum.workspace = true
 reinforce-server = { path = "../reinforce-server" }
 tempfile = "3"
 tokio.workspace = true

@@ -5,8 +5,9 @@
 //! operations and validates them with `reinforce-core`; `reinforce-kit build`
 //! writes a bundle that `reinforce import` accepts.
 //!
-//! The crate is deliberately free of HTTP, async runtimes, Typst and the
-//! server: it only depends on the pure domain layer and lightweight parsers.
+//! The crate depends on the pure domain layer and lightweight parsers only; it
+//! never links the server, the export pipeline or an async runtime. The
+//! blocking HTTP client in [`remote`] is used only by `push`.
 //!
 //! Besides workspaces, the CLI manages an isolated *root* directory (models,
 //! engines, caches and workspaces on one drive), cleans its disposable parts
@@ -18,6 +19,7 @@ pub mod bundle;
 pub mod check;
 pub mod cli;
 pub mod cli_parse;
+pub mod cli_push;
 pub mod compile;
 pub mod config;
 pub mod doctor;
@@ -31,13 +33,17 @@ pub mod lock;
 pub mod manifest;
 pub mod parse;
 pub mod platform;
+pub mod push;
 pub mod python;
 pub mod relocate;
+pub mod remote;
 pub mod report;
 pub mod root;
 pub mod runner;
 pub mod sandbox;
 pub mod schema;
+pub mod secret;
+pub mod sync_state;
 pub mod tool;
 pub mod workspace;
 

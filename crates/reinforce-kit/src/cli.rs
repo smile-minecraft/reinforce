@@ -62,6 +62,44 @@ enum Command {
         #[arg(long)]
         bundle: Option<PathBuf>,
     },
+    /// Create or update entities on the server as proposals.
+    Push {
+        /// Workspace directory (default: current directory).
+        path: Option<PathBuf>,
+        /// Server origin, e.g. https://reinforce.example; remembered after the
+        /// first run.
+        #[arg(long)]
+        server: Option<String>,
+    },
+    /// Show what push would send, without uploading or submitting anything.
+    Status {
+        /// Workspace directory (default: current directory).
+        path: Option<PathBuf>,
+        /// Server origin; defaults to the one recorded in .kit.
+        #[arg(long)]
+        server: Option<String>,
+    },
+    /// Show the review status and notes of the proposals this workspace sent.
+    PullStatus {
+        /// Workspace directory (default: current directory).
+        path: Option<PathBuf>,
+        /// Server origin; defaults to the one recorded in .kit.
+        #[arg(long)]
+        server: Option<String>,
+    },
+    /// Store a server token in the system keychain; the token is read from
+    /// standard input, never from the command line.
+    Login {
+        /// Server origin the token belongs to.
+        #[arg(long)]
+        server: String,
+    },
+    /// Remove the stored token for a server.
+    Logout {
+        /// Server origin the token belongs to.
+        #[arg(long)]
+        server: String,
+    },
     /// Validate a workspace and write a bundle directory.
     Build {
         /// Workspace directory (default: current directory).
@@ -296,6 +334,11 @@ pub fn run() -> i32 {
         Command::Init { path, subject } => init(path, subject),
         Command::Check { path, bundle } => check_command(path, bundle),
         Command::Build { path, out } => build(path, out),
+        Command::Push { path, server } => crate::cli_push::push(path, server),
+        Command::Status { path, server } => crate::cli_push::status(path, server),
+        Command::PullStatus { path, server } => crate::cli_push::pull_status(path, server),
+        Command::Login { server } => crate::cli_push::login(server),
+        Command::Logout { server } => crate::cli_push::logout(server),
         Command::Root { command } => root_command(command),
         Command::Gc {
             yes,
@@ -1453,7 +1496,7 @@ pub(crate) fn error_outcome(command: &str, error: Error) -> Outcome {
         human: vec![format!("reinforce-kit {command}: {error}")],
     }
 }
-fn report_outcome(command: &str, report: &CheckReport, extra: Value) -> Outcome {
+pub(crate) fn report_outcome(command: &str, report: &CheckReport, extra: Value) -> Outcome {
     let mut value = json!({
         "command": command,
         "ok": report.is_ok(),
