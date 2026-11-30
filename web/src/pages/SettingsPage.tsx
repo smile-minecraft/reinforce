@@ -142,7 +142,7 @@ export function SettingsPage() {
           )}
         </section>
 
-        {access.isOwner && <ReviewPolicySection />}
+        {access.isInviteMode && access.isOwner && <ReviewPolicySection />}
         </div>
       </div>
     </div>

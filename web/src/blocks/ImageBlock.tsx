@@ -13,7 +13,9 @@ export function ImageBlock({
   caption: string | null
 }) {
   const { t } = useTranslation()
-  const [failed, setFailed] = useState(false)
+  // Keyed by file: the same slot shows another image on the next question.
+  const [failedId, setFailedId] = useState<string | null>(null)
+  const failed = failedId === resourceId
   return (
     <figure className="my-4">
       {failed ? (
@@ -29,7 +31,7 @@ export function ImageBlock({
           src={resourceBlobUrl(resourceId)}
           alt={alt}
           loading="lazy"
-          onError={() => setFailed(true)}
+          onError={() => setFailedId(resourceId)}
           className="mx-auto block h-auto max-h-[70svh] max-w-full rounded-lg"
         />
       )}
