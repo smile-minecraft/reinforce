@@ -39,7 +39,7 @@ pub async fn run() -> ApiResult<()> {
     let cli = Cli::parse();
     init_tracing();
     match cli.command {
-        config::Command::Serve(config) => serve(config).await,
+        config::Command::Serve(command) => serve(command).await,
         config::Command::Mcp(args) => mcp::run_stdio(args).await,
         config::Command::Check(args) => cli::check(args).await,
         config::Command::Import(args) => cli::import(args).await,
@@ -59,9 +59,13 @@ fn init_tracing() {
         .init();
 }
 
-async fn serve(config: config::ServeArgs) -> ApiResult<()> {
+async fn serve(command: config::ServeCommand) -> ApiResult<()> {
+    let config = command.base;
+    let public_url = command.oauth.validate()?;
     let host = config.validate()?;
-    let state = AppState::open(&config).await?;
+    let mut state = AppState::open(&config).await?;
+    state.public_url = public_url;
+    state.oauth_dcr = command.oauth.oauth_dcr;
     if config.demo {
         demo::seed(&state).await?;
     }
