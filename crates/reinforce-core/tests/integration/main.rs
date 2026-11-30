@@ -6,6 +6,7 @@
 mod access;
 mod catalog;
 mod proposal;
+mod publish_review;
 mod quiz;
 mod storage;
 mod study_sync;

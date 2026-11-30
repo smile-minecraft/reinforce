@@ -12,5 +12,6 @@ mod mcp;
 mod plugins;
 mod proposal_operations;
 mod rbac;
+mod review_policy;
 mod sync;
 mod sync_e2e;

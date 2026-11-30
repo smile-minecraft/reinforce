@@ -407,8 +407,8 @@ Local stdio client configuration:
 ```
 
 Remote Streamable HTTP configuration (in `--auth invite` mode, create a named
-agent token as the owner via `POST /api/auth/agent-tokens` with `{"name": "claude"}`
-and pass it as a Bearer token; proposals record `submitted_by` as `agent:<name>`):
+agent token as the owner via `POST /api/auth/agent-tokens` and pass it as a
+Bearer token; proposals record `submitted_by` as `agent:<name>`):
 
 ```json
 {
@@ -422,6 +422,50 @@ and pass it as a Bearer token; proposals record `submitted_by` as `agent:<name>`
   }
 }
 ```
+
+### Agent token permissions and review policy
+
+A token is a user-bound credential with an explicit capability set, never a
+session: the holder's live account role and subject grants still cap every
+request, and a disabled or demoted account loses access immediately.
+
+| Capability | Grants |
+| --- | --- |
+| `read` | Reading library content over `/mcp` and the read-only HTTP endpoints. Always present. |
+| `propose` | Submitting batches through `proposal_submit_batch` or `POST /api/proposals`. |
+| `upload` | `POST /api/resources/upload`. A contributor can reference their own upload in the next proposal even before any card links to it. |
+| `publish` | Skipping review and applying a batch directly, when review is disabled and the holder is a reviewer on every affected subject. |
+| `study` | `study_weakness_report` and the study report endpoints. |
+| `review` | Approving or rejecting a pending proposal through the agent review path. Only an owner may grant it. |
+
+```sh
+# Default set for an interactive agent: read, propose, upload, study.
+curl -X POST https://reinforce.example.org/api/auth/agent-tokens \
+  -H "Cookie: reinforce_session=..." -H 'Content-Type: application/json' \
+  -d '{"name": "claude", "permissions": ["read", "propose", "upload", "study"]}'
+
+# Narrow or widen an existing token. Permissions, name and subject group only;
+# the secret never changes and review stays owner-only.
+curl -X PATCH https://reinforce.example.org/api/auth/agent-tokens/<id> \
+  -H "Cookie: reinforce_session=..." -H 'Content-Type: application/json' \
+  -d '{"permissions": ["read", "propose", "upload", "study", "publish"]}'
+```
+
+`GET /api/settings` reports `review_required` (default `true`) and only a
+non-token owner may `PUT` it. With `review_required` off, a token that holds
+`publish` and is a reviewer on every affected subject applies its batch
+immediately; the response reports `published` and `applied`, the proposal is
+stored as approved, and every card it writes stays `unchecked`. Any batch that
+cannot be graded — an unscoped entity, an unresolvable edge endpoint, an
+overwrite of an existing resource, or a subject outside the token's group cap —
+stays pending. Turning review off never widens what a token may touch.
+
+Bearer tokens are accepted only on an explicit allowlist: `/mcp`,
+`POST /api/proposals`, `POST /api/resources/upload`, `GET /api/proposals`,
+`GET /api/proposals/{id}` and the read endpoints for notes, cards, questions,
+exam sets, question groups, subject groups, search, graph neighbours, resources
+and anchors. Every other endpoint stays cookie-only, so a token can never
+change settings, manage tokens, approve proposals or reach the device sync API.
 
 ## Docker deployment
 
