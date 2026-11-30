@@ -3,23 +3,31 @@
 //! Every child starts from an empty environment. Only the variables listed in
 //! [`environment`] survive, and all of them point inside the root; user
 //! tokens, proxy credentials, `PYTHONPATH`, `LD_*`/`DYLD_*` and the SSH agent
-//! socket are therefore invisible. The working directory is a fresh
-//! `tmp/run-<id>` directory that is removed afterwards, standard input is
-//! closed, and both output streams are drained continuously into a bounded
-//! tail.
+//! socket are therefore invisible. A run gets a fresh `tmp/run-<id>` working
+//! directory that is removed afterwards, standard input is closed, and both
+//! output streams are drained continuously into a bounded tail.
 //!
-//! A deadline, Ctrl-C or an output overrun terminates the whole process tree:
-//! on Unix the child leads its own process group and the group is killed; on
+//! A deadline, Ctrl-C, an output overrun or the leader exiting normally
+//! terminates the whole process tree. Unix children lead their own process
+//! group, which is killed as a unit; descendants that created a new session are
+//! found with `ps` snapshots taken while the run is active and killed one by
+//! one. That fallback is best effort: a descendant that both escapes the group
+//! and is spawned in the last snapshot interval can survive, which the outcome
+//! reports as incomplete output rather than claiming the tree was stopped. On
 //! Windows the child runs inside a Job Object that is terminated as a unit.
-//! Output is captured by two threads because the crate has no async runtime.
+//! Linux sandboxed runs additionally die with their pid namespace.
+//!
+//! Output is captured by two threads because the crate has no async runtime; the
+//! main loop never joins them without a bound.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ffi::OsString;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -29,6 +37,7 @@ use crate::error::{Error, Result};
 use crate::lock::RootLock;
 use crate::root::Root;
 use crate::sandbox::{Isolation, Sandbox};
+use crate::tool;
 
 /// Retained tail per stream.
 pub const OUTPUT_TAIL_BYTES: usize = 256 * 1024;
@@ -38,6 +47,11 @@ pub const OUTPUT_TOTAL_LIMIT: u64 = 16 * 1024 * 1024;
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(600);
 /// How long a killed tree gets to disappear before it is reported as stuck.
 const REAP_GRACE: Duration = Duration::from_secs(5);
+/// How long to wait for the output readers after the tree was stopped.
+const READER_GRACE: Duration = Duration::from_secs(3);
+/// How often `ps` is sampled to remember descendants that left the process
+/// group.
+const DESCENDANT_SCAN: Duration = Duration::from_millis(200);
 
 /// Directory that a single run may use. It is unique per process and run.
 pub struct RunDirectory {
@@ -66,42 +80,78 @@ impl Drop for RunDirectory {
 }
 
 /// The environment every child gets. Nothing else is inherited.
-pub fn environment(root: &Root, offline: bool) -> BTreeMap<OsString, OsString> {
+///
+/// An offline run keeps HOME, the temporary directories, the XDG directories
+/// and the uv cache inside its own run directory, so it cannot change what a
+/// later online install would read. An online run keeps the root's home but
+/// still uses a run-scoped uv cache unless the caller asks for the root cache
+/// (only environment installs and rebuilds do).
+pub fn environment(
+    root: &Root,
+    spec: &RunSpec,
+    run_directory: &Path,
+) -> BTreeMap<OsString, OsString> {
     let mut env = BTreeMap::new();
-    let join = |relative: &[&str]| {
+    let root_path = |relative: &[&str]| {
         let mut path = root.path.clone();
         for part in relative {
             path.push(part);
         }
         path
     };
+    let run_path = |relative: &[&str]| {
+        let mut path = run_directory.to_path_buf();
+        for part in relative {
+            path.push(part);
+        }
+        path
+    };
+    let home = if spec.isolated_home {
+        run_path(&["home"])
+    } else {
+        root_path(&["home"])
+    };
+    let temporary = if spec.isolated_home {
+        run_path(&["tmp"])
+    } else {
+        root_path(&["tmp"])
+    };
+    let xdg_cache = if spec.isolated_home {
+        run_path(&["cache"])
+    } else {
+        root_path(&["cache", "xdg"])
+    };
     let mut set = |name: &str, value: PathBuf| {
         env.insert(OsString::from(name), value.into_os_string());
     };
-    let home = join(&["home"]);
     set("HOME", home.clone());
     set("USERPROFILE", home.clone());
-    set("TMPDIR", join(&["tmp"]));
-    set("TEMP", join(&["tmp"]));
-    set("TMP", join(&["tmp"]));
-    set("XDG_CACHE_HOME", join(&["cache", "xdg"]));
+    set("TMPDIR", temporary.clone());
+    set("TEMP", temporary.clone());
+    set("TMP", temporary.clone());
+    set("XDG_CACHE_HOME", xdg_cache);
     set("XDG_CONFIG_HOME", home.join(".config"));
     set("XDG_DATA_HOME", home.join(".local").join("share"));
     set("XDG_STATE_HOME", home.join(".local").join("state"));
-    set("XDG_RUNTIME_DIR", join(&["tmp", "runtime"]));
-    set("UV_CACHE_DIR", join(&["cache", "uv"]));
-    set("UV_PYTHON_INSTALL_DIR", join(&["runtimes", "python"]));
-    set("UV_TOOL_DIR", join(&["engines", "uv-tools"]));
-    set("UV_TOOL_BIN_DIR", home.join(".local").join("bin"));
+    set("XDG_RUNTIME_DIR", temporary.join("runtime"));
+    set(
+        "UV_CACHE_DIR",
+        spec.uv_cache
+            .clone()
+            .unwrap_or_else(|| run_path(&["uv-cache"])),
+    );
+    set("UV_PYTHON_INSTALL_DIR", root_path(&["runtimes", "python"]));
+    set("UV_TOOL_DIR", root_path(&["engines", "uv-tools"]));
+    set("UV_TOOL_BIN_DIR", root_path(&["home", ".local", "bin"]));
     set("UV_PYTHON_PREFERENCE", PathBuf::from("only-managed"));
     set("UV_NO_CONFIG", PathBuf::from("1"));
     set("UV_NO_MODIFY_PATH", PathBuf::from("1"));
-    set("HF_HOME", join(&["cache", "huggingface"]));
-    set("MODELSCOPE_CACHE", join(&["cache", "modelscope"]));
-    set("MINERU_HOME", join(&["cache", "mineru"]));
+    set("HF_HOME", root_path(&["models", "huggingface"]));
+    set("MODELSCOPE_CACHE", root_path(&["models", "modelscope"]));
+    set("MINERU_HOME", root_path(&["models", "mineru"]));
     set("PYTHONNOUSERSITE", PathBuf::from("1"));
     set("PYTHONDONTWRITEBYTECODE", PathBuf::from("1"));
-    if offline {
+    if spec.offline {
         set("UV_OFFLINE", PathBuf::from("1"));
     }
     #[cfg(windows)]
@@ -131,29 +181,17 @@ pub fn environment(root: &Root, offline: bool) -> BTreeMap<OsString, OsString> {
     env
 }
 
-/// Directories on the child's `PATH`: controlled runtimes first, then only the
-/// system directories needed to find the operating system's own programs.
+/// Directories on the child's `PATH`: only the pinned tool versions and the
+/// system directories needed to find the operating system's own programs. A
+/// stale or user-placed version is never reachable by name.
 fn path_value(root: &Root) -> String {
     let mut entries: Vec<PathBuf> = Vec::new();
-    entries.push(root.path.join("home").join(".local").join("bin"));
-    let runtimes = root.path.join("runtimes");
-    let mut installed: Vec<PathBuf> = Vec::new();
-    if let Ok(names) = fs::read_dir(&runtimes) {
-        for name in names.flatten() {
-            if !name.path().is_dir() {
-                continue;
-            }
-            if let Ok(versions) = fs::read_dir(name.path()) {
-                for version in versions.flatten() {
-                    if version.path().is_dir() {
-                        installed.push(version.path());
-                    }
-                }
-            }
+    for tool in &tool::TOOLS {
+        let directory = tool::pinned_directory(root, tool);
+        if directory.is_dir() {
+            entries.push(directory);
         }
     }
-    installed.sort();
-    entries.extend(installed);
     #[cfg(windows)]
     {
         if let Some(system_root) = std::env::var_os("SystemRoot") {
@@ -175,7 +213,7 @@ fn path_value(root: &Root) -> String {
 }
 
 /// Directories every root needs for the redirected environment.
-const BASE_DIRECTORIES: [&str; 15] = [
+const BASE_DIRECTORIES: [&str; 18] = [
     "home",
     "home/.config",
     "home/.local/share",
@@ -186,10 +224,13 @@ const BASE_DIRECTORIES: [&str; 15] = [
     "cache",
     "cache/uv",
     "cache/xdg",
-    "cache/huggingface",
-    "cache/modelscope",
-    "cache/mineru",
+    "models",
+    "models/huggingface",
+    "models/modelscope",
+    "models/mineru",
     "runtimes",
+    "runtimes/python",
+    "engines",
     "logs",
 ];
 
@@ -223,6 +264,35 @@ pub struct RunSpec {
     pub label: String,
     pub timeout: Duration,
     pub offline: bool,
+    /// Offline runs keep HOME, temporary and XDG directories inside the run
+    /// directory.
+    pub isolated_home: bool,
+    /// `Some` selects the root's uv cache; a run otherwise gets its own cache so
+    /// it cannot poison what a later install reads.
+    pub uv_cache: Option<PathBuf>,
+    /// Extra paths a sandboxed run may write, in addition to its run directory.
+    pub write_paths: Vec<PathBuf>,
+}
+
+impl RunSpec {
+    pub fn new(
+        program: PathBuf,
+        args: Vec<String>,
+        label: String,
+        timeout: Duration,
+        offline: bool,
+    ) -> Self {
+        Self {
+            program,
+            args,
+            label,
+            timeout,
+            offline,
+            isolated_home: offline,
+            uv_cache: None,
+            write_paths: Vec::new(),
+        }
+    }
 }
 
 /// How the run ended.
@@ -233,6 +303,9 @@ pub struct RunOutcome {
     pub timed_out: bool,
     pub cancelled: bool,
     pub output_limit_exceeded: bool,
+    /// False when the output readers had to be abandoned because a descendant
+    /// still held a pipe; the captured tail may then be incomplete.
+    pub output_incomplete: bool,
     pub stdout_tail: String,
     pub stderr_tail: String,
     pub duration_ms: u64,
@@ -325,8 +398,9 @@ impl ChildTree {
         self.inner.try_wait()
     }
 
-    /// Kills the child's whole process tree and reaps it.
-    fn terminate(&mut self) {
+    /// Kills everything that is still part of the child tree and reaps the
+    /// leader. Safe to call after the leader already exited.
+    fn terminate(&mut self, remembered: &BTreeSet<u32>) {
         #[cfg(unix)]
         {
             // The child leads its own process group (see `process_group(0)`),
@@ -336,6 +410,16 @@ impl ChildTree {
                 nix::unistd::Pid::from_raw(self.pid as i32),
                 nix::sys::signal::Signal::SIGKILL,
             );
+            // Descendants that started a new session are not in the group;
+            // kill the ones seen by the periodic snapshot. A pid can only be
+            // reused after its previous process is reaped, so a fresh snapshot
+            // keeps the window small.
+            for pid in remembered {
+                let _ = nix::sys::signal::kill(
+                    nix::unistd::Pid::from_raw(*pid as i32),
+                    nix::sys::signal::Signal::SIGKILL,
+                );
+            }
         }
         #[cfg(windows)]
         {
@@ -355,6 +439,50 @@ impl ChildTree {
     fn wait(&mut self) -> std::io::Result<std::process::ExitStatus> {
         self.inner.wait()
     }
+}
+
+/// Descendants of `root` found by `ps`, including grandchildren that left the
+/// process group. Best effort: the list only contains what existed when it was
+/// sampled.
+#[cfg(unix)]
+fn descendants(root: u32) -> BTreeSet<u32> {
+    let output = match Command::new("/bin/ps")
+        .args(["-axo", "pid=,ppid="])
+        .env_clear()
+        .output()
+    {
+        Ok(output) if output.status.success() => output,
+        _ => return BTreeSet::new(),
+    };
+    let text = String::from_utf8_lossy(&output.stdout);
+    let mut children: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+    for line in text.lines() {
+        let mut fields = line.split_whitespace();
+        let (Some(pid), Some(ppid)) = (fields.next(), fields.next()) else {
+            continue;
+        };
+        let (Ok(pid), Ok(ppid)) = (pid.parse::<u32>(), ppid.parse::<u32>()) else {
+            continue;
+        };
+        children.entry(ppid).or_default().push(pid);
+    }
+    let mut found = BTreeSet::new();
+    let mut queue = vec![root];
+    while let Some(parent) = queue.pop() {
+        if let Some(ids) = children.get(&parent) {
+            for id in ids {
+                if found.insert(*id) {
+                    queue.push(*id);
+                }
+            }
+        }
+    }
+    found
+}
+
+#[cfg(not(unix))]
+fn descendants(_root: u32) -> BTreeSet<u32> {
+    BTreeSet::new()
 }
 
 /// Set while a child runs and Ctrl-C was pressed. Reset before every run.
@@ -404,13 +532,20 @@ pub fn run_with(
     INTERRUPTED.store(false, Ordering::SeqCst);
     prepare_directories(root)?;
     let run_directory = RunDirectory::create(root)?;
+    prepare_run_directory(&run_directory, spec.isolated_home)?;
 
-    let (program, args) = sandbox.command(&spec.program, &spec.args);
+    let mut write_paths = vec![run_directory.path.clone()];
+    for path in &spec.write_paths {
+        write_paths.push(path.clone());
+    }
+    let write_paths = validate_write_paths(root, &write_paths)?;
+
+    let (program, args) = sandbox.command(root, &write_paths, &spec.program, &spec.args);
     let mut command = Command::new(&program);
     command
         .args(&args)
         .env_clear()
-        .envs(environment(root, spec.offline))
+        .envs(environment(root, spec, &run_directory.path))
         .current_dir(&run_directory.path)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -429,41 +564,58 @@ pub fn run_with(
     let stdout = Arc::new(Mutex::new(Capture::default()));
     let stderr = Arc::new(Mutex::new(Capture::default()));
     let over_limit = Arc::new(AtomicBool::new(false));
-    let stdout_handle = spawn_reader(
+    let (stdout_handle, stdout_done) = spawn_reader(
         child.take_stdout(),
         Arc::clone(&stdout),
         Arc::clone(&over_limit),
     );
-    let stderr_handle = spawn_reader(
+    let (stderr_handle, stderr_done) = spawn_reader(
         child.take_stderr(),
         Arc::clone(&stderr),
         Arc::clone(&over_limit),
     );
 
+    let mut remembered: BTreeSet<u32> = BTreeSet::new();
+    let mut last_scan = Instant::now();
     let mut timed_out = false;
     let mut cancelled = false;
     let mut output_limit_exceeded = false;
     let status = loop {
+        if last_scan.elapsed() >= DESCENDANT_SCAN {
+            remembered.extend(descendants(child.pid));
+            last_scan = Instant::now();
+        }
         if interrupted() {
             cancelled = true;
-            child.terminate();
+            remembered.extend(descendants(child.pid));
+            child.terminate(&remembered);
             break child.wait();
         }
         if started.elapsed() >= spec.timeout {
             timed_out = true;
-            child.terminate();
+            remembered.extend(descendants(child.pid));
+            child.terminate(&remembered);
             break child.wait();
         }
         if over_limit.load(Ordering::SeqCst) {
             output_limit_exceeded = true;
-            child.terminate();
+            remembered.extend(descendants(child.pid));
+            child.terminate(&remembered);
             break child.wait();
         }
         match child.try_wait() {
-            Ok(Some(status)) => break Ok(status),
+            Ok(Some(status)) => {
+                // The leader is gone, but it may have left a background
+                // descendant behind. Stop the group and everything the
+                // snapshots remembered, then reap whatever is left.
+                remembered.extend(descendants(child.pid));
+                child.terminate(&remembered);
+                break Ok(status);
+            }
             Ok(None) => std::thread::sleep(Duration::from_millis(20)),
             Err(error) => {
-                child.terminate();
+                remembered.extend(descendants(child.pid));
+                child.terminate(&remembered);
                 break Err(error);
             }
         }
@@ -475,15 +627,22 @@ pub fn run_with(
         ))
     })?;
 
-    // The pipes close once the tree is gone, so both readers finish now.
-    let _ = stdout_handle.join();
-    let _ = stderr_handle.join();
+    // Never join the readers without a bound: an escaped descendant can keep a
+    // pipe open after the tree was stopped.
+    let mut output_incomplete = false;
+    for receiver in [stdout_done, stderr_done] {
+        if receiver.recv_timeout(READER_GRACE) == Err(RecvTimeoutError::Timeout) {
+            output_incomplete = true;
+        }
+    }
+    drop(stdout_handle);
+    drop(stderr_handle);
 
     let stdout_text = stdout.lock().expect("output capture").text();
     let stderr_text = stderr.lock().expect("output capture").text();
     let duration = started.elapsed();
     let exit_code = status.code();
-    let success = status.success() && !timed_out && !cancelled;
+    let success = status.success() && !timed_out && !cancelled && !output_limit_exceeded;
     let log = write_log(
         root,
         &RunLog {
@@ -508,6 +667,7 @@ pub fn run_with(
         timed_out,
         cancelled,
         output_limit_exceeded,
+        output_incomplete,
         stdout_tail: stdout_text,
         stderr_tail: stderr_text,
         duration_ms: duration.as_millis() as u64,
@@ -516,35 +676,113 @@ pub fn run_with(
     })
 }
 
+/// Creates the run-scoped HOME/temp/XDG/cache directories when they are used.
+fn prepare_run_directory(run_directory: &RunDirectory, isolated_home: bool) -> Result<()> {
+    let mut relative: Vec<&str> = vec!["uv-cache"];
+    if isolated_home {
+        relative.extend([
+            "home",
+            "home/.config",
+            "home/.local/share",
+            "home/.local/state",
+            "home/.local/bin",
+            "tmp",
+            "tmp/runtime",
+            "cache",
+        ]);
+        #[cfg(windows)]
+        relative.extend(["home/AppData/Roaming", "home/AppData/Local"]);
+    }
+    for directory in relative {
+        let path = run_directory.path.join(directory);
+        fs::create_dir_all(&path).map_err(|error| Error::io(path.display(), error))?;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let runtime = run_directory.path.join("tmp").join("runtime");
+        let _ = fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700));
+    }
+    Ok(())
+}
+
+/// Confirms every writable path is a canonical directory inside the root, and
+/// never the root itself, `runtimes/`, the root manifest or the lock file.
+pub fn validate_write_paths(root: &Root, paths: &[PathBuf]) -> Result<Vec<PathBuf>> {
+    let manifest = root.path.join(crate::root::ROOT_FILE);
+    let lock = root.path.join(crate::lock::LOCK_FILE);
+    let runtimes = root.path.join("runtimes");
+    let mut validated = Vec::new();
+    for path in paths {
+        let canonical = crate::platform::canonicalize(path)
+            .map_err(|error| Error::io(path.display(), error))?;
+        if canonical == root.path {
+            return Err(Error::Environment(format!(
+                "refusing to make the whole root writable to a child: {}",
+                canonical.display()
+            )));
+        }
+        if !canonical.starts_with(&root.path) {
+            return Err(Error::Environment(format!(
+                "refusing to make {} writable: it is outside the root {}",
+                canonical.display(),
+                root.path.display()
+            )));
+        }
+        if canonical == runtimes || canonical.starts_with(&runtimes) {
+            return Err(Error::Environment(format!(
+                "refusing to make {} writable: runtimes/ must stay read-only for children",
+                canonical.display()
+            )));
+        }
+        if canonical == manifest || canonical == lock {
+            return Err(Error::Environment(format!(
+                "refusing to make {} writable: root state must stay read-only for children",
+                canonical.display()
+            )));
+        }
+        if !canonical.is_dir() {
+            return Err(Error::Environment(format!(
+                "refusing to make {} writable: it is not a directory",
+                canonical.display()
+            )));
+        }
+        validated.push(canonical);
+    }
+    Ok(validated)
+}
+
 fn spawn_reader<R: Read + Send + 'static>(
     reader: Option<R>,
     capture: Arc<Mutex<Capture>>,
     over_limit: Arc<AtomicBool>,
-) -> std::thread::JoinHandle<()> {
-    std::thread::spawn(move || {
-        let Some(mut reader) = reader else {
-            return;
-        };
-        let mut buffer = [0u8; 8 * 1024];
-        loop {
-            match reader.read(&mut buffer) {
-                Ok(0) => break,
-                Ok(read) => {
-                    let mut capture = capture.lock().expect("output capture");
-                    capture.push(&buffer[..read]);
-                    if capture.total > OUTPUT_TOTAL_LIMIT {
-                        over_limit.store(true, Ordering::SeqCst);
+) -> (std::thread::JoinHandle<()>, Receiver<()>) {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let handle = std::thread::spawn(move || {
+        if let Some(mut reader) = reader {
+            let mut buffer = [0u8; 8 * 1024];
+            loop {
+                match reader.read(&mut buffer) {
+                    Ok(0) => break,
+                    Ok(read) => {
+                        let mut capture = capture.lock().expect("output capture");
+                        capture.push(&buffer[..read]);
+                        if capture.total > OUTPUT_TOTAL_LIMIT {
+                            over_limit.store(true, Ordering::SeqCst);
+                        }
                     }
+                    Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(_) => break,
                 }
-                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(_) => break,
             }
         }
-    })
+        let _ = sender.send(());
+    });
+    (handle, receiver)
 }
 
 /// One run's facts, written to `logs/` without stdin, file contents or
-/// environment values.
+/// environment values. The command arguments and the output tails are recorded.
 struct RunLog<'a> {
     label: &'a str,
     pid: u32,
@@ -604,27 +842,24 @@ fn write_log(root: &Root, log: &RunLog<'_>) -> Result<PathBuf> {
     Ok(path)
 }
 
-/// Locates an executable installed under `runtimes/<name>/<version>/`.
-pub fn runtime_binary(root: &Root, name: &str, binary: &str) -> Result<PathBuf> {
-    let directory = root.path.join("runtimes").join(name);
-    let versions = fs::read_dir(&directory).map_err(|error| {
-        Error::Environment(format!(
-            "{} is not installed; run `reinforce-kit tool install {name}` first ({error})",
-            name
-        ))
-    })?;
-    let mut candidates: Vec<PathBuf> = versions
-        .flatten()
-        .map(|entry| entry.path().join(binary))
-        .filter(|path| path.is_file())
-        .collect();
-    candidates.sort();
-    candidates.pop().ok_or_else(|| {
-        Error::Environment(format!(
-            "{} is not installed; run `reinforce-kit tool install {name}` first",
-            name
-        ))
-    })
+/// Locates the pinned executable of `tool` inside the root. Only the version
+/// named by the manifest is considered, so a higher-numbered directory planted
+/// in `runtimes/` can never be executed by accident.
+pub fn pinned_binary(root: &Root, tool: &tool::Tool) -> Result<PathBuf> {
+    let binary = if cfg!(windows) {
+        format!("{}.exe", tool.name)
+    } else {
+        tool.name.to_owned()
+    };
+    let path = tool::pinned_directory(root, tool).join(binary);
+    if path.is_file() {
+        Ok(path)
+    } else {
+        Err(Error::Environment(format!(
+            "{} {} is not installed; run `reinforce-kit tool install {} --yes` first",
+            tool.name, tool.version, tool.name
+        )))
+    }
 }
 
 #[cfg(test)]

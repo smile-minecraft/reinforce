@@ -26,6 +26,8 @@ pub struct RelocateOutcome {
     pub previous_root: String,
     pub root: String,
     pub root_id: String,
+    /// True when the path was already active and only the rebuild was retried.
+    pub retried: bool,
     pub environments: Vec<RebuildResult>,
     pub failed: usize,
 }
@@ -53,25 +55,26 @@ pub fn relocate(new_path: &Path) -> Result<RelocateOutcome> {
     // Opening the new path with the configured id rejects a different root at
     // the same place, which is the whole point of the check.
     let root = Root::open_at(&absolute, Some(config.root_id))?;
-    if root.path == config.root {
-        return Err(Error::Usage(format!(
-            "{} is already the active root",
-            root.path.display()
-        )));
-    }
+    // Re-running on the same path is the documented retry after a failed
+    // rebuild: the settings already point here, so only the environments are
+    // attempted again.
+    let retried = root.path == config.root;
     runner::prepare_directories(&root)?;
     let lock = RootLock::exclusive(&root)?;
-    let new_config = Config {
-        root: root.path.clone(),
-        root_id: root.root_id,
-    };
-    new_config.save()?;
+    if !retried {
+        let new_config = Config {
+            root: root.path.clone(),
+            root_id: root.root_id,
+        };
+        new_config.save()?;
+    }
     let environments = python::rebuild_all(&root, &lock);
     let failed = environments.iter().filter(|result| !result.rebuilt).count();
     Ok(RelocateOutcome {
         previous_root: config.root.display().to_string(),
         root: root.path.display().to_string(),
         root_id: root.root_id.to_string(),
+        retried,
         environments,
         failed,
     })

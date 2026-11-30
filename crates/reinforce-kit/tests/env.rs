@@ -68,6 +68,7 @@ fn install_fake_uv(root: &Root, bytes: &[u8]) -> TestServer {
         &HttpPolicy::loopback_for_tests(),
     )
     .expect("install the fake tool");
+    support::align_install_record(root, uv);
     server
 }
 

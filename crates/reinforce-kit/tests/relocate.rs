@@ -134,7 +134,7 @@ fn relocate_requires_a_configured_root() {
 }
 
 #[test]
-fn relocate_is_not_needed_for_the_current_path() {
+fn relocate_retries_the_rebuild_on_the_current_path() {
     let directory = tempdir("relocate-same");
     let config = directory.path().join("config.toml");
     let current = directory.path().join("root");
@@ -149,15 +149,11 @@ fn relocate_is_not_needed_for_the_current_path() {
             current.to_str().expect("path"),
         ],
     );
-    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    // Re-running on the active path is the documented retry, not a usage error.
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
     let json = stdout_json(&output);
-    assert!(
-        json["errors"][0]["message"]
-            .as_str()
-            .unwrap_or("")
-            .contains("already the active root"),
-        "{json}"
-    );
+    assert_eq!(json["retried"], true, "{json}");
+    assert_eq!(json["failed"], 0);
 }
 
 #[test]
@@ -210,6 +206,7 @@ exit 2
         &HttpPolicy::loopback_for_tests(),
     )
     .expect("install fake uv");
+    support::align_install_record(&root, uv);
 
     let lock = directory.path().join("requirements.txt");
     let lock_bytes = b"demo-package==1.0.0 --hash=sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n";

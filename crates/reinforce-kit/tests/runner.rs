@@ -40,6 +40,7 @@ fn install_fake_uv(root: &Root, name: &str, bytes: &[u8]) -> TestServer {
         &HttpPolicy::loopback_for_tests(),
     )
     .expect("install the fake tool");
+    support::align_install_record(root, uv);
     server
 }
 
@@ -115,10 +116,17 @@ fn the_child_sees_only_the_whitelisted_environment_and_writes_inside_the_root() 
         "XDG_CACHE_HOME={}",
         root.path.join("cache").join("xdg").display()
     )));
-    assert!(stdout.contains(&format!(
-        "UV_CACHE_DIR={}",
-        root.path.join("cache").join("uv").display()
-    )));
+    // A plain run gets a cache inside its own directory so it cannot poison
+    // what a later online install reads.
+    let uv_cache = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("UV_CACHE_DIR="))
+        .expect("UV_CACHE_DIR is set");
+    assert!(uv_cache.ends_with("/uv-cache"), "{uv_cache}");
+    assert!(
+        Path::new(uv_cache).starts_with(root.path.join("tmp")),
+        "the run cache must live under tmp/: {uv_cache}"
+    );
     assert!(stdout.contains("UV_PYTHON_PREFERENCE=only-managed"));
     for secret in [
         "secret-token-value",
@@ -237,13 +245,13 @@ fn a_timeout_kills_the_whole_process_tree() {
     let outcome = runner::run(
         &root,
         &sandbox,
-        &RunSpec {
+        &RunSpec::new(
             program,
             args,
-            label: "timeout-tree".to_owned(),
-            timeout: Duration::from_secs(1),
-            offline: false,
-        },
+            "timeout-tree".to_owned(),
+            Duration::from_secs(1),
+            false,
+        ),
     )
     .expect("run");
     assert!(outcome.timed_out, "{outcome:?}");
@@ -282,13 +290,13 @@ fn an_output_overrun_stops_the_child_and_keeps_the_tail() {
     let outcome = runner::run(
         &root,
         &sandbox,
-        &RunSpec {
+        &RunSpec::new(
             program,
             args,
-            label: "output-limit".to_owned(),
-            timeout: Duration::from_secs(120),
-            offline: false,
-        },
+            "output-limit".to_owned(),
+            Duration::from_secs(120),
+            false,
+        ),
     )
     .expect("run");
     assert!(outcome.output_limit_exceeded, "{outcome:?}");
@@ -383,14 +391,32 @@ fn the_sandbox_blocks_writes_outside_the_root_and_all_network_access() {
         // The redirected case is covered by `the_offline_gate_matches_the_measured_isolation`.
         return;
     }
-    let inside = root.path.join("tmp").join("inside-probe");
+    let probe_dir = root.path.join("tmp").join("probe-run");
+    fs::create_dir_all(&probe_dir).expect("probe run directory");
+    let inside = probe_dir.join("inside-probe");
+    let sibling = root.path.join("tmp").join("sibling-probe");
+    let root_file = root.path.join("reinforce-root.toml");
     let outside =
         std::env::temp_dir().join(format!(".reinforce-kit-test-probe-{}", std::process::id()));
     let _ = fs::remove_file(&outside);
+    let _ = fs::remove_file(&sibling);
     let executable = env!("CARGO_BIN_EXE_reinforce-kit");
+    let mut probe_args = sandbox.probe_arguments();
+    probe_args.extend([
+        "--inside".to_owned(),
+        inside.display().to_string(),
+        "--sibling".to_owned(),
+        sibling.display().to_string(),
+        "--root-file".to_owned(),
+        root_file.display().to_string(),
+        "--outside".to_owned(),
+        outside.display().to_string(),
+    ]);
     let (program, args) = sandbox.command(
+        &root,
+        std::slice::from_ref(&probe_dir),
         Path::new(executable),
-        &sandbox.probe_arguments(&inside, &outside),
+        &probe_args,
     );
     let status = std::process::Command::new(program)
         .args(args)
@@ -402,6 +428,10 @@ fn the_sandbox_blocks_writes_outside_the_root_and_all_network_access() {
     assert!(
         !outside.exists(),
         "the sandbox allowed a write outside the root"
+    );
+    assert!(
+        !sibling.exists(),
+        "the sandbox allowed a write inside the root but outside the run directory"
     );
     let _ = fs::remove_file(&outside);
 }

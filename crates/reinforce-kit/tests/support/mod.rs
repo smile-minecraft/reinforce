@@ -826,3 +826,29 @@ pub fn zip(files: &[(&str, &[u8])]) -> Vec<u8> {
     }
     writer.finish().expect("finish zip").into_inner()
 }
+
+/// Rewrites a fake installation's record so it claims this platform's pinned
+/// archive. The file hashes stay those of the fake binary; the strict record
+/// check only compares the archive identity, which production installs take
+/// from the manifest.
+pub fn align_install_record(root: &reinforce_kit::root::Root, tool: &reinforce_kit::tool::Tool) {
+    let source = reinforce_kit::tool::platform_source(tool).expect("a pinned platform source");
+    let path = reinforce_kit::tool::pinned_directory(root, tool).join("install.toml");
+    let text = fs::read_to_string(&path).expect("read the install record");
+    let mut value: toml::Value = toml::from_str(&text).expect("parse the install record");
+    let table = value.as_table_mut().expect("record table");
+    table.insert(
+        "target".to_owned(),
+        toml::Value::String(source.target.to_owned()),
+    );
+    table.insert(
+        "archive_sha256".to_owned(),
+        toml::Value::String(source.sha256.to_owned()),
+    );
+    table.insert(
+        "archive_bytes".to_owned(),
+        toml::Value::Integer(source.size as i64),
+    );
+    fs::write(&path, toml::to_string(&value).expect("serialize record"))
+        .expect("write the install record");
+}

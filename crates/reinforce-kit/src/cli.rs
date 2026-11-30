@@ -80,6 +80,9 @@ enum Command {
         /// Delete instead of only listing what would be deleted.
         #[arg(long)]
         yes: bool,
+        /// Also delete cache/uv, which offline environment rebuilds depend on.
+        #[arg(long)]
+        include_uv_cache: bool,
     },
     /// Report this machine and the engines it could use.
     Doctor {
@@ -102,6 +105,12 @@ enum Command {
     InternalSandboxProbe {
         #[arg(long)]
         inside: PathBuf,
+        /// A path inside the root but outside the writable run directory.
+        #[arg(long)]
+        sibling: PathBuf,
+        /// The root manifest, which must stay read-only.
+        #[arg(long)]
+        root_file: PathBuf,
         #[arg(long)]
         outside: PathBuf,
         /// The parent's network namespace on Linux; proves bwrap isolation.
@@ -217,16 +226,27 @@ pub fn run() -> i32 {
         Command::Check { path, bundle } => check_command(path, bundle),
         Command::Build { path, out } => build(path, out),
         Command::Root { command } => root_command(command),
-        Command::Gc { yes } => gc_command(yes),
+        Command::Gc {
+            yes,
+            include_uv_cache,
+        } => gc_command(yes, include_uv_cache),
         Command::Doctor { facts } => doctor_command(facts),
         Command::Tool { command } => tool_command(command),
         Command::Env { command } => env_command(command),
         Command::InternalSandboxProbe {
             inside,
+            sibling,
+            root_file,
             outside,
             parent_netns,
         } => {
-            return match sandbox::probe_inside(&inside, &outside, parent_netns.as_deref()) {
+            return match sandbox::probe_inside(
+                &inside,
+                &sibling,
+                &root_file,
+                &outside,
+                parent_netns.as_deref(),
+            ) {
                 Ok(()) => 0,
                 Err(message) => {
                     eprintln!("sandbox probe: {message}");
@@ -467,7 +487,7 @@ fn root_status(command: &str) -> Outcome {
     }
 }
 
-fn gc_command(yes: bool) -> Outcome {
+fn gc_command(yes: bool, include_uv_cache: bool) -> Outcome {
     let root = match Root::open() {
         Ok(root) => root,
         Err(error) => return error_outcome("gc", error),
@@ -482,7 +502,7 @@ fn gc_command(yes: bool) -> Outcome {
     } else {
         None
     };
-    let plan = match gc::plan(&root) {
+    let plan = match gc::plan(&root, include_uv_cache) {
         Ok(plan) => plan,
         Err(error) => return error_outcome("gc", error),
     };
@@ -490,7 +510,11 @@ fn gc_command(yes: bool) -> Outcome {
     if !yes {
         let items = plan.items();
         let bytes = plan.bytes();
+        let retained = &plan.retained;
         let mut human = Vec::new();
+        for kept in retained {
+            human.push(format!("retained: {} ({})", kept.path, kept.reason));
+        }
         if items.is_empty() {
             human.push("reinforce-kit gc: nothing to delete".to_owned());
         } else {
@@ -515,16 +539,21 @@ fn gc_command(yes: bool) -> Outcome {
                 "dry_run": true,
                 "items": items,
                 "bytes": bytes,
+                "retained": retained,
             }),
             human,
         );
     }
+    let retained = plan.retained.clone();
     let removed = match gc::apply(&root, &plan) {
         Ok(removed) => removed,
         Err(error) => return error_outcome("gc", error),
     };
     let bytes: u64 = removed.iter().map(|item| item.bytes).sum();
     let mut human = Vec::new();
+    for kept in &retained {
+        human.push(format!("retained: {} ({})", kept.path, kept.reason));
+    }
     if removed.is_empty() {
         human.push("reinforce-kit gc: nothing to delete".to_owned());
     } else {
@@ -549,6 +578,7 @@ fn gc_command(yes: bool) -> Outcome {
             "dry_run": false,
             "items": removed,
             "bytes": bytes,
+            "retained": retained,
         }),
         human,
     )
@@ -765,7 +795,7 @@ fn tool_verify(name: Option<&str>) -> Outcome {
     let mut problems = 0usize;
     let mut human = Vec::new();
     for tool in selected {
-        match tool::verify(&root, tool) {
+        match tool::verify_pinned(&root, tool) {
             Ok(report) => {
                 if report.ok() {
                     human.push(format!(
@@ -849,7 +879,13 @@ fn tool_run(
         Ok(root) => root,
         Err(error) => return error_outcome("tool run", error),
     };
-    let sandbox = Sandbox::detect(&root);
+    // The sandbox is an offline feature: a normal run needs the network, so it
+    // only redirects the environment.
+    let sandbox = if offline {
+        Sandbox::detect(&root)
+    } else {
+        Sandbox::redirected("a run with network access only redirects the environment")
+    };
     if offline && sandbox.isolation() != Isolation::Sandboxed && !allow_redirected {
         return error_outcome(
             "tool run",
@@ -860,9 +896,9 @@ fn tool_run(
             )),
         );
     }
-    match tool::verify(&root, tool) {
+    match tool::verify_pinned(&root, tool) {
         Ok(report) if report.ok() => {}
-        // Let `runtime_binary` explain a missing installation.
+        // Let `pinned_binary` explain a missing installation.
         Ok(report) if !report.installed => {}
         Ok(report) => {
             return error_outcome(
@@ -877,17 +913,17 @@ fn tool_run(
         }
         Err(error) => return error_outcome("tool run", error),
     }
-    let program = match runner::runtime_binary(&root, tool.name, binary_name(tool.name)) {
+    let program = match runner::pinned_binary(&root, tool) {
         Ok(program) => program,
         Err(error) => return error_outcome("tool run", error),
     };
-    let spec = runner::RunSpec {
+    let spec = runner::RunSpec::new(
         program,
-        args: args.to_vec(),
-        label: format!("tool-{}", tool.name),
-        timeout: Duration::from_secs(timeout_seconds),
+        args.to_vec(),
+        format!("tool-{}", tool.name),
+        Duration::from_secs(timeout_seconds),
         offline,
-    };
+    );
     match runner::run(&root, &sandbox, &spec) {
         Ok(outcome) => {
             let redirected = outcome.isolation == Isolation::Redirected;
@@ -929,12 +965,22 @@ fn tool_run(
                 human.push("interrupted; the whole process tree was stopped".to_owned());
             }
             if outcome.output_limit_exceeded {
-                human.push("output limit exceeded; the whole process tree was stopped".to_owned());
+                human.push("output limit exceeded; the process tree was stopped".to_owned());
             }
+            if outcome.output_incomplete {
+                human.push(
+                    "output may be incomplete: a descendant kept a pipe open after the tree was stopped"
+                        .to_owned(),
+                );
+            }
+            // A child's own exit status is data, not this CLI's vocabulary:
+            // any non-zero child becomes exit 1 and its code stays in the JSON.
             let exit = if outcome.timed_out || outcome.cancelled || outcome.output_limit_exceeded {
                 3
+            } else if outcome.success {
+                0
             } else {
-                outcome.exit_code.unwrap_or(3)
+                1
             };
             Outcome {
                 exit,
@@ -947,6 +993,7 @@ fn tool_run(
                     "timed_out": outcome.timed_out,
                     "cancelled": outcome.cancelled,
                     "output_limit_exceeded": outcome.output_limit_exceeded,
+                    "output_incomplete": outcome.output_incomplete,
                     "stdout": outcome.stdout_tail,
                     "stderr": outcome.stderr_tail,
                     "duration_ms": outcome.duration_ms,
@@ -960,14 +1007,6 @@ fn tool_run(
             }
         }
         Err(error) => error_outcome("tool run", error),
-    }
-}
-
-fn binary_name(tool: &str) -> &'static str {
-    match (tool, cfg!(windows)) {
-        ("uv", true) => "uv.exe",
-        ("uv", false) => "uv",
-        _ => "uv",
     }
 }
 

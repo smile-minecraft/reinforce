@@ -70,18 +70,6 @@ pub struct EnvironmentState {
     pub problem: Option<String>,
 }
 
-fn executable(name: &str) -> &str {
-    if cfg!(windows) {
-        match name {
-            "uv" => "uv.exe",
-            "python" => "python.exe",
-            other => other,
-        }
-    } else {
-        name
-    }
-}
-
 /// Installs `name` from a hashed lock file.
 pub fn install(
     root: &Root,
@@ -312,27 +300,31 @@ fn build(root: &Root, request: BuildRequest<'_>, root_lock: &RootLock) -> Result
         Sandbox::redirected("installing an environment needs network access to download packages")
     };
 
-    let venv = runner::run_with(
-        root,
-        &sandbox,
-        &RunSpec {
-            program: uv.clone(),
-            args: vec![
-                "venv".to_owned(),
-                "--python".to_owned(),
-                python.to_owned(),
-                staging.display().to_string(),
-            ],
-            label: format!("env-{name}-venv"),
-            timeout: if offline {
-                REBUILD_TIMEOUT
-            } else {
-                INSTALL_TIMEOUT
-            },
-            offline,
+    // The uv cache is the only source for an offline rebuild, so installs and
+    // rebuilds share the root's cache. A sandboxed rebuild may write only its
+    // staging directory and that cache.
+    let cache = root.path.join("cache").join("uv");
+    let mut venv_spec = RunSpec::new(
+        uv.clone(),
+        vec![
+            "venv".to_owned(),
+            "--python".to_owned(),
+            python.to_owned(),
+            staging.display().to_string(),
+        ],
+        format!("env-{name}-venv"),
+        if offline {
+            REBUILD_TIMEOUT
+        } else {
+            INSTALL_TIMEOUT
         },
-        root_lock,
-    )?;
+        offline,
+    );
+    venv_spec.uv_cache = Some(cache.clone());
+    if offline {
+        venv_spec.write_paths = vec![staging.clone(), cache.clone()];
+    }
+    let venv = runner::run_with(root, &sandbox, &venv_spec, root_lock)?;
     require_success(&venv, "uv venv")?;
 
     fs::write(&lock_path, lock).map_err(|error| Error::io(lock_path.display(), error))?;
@@ -344,29 +336,30 @@ fn build(root: &Root, request: BuildRequest<'_>, root_lock: &RootLock) -> Result
             root.path.join("runtimes").join("python").display()
         )));
     }
-    let sync = runner::run_with(
-        root,
-        &sandbox,
-        &RunSpec {
-            program: uv,
-            args: vec![
-                "pip".to_owned(),
-                "sync".to_owned(),
-                "--require-hashes".to_owned(),
-                "--python".to_owned(),
-                interpreter.display().to_string(),
-                lock_path.display().to_string(),
-            ],
-            label: format!("env-{name}-sync"),
-            timeout: if offline {
-                REBUILD_TIMEOUT
-            } else {
-                INSTALL_TIMEOUT
-            },
-            offline,
+    let mut sync_spec = RunSpec::new(
+        uv,
+        vec![
+            "pip".to_owned(),
+            "sync".to_owned(),
+            "--require-hashes".to_owned(),
+            "--no-build".to_owned(),
+            "--python".to_owned(),
+            interpreter.display().to_string(),
+            lock_path.display().to_string(),
+        ],
+        format!("env-{name}-sync"),
+        if offline {
+            REBUILD_TIMEOUT
+        } else {
+            INSTALL_TIMEOUT
         },
-        root_lock,
-    )?;
+        offline,
+    );
+    sync_spec.uv_cache = Some(cache);
+    if offline {
+        sync_spec.write_paths = vec![staging.clone(), sync_spec.uv_cache.clone().expect("cache")];
+    }
+    let sync = runner::run_with(root, &sandbox, &sync_spec, root_lock)?;
     require_success(&sync, "uv pip sync")?;
 
     let manifest = EnvironmentManifest {
@@ -421,14 +414,19 @@ fn require_success(outcome: &runner::RunOutcome, what: &str) -> Result<()> {
     )))
 }
 
+/// The pinned uv, after its file hashes and its record were confirmed. Called
+/// while the root lock is held, before anything is executed.
 fn installed_uv(root: &Root) -> Result<PathBuf> {
     let uv_tool = tool::find("uv").expect("uv is in the manifest");
-    runner::runtime_binary(root, "uv", executable("uv")).map_err(|_| {
-        Error::Environment(format!(
-            "uv {} is not installed; run `reinforce-kit tool install uv --yes` first",
-            uv_tool.version
-        ))
-    })
+    let report = tool::verify_pinned(root, uv_tool)?;
+    if !report.ok() {
+        return Err(Error::Environment(format!(
+            "uv {} failed verification and was not executed: {}",
+            uv_tool.version,
+            report.problems.join("; ")
+        )));
+    }
+    runner::pinned_binary(root, uv_tool)
 }
 
 fn read_manifest(directory: &Path) -> Result<EnvironmentManifest> {
@@ -494,28 +492,46 @@ fn check_lock(lock: &[u8], path: &Path) -> Result<usize> {
         ))
     })?;
     let mut requirements = 0usize;
+    let mut logical = String::new();
     for raw in text.lines() {
         let line = raw.trim_end();
-        if line.trim().is_empty() || line.trim_start().starts_with('#') {
+        let continued = line.ends_with('\\');
+        let part = line.strip_suffix('\\').unwrap_or(line).trim();
+        if !part.is_empty() {
+            if !logical.is_empty() {
+                logical.push(' ');
+            }
+            logical.push_str(part);
+        }
+        if continued {
             continue;
         }
-        // Backslash continuations and indented `--hash` lines belong to the
-        // requirement above them, which already carried a hash.
-        if line.ends_with('\\') || raw.starts_with(' ') || raw.starts_with('\t') {
+        if logical.trim().is_empty() {
             continue;
         }
-        if line.starts_with('-') {
-            // Options such as `--index-url` are allowed but never carry a hash.
+        let entry = std::mem::take(&mut logical);
+        let entry = entry.trim();
+        if entry.starts_with('#') {
+            continue;
+        }
+        if entry.starts_with('-') {
+            check_option(entry, path)?;
             continue;
         }
         requirements += 1;
-        if !line.contains("--hash=sha256:") && !line.contains("--hash sha256:") {
+        if !has_hash(entry) {
             return Err(Error::Usage(format!(
-                "{}: the requirement `{}` has no SHA-256 hash; use a fully hashed lock",
-                path.display(),
-                line.trim()
+                "{}: the requirement `{entry}` has no SHA-256 hash; use a fully hashed lock",
+                path.display()
             )));
         }
+        check_requirement(entry, path)?;
+    }
+    if !logical.trim().is_empty() {
+        return Err(Error::Usage(format!(
+            "{} ends with a dangling continuation line",
+            path.display()
+        )));
     }
     if requirements == 0 {
         return Err(Error::Usage(format!(
@@ -526,6 +542,90 @@ fn check_lock(lock: &[u8], path: &Path) -> Result<usize> {
     Ok(requirements)
 }
 
+fn has_hash(entry: &str) -> bool {
+    entry.contains("--hash=sha256:") || entry.contains("--hash sha256:")
+}
+
+/// Only index locations may appear as options, they must be HTTPS and they must
+/// not carry credentials.
+fn check_option(entry: &str, path: &Path) -> Result<()> {
+    let (name, value) = entry
+        .split_once('=')
+        .or_else(|| {
+            let mut parts = entry.splitn(2, ' ');
+            match (parts.next(), parts.next()) {
+                (Some(name), Some(value)) => Some((name, value.trim())),
+                _ => None,
+            }
+        })
+        .ok_or_else(|| {
+            Error::Usage(format!(
+                "{}: unsupported option `{entry}`; only --index-url and --extra-index-url are allowed",
+                path.display()
+            ))
+        })?;
+    if name != "--index-url" && name != "--extra-index-url" {
+        return Err(Error::Usage(format!(
+            "{}: unsupported option `{name}`; only --index-url and --extra-index-url are allowed",
+            path.display()
+        )));
+    }
+    let url = url::Url::parse(value).map_err(|error| {
+        Error::Usage(format!(
+            "{}: `{name}` is not a URL: {error}",
+            path.display()
+        ))
+    })?;
+    if url.scheme() != "https" {
+        return Err(Error::Usage(format!(
+            "{}: `{name}` must use HTTPS",
+            path.display()
+        )));
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(Error::Usage(format!(
+            "{}: `{name}` must not contain credentials",
+            path.display()
+        )));
+    }
+    Ok(())
+}
+
+/// Refuses local paths, editable installs, VCS and direct URL requirements: a
+/// hashed lock only names distributions from an index.
+fn check_requirement(entry: &str, path: &Path) -> Result<()> {
+    let lowered = entry.to_ascii_lowercase();
+    let trimmed = entry.trim_start();
+    let local_prefix = trimmed.starts_with('.')
+        || trimmed.starts_with('/')
+        || trimmed.starts_with('~')
+        || trimmed.starts_with('\\');
+    let direct_url = lowered.contains("://")
+        || lowered.contains("@ http")
+        || lowered.contains("@ git+")
+        || lowered.contains("@ file:")
+        || trimmed.contains('=')
+            && [
+                "git+",
+                "hg+",
+                "svn+",
+                "bzr+",
+                "file:",
+                "--editable",
+                "-e ",
+                "-r ",
+                "-c ",
+            ]
+            .iter()
+            .any(|prefix| lowered.starts_with(prefix));
+    if local_prefix || direct_url || lowered.starts_with("file:") {
+        return Err(Error::Usage(format!(
+            "{}: `{entry}` is not an index requirement; local paths, editable installs, VCS and direct URLs are not allowed",
+            path.display()
+        )));
+    }
+    Ok(())
+}
 fn hex_sha256(bytes: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(bytes);
@@ -544,8 +644,38 @@ mod tests {
     #[test]
     fn a_lock_without_hashes_is_refused() {
         let path = Path::new("requirements.txt");
+        let mut credentialed = String::from("--index-url https://user:");
+        credentialed.push_str("pw");
+        credentialed.push_str("@pypi.org/simple\npkg==1.0 --hash=sha256:aa\n");
+        assert!(check_lock(credentialed.as_bytes(), path).is_err());
         assert!(check_lock(b"requests==2.32.0\n", path).is_err());
         assert!(check_lock(b"requests==2.32.0 --hash=sha256:abc\n", path).is_ok());
+    }
+
+    #[test]
+    fn lock_options_and_direct_references_are_refused() {
+        let path = Path::new("requirements.txt");
+        assert!(
+            check_lock(
+                b"--index-url https://pypi.org/simple\npkg==1.0 --hash=sha256:aa\n",
+                path
+            )
+            .is_ok()
+        );
+        for bad in [
+            &b"--index-url http://pypi.org/simple\npkg==1.0 --hash=sha256:aa\n"[..],
+            &b"-r other.txt\n"[..],
+            &b"--find-links https://example.com\npkg==1.0 --hash=sha256:aa\n"[..],
+            &b"pkg @ https://example.com/pkg.whl --hash=sha256:aa\n"[..],
+            &b"git+https://example.com/repo#egg=pkg\n"[..],
+            &b"./local.whl --hash=sha256:aa\n"[..],
+        ] {
+            assert!(
+                check_lock(bad, path).is_err(),
+                "{:?}",
+                String::from_utf8_lossy(bad)
+            );
+        }
     }
 
     #[test]

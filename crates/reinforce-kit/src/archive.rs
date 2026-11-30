@@ -68,11 +68,11 @@ fn extract_tar_gz(archive: &Path, destination: &Path) -> Result<()> {
             .map_err(|error| Error::Environment(format!("{}: {error}", archive.display())))?
             .into_owned();
         let relative = safe_relative(&path, archive)?;
-        if !seen.insert(relative.clone()) {
+        if !seen.insert(folded(&relative)) {
             return Err(refuse(
                 archive,
                 &path,
-                "the archive contains this path twice",
+                "the archive contains this path twice or another path that differs only by case",
             ));
         }
         if kind.is_dir() {
@@ -98,7 +98,7 @@ fn extract_tar_gz(archive: &Path, destination: &Path) -> Result<()> {
                 parent.strip_prefix(destination).unwrap_or(parent),
             )?;
         }
-        copy_entry(&mut entry, &target, archive, &path)?;
+        copy_limited(&mut entry, &target, size, archive, &path)?;
     }
     Ok(())
 }
@@ -118,11 +118,11 @@ fn extract_zip(archive: &Path, destination: &Path) -> Result<()> {
             .map_err(|error| Error::Environment(format!("{}: {error}", archive.display())))?;
         let raw = PathBuf::from(name.as_ref());
         let relative = safe_relative(&raw, archive)?;
-        if !seen.insert(relative.clone()) {
+        if !seen.insert(folded(&relative)) {
             return Err(refuse(
                 archive,
                 &raw,
-                "the archive contains this path twice",
+                "the archive contains this path twice or another path that differs only by case",
             ));
         }
         if entry.is_dir() {
@@ -177,23 +177,59 @@ fn add_size(archive: &Path, path: &Path, total: u64, size: u64) -> Result<u64> {
     Ok(total)
 }
 
-fn copy_entry<R: Read>(entry: &mut R, target: &Path, archive: &Path, path: &Path) -> Result<()> {
+/// Copies at most `size` bytes and refuses a stream that is shorter or longer
+/// than its declared size, so a lying header cannot place extra bytes.
+fn copy_limited<R: Read>(
+    entry: &mut R,
+    target: &Path,
+    size: u64,
+    archive: &Path,
+    path: &Path,
+) -> Result<()> {
     let mut file = fs::File::create(target).map_err(|error| Error::io(target.display(), error))?;
-    let copied = std::io::copy(entry, &mut file);
+    let copied = {
+        let mut limited = entry.take(size);
+        std::io::copy(&mut limited, &mut file)
+    };
+    let synced = file.sync_all();
     drop(file);
     match copied {
-        Ok(_) => {
-            file_permissions(target);
-            Ok(())
+        Ok(copied) if copied == size => {}
+        Ok(copied) => {
+            let _ = fs::remove_file(target);
+            return Err(refuse(
+                archive,
+                path,
+                &format!("the entry is shorter than its declared {size} bytes (wrote {copied})"),
+            ));
         }
-        Err(error) => Err(refuse(
+        Err(error) => {
+            let _ = fs::remove_file(target);
+            return Err(refuse(
+                archive,
+                path,
+                &format!("cannot write the entry: {error}"),
+            ));
+        }
+    }
+    synced.map_err(|error| Error::io(target.display(), error))?;
+    let mut extra = [0u8; 1];
+    if entry.read(&mut extra).unwrap_or(0) > 0 {
+        let _ = fs::remove_file(target);
+        return Err(refuse(
             archive,
             path,
-            &format!("cannot write the entry: {error}"),
-        )),
+            "the entry is longer than its declared size",
+        ));
     }
+    file_permissions(target);
+    Ok(())
 }
 
+/// Lower-cased comparison key for duplicate detection.
+fn folded(relative: &Path) -> String {
+    relative.to_string_lossy().replace('\\', "/").to_lowercase()
+}
 /// Marks an unpacked regular file executable on Unix. Tools ship as binaries;
 /// the mode recorded in the archive is not trusted beyond this bit.
 #[cfg(unix)]
@@ -238,6 +274,21 @@ fn safe_relative(path: &Path, archive: &Path) -> Result<PathBuf> {
             Component::Normal(name) => {
                 if name.is_empty() {
                     return Err(refuse(archive, path, "the entry name is empty"));
+                }
+                let text = name.to_string_lossy();
+                if text.ends_with('.') || text.ends_with(' ') {
+                    return Err(refuse(
+                        archive,
+                        path,
+                        "entry names must not end with a dot or a space",
+                    ));
+                }
+                if crate::workspace::is_windows_reserved(&text) {
+                    return Err(refuse(
+                        archive,
+                        path,
+                        "the entry name is reserved on Windows",
+                    ));
                 }
                 depth += 1;
                 if depth > MAX_DEPTH {
@@ -360,6 +411,59 @@ mod tests {
             .expect_err("links must be refused");
         assert!(error.to_string().contains("regular files"), "{error}");
         assert!(!link_destination.exists());
+    }
+
+    #[test]
+    fn case_insensitive_duplicates_and_reserved_names_are_refused() {
+        use zip::write::SimpleFileOptions;
+        let directory = tempfile::tempdir().expect("temp dir");
+        let write_zip = |name: &str, entries: &[(&str, &[u8])]| {
+            let archive = directory.path().join(name);
+            let file = fs::File::create(&archive).expect("create zip");
+            let mut writer = zip::ZipWriter::new(file);
+            for (path, bytes) in entries {
+                writer
+                    .start_file(*path, SimpleFileOptions::default())
+                    .expect("start entry");
+                writer.write_all(bytes).expect("write entry");
+            }
+            writer.finish().expect("finish zip");
+            archive
+        };
+        let duplicate = write_zip("duplicate.zip", &[("Tool/a", b"x"), ("tool/a", b"y")]);
+        let error = extract(
+            &duplicate,
+            ArchiveFormat::Zip,
+            &directory.path().join("duplicate-out"),
+        )
+        .expect_err("case-only duplicates must be refused");
+        assert!(
+            error.to_string().contains("differs only by case"),
+            "{error}"
+        );
+
+        let reserved = write_zip("reserved.zip", &[("CON.txt", b"x")]);
+        let error = extract(
+            &reserved,
+            ArchiveFormat::Zip,
+            &directory.path().join("reserved-out"),
+        )
+        .expect_err("reserved names must be refused");
+        assert!(error.to_string().contains("reserved on Windows"), "{error}");
+    }
+
+    #[test]
+    fn copy_limited_rejects_shorter_and_longer_streams() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let archive = Path::new("tool.zip");
+        let target = directory.path().join("out");
+        let error = copy_limited(&mut &b"abcd"[..], &target, 2, archive, Path::new("x"))
+            .expect_err("extra bytes must be refused");
+        assert!(error.to_string().contains("longer"), "{error}");
+        let error = copy_limited(&mut &b"a"[..], &target, 3, archive, Path::new("x"))
+            .expect_err("missing bytes must be refused");
+        assert!(error.to_string().contains("shorter"), "{error}");
+        copy_limited(&mut &b"ab"[..], &target, 2, archive, Path::new("x")).expect("exact size");
     }
 
     #[test]

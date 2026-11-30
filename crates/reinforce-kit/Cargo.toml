@@ -26,6 +26,9 @@ tar = "0.4"
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 # Ctrl-C must stop a child process tree instead of leaving it orphaned.
 ctrlc = "3"
+# Standards-compliant URL parsing for download and lock-file checks: a
+# hand-written splitter cannot see userinfo or a non-default port.
+url = "2"
 # Strips the Windows `\\?\` prefix from canonical paths when the plain form is
 # still valid, so stored paths stay usable by other programs.
 dunce = "1"

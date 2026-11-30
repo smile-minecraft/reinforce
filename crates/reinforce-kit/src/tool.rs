@@ -351,14 +351,53 @@ pub fn install_from(
     })
 }
 
-/// Verifies an installed tool by re-hashing every recorded file.
-pub fn verify(root: &Root, tool: &Tool) -> Result<VerifyReport> {
-    let directory = root
-        .path
+/// The directory the manifest pins for `tool`; no other version is ever used.
+pub fn pinned_directory(root: &Root, tool: &Tool) -> PathBuf {
+    root.path
         .join("runtimes")
         .join(tool.name)
-        .join(tool.version);
-    verify_dir(&directory, tool)
+        .join(tool.version)
+}
+
+/// Verifies an installed tool by re-hashing every recorded file.
+pub fn verify(root: &Root, tool: &Tool) -> Result<VerifyReport> {
+    verify_dir(&pinned_directory(root, tool), tool)
+}
+
+/// `verify`, plus the requirements an executable must meet: the record must
+/// name this platform's pinned archive. A file set that hashes correctly but
+/// came from another target (or another archive) is not the pinned tool.
+pub fn verify_pinned(root: &Root, tool: &Tool) -> Result<VerifyReport> {
+    let mut report = verify(root, tool)?;
+    if !report.ok() {
+        return Ok(report);
+    }
+    let Some(record) = read_installed_record(root, tool)? else {
+        report
+            .problems
+            .push("the installation has no readable record".to_owned());
+        return Ok(report);
+    };
+    let source = platform_source(tool)?;
+    if record.target != source.target {
+        report.problems.push(format!(
+            "the installation was built for {} but this platform uses {}",
+            record.target, source.target
+        ));
+    }
+    if record.archive_sha256 != source.sha256 {
+        report.problems.push(format!(
+            "the installation records archive {} instead of the pinned {}",
+            record.archive_sha256, source.sha256
+        ));
+    }
+    if record.archive_bytes != source.size {
+        report.problems.push(format!(
+            "the installation records {} archive bytes instead of the pinned {}",
+            record.archive_bytes, source.size
+        ));
+    }
+    Ok(report)
 }
 
 fn verify_dir(directory: &Path, tool: &Tool) -> Result<VerifyReport> {

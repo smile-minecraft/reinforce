@@ -6,6 +6,8 @@
 //! bytes are only handed to the extractor after their SHA-256 matches the value
 //! pinned in the manifest.
 //!
+//! URLs are parsed with the `url` crate, so userinfo (`https://github.com@evil`)
+//! and non-default ports are rejected instead of being read as a host name.
 //! Tests may point the same code at a loopback HTTP server through
 //! [`HttpPolicy::loopback_for_tests`], which is a library API only. The CLI has
 //! no flag or environment variable that weakens these rules.
@@ -16,6 +18,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
+use url::Url;
 
 use crate::error::{Error, Result};
 
@@ -120,9 +123,8 @@ fn download_bytes(download: &Download, policy: &HttpPolicy) -> Result<Vec<u8>> {
         .build();
     let agent = ureq::Agent::new_with_config(config);
     let deadline = Instant::now() + policy.timeout;
-    let mut current = download.url.clone();
+    let mut current = check_url(&download.url, policy)?;
     for _ in 0..=MAX_REDIRECTS {
-        check_url(&current, policy)?;
         if Instant::now() >= deadline {
             return Err(Error::Environment(format!(
                 "downloading {} took longer than {} seconds",
@@ -131,7 +133,7 @@ fn download_bytes(download: &Download, policy: &HttpPolicy) -> Result<Vec<u8>> {
             )));
         }
         let mut response = agent
-            .get(&current)
+            .get(current.as_str())
             .call()
             .map_err(|error| Error::Environment(format!("cannot download {current}: {error}")))?;
         let status = response.status().as_u16();
@@ -146,7 +148,12 @@ fn download_bytes(download: &Download, policy: &HttpPolicy) -> Result<Vec<u8>> {
                         "{current} answered {status} without a Location header"
                     ))
                 })?;
-            current = resolve(&current, &location)?;
+            current = current.join(&location).map_err(|error| {
+                Error::Environment(format!(
+                    "{current} redirected to `{location}`, which is not a URL: {error}"
+                ))
+            })?;
+            check_url(current.as_str(), policy)?;
             continue;
         }
         if status != 200 {
@@ -205,107 +212,59 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 /// Rejects a URL that would escape the HTTPS-only, allowlisted transport.
-fn check_url(url: &str, policy: &HttpPolicy) -> Result<()> {
-    let Some(parts) = split(url) else {
+fn check_url(raw: &str, policy: &HttpPolicy) -> Result<Url> {
+    let url = Url::parse(raw)
+        .map_err(|error| Error::Environment(format!("{raw} is not an absolute URL: {error}")))?;
+    if !url.username().is_empty() || url.password().is_some() {
         return Err(Error::Environment(format!(
-            "{url} is not an absolute http(s) URL"
+            "{raw} contains credentials, which downloads never accept"
         )));
-    };
-    let loopback = is_loopback(&parts.host);
-    match parts.scheme.as_str() {
+    }
+    let host = url
+        .host_str()
+        .ok_or_else(|| Error::Environment(format!("{raw} has no host")))?
+        .to_ascii_lowercase();
+    let loopback = is_loopback(&host);
+    match url.scheme() {
         "https" => {}
         "http" if loopback && policy.allow_loopback_http => {}
         "http" => {
             return Err(Error::Environment(format!(
-                "{url} uses plain HTTP; downloads are HTTPS only"
+                "{raw} uses plain HTTP; downloads are HTTPS only"
             )));
         }
         other => {
             return Err(Error::Environment(format!(
-                "{url} uses the unsupported scheme `{other}`"
+                "{raw} uses the unsupported scheme `{other}`"
             )));
         }
     }
-    if !loopback && !ALLOWED_HOSTS.contains(&parts.host.as_str()) {
+    if let Some(port) = url.port() {
+        // `Url::port` is None for the scheme's default port, so a value here is
+        // always a non-default port.
+        if !(loopback && policy.allow_loopback_http) {
+            return Err(Error::Environment(format!(
+                "{raw} uses the non-default port {port}; downloads use the standard port"
+            )));
+        }
+    }
+    if loopback {
+        if !policy.allow_loopback_http {
+            return Err(Error::Environment(format!(
+                "{raw} points at a loopback host, which only tests may download from"
+            )));
+        }
+    } else if !ALLOWED_HOSTS.contains(&host.as_str()) {
         return Err(Error::Environment(format!(
-            "{url} points at `{}`, which is not on the download allowlist ({})",
-            parts.host,
+            "{raw} points at `{host}`, which is not on the download allowlist ({})",
             ALLOWED_HOSTS.join(", ")
         )));
     }
-    Ok(())
-}
-
-#[derive(Debug)]
-struct UrlParts {
-    scheme: String,
-    authority: String,
-    host: String,
-    path: String,
-}
-
-fn split(url: &str) -> Option<UrlParts> {
-    let (scheme, rest) = url.split_once("://")?;
-    if scheme.is_empty() || rest.is_empty() {
-        return None;
-    }
-    let (authority, path) = match rest.find('/') {
-        Some(index) => (&rest[..index], &rest[index..]),
-        None => (rest, "/"),
-    };
-    if authority.is_empty() {
-        return None;
-    }
-    let host = if let Some(end) = authority.strip_prefix('[') {
-        let (host, _) = end.split_once(']')?;
-        host.to_ascii_lowercase()
-    } else {
-        authority
-            .split(':')
-            .next()
-            .unwrap_or_default()
-            .to_ascii_lowercase()
-    };
-    if host.is_empty() {
-        return None;
-    }
-    Some(UrlParts {
-        scheme: scheme.to_ascii_lowercase(),
-        authority: authority.to_owned(),
-        host,
-        path: path.to_owned(),
-    })
+    Ok(url)
 }
 
 fn is_loopback(host: &str) -> bool {
     matches!(host, "127.0.0.1" | "localhost" | "::1")
-}
-
-fn resolve(base: &str, location: &str) -> Result<String> {
-    if location.starts_with("http://") || location.starts_with("https://") {
-        return Ok(location.to_owned());
-    }
-    let parts =
-        split(base).ok_or_else(|| Error::Environment(format!("{base} is not an absolute URL")))?;
-    if location.starts_with("//") {
-        return Err(Error::Environment(format!(
-            "{base} redirected to the protocol-relative URL {location}"
-        )));
-    }
-    if location.starts_with('/') {
-        return Ok(format!(
-            "{}://{}{}",
-            parts.scheme, parts.authority, location
-        ));
-    }
-    let directory = match parts.path.rfind('/') {
-        Some(index) => &parts.path[..=index],
-        None => "/",
-    };
-    Ok(format!(
-        "{}://{}{}{}",
-        parts.scheme, parts.authority, directory, location
-    ))
 }
 
 #[cfg(test)]
@@ -313,28 +272,44 @@ mod tests {
     use super::*;
 
     #[test]
-    fn allowlist_and_https_are_enforced_before_any_request() {
+    fn allowlist_https_userinfo_ports_and_loopback_are_enforced() {
         let policy = HttpPolicy::secure();
         assert!(check_url("https://github.com/a/b", &policy).is_ok());
         assert!(check_url("http://github.com/a/b", &policy).is_err());
         assert!(check_url("https://example.com/a", &policy).is_err());
         assert!(check_url("file:///etc/passwd", &policy).is_err());
+        // The host is `evil.example`, not `github.com`.
+        assert!(check_url("https://github.com:x@evil.example/a", &policy).is_err());
+        assert!(check_url("https://github.com:8443/a", &policy).is_err());
+        assert!(check_url("https://127.0.0.1/a", &policy).is_err());
         let tests = HttpPolicy::loopback_for_tests();
         assert!(check_url("http://127.0.0.1:8080/a", &tests).is_ok());
         assert!(check_url("http://localhost:8080/a", &tests).is_ok());
         assert!(check_url("http://example.com/a", &tests).is_err());
+        // A loopback test server may use a dynamic port, but never credentials.
+        assert!(check_url("http://user@127.0.0.1:8080/a", &tests).is_err());
     }
 
     #[test]
-    fn redirects_resolve_against_the_request() {
+    fn redirects_are_joined_and_rechecked() {
+        let base = Url::parse("https://github.com/a/b.tar.gz").expect("base");
         assert_eq!(
-            resolve("https://github.com/a/b.tar.gz", "/c/d").unwrap(),
+            base.join("/c/d").expect("absolute").as_str(),
             "https://github.com/c/d"
         );
         assert_eq!(
-            resolve("https://github.com/a/b.tar.gz", "e/f").unwrap(),
+            base.join("e/f").expect("relative").as_str(),
             "https://github.com/a/e/f"
         );
-        assert!(resolve("https://github.com/a", "//evil.test/x").is_err());
+        let policy = HttpPolicy::secure();
+        assert!(
+            check_url(
+                base.join("//evil.example/x")
+                    .expect("scheme-relative")
+                    .as_str(),
+                &policy
+            )
+            .is_err()
+        );
     }
 }
