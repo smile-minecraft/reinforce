@@ -133,10 +133,19 @@ pub fn link_dir(target: &Path, link: &Path) {
     }
     #[cfg(windows)]
     {
+        use std::os::windows::process::CommandExt;
+
+        // cmd parses everything after /c itself, so it must not receive Rust's
+        // CommandLineToArgv quoting; `raw_arg` passes the tail verbatim. mklink
+        // also reads a forward slash inside a path as a switch, so hand it
+        // native separators.
+        fn native(path: &Path) -> String {
+            path.to_string_lossy().replace('/', "\\")
+        }
+        let command_line = format!("mklink /J \"{}\" \"{}\"", native(link), native(target));
         let output = std::process::Command::new("cmd")
-            .args(["/c", "mklink", "/J"])
-            .arg(link)
-            .arg(target)
+            .arg("/c")
+            .raw_arg(command_line)
             .output()
             .expect("run mklink");
         assert!(
