@@ -11,6 +11,14 @@ import type {
   ServerSettings,
   UpdateAgentTokenRequest,
   CreatedAgentToken,
+  CreatedOAuthClient,
+  CreateOAuthClientRequest,
+  OAuthAuthorizationRequest,
+  OAuthAuthorizeContext,
+  OAuthClient,
+  OAuthGrant,
+  OAuthMeta,
+  OAuthRedirectResponse,
   RevokeAgentTokenResponse,
   UpdateUserRequest,
   UserAccount,
@@ -326,6 +334,33 @@ export const api = {
     }),
   revokeAgentToken: (id: string) =>
     apiFetch<RevokeAgentTokenResponse>(`/api/auth/agent-tokens/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
+  // MCP OAuth 2.1
+  getOAuthAuthorizeContext: (search: string) =>
+    apiFetch<OAuthAuthorizeContext>(
+      `/api/oauth/authorize/context${search.startsWith('?') || !search ? search : `?${search}`}`,
+    ),
+  submitOAuthAuthorization: (body: OAuthAuthorizationRequest) =>
+    apiFetch<OAuthRedirectResponse>('/oauth/authorize', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  getOAuthMeta: () => apiFetch<OAuthMeta>('/api/oauth/meta'),
+  listOAuthGrants: () =>
+    apiFetch<{ grants: OAuthGrant[] }>('/api/oauth/grants').then((res) => res.grants),
+  revokeOAuthGrant: (id: string) =>
+    apiFetch<{ ok: boolean }>(`/api/oauth/grants/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  listOAuthClients: () =>
+    apiFetch<{ clients: OAuthClient[] }>('/api/oauth/clients').then((res) => res.clients),
+  createOAuthClient: (body: CreateOAuthClientRequest) =>
+    apiFetch<CreatedOAuthClient>('/api/oauth/clients', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  deleteOAuthClient: (clientId: string) =>
+    apiFetch<{ ok: boolean }>(`/api/oauth/clients/${encodeURIComponent(clientId)}`, {
       method: 'DELETE',
     }),
 

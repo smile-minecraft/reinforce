@@ -851,8 +851,8 @@ fn edits_require_visibility_of_the_stored_proposal() {
 
 #[test]
 fn owner_settings_helpers_stay_untouched_by_the_new_tables() {
-    // Guards the v8 migration: an existing store keeps its review setting and
-    // the new ticket table appears next to it.
+    // Guards the latest migration: an existing store keeps its review setting
+    // and the tables added by later versions appear next to it.
     let database = Database::open_in_memory().expect("open database");
     settings_store::set_review_required(database.connection(), true).expect("set review");
     assert!(settings_store::review_required(database.connection()));
@@ -861,5 +861,19 @@ fn owner_settings_helpers_stay_untouched_by_the_new_tables() {
         .query_row("SELECT COUNT(*) FROM upload_tickets", [], |row| row.get(0))
         .expect("upload_tickets table exists");
     assert_eq!(count, 0);
-    assert_eq!(database.schema_version().expect("version"), 8);
+    for table in [
+        "oauth_clients",
+        "oauth_auth_codes",
+        "oauth_grants",
+        "oauth_tokens",
+    ] {
+        let count: i64 = database
+            .connection()
+            .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                row.get(0)
+            })
+            .unwrap_or_else(|error| panic!("{table} table exists: {error}"));
+        assert_eq!(count, 0, "{table} starts empty");
+    }
+    assert_eq!(database.schema_version().expect("version"), 9);
 }

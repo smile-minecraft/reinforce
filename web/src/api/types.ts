@@ -912,3 +912,78 @@ export interface RevokeAgentTokenResponse {
   ok: boolean
   revoked: boolean
 }
+
+// MCP OAuth 2.1
+export type OAuthDecision = 'approve' | 'deny'
+
+export interface OAuthConsentClient {
+  client_id: string
+  name: string
+  is_dynamic: boolean
+  redirect_uri: string
+  redirect_origin: string
+}
+
+export interface OAuthAuthorizeContext {
+  client: OAuthConsentClient
+  requested_scopes: string[]
+  allowed_scopes: string[]
+  default_scopes: string[]
+  subject_groups: Array<{ id: string; name: string }>
+  resource: string | null
+  state: string | null
+  code_challenge: string
+}
+
+export interface OAuthAuthorizationRequest {
+  decision: OAuthDecision
+  client_id: string
+  redirect_uri: string
+  state: string | null
+  code_challenge: string
+  code_challenge_method: 'S256'
+  resource: string | null
+  permissions: AgentPermission[]
+  subject_group_id: string | null
+}
+
+export interface OAuthRedirectResponse {
+  redirect_to: string
+}
+
+export interface OAuthMeta {
+  mcp_url: string
+  dcr_enabled: boolean
+}
+
+export interface OAuthGrant {
+  id: string
+  client_id: string
+  client_name: string | null
+  is_dynamic: boolean
+  permissions: string[]
+  subject_group_id: string | null
+  created_at: string
+  last_used_at: string | null
+  revoked_at: string | null
+}
+
+export interface OAuthClient {
+  client_id: string
+  name: string
+  redirect_uris: string[]
+  is_dynamic: boolean
+  is_confidential: boolean
+  created_at: string
+}
+
+/** The secret is present only in the response that creates the client. */
+export interface CreatedOAuthClient extends OAuthClient {
+  client_secret?: string | null
+}
+
+export interface CreateOAuthClientRequest {
+  name: string
+  redirect_uris: string[]
+  is_confidential: boolean
+}

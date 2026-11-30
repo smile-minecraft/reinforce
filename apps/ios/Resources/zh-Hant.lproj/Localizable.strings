@@ -274,3 +274,71 @@
 "question.revealAnswer" = "顯示答案與解析";
 "question.hideAnswer" = "隱藏答案";
 "question.missing" = "本機找不到對應題目。";
+
+/* Workspace */
+"workspace.tabs.home" = "首頁";
+"workspace.tabs.study" = "刷題";
+"workspace.tabs.practical" = "跑考";
+"workspace.tabs.card" = "知識點";
+"workspace.tabs.closeTab" = "關閉分頁";
+"workspace.tabs.new" = "新增分頁";
+"workspace.tabs.reviewWithTitle" = "複習「%@」";
+
+"workspace.sidebar.toggleLeft" = "收合左側欄";
+"workspace.sidebar.toggleRight" = "收合右側欄";
+"workspace.sidebar.resizeLeft" = "拖曳調整左側欄寬度";
+"workspace.sidebar.resizeRight" = "拖曳調整右側欄寬度";
+"workspace.sidebar.documentList" = "知識點清單";
+"workspace.sidebar.questionList" = "題目列表";
+"workspace.sidebar.context" = "本頁工具";
+"workspace.sidebar.showChecked" = "顯示已讀";
+"workspace.sidebar.hideChecked" = "隱藏已讀";
+"workspace.sidebar.resetChecked" = "重新開始";
+"workspace.sidebar.checkedProgress" = "已讀 %1$d / %2$d";
+"workspace.sidebar.allCheckedTitle" = "這篇筆記已全部讀完";
+"workspace.sidebar.allCheckedDesc" = "讀過的知識點會收起來。想再看一次就重新開始，或先顯示已讀。";
+"workspace.sidebar.chapterDone" = "本章所有知識點都已讀完。";
+"workspace.sidebar.relatedQuestions" = "練相關題目";
+"workspace.sidebar.noRelatedQuestions" = "目前沒有連結的題目";
+"workspace.sidebar.ungroupedExam" = "綜合";
+"workspace.sidebar.questionNumber" = "第%d題";
+"workspace.sidebar.questionRange" = "第%1$d–%2$d題";
+"workspace.sidebar.prevQuestion" = "上一題";
+"workspace.sidebar.nextQuestion" = "下一題";
+"workspace.sidebar.submitGroup" = "送出整組";
+"workspace.sidebar.answeredCount" = "已答 %1$d / %2$d";
+"workspace.sidebar.markDone" = "標記為已讀：%@";
+
+"workspace.confidence5.certain" = "很有把握";
+"workspace.confidence5.fairly_sure" = "還算有把握";
+"workspace.confidence5.hesitant" = "有點猶豫";
+"workspace.confidence5.unfamiliar" = "不太熟";
+"workspace.confidence5.guessed" = "用猜的";
+
+"workspace.groups.title" = "科目分組";
+"workspace.groups.manage" = "管理分組";
+"workspace.groups.allGroups" = "全部科目";
+"workspace.groups.createRoot" = "新增分組";
+"workspace.groups.createChild" = "新增子分組";
+"workspace.groups.edit" = "編輯分組";
+"workspace.groups.delete" = "刪除分組";
+"workspace.groups.deleteConfirm" = "要刪除這個分組與其子分組嗎？筆記與題目不會受影響。";
+"workspace.groups.namePlaceholder" = "例如：基礎醫學、期中考…";
+"workspace.groups.parentLabel" = "上層分組";
+"workspace.groups.parentNone" = "無（最上層）";
+"workspace.groups.subjectsLabel" = "包含科目";
+"workspace.groups.noSubjectsAvailable" = "目前沒有可用科目。";
+"workspace.groups.save" = "儲存分組";
+"workspace.groups.empty" = "還沒有分組。用加號把要一起複習的科目收進同一個分組。";
+"workspace.groups.selectedGroupSummary" = "%1$d 個科目：%2$@";
+"workspace.groups.groupHasNoSubjects" = "這個分組與其子分組都沒有指定科目。";
+"workspace.groups.reviewNamed" = "複習 %@";
+"workspace.groups.toggle" = "展開或收合 %@";
+"workspace.groups.hintTitle" = "科目資料夾";
+"workspace.groups.hintBody" = "把科目收進多層資料夾，就能一次複習整個分組的題目。";
+
+/* Study group scope */
+"study.groupScope.active" = "出題範圍限於「%1$@」（%2$d 個科目）。";
+"study.groupScope.clear" = "清除";
+"study.modes.subject_group.name" = "分組複習";
+"study.modes.subject_group.desc" = "針對單一科目分組（含其子分組）的所有已發布題目出題。";

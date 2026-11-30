@@ -28,7 +28,7 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    Serve(ServeArgs),
+    Serve(ServeCommand),
     Mcp(McpArgs),
     Check(CheckArgs),
     Import(ImportArgs),
@@ -92,6 +92,74 @@ pub struct McpArgs {
 pub struct CheckArgs {
     #[arg(long, default_value = "./reinforce.db")]
     pub db: std::path::PathBuf,
+}
+
+#[derive(Debug, Clone, Args)]
+pub struct ServeCommand {
+    #[command(flatten)]
+    pub base: ServeArgs,
+    #[command(flatten)]
+    pub oauth: OAuthServeArgs,
+}
+
+/// OAuth settings layered on the `serve` command.
+///
+/// They live beside [`ServeArgs`] because the base arguments are also built
+/// directly by the stdio transport and by tests, which never serve HTTP.
+#[derive(Debug, Clone, Args)]
+pub struct OAuthServeArgs {
+    /// Public base URL clients use to reach this server, such as
+    /// `https://reinforce.example.org`. When unset the server derives the URL
+    /// from the request's `X-Forwarded-Proto` and `Host` headers.
+    #[arg(long, env = "REINFORCE_PUBLIC_URL")]
+    pub public_url: Option<String>,
+    /// Whether RFC 7591 dynamic client registration stays open. Pre-registered
+    /// clients keep working either way.
+    #[arg(
+        long,
+        env = "REINFORCE_OAUTH_DCR",
+        default_value_t = true,
+        action = clap::ArgAction::Set
+    )]
+    pub oauth_dcr: bool,
+}
+
+impl Default for OAuthServeArgs {
+    fn default() -> Self {
+        Self {
+            public_url: None,
+            oauth_dcr: true,
+        }
+    }
+}
+
+impl OAuthServeArgs {
+    /// Rejects a public URL that is not an absolute HTTP(S) origin, and trims a
+    /// trailing slash so every endpoint can append its own path.
+    pub fn validate(&self) -> ApiResult<Option<String>> {
+        let Some(raw) = &self.public_url else {
+            return Ok(None);
+        };
+        let trimmed = raw.trim().trim_end_matches('/');
+        let Some((scheme, rest)) = trimmed.split_once("://") else {
+            return Err(ApiError::bad_request(
+                "public_url",
+                "must be an absolute http:// or https:// URL",
+            ));
+        };
+        if !matches!(scheme.to_ascii_lowercase().as_str(), "http" | "https")
+            || rest.is_empty()
+            || rest.contains(char::is_whitespace)
+            || rest.contains('?')
+            || rest.contains('#')
+        {
+            return Err(ApiError::bad_request(
+                "public_url",
+                "must be an absolute http:// or https:// URL without a query or fragment",
+            ));
+        }
+        Ok(Some(trimmed.to_owned()))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -212,6 +280,8 @@ mod tests {
             ("fonts", "REINFORCE_FONTS"),
             ("auth", "REINFORCE_AUTH"),
             ("demo", "REINFORCE_DEMO"),
+            ("public_url", "REINFORCE_PUBLIC_URL"),
+            ("oauth_dcr", "REINFORCE_OAUTH_DCR"),
         ] {
             let arg = serve
                 .get_arguments()
@@ -243,6 +313,8 @@ mod tests {
                 .env("REINFORCE_FONTS", "/data/fonts")
                 .env("REINFORCE_AUTH", "invite")
                 .env("REINFORCE_DEMO", "true")
+                .env("REINFORCE_PUBLIC_URL", "https://reinforce.example.org/")
+                .env("REINFORCE_OAUTH_DCR", "false")
                 .output()
                 .expect("spawn isolated env test process");
             assert!(
@@ -256,9 +328,10 @@ mod tests {
 
         let cli = Cli::try_parse_from(["reinforce", "serve"])
             .expect("serve should parse from REINFORCE_* env vars");
-        let Command::Serve(args) = cli.command else {
+        let Command::Serve(command) = cli.command else {
             panic!("expected serve command");
         };
+        let args = command.base;
         assert_eq!(args.host, "0.0.0.0");
         assert_eq!(args.port, 8080);
         assert_eq!(args.db, std::path::PathBuf::from("/data/reinforce.db"));
@@ -266,6 +339,11 @@ mod tests {
         assert_eq!(args.fonts, std::path::PathBuf::from("/data/fonts"));
         assert_eq!(args.auth, AuthMode::Invite);
         assert!(args.demo);
+        assert_eq!(
+            command.oauth.validate().expect("valid public url"),
+            Some("https://reinforce.example.org".to_owned())
+        );
+        assert!(!command.oauth.oauth_dcr);
 
         let overridden = Cli::try_parse_from([
             "reinforce",
@@ -276,14 +354,45 @@ mod tests {
             "9090",
             "--auth",
             "single",
+            "--public-url",
+            "http://localhost:2486",
+            "--oauth-dcr",
+            "true",
         ])
         .expect("CLI flags should override REINFORCE_* env vars");
-        let Command::Serve(args) = overridden.command else {
+        let Command::Serve(command) = overridden.command else {
             panic!("expected serve command");
         };
+        let args = command.base;
         assert_eq!(args.host, "127.0.0.1");
         assert_eq!(args.port, 9090);
         assert_eq!(args.auth, AuthMode::Single);
         assert_eq!(args.db, std::path::PathBuf::from("/data/reinforce.db"));
+        assert_eq!(
+            command.oauth.validate().expect("valid public url"),
+            Some("http://localhost:2486".to_owned())
+        );
+        assert!(command.oauth.oauth_dcr);
+    }
+
+    #[test]
+    fn oauth_defaults_enable_dcr_and_derive_the_public_url() {
+        let defaults = OAuthServeArgs::default();
+        assert!(defaults.oauth_dcr);
+        assert!(defaults.validate().expect("no public url").is_none());
+
+        for invalid in [
+            "reinforce.example.org",
+            "ftp://reinforce.example.org",
+            "https://",
+            "https://reinforce.example.org/path?x=1",
+            "https://reinforce.example.org/#fragment",
+        ] {
+            let args = OAuthServeArgs {
+                public_url: Some(invalid.to_owned()),
+                oauth_dcr: true,
+            };
+            assert!(args.validate().is_err(), "{invalid} must be rejected");
+        }
     }
 }

@@ -7,6 +7,12 @@ struct KnowledgeCardView: View {
     var showCardLink: Bool = false
     var onOpenCard: ((String) -> Void)?
     var onOpenAnchor: ((String) -> Void)?
+    /// Read state of this knowledge point inside the note checklist, when shown.
+    var checked: Bool? = nil
+    var onToggleChecked: (() -> Void)? = nil
+    /// Questions linked through `tests` edges; shown next to the practice action.
+    var relatedQuestionCount: Int = 0
+    var onPractice: (() -> Void)? = nil
 
     private var blocks: [ContentBlock] {
         ContentBlock.decodeArray(from: card.blocksJson)
@@ -15,11 +21,27 @@ struct KnowledgeCardView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top, spacing: 10) {
+                if let checked, let onToggleChecked {
+                    Button {
+                        onToggleChecked()
+                    } label: {
+                        Image(systemName: checked ? "checkmark.circle.fill" : "circle")
+                            .font(.title3)
+                            .foregroundStyle(checked ? ReinforceTheme.ok : ReinforceTheme.inkMuted)
+                            .frame(width: 32, height: 32)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(l10n.t("workspace.sidebar.markDone", card.title))
+                    .accessibilityAddTraits(checked ? [.isSelected] : [])
+                }
+
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 8) {
                         Text(card.title)
                             .font(.headline)
                             .foregroundStyle(ReinforceTheme.ink)
+                            .strikethrough(checked == true, color: ReinforceTheme.inkMuted)
                         verificationBadge
                     }
 
@@ -77,6 +99,38 @@ struct KnowledgeCardView: View {
                 }
             }
 
+            if let onPractice {
+                Divider().background(ReinforceTheme.border)
+                HStack(spacing: 8) {
+                    Button {
+                        onPractice()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "play.fill").font(.caption2)
+                            Text(l10n.t("workspace.sidebar.relatedQuestions"))
+                                .font(.caption.weight(.semibold))
+                            if relatedQuestionCount > 0 {
+                                Text("\(relatedQuestionCount)")
+                                    .font(.caption2.monospacedDigit().weight(.semibold))
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(ReinforceTheme.surface.opacity(0.6))
+                                    .clipShape(Capsule())
+                            }
+                        }
+                        .foregroundStyle(ReinforceTheme.accent)
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: 34)
+                        .background(ReinforceTheme.accentSoft)
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("card-practice-\(card.id)")
+
+                    Spacer()
+                }
+            }
+
             if !card.anchorIds.isEmpty, let onOpenAnchor {
                 Divider().background(ReinforceTheme.border)
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -110,6 +164,7 @@ struct KnowledgeCardView: View {
                 }
             }
         }
+        .opacity(checked == true ? 0.72 : 1)
         .reinforceCard()
     }
 

@@ -4,10 +4,14 @@ import { useNavigate } from 'react-router'
 import { ApiError } from '../api/client'
 import { useAuthStatus, useLogin, useRegister } from '../api/hooks/useAuth'
 import { Notice } from '../components/Notice'
+import { resolveLoginRedirect } from '../oauth/oauthLogic'
 
 export function LoginPage() {
   const { t } = useTranslation()
   const navigate = useNavigate()
+  const loginRedirect = resolveLoginRedirect(
+    new URLSearchParams(window.location.search).get('return_to'),
+  )
   const { data: status } = useAuthStatus()
   const login = useLogin()
   const register = useRegister()
@@ -26,7 +30,11 @@ export function LoginPage() {
     try {
       if (mode === 'login') {
         await login.mutateAsync({ username, password })
-        void navigate('/')
+        if (loginRedirect.kind === 'full_page') {
+          window.location.assign(loginRedirect.path)
+          return
+        }
+        void navigate(loginRedirect.path, { replace: true })
       } else {
         await register.mutateAsync({ invite_code: inviteCode, username, password })
         setNotice(t('auth.registeredSuccess'))

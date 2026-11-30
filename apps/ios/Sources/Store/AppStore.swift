@@ -19,6 +19,8 @@ struct ActiveQuizLaunch: Identifiable {
     let mode: SessionMode
     let secondsPerQuestion: Int?
     let totalTimeSecs: Int?
+    /// Tab title for the launched session; falls back to the mode name.
+    let title: String?
 }
 
 @MainActor
@@ -34,6 +36,7 @@ final class AppStore {
     let syncManager: SyncManager
 
     var subjects: [SubjectSummary] = []
+    var subjectGroups: [SubjectGroup] = []
     var notes: [Note] = []
     var knowledgeCards: [KnowledgeCard] = []
     var examSets: [ExamSetSummary] = []
@@ -43,9 +46,12 @@ final class AppStore {
     var totalAttemptCount: Int = 0
 
     var selectedSubject: String? = nil
+    /// Nested folder the learner filters the library and sessions by.
+    var selectedGroupId: String? = nil
     var importBannerMessage: String? = nil
     var importErrorMessage: String? = nil
-    var activeQuiz: ActiveQuizLaunch? = nil
+    /// One-shot session handoff: the workspace turns it into a session tab.
+    var pendingSessionLaunch: ActiveQuizLaunch? = nil
     var pendingDeepLink: DeepLinkTarget? = nil
 
     private var blobPathCache: [String: URL] = [:]
@@ -132,20 +138,51 @@ final class AppStore {
         notes.isEmpty && knowledgeCards.isEmpty && examSets.isEmpty
     }
 
+    /// Subjects of the selected folder and its descendants, or every subject when
+    /// no folder is selected. A folder with no subjects scopes to nothing, so it
+    /// behaves like no filter instead of building empty sessions.
+    var selectedGroupSubjects: [String]? {
+        guard let selectedGroupId else { return nil }
+        let resolved = resolvedSubjects(forGroupId: selectedGroupId)
+        return resolved.isEmpty ? nil : resolved
+    }
+
+    var activeGroupNode: SubjectGroupNode? {
+        guard let selectedGroupId else { return nil }
+        return groupNode(id: selectedGroupId)
+    }
+
+    func groupNode(id: String) -> SubjectGroupNode? {
+        SubjectGroupTree.flatten(SubjectGroupTree.build(subjectGroups))
+            .first { $0.id == id }
+    }
+
+    /// The library filter in effect: an explicitly chosen subject wins over a folder.
+    private var effectiveSubjects: Set<String>? {
+        if let selectedSubject { return [selectedSubject] }
+        return selectedGroupSubjects.map(Set.init)
+    }
+
     var filteredNotes: [Note] {
-        guard let selectedSubject else { return notes }
-        return notes.filter { $0.subject == selectedSubject }
+        guard let effectiveSubjects else { return notes }
+        return notes.filter { effectiveSubjects.contains($0.subject) }
     }
 
     var filteredCards: [KnowledgeCard] {
-        guard let selectedSubject else { return knowledgeCards }
-        return knowledgeCards.filter { $0.subject == selectedSubject }
+        guard let effectiveSubjects else { return knowledgeCards }
+        return knowledgeCards.filter { effectiveSubjects.contains($0.subject) }
+    }
+
+    func resolvedSubjects(forGroupId groupId: String) -> [String] {
+        let nodes = SubjectGroupTree.flatten(SubjectGroupTree.build(subjectGroups))
+        return nodes.first { $0.id == groupId }?.resolvedSubjects ?? []
     }
 
     func refreshAll() {
         blobPathCache.removeAll()
         do {
             subjects = try database.subjects()
+            subjectGroups = try database.subjectGroups()
             notes = try database.notes(subject: nil, limit: 500)
             knowledgeCards = try database.knowledgeCards(subject: nil, limit: 1000)
             examSets = try database.examSets(subject: nil, limit: 500)
@@ -296,14 +333,94 @@ final class AppStore {
             secondsPerQuestion: 30,
             affectsScheduling: affectsScheduling,
             pinRadius: 0.06,
-            pinAspectRatio: nil
+            pinAspectRatio: nil,
+            subjects: selectedGroupSubjects
         )
         let session = try database.createDailyDueSession(
             userId: userId,
             now: StudyTimestamp.rfc3339(),
             options: options
         )
-        return launch(session: session, mode: .dailyDue, secondsPerQuestion: nil, totalTimeSecs: nil)
+        return launch(
+            session: session,
+            mode: .dailyDue,
+            secondsPerQuestion: nil,
+            totalTimeSecs: nil,
+            title: nil
+        )
+    }
+
+    /// Reviews one subject folder: every published question of the folder and of
+    /// its descendants, ordered by subject, exam set and question number.
+    func startSubjectGroupExam(
+        groupId: String,
+        totalTimeSecs: UInt32? = nil,
+        questionLimit: UInt32 = 200,
+        affectsScheduling: Bool = true
+    ) throws -> Bool {
+        let subjects = resolvedSubjects(forGroupId: groupId)
+        guard !subjects.isEmpty else { return false }
+        let options = BuildOptions(
+            questionLimit: questionLimit,
+            newCardLimit: 20,
+            totalTimeSecs: totalTimeSecs,
+            secondsPerQuestion: 30,
+            affectsScheduling: affectsScheduling,
+            pinRadius: 0.06,
+            pinAspectRatio: nil,
+            subjects: subjects
+        )
+        let session = try database.createSubjectExamSession(subjects: subjects, options: options)
+        let groupName = groupNode(id: groupId)?.name ?? groupId
+        return launch(
+            session: session,
+            mode: .fullExam,
+            secondsPerQuestion: nil,
+            totalTimeSecs: totalTimeSecs.map(Int.init),
+            title: groupName
+        )
+    }
+
+    // MARK: - Nested subject folders
+
+    func createSubjectGroup(parentId: String?, name: String, subjects: [String]) throws -> SubjectGroup {
+        let nextOrder = Int32(subjectGroups.count)
+        let created = try database.createSubjectGroup(
+            parentId: parentId,
+            name: name,
+            subjects: subjects,
+            sortOrder: nextOrder
+        )
+        subjectGroups = try database.subjectGroups()
+        return created
+    }
+
+    func updateSubjectGroup(
+        id: String,
+        parentId: String?,
+        name: String,
+        subjects: [String],
+        sortOrder: Int32? = nil
+    ) throws {
+        let order = sortOrder
+            ?? subjectGroups.first { $0.id == id }?.sortOrder
+            ?? 0
+        _ = try database.updateSubjectGroup(
+            id: id,
+            parentId: parentId,
+            name: name,
+            subjects: subjects,
+            sortOrder: order
+        )
+        subjectGroups = try database.subjectGroups()
+    }
+
+    func deleteSubjectGroup(id: String) throws {
+        _ = try database.deleteSubjectGroup(id: id)
+        subjectGroups = try database.subjectGroups()
+        if let selectedGroupId, !subjectGroups.contains(where: { $0.id == selectedGroupId }) {
+            self.selectedGroupId = nil
+        }
     }
 
     func startFullExam(
@@ -318,21 +435,24 @@ final class AppStore {
             secondsPerQuestion: 30,
             affectsScheduling: affectsScheduling,
             pinRadius: 0.06,
-            pinAspectRatio: nil
+            pinAspectRatio: nil,
+            subjects: nil
         )
         let session = try database.createFullExamSession(examSetId: examSetId, options: options)
         return launch(
             session: session,
             mode: .fullExam,
             secondsPerQuestion: nil,
-            totalTimeSecs: totalTimeSecs.map(Int.init)
+            totalTimeSecs: totalTimeSecs.map(Int.init),
+            title: examSets.first { $0.examSet.id == examSetId }?.examSet.title
         )
     }
 
     func startTopicDrill(
         cardIds: [String],
         questionLimit: UInt32 = 30,
-        affectsScheduling: Bool = true
+        affectsScheduling: Bool = true,
+        title: String? = nil
     ) throws -> Bool {
         let options = BuildOptions(
             questionLimit: questionLimit,
@@ -341,10 +461,17 @@ final class AppStore {
             secondsPerQuestion: 30,
             affectsScheduling: affectsScheduling,
             pinRadius: 0.06,
-            pinAspectRatio: nil
+            pinAspectRatio: nil,
+            subjects: nil
         )
         let session = try database.createTopicDrillSession(cardIds: cardIds, options: options)
-        return launch(session: session, mode: .topicDrill, secondsPerQuestion: nil, totalTimeSecs: nil)
+        return launch(
+            session: session,
+            mode: .topicDrill,
+            secondsPerQuestion: nil,
+            totalTimeSecs: nil,
+            title: title
+        )
     }
 
     func startPracticalExam(
@@ -362,14 +489,16 @@ final class AppStore {
             secondsPerQuestion: clampedSeconds,
             affectsScheduling: affectsScheduling,
             pinRadius: pinRadius,
-            pinAspectRatio: nil
+            pinAspectRatio: nil,
+            subjects: selectedGroupSubjects
         )
         let session = try database.createPracticalExamSession(questionIds: questionIds, options: options)
         return launch(
             session: session,
             mode: .practicalExam,
             secondsPerQuestion: Int(clampedSeconds),
-            totalTimeSecs: nil
+            totalTimeSecs: nil,
+            title: nil
         )
     }
 
@@ -384,33 +513,48 @@ final class AppStore {
             secondsPerQuestion: 30,
             affectsScheduling: affectsScheduling,
             pinRadius: 0.06,
-            pinAspectRatio: nil
+            pinAspectRatio: nil,
+            subjects: selectedGroupSubjects
         )
         let session = try database.createWeaknessDrillSession(userId: userId, options: options)
-        return launch(session: session, mode: .weaknessDrill, secondsPerQuestion: nil, totalTimeSecs: nil)
+        return launch(
+            session: session,
+            mode: .weaknessDrill,
+            secondsPerQuestion: nil,
+            totalTimeSecs: nil,
+            title: nil
+        )
     }
 
     private func launch(
         session: QuizSessionHandle,
         mode: SessionMode,
         secondsPerQuestion: Int?,
-        totalTimeSecs: Int?
+        totalTimeSecs: Int?,
+        title: String?
     ) -> Bool {
         guard let questions = try? session.questions(), !questions.isEmpty else {
             return false
         }
         try? session.start(now: StudyTimestamp.rfc3339())
-        activeQuiz = ActiveQuizLaunch(
+        pendingSessionLaunch = ActiveQuizLaunch(
             session: session,
             mode: mode,
             secondsPerQuestion: secondsPerQuestion,
-            totalTimeSecs: totalTimeSecs
+            totalTimeSecs: totalTimeSecs,
+            title: title
         )
         return true
     }
 
-    func closeQuizAndRefresh() {
-        activeQuiz = nil
+    func consumeSessionLaunch() -> ActiveQuizLaunch? {
+        defer { pendingSessionLaunch = nil }
+        return pendingSessionLaunch
+    }
+
+    /// Called when a session tab goes away: refresh the library and report the new
+    /// attempts so the sync queue keeps them.
+    func sessionTabClosed() {
         refreshAll()
         syncManager.notifyLocalStudyChange()
     }

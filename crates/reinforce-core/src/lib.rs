@@ -46,6 +46,7 @@ pub use db::access;
 pub use db::auth;
 pub use db::catalog as catalog_store;
 pub use db::content as content_store;
+pub use db::oauth as oauth_store;
 pub use db::quiz as quiz_store;
 pub use db::search;
 pub use db::settings as settings_store;

@@ -8,6 +8,7 @@ pub mod access;
 pub mod auth;
 pub mod catalog;
 pub mod content;
+pub mod oauth;
 pub mod quiz;
 pub mod schema;
 pub mod search;
@@ -260,6 +261,10 @@ mod tests {
             "invites",
             "user_scope_grants",
             "agent_tokens",
+            "oauth_clients",
+            "oauth_auth_codes",
+            "oauth_grants",
+            "oauth_tokens",
             "attempt_logs",
             "card_scheduling",
             "user_card_meta",
@@ -776,11 +781,21 @@ mod tests {
             )
             .expect("card meta");
 
-        // A genuine v6 store still has the retired queue with live rows.
+        // A genuine v6 store still has the retired queue with live rows, and
+        // predates the OAuth tables the v9 migration adds.
         database
             .connection()
             .execute_batch(V6_PLUGIN_QUEUE)
             .expect("v6 queue");
+        database
+            .connection()
+            .execute_batch(
+                "DROP TABLE oauth_tokens;
+                 DROP TABLE oauth_auth_codes;
+                 DROP TABLE oauth_grants;
+                 DROP TABLE oauth_clients;",
+            )
+            .expect("v6 store predates OAuth");
         for (id, status, attempts, proposal_id) in [
             ("job-queued", "queued", 0, None),
             ("job-running", "running", 1, None),
@@ -832,7 +847,7 @@ mod tests {
         assert_eq!(before["plugin_jobs"].len(), 4);
 
         database.migrate().unwrap();
-        assert_eq!(database.schema_version().unwrap(), 8);
+        assert_eq!(database.schema_version().unwrap(), 9);
 
         let after = snapshot_tables(database.connection());
         assert!(
@@ -848,10 +863,21 @@ mod tests {
             vec!["plugin_jobs"],
             "the queue must be the only table removed"
         );
+        for table in [
+            "oauth_clients",
+            "oauth_auth_codes",
+            "oauth_grants",
+            "oauth_tokens",
+        ] {
+            assert!(
+                after.get(table).is_some_and(Vec::is_empty),
+                "v9 must add {table} and start it empty"
+            );
+        }
         assert_eq!(
             after.len(),
-            before.len() - 1,
-            "the queue must be the only table removed"
+            before.len() - 1 + 4,
+            "only the queue is removed and only the OAuth tables are added"
         );
         for (table, rows) in &before {
             if table == "plugin_jobs" {
@@ -895,7 +921,7 @@ mod tests {
 
         // Running the migration again is a no-op: same rows, same version.
         database.migrate().unwrap();
-        assert_eq!(database.schema_version().unwrap(), 8);
+        assert_eq!(database.schema_version().unwrap(), 9);
         assert_eq!(snapshot_tables(database.connection()), after);
     }
 }
