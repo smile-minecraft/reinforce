@@ -475,7 +475,8 @@ export function StudyHubPage({ defaultMode }: { defaultMode?: SessionMode }) {
           {weakness.knowledge_cards.slice(0, 5).map((entry) => (
             <li key={entry.card_id} className="flex items-baseline justify-between gap-4">
               <span className="min-w-0 text-ink">
-                {cards.find((c) => c.id === entry.card_id)?.title ?? t('reading.missingTitle')}
+                {cards.find((c) => c.id === entry.card_id)?.title ??
+                  t(loadingCards ? 'common.loading' : 'reading.missingTitle')}
               </span>
               <span className="shrink-0 text-ink-muted tabular-nums">
                 {t('study.weaknessPreview.errorRate', { pct: Math.round(entry.error_rate * 100) })}

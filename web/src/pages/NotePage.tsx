@@ -433,6 +433,7 @@ function NotePageContent({ id }: { id: string | undefined }) {
                 id={chapter.id}
                 className="rf-collapse-item"
                 data-collapsed={chapterHidden}
+                inert={chapterHidden}
               >
                 <div className="rf-collapse-inner">
                   <div className={chapter.depth === 0 ? 'pt-12' : 'pt-8'}>

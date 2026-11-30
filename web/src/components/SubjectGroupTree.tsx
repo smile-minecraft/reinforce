@@ -147,6 +147,8 @@ export function SubjectGroupTree({
     setActionError(null)
     try {
       await deleteGroup.mutateAsync(group.id)
+      setMenuId(null)
+      setEditor(null)
       if (selectedGroupId && isDescendantOrSelf(groups, selectedGroupId, group.id)) {
         onSelectGroup(null)
       }

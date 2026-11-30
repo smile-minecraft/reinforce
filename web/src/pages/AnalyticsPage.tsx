@@ -15,7 +15,7 @@ export function AnalyticsPage() {
   const { t } = useTranslation()
   const { openTab } = useWorkspace()
   const { data: report, isLoading, error, refetch } = useWeaknessReport(20)
-  const { data: cards = [] } = useKnowledgeCards()
+  const { data: cards = [], isLoading: loadingCards } = useKnowledgeCards()
   const createSession = useCreateSession()
   const [launchError, setLaunchError] = useState<string | null>(null)
 
@@ -52,7 +52,13 @@ export function AnalyticsPage() {
       ]
     : []
   const questionTitles = useQuestionTitles(questionIds)
-  const questionLabel = (id: string) => questionTitles.get(id) ?? t('reading.missingTitle')
+  const questionLabel = (id: string) => {
+    const title = questionTitles.get(id)
+    if (!title || title.state === 'loading') return t('common.loading')
+    if (title.state === 'missing') return t('reading.missingTitle')
+    return title.text || t(`study.runner.questionTypes.${title.type}`)
+  }
+  const missingCard = loadingCards ? t('common.loading') : t('reading.missingTitle')
 
   return (
     <div className="rf-pane-scroll flex-1 overflow-y-auto">
@@ -109,7 +115,7 @@ export function AnalyticsPage() {
                 nameLabel={t('workspace.analytics.columns.card')}
                 rows={report.knowledge_cards.map((entry) => {
                   const title =
-                    cards.find((c) => c.id === entry.card_id)?.title ?? t('reading.missingTitle')
+                    cards.find((c) => c.id === entry.card_id)?.title ?? missingCard
                   return {
                     id: entry.card_id,
                     title,

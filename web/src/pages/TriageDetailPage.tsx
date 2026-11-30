@@ -374,7 +374,14 @@ function TriageDetailWorkspace({
 
       {/* Split-pane Workbench: Stacked on mobile, Side-by-side on lg+ */}
       <div className="grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] lg:items-start">
-        <section className="lg:sticky lg:top-6 lg:flex lg:max-h-[calc(100dvh-3rem)] lg:flex-col">
+        <section
+          className={`lg:sticky lg:top-6 lg:flex lg:flex-col ${
+            // Leaves room for the top bar and, while pending, the decision bar.
+            isPendingProposal && canReview
+              ? 'lg:max-h-[calc(100dvh-13rem)]'
+              : 'lg:max-h-[calc(100dvh-6.5rem)]'
+          }`}
+        >
           <div className="flex min-h-11 items-center justify-between gap-2">
             <h2 className="text-base font-semibold text-ink">{t('triage.sourcePane')}</h2>
             <button
@@ -393,7 +400,7 @@ function TriageDetailWorkspace({
           </div>
 
           <div
-            className={`${mobileSourceOpen ? 'block' : 'hidden'} rf-pane-scroll overflow-y-auto pt-2 lg:block`}
+            className={`${mobileSourceOpen ? 'block' : 'hidden'} rf-pane-scroll min-h-0 overflow-y-auto pt-2 lg:block`}
           >
             {anchorCtx.anchorIds.length === 0 ? (
               <EmptyState>{t('triage.noAnchorInProposal')}</EmptyState>
@@ -516,8 +523,7 @@ function TriageDetailWorkspace({
 
       {isPendingProposal && canReview && (
         <div
-          data-no-swipe="true"
-          className="pb-safe sticky bottom-0 z-20 -mx-4 border-t border-border bg-surface px-4 pt-3 sm:-mx-6 sm:px-6"
+                    className="pb-safe sticky bottom-0 z-20 -mx-4 border-t border-border bg-surface px-4 pt-3 sm:-mx-6 sm:px-6"
         >
           <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
             <label className="inline-flex min-h-11 cursor-pointer items-center gap-2.5 text-sm text-ink select-none">

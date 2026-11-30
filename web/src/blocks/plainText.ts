@@ -4,7 +4,13 @@ import type { ContentBlock } from '../api/types.ts'
 export function plainText(blocks: ContentBlock[]): string {
   return blocks
     .map((block) =>
-      block.type === 'markdown' ? block.text : block.type === 'math' ? block.latex : '',
+      block.type === 'markdown'
+        ? block.text
+        : block.type === 'math'
+          ? block.latex
+          : block.type === 'image'
+            ? (block.alt ?? '')
+            : '',
     )
     .join(' ')
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')

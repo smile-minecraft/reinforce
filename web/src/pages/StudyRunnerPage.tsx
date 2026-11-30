@@ -302,6 +302,7 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
       if (targetUnitIndex < 0 || targetUnitIndex >= units.length) return
       const targetUnit = units[targetUnitIndex]
       setActiveUnitIdx(targetUnitIndex)
+      setConfirmingFinish(false)
       setActionError(null)
       setMobileRightOpen(false)
       scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
@@ -337,6 +338,7 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
     }
     if (legacyReviewing) {
       setLegacyReviewing(null)
+      setConfirmingFinish(false)
       setActionError(null)
       scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
       if (perQuestionLimitSecs !== null) {
@@ -849,7 +851,11 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
             {(sessionState?.status === 'in_progress' || isPaused) && (
               <button
                 type="button"
-                onClick={() => (isPaused ? resumeMutation.mutate() : pauseMutation.mutate())}
+                onClick={() => {
+                  setConfirmingFinish(false)
+                  if (isPaused) resumeMutation.mutate()
+                  else pauseMutation.mutate()
+                }}
                 disabled={pauseMutation.isPending || resumeMutation.isPending}
                 aria-label={isPaused ? t('study.runner.resume') : t('study.runner.pause')}
                 title={isPaused ? t('study.runner.resume') : t('study.runner.pause')}
@@ -1382,15 +1388,14 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
               {!unitDone && (
                 <div
                   className="rf-segments flex w-full"
-                  role="radiogroup"
+                  role="group"
                   aria-label={t('study.runner.confidence')}
                 >
                   {CONFIDENCE_LEVELS_5.map((level) => (
                     <button
                       key={level}
                       type="button"
-                      role="radio"
-                      aria-checked={confidence5 === level}
+                      aria-pressed={confidence5 === level}
                       onClick={() => setConfidence5(level)}
                       className="flex-1 justify-center px-1"
                     >

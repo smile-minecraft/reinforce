@@ -106,7 +106,7 @@ export function AppShell() {
   }, [activeTabId, tabs.length, hasCustomRightSidebar])
 
   const showRight = rightOpen && hasCustomRightSidebar
-  const drawerOpen = mobileLeftOpen || mobileRightOpen
+  const drawerOpen = mobileLeftOpen || (mobileRightOpen && hasCustomRightSidebar)
 
   useEffect(() => {
     if (!drawerOpen) return
@@ -246,7 +246,7 @@ export function AppShell() {
 
   function renderLeftNav(onNavigate?: () => void) {
     return (
-      <nav className="flex flex-1 flex-col gap-6 p-2.5 pt-4" aria-label={t('nav.label')}>
+      <nav className="flex flex-1 shrink-0 flex-col gap-6 p-2.5 pt-4" aria-label={t('nav.label')}>
         {navGroups
           .filter((group) => group.items.length > 0)
           .map((group) => (
@@ -275,7 +275,6 @@ export function AppShell() {
         {/* Left Brand Cell */}
         <div
           className="flex shrink-0 items-center justify-between gap-2 border-r border-border px-1 lg:px-3"
-          style={leftOpen ? { width: undefined } : undefined}
         >
           <div
             className="hidden items-center justify-between gap-2 lg:flex"
@@ -510,7 +509,9 @@ export function AppShell() {
                 <X className="h-5 w-5" />
               </button>
             </div>
-            {renderLeftNav(() => setMobileLeftOpen(false))}
+            <div className="rf-pane-scroll flex min-h-0 flex-1 flex-col overflow-y-auto">
+              {renderLeftNav(() => setMobileLeftOpen(false))}
+            </div>
           </aside>
         </div>
       )}

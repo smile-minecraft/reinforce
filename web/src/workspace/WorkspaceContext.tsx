@@ -186,8 +186,6 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   })
 
   const [layout, setLayout] = useState<LayoutPrefs>(loadLayoutPrefs)
-  const [mobileLeftOpen, setMobileLeftOpen] = useState(false)
-  const [mobileRightOpen, setMobileRightOpen] = useState(false)
   const [displayName, setDisplayNameState] = useState<string>(loadDisplayName)
 
   const [rightPortalNode, setRightPortalNode] = useState<HTMLDivElement | null>(null)
@@ -234,6 +232,20 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     })
   }, [location.pathname, location.state, t])
 
+  // Each drawer remembers the page it was opened on, so leaving closes it.
+  const [leftDrawerPath, setLeftDrawerPath] = useState<string | null>(null)
+  const [rightDrawerPath, setRightDrawerPath] = useState<string | null>(null)
+  const mobileLeftOpen = leftDrawerPath === location.pathname
+  const mobileRightOpen = rightDrawerPath === location.pathname
+  const setMobileLeftOpen = useCallback(
+    (open: boolean) => setLeftDrawerPath(open ? location.pathname : null),
+    [location.pathname],
+  )
+  const setMobileRightOpen = useCallback(
+    (open: boolean) => setRightDrawerPath(open ? location.pathname : null),
+    [location.pathname],
+  )
+
   const openTab = useCallback(
     (tab: {
       id: string
@@ -260,7 +272,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
             : { tabTitle: tab.title },
       })
     },
-    [navigate],
+    [navigate, setMobileLeftOpen],
   )
 
   const activateTab = useCallback(
@@ -383,6 +395,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       setRightWidth,
       mobileLeftOpen,
       mobileRightOpen,
+      setMobileLeftOpen,
+      setMobileRightOpen,
       displayName,
       setDisplayName,
       rightPortalNode,

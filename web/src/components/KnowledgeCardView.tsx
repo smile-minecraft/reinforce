@@ -42,7 +42,7 @@ export function KnowledgeCardView({
       <header className="flex items-start gap-1">
         <div className="min-w-0 flex-1">
           <Heading
-            className={`${headingSize} font-semibold text-ink ${checked ? 'text-ink-muted line-through' : ''}`}
+            className={`${headingSize} font-semibold ${checked ? 'text-ink-muted line-through' : 'text-ink'}`}
           >
             {card.title}
           </Heading>
