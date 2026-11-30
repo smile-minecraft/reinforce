@@ -139,6 +139,11 @@ enum Command {
         #[command(subcommand)]
         command: EnvCommand,
     },
+    /// Typeset a TikZ figure body into an SVG inside the workspace.
+    Tikz {
+        #[command(subcommand)]
+        command: TikzCommand,
+    },
     /// List, install, verify or remove parsing engines.
     Engine {
         #[command(subcommand)]
@@ -277,6 +282,14 @@ enum Command {
         #[arg(long)]
         parent_netns: Option<String>,
     },
+    /// Internal: convert one page of a PDF into an SVG made of paths.
+    #[command(hide = true, name = "internal-pdf-svg")]
+    InternalPdfSvg {
+        #[arg(long)]
+        input: PathBuf,
+        #[arg(long)]
+        output: PathBuf,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -368,6 +381,38 @@ pub(crate) enum EngineCommand {
 }
 
 #[derive(Debug, Subcommand)]
+pub(crate) enum TikzCommand {
+    /// Download the pinned TeX engine and CJK font and prime the offline bundle.
+    Install {
+        /// Confirm the download without an interactive prompt.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Report the engine, font, bundle and figure cache without starting anything.
+    Status,
+    /// Typeset one figure body into an SVG inside the workspace.
+    Render {
+        /// Figure body (.tex or .tikz) inside the workspace.
+        source: PathBuf,
+        /// Workspace directory (default: current directory).
+        #[arg(long)]
+        workspace: Option<PathBuf>,
+        /// SVG destination inside the workspace (default: assets/<stem>.svg).
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Render again even when the cache holds this figure.
+        #[arg(long)]
+        force: bool,
+        /// Permit a render with only the environment redirected.
+        #[arg(long)]
+        allow_redirected: bool,
+        /// Deadline for typesetting, in seconds.
+        #[arg(long, default_value_t = crate::tikz::DEFAULT_TIMEOUT_SECS)]
+        timeout: u64,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 enum RootCommand {
     /// Create a root directory and make it active.
     Init {
@@ -425,6 +470,7 @@ pub fn run() -> i32 {
         Command::Doctor { facts } => doctor_command(facts),
         Command::Tool { command } => tool_command(command),
         Command::Env { command } => env_command(command),
+        Command::Tikz { command } => tikz_command(command),
         Command::Engine { command } => cli_parse::engine_command(command),
         Command::Parse {
             source,
@@ -527,6 +573,15 @@ pub fn run() -> i32 {
                 Ok(()) => 0,
                 Err(message) => {
                     eprintln!("sandbox probe: {message}");
+                    1
+                }
+            };
+        }
+        Command::InternalPdfSvg { input, output } => {
+            return match crate::pdf_svg::convert_to_svg(&input, &output) {
+                Ok(()) => 0,
+                Err(error) => {
+                    eprintln!("pdf-svg: {error}");
                     1
                 }
             };
@@ -1303,6 +1358,22 @@ fn env_command(command: EnvCommand) -> Outcome {
         } => env_install(&name, &lock, &python, yes),
         EnvCommand::List => env_list(),
         EnvCommand::Remove { name } => env_remove(&name),
+    }
+}
+
+fn tikz_command(command: crate::cli::TikzCommand) -> Outcome {
+    use crate::cli::TikzCommand;
+    match command {
+        TikzCommand::Install { yes } => crate::cli_tikz::install(yes),
+        TikzCommand::Status => crate::cli_tikz::status(),
+        TikzCommand::Render {
+            source,
+            workspace,
+            out,
+            force,
+            allow_redirected,
+            timeout,
+        } => crate::cli_tikz::render(workspace, source, out, force, allow_redirected, timeout),
     }
 }
 
