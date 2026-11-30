@@ -107,13 +107,15 @@ pub fn install(
     let uv = installed_uv(root)?;
     let build = build(
         root,
-        &name,
-        &python,
-        &lock,
-        packages,
-        lock_sha256.clone(),
-        uv,
-        false,
+        BuildRequest {
+            name: &name,
+            python: &python,
+            lock: &lock,
+            packages,
+            lock_sha256: lock_sha256.clone(),
+            uv,
+            offline: false,
+        },
         &guard,
     )?;
     Ok(InstallOutcome {
@@ -256,30 +258,41 @@ fn rebuild(root: &Root, name: &str, root_lock: &RootLock) -> Result<()> {
     let uv = installed_uv(root)?;
     build(
         root,
-        name,
-        &manifest.python,
-        &lock,
-        manifest.packages,
-        manifest.lock_sha256.clone(),
-        uv,
-        true,
+        BuildRequest {
+            name,
+            python: &manifest.python,
+            lock: &lock,
+            packages: manifest.packages,
+            lock_sha256: manifest.lock_sha256.clone(),
+            uv,
+            offline: true,
+        },
         root_lock,
     )?;
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
-fn build(
-    root: &Root,
-    name: &str,
-    python: &str,
-    lock: &[u8],
+/// One build request: everything a staged environment needs.
+struct BuildRequest<'a> {
+    name: &'a str,
+    python: &'a str,
+    lock: &'a [u8],
     packages: usize,
     lock_sha256: String,
     uv: PathBuf,
     offline: bool,
-    root_lock: &RootLock,
-) -> Result<PathBuf> {
+}
+
+fn build(root: &Root, request: BuildRequest<'_>, root_lock: &RootLock) -> Result<PathBuf> {
+    let BuildRequest {
+        name,
+        python,
+        lock,
+        packages,
+        lock_sha256,
+        uv,
+        offline,
+    } = request;
     let engines = root.path.join("engines");
     fs::create_dir_all(&engines).map_err(|error| Error::io(engines.display(), error))?;
     let staging = unique_staging(&engines, name)?;

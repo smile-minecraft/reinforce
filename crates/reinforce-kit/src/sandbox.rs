@@ -88,13 +88,32 @@ pub struct Sandbox {
     isolation: Isolation,
     reason: String,
     checked: bool,
-    /// The root the sandbox is bound to; only bwrap needs it to mount the
-    /// path read-write, so the other platforms keep it for construction symmetry.
-    #[allow(dead_code)]
+    /// The root bwrap mounts read-write; the other platforms do not need it.
+    #[cfg(target_os = "linux")]
     root: PathBuf,
 }
 
 impl Sandbox {
+    fn with_plan(
+        root: &Root,
+        plan: Plan,
+        isolation: Isolation,
+        reason: String,
+        checked: bool,
+    ) -> Self {
+        // Only bwrap needs the root path; the other platforms record it nowhere.
+        #[cfg(not(target_os = "linux"))]
+        let _ = root;
+        Self {
+            plan,
+            isolation,
+            reason,
+            checked,
+            #[cfg(target_os = "linux")]
+            root: root.path.clone(),
+        }
+    }
+
     /// The level used when the platform has no mechanism.
     pub fn redirected(reason: impl Into<String>) -> Self {
         Self {
@@ -102,6 +121,7 @@ impl Sandbox {
             isolation: Isolation::Redirected,
             reason: reason.into(),
             checked: false,
+            #[cfg(target_os = "linux")]
             root: PathBuf::new(),
         }
     }
@@ -113,13 +133,13 @@ impl Sandbox {
             Ok(probe) => Self::detect_with(root, &probe),
             // Without a probe program the sandbox cannot be measured, so it is
             // not claimed.
-            Err(error) => Self {
-                plan: Plan::None,
-                isolation: Isolation::Redirected,
-                reason: format!("cannot locate this executable to probe the sandbox: {error}"),
-                checked: false,
-                root: root.path.clone(),
-            },
+            Err(error) => Self::with_plan(
+                root,
+                Plan::None,
+                Isolation::Redirected,
+                format!("cannot locate this executable to probe the sandbox: {error}"),
+                false,
+            ),
         }
     }
 
@@ -131,13 +151,7 @@ impl Sandbox {
         #[cfg(not(target_os = "linux"))]
         let _ = path;
         if kind == SandboxKind::None {
-            return Self {
-                plan: Plan::None,
-                isolation: Isolation::Redirected,
-                reason,
-                checked: false,
-                root: root.path.clone(),
-            };
+            return Self::with_plan(root, Plan::None, Isolation::Redirected, reason, false);
         }
         let plan = match kind {
             #[cfg(target_os = "macos")]
@@ -150,41 +164,35 @@ impl Sandbox {
             _ => Plan::None,
         };
         if let Some(cached) = read_cache(root, kind) {
-            return Self {
+            return Self::with_plan(
+                root,
                 plan,
-                isolation: Isolation::Sandboxed,
-                reason: format!(
+                Isolation::Sandboxed,
+                format!(
                     "{} passed its sandbox probe at {}",
                     kind.as_str(),
                     cached.checked_at
                 ),
-                checked: true,
-                root: root.path.clone(),
-            };
+                true,
+            );
         }
         match Self::probe_with(root, &plan, probe_program) {
             Ok(()) => {
                 write_cache(root, kind);
-                Self {
+                Self::with_plan(
+                    root,
                     plan,
-                    isolation: Isolation::Sandboxed,
-                    reason: format!(
+                    Isolation::Sandboxed,
+                    format!(
                         "{} passed a live probe: writes outside the root and network access were denied",
                         kind.as_str()
                     ),
-                    checked: true,
-                    root: root.path.clone(),
-                }
+                    true,
+                )
             }
             Err(error) => {
                 reason = format!("{} cannot be used: {error}", kind.as_str());
-                Self {
-                    plan: Plan::None,
-                    isolation: Isolation::Redirected,
-                    reason,
-                    checked: true,
-                    root: root.path.clone(),
-                }
+                Self::with_plan(root, Plan::None, Isolation::Redirected, reason, true)
             }
         }
     }
@@ -216,7 +224,6 @@ impl Sandbox {
     /// Arguments for the hidden probe program. Linux also passes the parent's
     /// network namespace so the probe can prove that bwrap created a new one.
     pub fn probe_arguments(&self, inside: &Path, outside: &Path) -> Vec<String> {
-        #[allow(unused_mut)]
         let mut args = vec![
             "internal-sandbox-probe".to_owned(),
             "--inside".to_owned(),
@@ -224,14 +231,30 @@ impl Sandbox {
             "--outside".to_owned(),
             outside.display().to_string(),
         ];
-        #[cfg(target_os = "linux")]
-        if matches!(self.plan, Plan::Bubblewrap(_)) {
-            if let Ok(link) = fs::read_link("/proc/self/ns/net") {
-                args.push("--parent-netns".to_owned());
-                args.push(link.to_string_lossy().into_owned());
-            }
+        if let Some((flag, value)) = self.netns_argument() {
+            args.push(flag.to_owned());
+            args.push(value);
         }
         args
+    }
+
+    /// The parent's network namespace on Linux, so the probe can prove that
+    /// bwrap created a new one. Other platforms have nothing to compare.
+    fn netns_argument(&self) -> Option<(&'static str, String)> {
+        #[cfg(target_os = "linux")]
+        {
+            if matches!(self.plan, Plan::Bubblewrap(_)) {
+                if let Ok(link) = fs::read_link("/proc/self/ns/net") {
+                    return Some(("--parent-netns", link.to_string_lossy().into_owned()));
+                }
+            }
+            None
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = self;
+            None
+        }
     }
 
     /// The program and arguments that start `program` inside the sandbox.
@@ -352,13 +375,13 @@ impl Sandbox {
     /// not usable.
     fn probe_with(root: &Root, plan: &Plan, probe_program: &Path) -> Result<()> {
         let probe = ProbePaths::create(root)?;
-        let sandbox = Sandbox {
-            plan: plan.clone(),
-            isolation: Isolation::Sandboxed,
-            reason: String::new(),
-            checked: false,
-            root: root.path.clone(),
-        };
+        let sandbox = Self::with_plan(
+            root,
+            plan.clone(),
+            Isolation::Sandboxed,
+            String::new(),
+            false,
+        );
         let executable = probe_program;
         let args = sandbox.probe_arguments(&probe.inside, &probe.outside);
         let (program, args) = sandbox.command(executable, &args);

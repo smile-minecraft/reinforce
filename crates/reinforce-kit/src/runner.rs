@@ -174,32 +174,37 @@ fn path_value(root: &Root) -> String {
         .unwrap_or_default()
 }
 
+/// Directories every root needs for the redirected environment.
+const BASE_DIRECTORIES: [&str; 15] = [
+    "home",
+    "home/.config",
+    "home/.local/share",
+    "home/.local/state",
+    "home/.local/bin",
+    "tmp",
+    "tmp/runtime",
+    "cache",
+    "cache/uv",
+    "cache/xdg",
+    "cache/huggingface",
+    "cache/modelscope",
+    "cache/mineru",
+    "runtimes",
+    "logs",
+];
+
+/// Windows keeps `APPDATA` and `LOCALAPPDATA` inside the root home too.
+const WINDOWS_DIRECTORIES: [&str; 2] = ["home/AppData/Roaming", "home/AppData/Local"];
+const EXTRA_DIRECTORIES: &[&str] = if cfg!(windows) {
+    &WINDOWS_DIRECTORIES
+} else {
+    &[]
+};
+
 /// Makes sure the directories the child may write to exist.
 pub fn prepare_directories(root: &Root) -> Result<()> {
-    #[allow(unused_mut)]
-    let mut directories: Vec<PathBuf> = vec![
-        root.path.join("home"),
-        root.path.join("home").join(".config"),
-        root.path.join("home").join(".local").join("share"),
-        root.path.join("home").join(".local").join("state"),
-        root.path.join("home").join(".local").join("bin"),
-        root.path.join("tmp"),
-        root.path.join("tmp").join("runtime"),
-        root.path.join("cache"),
-        root.path.join("cache").join("uv"),
-        root.path.join("cache").join("xdg"),
-        root.path.join("cache").join("huggingface"),
-        root.path.join("cache").join("modelscope"),
-        root.path.join("cache").join("mineru"),
-        root.path.join("runtimes"),
-        root.path.join("logs"),
-    ];
-    #[cfg(windows)]
-    {
-        directories.push(root.path.join("home").join("AppData").join("Roaming"));
-        directories.push(root.path.join("home").join("AppData").join("Local"));
-    }
-    for directory in directories {
+    for relative in BASE_DIRECTORIES.iter().chain(EXTRA_DIRECTORIES) {
+        let directory = root.path.join(relative);
         fs::create_dir_all(&directory).map_err(|error| Error::io(directory.display(), error))?;
     }
     #[cfg(unix)]
@@ -263,8 +268,7 @@ struct ChildTree {
     #[cfg(windows)]
     inner: Box<dyn process_wrap::std::ChildWrapper>,
     /// Unix signals the process group by this id; Windows terminates the job
-    /// instead, so the field is only read there.
-    #[allow(dead_code)]
+    /// instead, but the id is still logged.
     pid: u32,
 }
 
@@ -482,17 +486,19 @@ pub fn run_with(
     let success = status.success() && !timed_out && !cancelled;
     let log = write_log(
         root,
-        &spec.label,
-        child.pid,
-        &spec.program,
-        &spec.args,
-        sandbox.isolation(),
-        exit_code,
-        duration,
-        timed_out,
-        cancelled,
-        &stdout_text,
-        &stderr_text,
+        &RunLog {
+            label: &spec.label,
+            pid: child.pid,
+            program: &spec.program,
+            args: &spec.args,
+            isolation: sandbox.isolation(),
+            exit_code,
+            duration,
+            timed_out,
+            cancelled,
+            stdout: &stdout_text,
+            stderr: &stderr_text,
+        },
     )
     .ok();
 
@@ -537,21 +543,36 @@ fn spawn_reader<R: Read + Send + 'static>(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
-fn write_log(
-    root: &Root,
-    label: &str,
+/// One run's facts, written to `logs/` without stdin, file contents or
+/// environment values.
+struct RunLog<'a> {
+    label: &'a str,
     pid: u32,
-    program: &Path,
-    args: &[String],
+    program: &'a Path,
+    args: &'a [String],
     isolation: Isolation,
     exit_code: Option<i32>,
     duration: Duration,
     timed_out: bool,
     cancelled: bool,
-    stdout_text: &str,
-    stderr_text: &str,
-) -> Result<PathBuf> {
+    stdout: &'a str,
+    stderr: &'a str,
+}
+
+fn write_log(root: &Root, log: &RunLog<'_>) -> Result<PathBuf> {
+    let RunLog {
+        label,
+        pid,
+        program,
+        args,
+        isolation,
+        exit_code,
+        duration,
+        timed_out,
+        cancelled,
+        stdout,
+        stderr,
+    } = *log;
     let directory = root.path.join("logs");
     fs::create_dir_all(&directory).map_err(|error| Error::io(directory.display(), error))?;
     let nanos = SystemTime::now()
@@ -576,9 +597,9 @@ fn write_log(
     }
     text.push_str(&format!("duration_ms: {}\n", duration.as_millis()));
     text.push_str("\nstdout (tail):\n");
-    text.push_str(stdout_text);
+    text.push_str(stdout);
     text.push_str("\nstderr (tail):\n");
-    text.push_str(stderr_text);
+    text.push_str(stderr);
     crate::config::write_atomic(&path, text.as_bytes())?;
     Ok(path)
 }
