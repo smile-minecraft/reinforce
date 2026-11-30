@@ -42,7 +42,6 @@ jobs:
               - 'Cargo.lock'
               - 'rust-toolchain.toml'
               - 'crates/**'
-              - 'plugins/**'
               - 'bindings/**'
               - 'fixtures/**'
               - 'scripts/**'
