@@ -16,6 +16,7 @@ mod proposals;
 mod settings;
 mod study;
 mod sync;
+mod uploads;
 
 pub fn router() -> Router<AppState> {
     let api = Router::new()
@@ -27,6 +28,7 @@ pub fn router() -> Router<AppState> {
         .merge(settings::router())
         .merge(study::router())
         .merge(sync::router())
+        .merge(uploads::router())
         .fallback(api_not_found);
 
     Router::new()

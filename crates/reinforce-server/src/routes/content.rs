@@ -10,7 +10,6 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::Response;
 use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
-use futures_util::StreamExt;
 use reinforce_core::access::AccessPolicy;
 use reinforce_core::auth::Role;
 use reinforce_core::content_store;
@@ -18,27 +17,26 @@ use reinforce_core::db::search::{self, SearchHit};
 use reinforce_core::db::{quiz as quiz_store, subject_groups as subject_groups_store};
 use reinforce_core::primitives::{CardStatus, ResourceKind};
 use reinforce_core::{
-    Anchor, AnchorId, ContentHash, Edge, EdgeEndpoint, ExamSet, ExamSetId, GraphNode,
-    KnowledgeCard, KnowledgeCardId, Note, NoteId, QuestionCard, QuestionCardId, QuestionGroup,
-    QuestionGroupId, Resource, ResourceId, SubjectGroup, SubjectGroupId, Timestamp,
+    Anchor, AnchorId, Edge, EdgeEndpoint, ExamSet, ExamSetId, GraphNode, KnowledgeCard,
+    KnowledgeCardId, Note, NoteId, QuestionCard, QuestionCardId, QuestionGroup, QuestionGroupId,
+    Resource, ResourceId, SubjectGroup, SubjectGroupId, Timestamp,
 };
 use rusqlite::types::Value as SqlValue;
 use rusqlite::{Connection, params_from_iter};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
-use std::path::{Path, PathBuf};
 use tokio::fs::File;
-use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_util::io::ReaderStream;
 
 use crate::auth::{MaybeTokenPrincipal, Principal};
 use crate::error::{ApiError, ApiResult, JsonBody, MultipartBody, PathParam, QueryParams};
 use crate::state::AppState;
+use crate::upload::{
+    self, MAX_UPLOAD_BYTES, StagedFile, StagedWriter, UPLOAD_BODY_LIMIT, UploadCaller,
+    UploadMetadata,
+};
 
-const MAX_UPLOAD_BYTES: u64 = 64 * 1024 * 1024;
-/// Request body allowance for uploads: the file cap plus room for multipart framing.
-const UPLOAD_BODY_LIMIT: usize = MAX_UPLOAD_BYTES as usize + 1024 * 1024;
 const MAX_VIEW_SETTINGS_BYTES: usize = 256 * 1024;
 const MAX_CANVAS_NODES: usize = 2000;
 const MIN_CANVAS_ZOOM: f64 = 0.1;
@@ -674,28 +672,6 @@ async fn list_knowledge_card_questions(
     ))
 }
 
-fn question_group_is_visible(
-    connection: &Connection,
-    id: &QuestionGroupId,
-    policy: &AccessPolicy,
-) -> ApiResult<bool> {
-    if policy.is_owner() {
-        return Ok(true);
-    }
-    let mut statement = connection
-        .prepare("SELECT subject, status FROM question_cards WHERE question_group_id = ?1")?;
-    let rows = statement.query_map(rusqlite::params![id], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, CardStatus>(1)?))
-    })?;
-    for row in rows {
-        let (subject, status) = row?;
-        if policy.can_read_card_status(&subject, status) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
 async fn list_question_groups(
     State(state): State<AppState>,
     QueryParams(query): QueryParams<QuestionGroupQuery>,
@@ -717,7 +693,7 @@ async fn list_question_groups(
                 .collect::<std::result::Result<Vec<_>, _>>()?;
             let mut results = Vec::new();
             for id in ids {
-                if !question_group_is_visible(connection, &id, &policy)? {
+                if !policy.can_view_question_group_with_db(connection, &id)? {
                     continue;
                 }
                 if let Some(group) = content_store::get_question_group(connection, &id)? {
@@ -744,7 +720,7 @@ async fn get_question_group(
             let connection = database.connection();
             let group = content_store::get_question_group(connection, &id)?
                 .ok_or_else(|| ApiError::not_found("question group"))?;
-            if !question_group_is_visible(connection, &id, &policy)? {
+            if !policy.can_view_question_group_with_db(connection, &id)? {
                 return Err(ApiError::not_found("question group"));
             }
             Ok(group)
@@ -888,36 +864,12 @@ async fn delete_subject_group(
     Ok(Json(json!({ "ok": deleted })))
 }
 
-fn has_visible_question(
-    connection: &Connection,
-    set: &ExamSet,
-    policy: &AccessPolicy,
-) -> ApiResult<bool> {
-    let mut statement =
-        connection.prepare("SELECT subject, status FROM question_cards WHERE exam_set_id = ?1")?;
-    let rows = statement.query_map(rusqlite::params![set.id], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, CardStatus>(1)?))
-    })?;
-    for row in rows {
-        let (subject, status) = row?;
-        if policy.can_read_card_status(&subject, status) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
 fn visible_exam_set(
     connection: &Connection,
     set: ExamSet,
     policy: &AccessPolicy,
 ) -> ApiResult<ExamSet> {
-    if !policy.can_read_subject(&set.subject) {
-        return Err(ApiError::not_found("exam set"));
-    }
-    if policy.effective_role_for_subject(&set.subject) < Role::Contributor
-        && !has_visible_question(connection, &set, policy)?
-    {
+    if !policy.can_view_exam_set_with_db(connection, &set)? {
         return Err(ApiError::not_found("exam set"));
     }
     Ok(set)
@@ -1170,40 +1122,6 @@ async fn get_anchor(
     Ok(Json(anchor))
 }
 
-struct TempUpload(Option<PathBuf>);
-
-impl TempUpload {
-    fn new(root: &Path) -> Self {
-        Self(Some(
-            root.join(format!(".upload-{}", AppState::new_session_id())),
-        ))
-    }
-
-    async fn publish(&mut self, target: &Path) -> ApiResult<()> {
-        let Some(path) = self.0.clone() else {
-            return Ok(());
-        };
-        if target.exists() {
-            tokio::fs::remove_file(&path).await?;
-        } else {
-            if let Some(parent) = target.parent() {
-                tokio::fs::create_dir_all(parent).await?;
-            }
-            tokio::fs::rename(&path, target).await?;
-        }
-        self.0 = None;
-        Ok(())
-    }
-}
-
-impl Drop for TempUpload {
-    fn drop(&mut self) {
-        if let Some(path) = &self.0 {
-            let _ = std::fs::remove_file(path);
-        }
-    }
-}
-
 async fn upload_resource(
     State(state): State<AppState>,
     principal: Principal,
@@ -1216,7 +1134,7 @@ async fn upload_resource(
         ));
     }
     let mut fields = UploadFields::default();
-    let mut uploaded: Option<(String, TempUpload, u64)> = None;
+    let mut staged: Option<StagedFile> = None;
     while let Some(field) = multipart
         .next_field()
         .await
@@ -1224,39 +1142,15 @@ async fn upload_resource(
     {
         let name = field.name().unwrap_or_default().to_owned();
         if name == "file" {
-            if uploaded.is_some() {
+            if staged.is_some() {
                 return Err(ApiError::bad_request(
                     "file",
                     "only one file field is allowed",
                 ));
             }
-            let temp = TempUpload::new(&state.blobs);
-            let path = temp
-                .0
-                .clone()
-                .ok_or_else(|| ApiError::internal("missing upload path"))?;
-            let mut file = File::create(&path).await?;
-            let mut hasher = Sha256::new();
-            let mut size = 0_u64;
-            let mut field = field;
-            while let Some(chunk) = field.next().await {
-                let chunk =
-                    chunk.map_err(|error| ApiError::bad_request("file", error.to_string()))?;
-                if size + chunk.len() as u64 > MAX_UPLOAD_BYTES {
-                    return Err(ApiError::bad_request("file", "upload exceeds 64 MiB"));
-                }
-                hasher.update(&chunk);
-                file.write_all(&chunk).await?;
-                size += chunk.len() as u64;
-            }
-            file.flush().await?;
-            drop(file);
-            let digest = hasher.finalize();
-            let hash = digest
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect::<String>();
-            uploaded = Some((hash, temp, size));
+            let mut writer = StagedWriter::create(&state, MAX_UPLOAD_BYTES).await?;
+            writer.write_field(field).await?;
+            staged = Some(writer.finish().await?);
         } else {
             let text = field
                 .text()
@@ -1277,15 +1171,9 @@ async fn upload_resource(
             }
         }
     }
-    let Some((hash, mut temp, size)) = uploaded else {
+    let Some(staged) = staged else {
         return Err(ApiError::bad_request("file", "missing file field"));
     };
-    if size == 0 {
-        return Err(ApiError::bad_request("file", "file is empty"));
-    }
-    let sha256: ContentHash = hash
-        .parse()
-        .map_err(|error: reinforce_core::Error| ApiError::from(error))?;
     let kind = ResourceKind::from_str(fields.kind.as_deref().unwrap_or("image"))
         .map_err(|error| ApiError::bad_request("kind", error.to_string()))?;
     let sensitivity = fields
@@ -1304,88 +1192,30 @@ async fn upload_resource(
         .map_err(|error: reinforce_core::Error| {
             ApiError::bad_request("export_policy", error.to_string())
         })?;
-    let width = parse_optional_i64(fields.width.as_deref(), "width")?;
-    let height = parse_optional_i64(fields.height.as_deref(), "height")?;
-    let page_count = parse_optional_i64(fields.page_count.as_deref(), "page_count")?;
-    if width.is_some_and(|value| value <= 0) {
-        return Err(ApiError::bad_request("width", "must be greater than zero"));
-    }
-    if height.is_some_and(|value| value <= 0) {
-        return Err(ApiError::bad_request("height", "must be greater than zero"));
-    }
-    if page_count.is_some_and(|value| value < 0) {
-        return Err(ApiError::bad_request("page_count", "must not be negative"));
-    }
-    let resource = Resource {
-        id: ResourceId::generate(),
-        kind,
+    let metadata = UploadMetadata {
         title: fields
             .title
             .filter(|value| !value.trim().is_empty())
             .ok_or_else(|| ApiError::bad_request("title", "cannot be empty"))?,
-        sha256: sha256.clone(),
-        byte_size: i64::try_from(size).map_err(|_| ApiError::bad_request("file", "too large"))?,
-        page_count,
-        width,
-        height,
+        kind,
+        mime: None,
+        page_count: parse_optional_i64(fields.page_count.as_deref(), "page_count")?,
+        width: parse_optional_i64(fields.width.as_deref(), "width")?,
+        height: parse_optional_i64(fields.height.as_deref(), "height")?,
         license: fields.license,
         attribution_url: fields.attribution_url,
         attribution_notice: fields.attribution_notice,
         sensitivity,
         export_policy,
-        created_at: Timestamp::now(),
     };
-    let target = state.blob_path(sha256.as_str());
-    temp.publish(&target).await?;
-    let is_owner = principal.policy.is_owner();
-    let policy = principal.policy.clone();
-    let user_id = principal.user_id.clone();
-    let token_id = token_principal
-        .as_ref()
-        .map(|token| token.1.token_id.clone());
-    let stored = state
-        .with_db(move |database| {
-            let connection = database.connection();
-            let existing =
-                content_store::find_resource_by_sha256(connection, resource.sha256.as_str())?;
-            if let Some(existing) = existing
-                && !is_owner
-            {
-                // Re-uploading the same bytes returns the stored row. The hash
-                // must not become a way to read another user's restricted
-                // metadata, so a file the caller cannot open is shared only
-                // when it is an ordinary one.
-                if !policy.can_preview_resource(connection, &existing.id)? {
-                    if existing.sensitivity == reinforce_core::primitives::Sensitivity::Normal
-                        && existing.export_policy == reinforce_core::primitives::ExportPolicy::Allow
-                    {
-                        content_store::record_resource_upload(
-                            connection,
-                            &existing.id,
-                            &user_id,
-                            token_id.as_deref(),
-                            resource.created_at,
-                        )?;
-                        return Ok(existing);
-                    }
-                    return Err(ApiError::conflict(
-                        "a resource with identical content already exists and you cannot access it",
-                    ));
-                }
-                return Ok(existing);
-            }
-            let id = content_store::store_resource(connection, &resource)?;
-            content_store::record_resource_upload(
-                connection,
-                &id,
-                &user_id,
-                token_id.as_deref(),
-                resource.created_at,
-            )?;
-            content_store::get_resource(connection, &id)?
-                .ok_or_else(|| ApiError::not_found("resource"))
-        })
-        .await?;
+    let caller = UploadCaller {
+        policy: principal.policy,
+        user_id: principal.user_id,
+        token_id: token_principal
+            .as_ref()
+            .map(|token| token.1.token_id.clone()),
+    };
+    let stored = upload::commit(&state, caller, metadata, staged).await?;
     Ok(Json(stored))
 }
 

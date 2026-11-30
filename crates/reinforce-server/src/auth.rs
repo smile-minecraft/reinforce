@@ -219,9 +219,13 @@ fn bearer_requirement(
     if method == axum::http::Method::POST {
         return match path {
             "/api/resources/upload" => Some(UPLOAD),
+            "/api/resources/upload-tickets" => Some(UPLOAD),
             "/api/proposals" => Some(PROPOSE),
             _ => None,
         };
+    }
+    if method == axum::http::Method::PUT && path_matches(path, "/api/resources/upload-tickets/{}") {
+        return Some(UPLOAD);
     }
     if method != axum::http::Method::GET {
         return None;

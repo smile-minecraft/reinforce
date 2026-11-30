@@ -1,11 +1,4 @@
-import {
-  ArrowUpRight,
-  Check,
-  CheckCircle2,
-  Clock,
-  FileSearch,
-  GraduationCap,
-} from 'lucide-react'
+import { Check, FileSearch } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useCardQuestions } from '../api/hooks/useKnowledgeCards'
 import type { KnowledgeCard } from '../api/types'
@@ -19,9 +12,9 @@ export function KnowledgeCardView({
   openingQuestions = false,
   checked = false,
   onToggleChecked,
-  compact = false,
   showCardLink = false,
-  variant = 'card',
+  level = 3,
+  size = 'normal',
 }: {
   card: KnowledgeCard
   onOpenAnchor?: (anchorId: string) => void
@@ -29,96 +22,92 @@ export function KnowledgeCardView({
   openingQuestions?: boolean
   checked?: boolean
   onToggleChecked?: (cardId: string) => void
-  compact?: boolean
   showCardLink?: boolean
-  variant?: 'card' | 'linear'
+  /** Heading level that fits the page outline. */
+  level?: 1 | 2 | 3 | 4
+  size?: 'page' | 'normal' | 'small'
 }) {
   const { t } = useTranslation()
   const { openTab } = useWorkspace()
   const { data: related } = useCardQuestions(onOpenRelatedQuestions ? card.id : undefined)
   const relatedCount = related?.count ?? 0
   const hasNoRelated = related !== undefined && related.count === 0
-
-  const containerClass =
-    variant === 'linear'
-      ? 'border-b border-border bg-surface py-6'
-      : `rounded-xl border border-border bg-surface ${compact ? 'p-4' : 'p-5 sm:p-6'}`
+  const Heading = `h${level}` as 'h1' | 'h2' | 'h3' | 'h4'
+  const headingSize =
+    size === 'page' ? 'text-2xl tracking-tight' : size === 'small' ? 'text-base' : 'text-lg'
+  const hasSources = card.anchor_ids.length > 0 && Boolean(onOpenAnchor)
 
   return (
-    <article id={`card-${card.id}`} className={containerClass}>
-      <header className="flex flex-wrap items-start justify-between gap-3">
+    <article id={`card-${card.id}`}>
+      <header className="flex items-start gap-1">
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            {onToggleChecked && (
-              <button
-                type="button"
-                onClick={() => onToggleChecked(card.id)}
-                aria-pressed={checked}
-                title={checked ? t('workspace.sidebar.hideChecked') : t('common.confirm')}
-                className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-colors ${
-                  checked
-                    ? 'border-accent bg-accent text-on-accent'
-                    : 'border-border bg-surface text-transparent hover:border-accent'
-                }`}
-              >
-                <Check className="h-3 w-3" />
-              </button>
-            )}
-            <h3
-              className={`${compact ? 'text-base' : 'text-lg'} font-semibold tracking-tight text-ink ${
-                checked ? 'line-through opacity-60' : ''
-              }`}
-            >
-              {card.title}
-            </h3>
-            <span
-              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${
-                card.verification === 'verified'
-                  ? 'bg-ok-soft text-ok'
-                  : 'bg-warn-soft text-warn'
-              }`}
-            >
-              {card.verification === 'verified' ? (
-                <CheckCircle2 className="h-3 w-3" />
-              ) : (
-                <Clock className="h-3 w-3" />
+          <Heading
+            className={`${headingSize} font-semibold ${checked ? 'text-ink-muted line-through' : 'text-ink'}`}
+          >
+            {card.title}
+          </Heading>
+          <p className="rf-meta mt-0.5">
+            <span>
+              {[...(size === 'page' ? [card.subject] : []), ...card.topics].join(
+                t('common.listSeparator'),
               )}
+            </span>
+            <span className={card.verification === 'verified' ? '' : 'font-medium text-warn'}>
               {card.verification === 'verified' ? t('common.verified') : t('common.unchecked')}
             </span>
-          </div>
-
-          {card.topics.length > 0 && (
-            <div className="mt-1.5 flex flex-wrap gap-1.5">
-              {card.topics.map((topic) => (
-                <span
-                  key={topic}
-                  className="rounded-full border border-border bg-canvas px-2.5 py-0.5 text-xs text-ink-muted"
-                >
-                  # {topic}
-                </span>
-              ))}
-            </div>
-          )}
+          </p>
         </div>
+        {onToggleChecked && (
+          <button
+            type="button"
+            role="checkbox"
+            aria-checked={checked}
+            onClick={() => onToggleChecked(card.id)}
+            aria-label={t('workspace.sidebar.markDone', { title: card.title })}
+            title={t('workspace.sidebar.markDoneShort')}
+            className="group -mt-1 -mr-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-lg"
+          >
+            <CheckMark checked={checked} />
+          </button>
+        )}
+      </header>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+      <div className="mt-4 space-y-4">
+        {card.blocks.map((block, idx) => (
+          <BlockRenderer key={`${card.id}-block-${idx}`} block={block} />
+        ))}
+      </div>
+
+      {(hasSources || onOpenRelatedQuestions || showCardLink) && (
+        <footer className="mt-5 flex flex-wrap items-center gap-2">
           {onOpenRelatedQuestions && (
             <button
               type="button"
               onClick={() => onOpenRelatedQuestions(card)}
               disabled={openingQuestions || hasNoRelated}
-              title={hasNoRelated ? t('workspace.sidebar.noRelatedQuestions') : undefined}
-              className="inline-flex h-9 items-center gap-1.5 rounded-full border border-accent/40 bg-accent-soft px-3 text-xs font-medium text-accent transition-colors hover:bg-accent hover:text-on-accent disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-accent-soft disabled:hover:text-accent"
+              className="rf-btn rf-btn-soft rf-btn-sm"
             >
-              <GraduationCap className="h-3.5 w-3.5" />
-              <span>
-                {relatedCount > 0
+              {hasNoRelated
+                ? t('workspace.sidebar.noRelatedQuestions')
+                : relatedCount > 0
                   ? t('workspace.sidebar.relatedQuestionsCount', { count: relatedCount })
                   : t('workspace.sidebar.relatedQuestions')}
-              </span>
             </button>
           )}
-
+          {hasSources &&
+            card.anchor_ids.map((anchorId, idx) => (
+              <button
+                key={anchorId}
+                type="button"
+                onClick={() => onOpenAnchor?.(anchorId)}
+                className="rf-btn rf-btn-ghost"
+              >
+                <FileSearch className="h-4 w-4" />
+                {card.anchor_ids.length > 1
+                  ? t('reading.sourceAnchorNo', { no: idx + 1 })
+                  : t('reading.sourceAnchor')}
+              </button>
+            ))}
           {showCardLink && (
             <button
               type="button"
@@ -130,39 +119,28 @@ export function KnowledgeCardView({
                   title: card.title,
                 })
               }
-              className="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg px-2 text-xs font-medium text-ink-muted hover:bg-subtle hover:text-ink"
+              className="rf-btn rf-btn-ghost"
             >
-              <span>{t('reading.openCard')}</span>
-              <ArrowUpRight className="h-3.5 w-3.5" />
+              {t('reading.openCard')}
             </button>
           )}
-        </div>
-      </header>
-
-      <div className="mt-4 space-y-3">
-        {card.blocks.map((block, idx) => (
-          <BlockRenderer key={`${card.id}-block-${idx}`} block={block} />
-        ))}
-      </div>
-
-      {card.anchor_ids.length > 0 && onOpenAnchor && (
-        <footer className="mt-4 flex flex-wrap items-center gap-2 pt-2">
-          <span className="text-xs font-medium text-ink-muted">{t('reading.sources')}:</span>
-          {card.anchor_ids.map((anchorId, idx) => (
-            <button
-              key={anchorId}
-              type="button"
-              onClick={() => onOpenAnchor(anchorId)}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-canvas px-2.5 text-xs font-medium text-ink hover:border-accent hover:text-accent"
-            >
-              <FileSearch className="h-3.5 w-3.5 text-accent" />
-              <span>
-                {t('reading.sourceAnchor')} #{idx + 1}
-              </span>
-            </button>
-          ))}
         </footer>
       )}
     </article>
+  )
+}
+
+/** Round check used by the note and its outline. */
+export function CheckMark({ checked }: { checked: boolean }) {
+  return (
+    <span
+      className={`flex h-5 w-5 items-center justify-center rounded-full border transition-colors ${
+        checked
+          ? 'border-accent bg-accent text-on-accent'
+          : 'border-control bg-surface text-transparent group-hover:border-accent'
+      }`}
+    >
+      <Check className="h-3 w-3 stroke-[2.5]" />
+    </span>
   )
 }

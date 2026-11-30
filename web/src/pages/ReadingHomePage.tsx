@@ -1,4 +1,4 @@
-import { Flame, FolderOpen, Play, Search, X } from 'lucide-react'
+import { Play, Search, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ApiError } from '../api/client'
@@ -8,6 +8,8 @@ import { useSearch } from '../api/hooks/useQuestions'
 import { useCreateSession } from '../api/hooks/useStudySession'
 import { useSubjectGroups } from '../api/hooks/useSubjectGroups'
 import type { OutlineNode, SessionMode, SubjectGroup } from '../api/types'
+import { plainText } from '../blocks/plainText'
+import { EmptyState, ListSkeleton, Notice } from '../components/Notice'
 import { SubjectGroupTree } from '../components/SubjectGroupTree'
 import { saveSessionConfig } from '../study/sessionConfig'
 import { RightSidebarSlot } from '../workspace/WorkspaceContext'
@@ -31,10 +33,25 @@ export function ReadingHomePage() {
   const [searchInput, setSearchInput] = useState('')
   const [launchError, setLaunchError] = useState<string | null>(null)
 
-  const { data: notes = [], isLoading: loadingNotes, error: notesError } = useNotes()
-  const { data: cards = [], isLoading: loadingCards } = useKnowledgeCards()
+  const {
+    data: notes = [],
+    isLoading: loadingNotes,
+    isError: notesError,
+    refetch: refetchNotes,
+  } = useNotes()
+  const {
+    data: cards = [],
+    isLoading: loadingCards,
+    isError: cardsError,
+    refetch: refetchCards,
+  } = useKnowledgeCards()
   const { data: subjectGroups = [] } = useSubjectGroups()
-  const { data: searchResults = [], isFetching: searching } = useSearch(searchInput)
+  const {
+    data: searchResults = [],
+    isFetching: searching,
+    isError: searchError,
+    refetch: refetchSearch,
+  } = useSearch(searchInput)
   const createSession = useCreateSession()
 
   const subjects = useMemo(() => {
@@ -114,7 +131,7 @@ export function ReadingHomePage() {
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       {/* Right Sidebar: Nested Subject Groups Tree */}
       <RightSidebarSlot>
-        <div className="rf-pane-scroll flex-1 overflow-y-auto p-3.5">
+        <div className="rf-pane-scroll flex-1 overflow-y-auto p-3">
           <SubjectGroupTree
             groups={subjectGroups}
             availableSubjects={subjects}
@@ -129,22 +146,19 @@ export function ReadingHomePage() {
         </div>
       </RightSidebarSlot>
 
-      <div className="rf-pane-scroll flex-1 overflow-y-auto px-5 py-5 sm:px-8">
-        <div className="mx-auto max-w-4xl space-y-6">
-          {/* Quick Study Strip */}
-          <section className="flex flex-col justify-between gap-4 pb-2 sm:flex-row sm:items-end">
-            <div className="min-w-0">
-              <div>
-                <h1 className="text-2xl font-semibold tracking-tight text-ink">
-                  {activeGroup ? activeGroup.name : t('reading.dailyDueBannerTitle')}
-                </h1>
-              </div>
-              <p className="mt-1 text-sm text-ink-muted">
+      <div className="rf-pane-scroll flex-1 overflow-y-auto">
+        <div className="rf-page space-y-8">
+          <header className="space-y-4">
+            <div className="max-w-[65ch]">
+              <h1 className="text-2xl font-semibold tracking-tight text-ink">
+                {activeGroup ? activeGroup.name : t('reading.dailyDueBannerTitle')}
+              </h1>
+              <p className="mt-1.5 text-sm text-ink-muted">
                 {activeGroup
                   ? groupSubjects && groupSubjects.length > 0
                     ? t('workspace.groups.selectedGroupSummary', {
                         count: groupSubjects.length,
-                        subjects: groupSubjects.join(', '),
+                        subjects: groupSubjects.join(t('common.listSeparator')),
                       })
                     : t('workspace.groups.groupHasNoSubjects')
                   : t('reading.dailyDueBannerDesc')}
@@ -156,81 +170,69 @@ export function ReadingHomePage() {
                 type="button"
                 disabled={createSession.isPending}
                 onClick={() => void quickStart('daily_due')}
-                className="inline-flex h-10 items-center gap-2 rounded-xl bg-accent px-4 text-xs font-semibold text-on-accent hover:bg-accent-hover disabled:opacity-50"
+                className="rf-btn rf-btn-primary"
               >
-                <Play className="h-3.5 w-3.5 fill-current" />
-                <span>
-                  {activeGroup
-                    ? t('workspace.groups.reviewThisGroup')
-                    : t('reading.startDailyDue')}
-                </span>
+                <Play className="h-4 w-4 fill-current" />
+                {activeGroup ? t('workspace.groups.reviewThisGroup') : t('reading.startDailyDue')}
               </button>
-
               <button
                 type="button"
                 disabled={createSession.isPending}
                 onClick={() => void quickStart('weakness_drill')}
-                className="inline-flex h-10 items-center gap-2 rounded-xl border border-border bg-surface px-4 text-xs font-medium text-ink hover:bg-subtle disabled:opacity-50"
+                className="rf-btn rf-btn-quiet"
               >
-                <Flame className="h-3.5 w-3.5 text-warn" />
-                <span>{t('reading.startWeakness')}</span>
+                {t('reading.startWeakness')}
               </button>
             </div>
-          </section>
 
-          {launchError && (
-            <div className="rounded-xl border border-warn/40 bg-warn-soft px-4 py-3 text-xs font-medium text-warn">
-              {launchError}
-            </div>
-          )}
+            {launchError && <Notice tone="warn">{launchError}</Notice>}
+          </header>
 
-          {/* Search & Subject Chips */}
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-            <div className="relative flex-1">
-              <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-ink-muted" />
+          <div className="space-y-3">
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-ink-muted" />
               <input
                 type="search"
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
+                aria-label={t('common.search')}
                 placeholder={t('common.search')}
-                className="h-10 w-full rounded-xl border border-border bg-canvas pr-9 pl-10 text-sm text-ink placeholder:text-ink-muted"
+                className="rf-field rf-search"
               />
               {hasSearch && (
                 <button
                   type="button"
                   onClick={() => setSearchInput('')}
-                  aria-label={t('common.close')}
-                  className="absolute top-1/2 right-1 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-md text-ink-muted hover:bg-subtle"
+                  aria-label={t('common.clearSearch')}
+                  className="rf-icon-btn absolute top-1/2 right-0.5 -translate-y-1/2"
                 >
                   <X className="h-4 w-4" />
                 </button>
               )}
             </div>
 
-            {subjects.length > 0 && (
+            {!hasSearch && (subjects.length > 1 || activeGroup) && (
               <div className="flex flex-wrap items-center gap-1.5">
                 {activeGroup && (
                   <button
                     type="button"
+                    aria-pressed
                     onClick={() => setSelectedGroupId(null)}
-                    className="inline-flex h-9 items-center gap-1 rounded-full border border-accent bg-accent-soft px-3 text-xs font-medium text-accent"
+                    aria-label={t('workspace.groups.clearNamed', { name: activeGroup.name })}
+                    className="rf-chip"
                   >
-                    <FolderOpen className="h-3.5 w-3.5" />
-                    <span>{activeGroup.name}</span>
-                    <X className="h-3 w-3" />
+                    {activeGroup.name}
+                    <X className="h-3.5 w-3.5" />
                   </button>
                 )}
                 <button
                   type="button"
+                  aria-pressed={selectedSubject === '' && selectedGroupId === null}
                   onClick={() => {
                     setSelectedSubject('')
                     setSelectedGroupId(null)
                   }}
-                  className={`h-9 rounded-full border px-3 text-xs font-medium transition-colors ${
-                    selectedSubject === '' && selectedGroupId === null
-                      ? 'border-accent bg-accent-soft text-accent'
-                      : 'border-border bg-surface text-ink-muted hover:text-ink'
-                  }`}
+                  className="rf-chip"
                 >
                   {t('common.allSubjects')}
                 </button>
@@ -238,12 +240,9 @@ export function ReadingHomePage() {
                   <button
                     key={subj}
                     type="button"
+                    aria-pressed={selectedSubject === subj}
                     onClick={() => setSelectedSubject(selectedSubject === subj ? '' : subj)}
-                    className={`h-9 rounded-full border px-3 text-xs font-medium transition-colors ${
-                      selectedSubject === subj
-                        ? 'border-accent bg-accent-soft text-accent'
-                        : 'border-border bg-surface text-ink-muted hover:text-ink'
-                    }`}
+                    className="rf-chip"
                   >
                     {subj}
                   </button>
@@ -252,80 +251,69 @@ export function ReadingHomePage() {
             )}
           </div>
 
-          {/* Search Results or Notes & Knowledge Cards */}
           {hasSearch ? (
-            <section className="space-y-3">
-              <h2 className="text-xs font-semibold text-ink-muted">
+            <section className="space-y-3" aria-live="polite">
+              <h2 className="text-base font-semibold text-ink">
                 {t('reading.searchResultsHeading')}
               </h2>
 
-              {searching ? (
-                <div className="py-8 text-center text-sm text-ink-muted">{t('common.loading')}</div>
+              {searching && searchResults.length === 0 ? (
+                <ListSkeleton label={t('common.loading')} />
+              ) : searchError ? (
+                <Notice
+                  tone="bad"
+                  action={
+                    <button
+                      type="button"
+                      onClick={() => void refetchSearch()}
+                      className="rf-btn rf-btn-quiet"
+                    >
+                      {t('common.retry')}
+                    </button>
+                  }
+                >
+                  {t('reading.searchFailed')}
+                </Notice>
               ) : searchResults.length === 0 ? (
-                <div className="rounded-xl border border-border bg-canvas/50 p-8 text-center text-sm text-ink-muted">
-                  {t('reading.noSearchResults')}
-                </div>
+                <EmptyState>{t('reading.noSearchResults')}</EmptyState>
               ) : (
-                <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface">
+                <ul className="rf-list">
                   {searchResults.map((hit) => {
-                    if (hit.kind === 'note') {
+                    if (hit.kind === 'note' || hit.kind === 'knowledge_card') {
+                      const isNote = hit.kind === 'note'
                       return (
-                        <li key={`note-${hit.id}`}>
+                        <li key={`${hit.kind}-${hit.id}`}>
                           <button
                             type="button"
                             onClick={() =>
                               openTab({
-                                id: `note:${hit.id}`,
-                                kind: 'note',
-                                path: `/notes/${encodeURIComponent(hit.id)}`,
+                                id: `${isNote ? 'note' : 'card'}:${hit.id}`,
+                                kind: isNote ? 'note' : 'card',
+                                path: `/${isNote ? 'notes' : 'cards'}/${encodeURIComponent(hit.id)}`,
                                 title: hit.title,
                               })
                             }
-                            className="flex min-h-12 w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-subtle/60"
+                            className="rf-row"
                           >
-                            <span className="font-medium text-ink">{hit.title}</span>
-                            <span className="rounded-full bg-subtle px-2.5 py-0.5 text-xs text-ink-muted">
-                              {t('reading.notesHeading')}
+                            <span className="min-w-0 font-medium text-ink">{hit.title}</span>
+                            <span className="shrink-0 text-sm text-ink-muted">
+                              {isNote ? t('reading.kindNote') : t('reading.kindCard')}
                             </span>
                           </button>
                         </li>
                       )
                     }
-                    if (hit.kind === 'knowledge_card') {
-                      return (
-                        <li key={`card-${hit.id}`}>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              openTab({
-                                id: `card:${hit.id}`,
-                                kind: 'card',
-                                path: `/cards/${encodeURIComponent(hit.id)}`,
-                                title: hit.title,
-                              })
-                            }
-                            className="flex min-h-12 w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-subtle/60"
-                          >
-                            <span className="font-medium text-ink">{hit.title}</span>
-                            <span className="rounded-full bg-accent-soft px-2.5 py-0.5 text-xs text-accent">
-                              {t('reading.cardsHeading')}
-                            </span>
-                          </button>
-                        </li>
-                      )
-                    }
-                    const previewText = hit.title
-                      .map((b) => (b.type === 'markdown' ? b.text : b.type === 'math' ? b.latex : ''))
-                      .join(' ')
-                      .slice(0, 120)
+                    const previewText = plainText(hit.title)
                     return (
                       <li
                         key={`q-${hit.id}`}
-                        className="flex min-h-12 items-center justify-between gap-3 px-4 py-3"
+                        className="flex min-h-13 items-center justify-between gap-4 py-3"
                       >
-                        <span className="truncate text-sm text-ink">{previewText || hit.id}</span>
-                        <span className="shrink-0 rounded-full bg-subtle px-2 py-0.5 text-xs text-ink-muted">
-                          Q
+                        <span className="line-clamp-2 min-w-0 text-ink">
+                          {previewText || t('reading.kindQuestion')}
+                        </span>
+                        <span className="shrink-0 text-sm text-ink-muted">
+                          {t('reading.kindQuestion')}
                         </span>
                       </li>
                     )
@@ -335,95 +323,98 @@ export function ReadingHomePage() {
             </section>
           ) : (
             <>
-              {notesError && (
-                <div className="rounded-xl bg-bad-soft p-4 text-sm text-bad">
-                  {notesError instanceof Error ? notesError.message : t('common.errorGeneric')}
-                </div>
-              )}
-
-              {/* Notes List */}
-              <section className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-base font-semibold text-ink">
-                    <span>{t('reading.notesHeading')}</span>
-                  </h2>
-                  <span className="text-xs text-ink-muted">
-                    {t('reading.subjectCount', { count: filteredNotes.length })}
-                  </span>
-                </div>
-
+              <section>
+                <SectionHeading
+                  title={t('reading.notesHeading')}
+                  count={loadingNotes || notesError ? null : filteredNotes.length}
+                />
                 {loadingNotes ? (
-                  <div className="py-8 text-center text-sm text-ink-muted">{t('common.loading')}</div>
+                  <ListSkeleton label={t('common.loading')} />
+                ) : notesError ? (
+                  <Notice
+                    tone="bad"
+                    action={
+                      <button
+                        type="button"
+                        onClick={() => void refetchNotes()}
+                        className="rf-btn rf-btn-quiet"
+                      >
+                        {t('common.retry')}
+                      </button>
+                    }
+                  >
+                    {t('reading.notesFailed')}
+                  </Notice>
                 ) : filteredNotes.length === 0 ? (
-                  <div className="rounded-xl border border-border bg-canvas/50 p-8 text-center text-sm text-ink-muted">
-                    {t('reading.noNotes')}
-                  </div>
+                  <EmptyState>{t('reading.noNotes')}</EmptyState>
                 ) : (
-                  <div className="grid gap-3 sm:grid-cols-2">
+                  <ul className="rf-list">
                     {filteredNotes.map((note) => {
-                      const cardCount = countCardsInOutline(note.outline)
+                      const sections = note.outline
+                        .filter((n) => n.type === 'section')
+                        .map((n) => n.heading)
+                        .join(t('common.listSeparator'))
                       return (
-                        <button
-                          key={note.id}
-                          type="button"
-                          onClick={() =>
-                            openTab({
-                              id: `note:${note.id}`,
-                              kind: 'note',
-                              path: `/notes/${encodeURIComponent(note.id)}`,
-                              title: note.title,
-                            })
-                          }
-                          className="group flex flex-col justify-between rounded-xl border border-border bg-canvas/40 p-4 text-left transition-colors hover:border-accent hover:bg-surface"
-                        >
-                          <div>
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="rounded-full border border-border bg-surface px-2.5 py-0.5 text-xs font-medium text-ink-muted">
-                                {note.subject}
+                        <li key={note.id}>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openTab({
+                                id: `note:${note.id}`,
+                                kind: 'note',
+                                path: `/notes/${encodeURIComponent(note.id)}`,
+                                title: note.title,
+                              })
+                            }
+                            className="rf-row"
+                          >
+                            <span className="min-w-0 space-y-0.5">
+                              <span className="block text-base font-semibold text-ink">
+                                {note.title}
                               </span>
-                              <span className="text-xs text-ink-muted">
-                                {t('reading.cardCount', { count: cardCount })}
+                              <span className="line-clamp-2 text-sm text-ink-muted">
+                                {[note.subject, sections].filter(Boolean).join('　')}
                               </span>
-                            </div>
-                            <h3 className="mt-2.5 text-base font-semibold text-ink group-hover:text-accent">
-                              {note.title}
-                            </h3>
-                          </div>
-
-                          {note.outline.length > 0 && (
-                            <p className="mt-2.5 line-clamp-2 text-xs text-ink-muted">
-                              {note.outline
-                                .filter((n) => n.type === 'section')
-                                .map((n) => n.heading)
-                                .join(' · ')}
-                            </p>
-                          )}
-                        </button>
+                            </span>
+                            <span className="shrink-0 text-sm text-ink-muted tabular-nums">
+                              {t('reading.cardCount', {
+                                count: countCardsInOutline(note.outline),
+                              })}
+                            </span>
+                          </button>
+                        </li>
                       )
                     })}
-                  </div>
+                  </ul>
                 )}
               </section>
 
-              {/* Knowledge Cards Index */}
-              <section className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-base font-semibold text-ink">
-                    <span>{t('reading.cardsHeading')}</span>
-                  </h2>
-                  <span className="text-xs text-ink-muted">
-                    {t('reading.subjectCount', { count: filteredCards.length })}
-                  </span>
-                </div>
-
+              <section>
+                <SectionHeading
+                  title={t('reading.cardsHeading')}
+                  count={loadingCards || cardsError ? null : filteredCards.length}
+                />
                 {loadingCards ? (
-                  <div className="py-8 text-center text-sm text-ink-muted">{t('common.loading')}</div>
+                  <ListSkeleton label={t('common.loading')} />
+                ) : cardsError ? (
+                  <Notice
+                    tone="bad"
+                    action={
+                      <button
+                        type="button"
+                        onClick={() => void refetchCards()}
+                        className="rf-btn rf-btn-quiet"
+                      >
+                        {t('common.retry')}
+                      </button>
+                    }
+                  >
+                    {t('reading.cardsFailed')}
+                  </Notice>
                 ) : filteredCards.length === 0 ? (
-                  <div className="rounded-xl border border-border bg-canvas/50 p-8 text-center text-sm text-ink-muted">
-                    {t('reading.noCards')}
-                  </div>
+                  <EmptyState>{t('reading.noCards')}</EmptyState>
                 ) : (
-                  <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface">
+                  <ul className="rf-list">
                     {filteredCards.map((card) => (
                       <li key={card.id}>
                         <button
@@ -436,33 +427,19 @@ export function ReadingHomePage() {
                               title: card.title,
                             })
                           }
-                          className="flex min-h-13 w-full flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-left hover:bg-subtle/60"
+                          className="rf-row"
                         >
-                          <div className="min-w-0 flex-1">
-                            <div className="text-sm font-medium text-ink">{card.title}</div>
-                            <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-ink-muted">
-                              <span>{card.subject}</span>
-                              {card.topics.map((topic) => (
-                                <span
-                                  key={topic}
-                                  className="rounded-full bg-subtle px-2 py-0.5 text-xs"
-                                >
-                                  {topic}
-                                </span>
-                              ))}
-                            </div>
-                          </div>
-                          <span
-                            className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium ${
-                              card.verification === 'verified'
-                                ? 'bg-ok-soft text-ok'
-                                : 'bg-warn-soft text-warn'
-                            }`}
-                          >
-                            {card.verification === 'verified'
-                              ? t('common.verified')
-                              : t('common.unchecked')}
+                          <span className="min-w-0 space-y-0.5">
+                            <span className="block font-medium text-ink">{card.title}</span>
+                            <span className="line-clamp-1 text-sm text-ink-muted">
+                              {[card.subject, ...card.topics].join(t('common.listSeparator'))}
+                            </span>
                           </span>
+                          {card.verification !== 'verified' && (
+                            <span className="shrink-0 text-sm font-medium text-warn">
+                              {t('common.unchecked')}
+                            </span>
+                          )}
                         </button>
                       </li>
                     ))}
@@ -473,6 +450,20 @@ export function ReadingHomePage() {
           )}
         </div>
       </div>
+    </div>
+  )
+}
+
+function SectionHeading({ title, count }: { title: string; count: number | null }) {
+  const { t } = useTranslation()
+  return (
+    <div className="mb-2 flex items-baseline justify-between gap-3">
+      <h2 className="text-base font-semibold text-ink">{title}</h2>
+      {count !== null && (
+        <span className="text-sm text-ink-muted tabular-nums">
+          {t('reading.subjectCount', { count })}
+        </span>
+      )}
     </div>
   )
 }

@@ -340,12 +340,14 @@ async fn mcp_http_requires_and_verifies_agent_tokens_in_invite_mode() {
 
     let listed = expect_json(tools_list(&app, Some(&token)).await, StatusCode::OK).await;
     let tools = listed["result"]["tools"].as_array().expect("tools array");
-    assert_eq!(tools.len(), 14);
+    assert_eq!(tools.len(), 32);
     assert!(
         tools
             .iter()
             .any(|tool| tool["name"] == "proposal_submit_batch")
     );
+    // Agent review exists, but only through the permission-gated tools.
+    assert!(tools.iter().any(|tool| tool["name"] == "proposal_approve"));
     assert!(!tools.iter().any(|tool| tool["name"] == "approve_batch"));
     assert!(!tools.iter().any(|tool| tool["name"] == "reject_batch"));
 
@@ -398,7 +400,7 @@ async fn mcp_http_rejects_foreign_host_in_single_mode() {
     let listed = expect_json(tools_list(&app, None).await, StatusCode::OK).await;
     assert_eq!(
         listed["result"]["tools"].as_array().expect("tools").len(),
-        14
+        32
     );
 }
 
@@ -552,7 +554,7 @@ async fn invite_mode_mcp_accepts_public_hostnames_behind_a_proxy() {
         StatusCode::OK,
     )
     .await;
-    assert_eq!(listed["result"]["tools"].as_array().map(Vec::len), Some(14));
+    assert_eq!(listed["result"]["tools"].as_array().map(Vec::len), Some(32));
 }
 
 #[test]
@@ -787,7 +789,7 @@ async fn legacy_hash_only_agent_tokens_remain_usable_and_revocable() {
         expect_json(tools_list(&app, Some(legacy_token)).await, StatusCode::OK).await;
     assert_eq!(
         listed_tools["result"]["tools"].as_array().map(Vec::len),
-        Some(14)
+        Some(32)
     );
 
     let listed = expect_json(

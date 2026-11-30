@@ -6,7 +6,8 @@ use crate::db::content as store;
 use crate::primitives::{Error, ProposalId, ProposalStatus, Result, Verification};
 use crate::validation::{Snapshot, ValidationReport, validate_snapshot};
 
-use super::batch::{self, BatchPayload};
+use super::batch::{self, BatchOperation, BatchPayload, PreparedBatch};
+use super::media;
 
 #[derive(Debug, Clone)]
 pub enum SubmitOutcome {
@@ -17,6 +18,42 @@ pub enum SubmitOutcome {
     Rejected {
         errors: ValidationReport,
     },
+}
+
+/// Result of a dry run: the prepared batch that would be staged, or every
+/// validation error. Nothing is written either way.
+#[derive(Debug, Clone)]
+pub enum BatchCheck {
+    Ready(Box<PreparedBatch>),
+    Invalid(ValidationReport),
+}
+
+/// Resolves `$alias` references, decodes every operation and runs all hard
+/// gates without writing. An optional blob root adds the agent-only media gate,
+/// which rejects image material whose bytes were never uploaded.
+pub fn check_batch(
+    connection: &Connection,
+    actor: crate::validation::Actor,
+    operations: Vec<BatchOperation>,
+    blobs_root: Option<&std::path::Path>,
+) -> Result<BatchCheck> {
+    let prepared = match batch::prepare(connection, actor, operations)? {
+        batch::Preparation::Ready(prepared) => prepared,
+        batch::Preparation::Invalid(errors) => return Ok(BatchCheck::Invalid(errors)),
+    };
+    let mut report = validate_snapshot(&prepared.snapshot, connection)?;
+    if let Some(root) = blobs_root {
+        report.errors.extend(media::media_blob_errors(
+            &prepared.snapshot,
+            connection,
+            root,
+        )?);
+    }
+    if report.is_ok() {
+        Ok(BatchCheck::Ready(prepared))
+    } else {
+        Ok(BatchCheck::Invalid(report))
+    }
 }
 
 #[derive(Debug, Clone)]

@@ -1,13 +1,4 @@
-import {
-  CheckCircle2,
-  ChevronRight,
-  Clock,
-  Lock,
-  MapPin,
-  MessageSquareWarning,
-  Play,
-  XCircle,
-} from 'lucide-react'
+import { CheckCircle2, ChevronRight, Clock, Lock, Play, XCircle } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useLocation, useNavigate } from 'react-router'
@@ -18,7 +9,6 @@ import type { ProposalStatus } from '../api/types'
 import {
   formatShortTimestamp,
   getProposalOpCounts,
-  getProposalOperations,
   getProposalSummaryTitle,
   proposalHasInteractivePins,
 } from '../triage/proposalHelpers'
@@ -127,7 +117,6 @@ export function TriageListPage() {
           {proposals.map((proposal) => {
             const title = getProposalSummaryTitle(proposal)
             const opCounts = getProposalOpCounts(proposal)
-            const totalOps = getProposalOperations(proposal).length
             const hasPins = proposalHasInteractivePins(proposal)
 
             return (
@@ -136,48 +125,31 @@ export function TriageListPage() {
                   to={`/triage/${encodeURIComponent(proposal.id)}`}
                   className="group -mx-3 flex flex-col gap-3 rounded-lg px-3 py-4 transition-colors hover:bg-subtle/60 sm:flex-row sm:items-center sm:justify-between"
                 >
-                  <div className="min-w-0 flex-1 space-y-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-xs text-ink-muted">
-                        {t('triage.opCount', { count: totalOps })}
-                      </span>
-                      {hasPins && (
-                        <span className="inline-flex items-center gap-1 rounded-md bg-accent-soft px-2 py-0.5 text-xs font-medium text-accent">
-                          <MapPin className="h-3 w-3" />
-                          {t('triage.hasPins')}
-                        </span>
-                      )}
-                    </div>
-
-                    <h2 className="truncate text-base font-semibold text-ink group-hover:text-accent">
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <h2 className="line-clamp-2 text-base font-semibold text-ink group-hover:text-accent">
                       {title}
                     </h2>
 
-                    <div className="flex flex-wrap items-center gap-1.5 text-xs text-ink-muted">
-                      {opCounts.map(({ op, count }) => (
-                        <span
-                          key={op}
-                          className="rounded border border-border bg-canvas px-2 py-0.5"
-                        >
-                          {count} × {t(`triage.ops.${op}`)}
-                        </span>
-                      ))}
-                      <span className="ml-1">· {t('triage.submittedBy', { actor: proposal.submitted_by })}</span>
+                    <p className="rf-meta">
+                      <span>
+                        {opCounts
+                          .map(({ op, count }) => `${t(`triage.ops.${op}`)} ${count}`)
+                          .join(t('common.listSeparator'))}
+                      </span>
+                      {hasPins && <span>{t('triage.hasPins')}</span>}
+                      <span>{t('triage.submittedBy', { actor: proposal.submitted_by })}</span>
                       {proposal.reviewed_by_name && (
-                        <span>· {t('triage.reviewedBy', { name: proposal.reviewed_by_name })}</span>
+                        <span>{t('triage.reviewedBy', { name: proposal.reviewed_by_name })}</span>
                       )}
-                      <span>· {formatShortTimestamp(proposal.updated_at)}</span>
-                    </div>
+                      <span>{formatShortTimestamp(proposal.updated_at)}</span>
+                    </p>
 
                     {proposal.review_note && (
-                      <div className="flex items-start gap-1.5 rounded-lg bg-bad-soft/70 px-3 py-2 text-xs text-bad">
-                        <MessageSquareWarning className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                        <span className="line-clamp-2">{proposal.review_note}</span>
-                      </div>
+                      <p className="line-clamp-2 text-sm text-bad">{proposal.review_note}</p>
                     )}
                   </div>
 
-                  <ChevronRight className="hidden h-5 w-5 shrink-0 text-ink-muted transition-transform group-hover:translate-x-0.5 group-hover:text-accent sm:block" />
+                  <ChevronRight className="hidden h-5 w-5 shrink-0 text-ink-muted sm:block" />
                 </Link>
               </li>
             )

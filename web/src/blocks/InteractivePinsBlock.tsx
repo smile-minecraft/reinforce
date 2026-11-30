@@ -120,7 +120,7 @@ export function InteractivePinsBlock({
                   left: `${pin.label_x * 100}%`,
                   top: `${pin.label_y * 100}%`,
                 }}
-                className={`absolute -translate-x-1/2 -translate-y-1/2 rounded-md border px-2 py-0.5 text-xs font-medium shadow-sm transition-colors ${
+                className={`absolute min-h-8 -translate-x-1/2 -translate-y-1/2 rounded-md border px-2 py-0.5 text-xs font-medium shadow-sm transition-colors ${
                   active
                     ? 'z-20 border-accent bg-accent text-on-accent'
                     : 'z-10 border-border bg-surface/95 text-ink hover:border-accent'
