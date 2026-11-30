@@ -214,6 +214,20 @@ fn write_png(path: &Path, width: u32, height: u32) {
     image.save(path).expect("write PNG");
 }
 
+/// A deterministic pixel map for crop tests: red encodes x and green encodes y.
+pub fn write_gradient_png(path: &Path, width: u32, height: u32) {
+    let image = image::RgbaImage::from_fn(width, height, |x, y| {
+        image::Rgba([(x * 20) as u8, (y * 40) as u8, 7, 255])
+    });
+    image.save(path).expect("write gradient PNG");
+}
+
+/// Reads one pixel from a generated PNG.
+pub fn png_pixel(path: &Path, x: u32, y: u32) -> image::Rgba<u8> {
+    let decoded = image::open(path).expect("read PNG");
+    *decoded.to_rgba8().get_pixel(x, y)
+}
+
 /// Writes the complete fixture: every entity kind and every content block kind.
 pub fn write_fixture(root: &Path) {
     let assets = root.join("assets");
