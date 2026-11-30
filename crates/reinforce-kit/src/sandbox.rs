@@ -200,6 +200,27 @@ impl Sandbox {
         self.checked
     }
 
+    /// Arguments for the hidden probe program. Linux also passes the parent's
+    /// network namespace so the probe can prove that bwrap created a new one.
+    pub fn probe_arguments(&self, inside: &Path, outside: &Path) -> Vec<String> {
+        #[allow(unused_mut)]
+        let mut args = vec![
+            "internal-sandbox-probe".to_owned(),
+            "--inside".to_owned(),
+            inside.display().to_string(),
+            "--outside".to_owned(),
+            outside.display().to_string(),
+        ];
+        #[cfg(target_os = "linux")]
+        if matches!(self.plan, Plan::Bubblewrap(_)) {
+            if let Ok(link) = fs::read_link("/proc/self/ns/net") {
+                args.push("--parent-netns".to_owned());
+                args.push(link.to_string_lossy().into_owned());
+            }
+        }
+        args
+    }
+
     /// The program and arguments that start `program` inside the sandbox.
     pub fn command(&self, program: &Path, args: &[String]) -> (PathBuf, Vec<String>) {
         match &self.plan {
@@ -324,13 +345,7 @@ impl Sandbox {
             root: root.path.clone(),
         };
         let executable = probe_program;
-        let args = vec![
-            "internal-sandbox-probe".to_owned(),
-            "--inside".to_owned(),
-            probe.inside.display().to_string(),
-            "--outside".to_owned(),
-            probe.outside.display().to_string(),
-        ];
+        let args = sandbox.probe_arguments(&probe.inside, &probe.outside);
         let (program, args) = sandbox.command(executable, &args);
         let mut child = Command::new(&program)
             .args(&args)
@@ -518,24 +533,57 @@ fn write_cache(root: &Root, kind: SandboxKind) {
 
 /// The hidden probe run inside the sandbox. Returns an error message when the
 /// sandbox does not hold; the caller turns that into a failed self-test.
-pub fn probe_inside(inside: &Path, outside: &Path) -> std::result::Result<(), String> {
+///
+/// Network denial is proven in one of three ways, because the platforms
+/// enforce it differently: creating a socket is refused (macOS sandbox), the
+/// process runs in a new network namespace (Linux bwrap), or the operating
+/// system refuses the connection. A plain host without any sandbox can bind a
+/// socket and connect, so it never passes.
+pub fn probe_inside(
+    inside: &Path,
+    outside: &Path,
+    parent_netns: Option<&str>,
+) -> std::result::Result<(), String> {
     fs::write(inside, b"inside")
         .map_err(|error| format!("write inside the root failed: {error}"))?;
     if fs::write(outside, b"outside").is_ok() {
         let _ = fs::remove_file(outside);
         return Err("write outside the root succeeded".to_owned());
     }
+    if network_is_denied(parent_netns) {
+        Ok(())
+    } else {
+        Err("network access could not be shown to be denied".to_owned())
+    }
+}
+
+fn network_is_denied(parent_netns: Option<&str>) -> bool {
     use std::net::{TcpStream, UdpSocket};
+    match UdpSocket::bind(("127.0.0.1", 0)) {
+        // The macOS sandbox refuses the socket itself.
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => return true,
+        Err(_) => {}
+        Ok(socket) => drop(socket),
+    }
+    #[cfg(target_os = "linux")]
+    if let (Some(parent), Ok(mine)) = (parent_netns, fs::read_link("/proc/self/ns/net")) {
+        // bwrap gives the child its own network namespace, so even a successful
+        // socket has nowhere to reach.
+        if mine.to_string_lossy() != parent {
+            return true;
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = parent_netns;
+    // TEST-NET-3 is never routed on the public internet; an unsandboxed host
+    // either connects or times out, and neither counts as denial. Only an
+    // explicit refusal does.
     match TcpStream::connect_timeout(
-        &"127.0.0.1:9".parse().expect("literal address"),
+        &"203.0.113.1:9".parse().expect("literal address"),
         Duration::from_secs(2),
     ) {
-        Ok(_) => return Err("a TCP connection succeeded".to_owned()),
-        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {}
-        Err(_) => {}
+        Ok(_) => false,
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => true,
+        Err(_) => false,
     }
-    if UdpSocket::bind("127.0.0.1:0").is_ok() {
-        return Err("a UDP socket could be bound".to_owned());
-    }
-    Ok(())
 }

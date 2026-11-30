@@ -104,6 +104,9 @@ enum Command {
         inside: PathBuf,
         #[arg(long)]
         outside: PathBuf,
+        /// The parent's network namespace on Linux; proves bwrap isolation.
+        #[arg(long)]
+        parent_netns: Option<String>,
     },
 }
 
@@ -218,8 +221,12 @@ pub fn run() -> i32 {
         Command::Doctor { facts } => doctor_command(facts),
         Command::Tool { command } => tool_command(command),
         Command::Env { command } => env_command(command),
-        Command::InternalSandboxProbe { inside, outside } => {
-            return match sandbox::probe_inside(&inside, &outside) {
+        Command::InternalSandboxProbe {
+            inside,
+            outside,
+            parent_netns,
+        } => {
+            return match sandbox::probe_inside(&inside, &outside, parent_netns.as_deref()) {
                 Ok(()) => 0,
                 Err(message) => {
                     eprintln!("sandbox probe: {message}");

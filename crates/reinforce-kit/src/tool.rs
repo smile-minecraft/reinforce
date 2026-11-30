@@ -12,7 +12,6 @@
 //! behind, and re-running converges because a verified installation is skipped
 //! and a damaged one is replaced.
 
-use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -713,16 +712,6 @@ pub fn read_installed_record(root: &Root, tool: &Tool) -> Result<Option<InstallR
         .join(tool.name)
         .join(tool.version);
     Ok(read_record(&directory))
-}
-
-/// Map of recorded file hashes, used by the environment rebuild to confirm
-/// which uv binary it is about to run.
-pub fn recorded_hashes(record: &InstallRecord) -> BTreeMap<&str, &str> {
-    record
-        .files
-        .iter()
-        .map(|file| (file.path.as_str(), file.sha256.as_str()))
-        .collect()
 }
 
 #[cfg(test)]

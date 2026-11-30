@@ -7,7 +7,7 @@
 //! hostile archive cannot place a single file outside the temporary directory.
 
 use std::fs;
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
 use crate::error::{Error, Result};
@@ -276,17 +276,6 @@ fn refuse(archive: &Path, path: &Path, reason: &str) -> Error {
     ))
 }
 
-/// Writes bytes through `Write` for tests and callers that already hold data.
-pub fn write_file(destination: &Path, relative: &Path, bytes: &[u8]) -> Result<()> {
-    let target = destination.join(relative);
-    if let Some(parent) = target.parent() {
-        fs::create_dir_all(parent).map_err(|error| Error::io(parent.display(), error))?;
-    }
-    let mut file = fs::File::create(&target).map_err(|error| Error::io(target.display(), error))?;
-    file.write_all(bytes)
-        .map_err(|error| Error::io(target.display(), error))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -308,6 +297,17 @@ mod tests {
         }
         let encoder = builder.into_inner().expect("finish tar");
         encoder.finish().expect("finish gzip");
+    }
+
+    #[test]
+    fn oversized_declared_entries_are_refused_before_reading() {
+        let archive = Path::new("tool.tar.gz");
+        let error = add_size(archive, Path::new("huge"), 0, MAX_ENTRY_BYTES + 1)
+            .expect_err("one entry above the limit must be refused");
+        assert!(error.to_string().contains("more than the limit"), "{error}");
+        let error = add_size(archive, Path::new("many"), MAX_TOTAL_BYTES, 1)
+            .expect_err("the total above the limit must be refused");
+        assert!(error.to_string().contains("more than the limit"), "{error}");
     }
 
     #[test]

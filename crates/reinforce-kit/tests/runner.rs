@@ -380,13 +380,7 @@ fn the_sandbox_blocks_writes_outside_the_root_and_all_network_access() {
     let executable = env!("CARGO_BIN_EXE_reinforce-kit");
     let (program, args) = sandbox.command(
         Path::new(executable),
-        &[
-            "internal-sandbox-probe".to_owned(),
-            "--inside".to_owned(),
-            inside.display().to_string(),
-            "--outside".to_owned(),
-            outside.display().to_string(),
-        ],
+        &sandbox.probe_arguments(&inside, &outside),
     );
     let status = std::process::Command::new(program)
         .args(args)
