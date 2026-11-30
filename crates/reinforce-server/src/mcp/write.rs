@@ -210,6 +210,17 @@ impl McpServer {
         };
         if let Some(mime) = &mime {
             check_stored_mime(mime, &bytes).map_err(mcp_error)?;
+        } else if kind == ResourceKind::Image {
+            // Without a declared type an image upload must still look like one.
+            match upload::sniff_mime(&bytes) {
+                Some(actual) if actual.starts_with("image/") => {}
+                _ => {
+                    return Err(mcp_error(ApiError::bad_request(
+                        "data_base64",
+                        "the payload is not a supported image; declare mime for other formats",
+                    )));
+                }
+            }
         }
         let mut writer = StagedWriter::create(&self.state, MAX_INLINE_UPLOAD_BYTES)
             .await

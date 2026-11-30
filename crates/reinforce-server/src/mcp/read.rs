@@ -246,6 +246,35 @@ fn scoped_subjects(policy: &reinforce_core::access::AccessPolicy) -> Option<Vec<
     Some(subjects)
 }
 
+/// Lowercase word/CJK-character terms used for similarity scoring. Topics are
+/// weighted by repetition only through the shared-topic bonus, so a card with
+/// the same words in a different order still scores.
+fn question_terms(topics: &[String], text: &str) -> std::collections::HashSet<String> {
+    let mut terms = std::collections::HashSet::new();
+    for topic in topics {
+        for term in topic.split_whitespace() {
+            let term = term.trim().to_lowercase();
+            if term.chars().count() >= 2 {
+                terms.insert(term);
+            }
+        }
+    }
+    for word in text.split(|character: char| !character.is_alphanumeric()) {
+        if word.is_empty() {
+            continue;
+        }
+        let word = word.to_lowercase();
+        let count = word.chars().count();
+        if count >= 3 {
+            terms.insert(word);
+        } else if count >= 2 && !word.is_ascii() {
+            // CJK words are often two characters; keep them as terms.
+            terms.insert(word);
+        }
+    }
+    terms
+}
+
 fn question_summary(card: &reinforce_core::QuestionCard) -> Value {
     json!({
         "id": card.id,
@@ -656,7 +685,7 @@ impl McpServer {
                     }
                     visible.push(card);
                 }
-                let total = visible.len();
+                let matching = visible.len();
                 let page: Vec<Value> = visible
                     .into_iter()
                     .skip(offset)
@@ -667,8 +696,8 @@ impl McpServer {
                     "questions": page,
                     "returned": page.len(),
                     "offset": offset,
-                    "scanned": total,
-                    "has_more": total > offset + page.len(),
+                    "matching": matching,
+                    "has_more": matching > offset + page.len(),
                 }))
             })
             .await
@@ -705,7 +734,7 @@ impl McpServer {
         }
         let policy = auth.policy.clone();
         let lookup_id = source_id.clone();
-        let (term, source_topics) = self
+        let (source_terms, source_topics, source_subject) = self
             .state
             .with_db({
                 let policy = policy.clone();
@@ -718,33 +747,43 @@ impl McpServer {
                             if !policy.can_read_card_status(&card.subject, card.status) {
                                 return Err(ApiError::not_found("question_card"));
                             }
-                            let mut parts: Vec<String> = card.topics.clone();
-                            parts.push(reinforce_core::content::search_text_for_question_card(
-                                &card,
-                            ));
-                            let joined = parts.join(" ");
-                            let term: String = joined.chars().take(120).collect();
-                            Ok((term, card.topics))
+                            let terms = question_terms(
+                                &card.topics,
+                                &reinforce_core::content::search_text_for_question_card(&card),
+                            );
+                            Ok((terms, card.topics.clone(), Some(card.subject.clone())))
                         }
-                        None => Ok((text.clone().unwrap_or_default(), Vec::new())),
+                        None => {
+                            let text = text.clone().unwrap_or_default();
+                            Ok((question_terms(&[], &text), Vec::new(), None))
+                        }
                     }
                 }
             })
             .await
             .map_err(mcp_error)?;
         let published_only = !policy.can_submit_any_proposal() && !policy.can_review_any_proposal();
+        let scan_subject = subject.clone().or(source_subject.clone());
         let source_id = source_id.clone();
         let hits = self
             .state
             .with_db(move |database| {
                 let connection = database.connection();
-                let ids = reinforce_core::db::search::search_question_cards_visible(
-                    connection,
-                    &term,
-                    limit.saturating_mul(4).max(8),
-                    published_only,
+                // Visibility is filtered in Rust, so the candidate scan is a
+                // bounded slice of the readable catalogue rather than an index
+                // query that could leak hidden rows through ranking.
+                let mut statement = connection.prepare(
+                    "SELECT id FROM question_cards
+                     WHERE (?1 IS NULL OR subject = ?1)
+                     ORDER BY question_no IS NULL, question_no, id
+                     LIMIT 500",
                 )?;
-                let mut results = Vec::new();
+                let ids = statement
+                    .query_map(rusqlite::params![scan_subject], |row| {
+                        row.get::<_, QuestionCardId>(0)
+                    })?
+                    .collect::<std::result::Result<Vec<_>, _>>()?;
+                let mut scored: Vec<(f64, Value)> = Vec::new();
                 for id in ids {
                     if source_id.as_ref() == Some(&id) {
                         continue;
@@ -755,20 +794,50 @@ impl McpServer {
                     if !policy.can_read_card_status(&card.subject, card.status) {
                         continue;
                     }
+                    if published_only && card.status != CardStatus::Published {
+                        continue;
+                    }
                     if let Some(subject) = &subject
                         && &card.subject != subject
                     {
                         continue;
                     }
-                    let shared_topics = card
+                    let candidate_terms = question_terms(
+                        &card.topics,
+                        &reinforce_core::content::search_text_for_question_card(&card),
+                    );
+                    let overlap = source_terms
+                        .iter()
+                        .filter(|term| candidate_terms.contains(*term))
+                        .count();
+                    if overlap == 0 {
+                        continue;
+                    }
+                    let shared_topics: Vec<String> = card
                         .topics
                         .iter()
                         .filter(|topic| source_topics.iter().any(|existing| existing == *topic))
                         .cloned()
-                        .collect::<Vec<_>>();
+                        .collect();
+                    let union = source_terms.len() + candidate_terms.len() - overlap;
+                    let score = if union == 0 {
+                        0.0
+                    } else {
+                        overlap as f64 / union as f64
+                            + 0.25 * shared_topics.len() as f64
+                            + if source_subject.as_deref() == Some(card.subject.as_str()) {
+                                0.1
+                            } else {
+                                0.0
+                            }
+                    };
+                    if score <= 0.0 {
+                        continue;
+                    }
                     let mut summary = question_summary(&card);
                     if let Value::Object(map) = &mut summary {
                         map.insert("shared_topics".to_owned(), json!(shared_topics));
+                        map.insert("score".to_owned(), json!(score));
                         map.insert(
                             "stem_preview".to_owned(),
                             json!(
@@ -779,12 +848,25 @@ impl McpServer {
                             ),
                         );
                     }
-                    results.push(summary);
-                    if results.len() >= limit {
-                        break;
-                    }
+                    scored.push((score, summary));
                 }
-                Ok(results)
+                scored.sort_by(|left, right| {
+                    right
+                        .0
+                        .partial_cmp(&left.0)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                        .then_with(|| {
+                            left.1["id"]
+                                .as_str()
+                                .unwrap_or_default()
+                                .cmp(right.1["id"].as_str().unwrap_or_default())
+                        })
+                });
+                Ok(scored
+                    .into_iter()
+                    .take(limit)
+                    .map(|(_, summary)| summary)
+                    .collect::<Vec<_>>())
             })
             .await
             .map_err(mcp_error)?;
@@ -1212,21 +1294,24 @@ impl McpServer {
                     {
                         continue;
                     }
-                    // A study row only belongs to a question card the caller may
-                    // read; knowledge-card attempts keep their subject check.
-                    let visible_subject = if let Ok(question_id) =
-                        attempt.card_id.as_str().parse::<QuestionCardId>()
+                    // A study row only belongs to a card the caller may read.
+                    // Both id types are UUIDv7, so resolve the question first and
+                    // fall back to a knowledge card.
+                    let mut visible_subject = None;
+                    if let Ok(question_id) = attempt.card_id.as_str().parse::<QuestionCardId>()
+                        && let Some(card) =
+                            content_store::get_question_card(connection, &question_id)?
                     {
-                        content_store::get_question_card(connection, &question_id)?
-                            .map(|card| card.subject)
-                    } else if let Ok(knowledge_id) =
-                        attempt.card_id.as_str().parse::<KnowledgeCardId>()
+                        visible_subject = Some(card.subject);
+                    }
+                    if visible_subject.is_none()
+                        && let Ok(knowledge_id) =
+                            attempt.card_id.as_str().parse::<KnowledgeCardId>()
+                        && let Some(card) =
+                            content_store::get_knowledge_card(connection, &knowledge_id)?
                     {
-                        content_store::get_knowledge_card(connection, &knowledge_id)?
-                            .map(|card| card.subject)
-                    } else {
-                        None
-                    };
+                        visible_subject = Some(card.subject);
+                    }
                     let Some(visible_subject) = visible_subject else {
                         continue;
                     };
