@@ -36,6 +36,8 @@ pub struct Compiled {
     pub operations: Vec<BatchOperation>,
     /// Workspace-relative file per operation, parallel to `operations`.
     pub origins: Vec<String>,
+    /// Entity key per operation, parallel to `operations`.
+    pub keys: Vec<String>,
     pub stats: Stats,
     pub resources: Vec<ResourceAsset>,
 }
@@ -120,6 +122,7 @@ pub fn compile(workspace: &Workspace) -> Result<CompileResult> {
 
     let mut operations = Vec::with_capacity(drafts.len());
     let mut origins = Vec::with_capacity(drafts.len());
+    let mut keys = Vec::with_capacity(drafts.len());
     let mut resources = Vec::new();
     for draft in &drafts {
         let mut data = draft.data.clone();
@@ -136,6 +139,7 @@ pub fn compile(workspace: &Workspace) -> Result<CompileResult> {
             data,
         ));
         origins.push(draft.file.clone());
+        keys.push(draft.key.clone());
         if let Some(resource) = &draft.resource {
             resources.push(resource.clone());
         }
@@ -145,6 +149,7 @@ pub fn compile(workspace: &Workspace) -> Result<CompileResult> {
         compiled: Some(Compiled {
             operations,
             origins,
+            keys,
             stats: report.stats.clone(),
             resources,
         }),

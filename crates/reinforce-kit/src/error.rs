@@ -10,6 +10,10 @@ pub enum Error {
     Environment(String),
     #[error("{path}: {message}")]
     Io { path: String, message: String },
+    /// The server holds content that diverges from both the local copy and the
+    /// recorded baseline. Nothing is overwritten.
+    #[error("{0}")]
+    Conflict(String),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -21,6 +25,7 @@ impl Error {
         match self {
             Self::Usage(_) => 2,
             Self::Environment(_) | Self::Io { .. } => 3,
+            Self::Conflict(_) => 4,
         }
     }
 
