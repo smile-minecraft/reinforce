@@ -427,6 +427,38 @@ fn status_measures_sections_without_following_links() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn a_read_only_root_cannot_be_probed_and_blocks_engines() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (directory, config, root) = setup("root-readonly");
+    init_root(&config, directory.path(), &root);
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o555)).expect("make root read-only");
+    let (json, code) = run_json(&config, directory.path(), &["root", "status", "--json"]);
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o755))
+        .expect("restore root permissions");
+    assert_eq!(code, Some(0), "status still reports what it can: {json}");
+    let filesystem = &json["filesystem"];
+    assert_eq!(
+        filesystem["engines_usable"], false,
+        "an unprobeable filesystem cannot host engines: {json}"
+    );
+    assert_eq!(filesystem["runtimes_usable"], false);
+    assert!(
+        filesystem["note"]
+            .as_str()
+            .expect("note")
+            .contains("cannot probe filesystem capabilities"),
+        "{json}"
+    );
+    assert_eq!(
+        fs::read_dir(&root).expect("root").count(),
+        9,
+        "a failed probe leaves nothing behind"
+    );
+}
+
 #[test]
 fn gc_is_a_dry_run_by_default_and_only_touches_cache_and_tmp() {
     let (directory, config, root) = setup("root-gc");
