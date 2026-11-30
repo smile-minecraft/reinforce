@@ -13,6 +13,7 @@ use clap::{Parser, Subcommand};
 use serde_json::{Map, Value, json};
 
 use crate::check;
+use crate::cli_parse;
 use crate::config::{self, Config};
 use crate::doctor;
 use crate::error::Error;
@@ -138,6 +139,49 @@ enum Command {
         #[command(subcommand)]
         command: EnvCommand,
     },
+    /// List, install, verify or remove parsing engines.
+    Engine {
+        #[command(subcommand)]
+        command: EngineCommand,
+    },
+    /// Parse a PDF from sources/ into parsed/<source>/document.json.
+    Parse {
+        /// PDF inside the workspace's sources/ directory.
+        source: PathBuf,
+        /// Workspace directory (default: current directory).
+        #[arg(long)]
+        workspace: Option<PathBuf>,
+        /// Parsing engine (default: mineru).
+        #[arg(long)]
+        engine: Option<String>,
+        /// MinerU OCR mode: auto, txt or ocr.
+        #[arg(long)]
+        ocr_mode: Option<String>,
+        /// Pages per cached chunk.
+        #[arg(long, default_value_t = 40)]
+        chunk_pages: u32,
+        /// Parse every page range again instead of reusing the cache.
+        #[arg(long)]
+        force: bool,
+        /// Permit parsing with only the environment redirected.
+        #[arg(long)]
+        allow_redirected: bool,
+    },
+    /// Internal: read a PDF text layer and write one JSON report.
+    #[command(hide = true, name = "internal-text-layer")]
+    InternalTextLayer {
+        #[arg(long)]
+        input: PathBuf,
+        #[arg(long)]
+        output: PathBuf,
+        /// Only report the page count.
+        #[arg(long)]
+        count_only: bool,
+        #[arg(long)]
+        first: Option<u32>,
+        #[arg(long)]
+        last: Option<u32>,
+    },
     /// Internal: write a probe file and try a socket inside the sandbox.
     #[command(hide = true, name = "internal-sandbox-probe")]
     InternalSandboxProbe {
@@ -219,6 +263,33 @@ enum EnvCommand {
 }
 
 #[derive(Debug, Subcommand)]
+pub(crate) enum EngineCommand {
+    /// List built-in engines, their state and their licences.
+    List,
+    /// Download, verify and install an engine and its models.
+    Install {
+        /// Engine name, e.g. mineru.
+        name: String,
+        /// Confirm the download without an interactive prompt.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Re-hash an installed engine and its models.
+    Verify {
+        /// Engine name.
+        name: String,
+    },
+    /// Delete an engine's environment and models.
+    Remove {
+        /// Engine name.
+        name: String,
+        /// Confirm the deletion without an interactive prompt.
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 enum RootCommand {
     /// Create a root directory and make it active.
     Init {
@@ -276,6 +347,41 @@ pub fn run() -> i32 {
         Command::Doctor { facts } => doctor_command(facts),
         Command::Tool { command } => tool_command(command),
         Command::Env { command } => env_command(command),
+        Command::Engine { command } => cli_parse::engine_command(command),
+        Command::Parse {
+            source,
+            workspace,
+            engine,
+            ocr_mode,
+            chunk_pages,
+            force,
+            allow_redirected,
+        } => cli_parse::parse_command(
+            workspace,
+            source,
+            engine,
+            ocr_mode,
+            chunk_pages,
+            force,
+            allow_redirected,
+        ),
+        Command::InternalTextLayer {
+            input,
+            output,
+            count_only,
+            first,
+            last,
+        } => {
+            return match crate::engine::text_layer::internal_extract(
+                &input, &output, count_only, first, last,
+            ) {
+                Ok(()) => 0,
+                Err(message) => {
+                    eprintln!("text-layer: {message}");
+                    1
+                }
+            };
+        }
         Command::InternalSandboxProbe {
             inside,
             sibling,
@@ -1174,7 +1280,7 @@ fn env_remove(name: &str) -> Outcome {
 
 /// Prints what a command is about to do and asks for confirmation. Without a
 /// terminal, `--yes` is the only way to proceed.
-fn confirm(yes: bool, details: &[String]) -> crate::Result<Consent> {
+pub(crate) fn confirm(yes: bool, details: &[String]) -> crate::Result<Consent> {
     if yes {
         return Ok(Consent::Granted);
     }
@@ -1339,7 +1445,7 @@ fn kind_label(kind: gc::GcKind) -> &'static str {
     }
 }
 
-fn format_bytes(bytes: u64) -> String {
+pub(crate) fn format_bytes(bytes: u64) -> String {
     const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
     let mut value = bytes as f64;
     let mut unit = 0;
@@ -1356,7 +1462,7 @@ fn format_bytes(bytes: u64) -> String {
 
 /// Builds the regular JSON object for a command that succeeded: the data fields
 /// plus `command` and `ok`.
-fn data_outcome(command: &str, data: Value, human: Vec<String>) -> Outcome {
+pub(crate) fn data_outcome(command: &str, data: Value, human: Vec<String>) -> Outcome {
     let mut map = match data {
         Value::Object(map) => map,
         other => {

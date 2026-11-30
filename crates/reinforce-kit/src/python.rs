@@ -44,7 +44,21 @@ pub struct EnvironmentManifest {
     pub uv_version: String,
     pub lock_sha256: String,
     pub packages: usize,
+    /// Every distribution name and version that the install produced from the
+    /// lock. Verification compares this snapshot with the environment and with
+    /// the lock.
+    #[serde(default)]
+    pub installed: Vec<InstalledPackage>,
     pub created_at: String,
+}
+
+/// One installed distribution as `site-packages/*.dist-info/METADATA` reports it.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InstalledPackage {
+    /// Normalised per PEP 503: lowercase, runs of `-`, `_` and `.` become `-`.
+    pub name: String,
+    pub version: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -78,6 +92,37 @@ pub fn install(
     python: &str,
     consent: Consent,
 ) -> Result<InstallOutcome> {
+    let lock = fs::read(lock_path).map_err(|error| Error::io(lock_path.display(), error))?;
+    install_bytes_with_name(
+        root,
+        name,
+        &lock,
+        python,
+        consent,
+        &lock_path.display().to_string(),
+    )
+}
+
+/// Installs `name` from an embedded hashed lock. Used by engines, whose locks
+/// are compiled into the crate so the bytes cannot be swapped at install time.
+pub fn install_bytes(
+    root: &Root,
+    name: &str,
+    lock: &[u8],
+    python: &str,
+    consent: Consent,
+) -> Result<InstallOutcome> {
+    install_bytes_with_name(root, name, lock, python, consent, "the embedded lock")
+}
+
+fn install_bytes_with_name(
+    root: &Root,
+    name: &str,
+    lock: &[u8],
+    python: &str,
+    consent: Consent,
+    lock_name: &str,
+) -> Result<InstallOutcome> {
     let name = workspace::canonical_key(name)
         .map_err(|reason| Error::Usage(format!("environment name: {reason}")))?;
     if consent != Consent::Granted {
@@ -86,9 +131,9 @@ pub fn install(
         )));
     }
     let python = validate_python(python)?;
-    let lock = fs::read(lock_path).map_err(|error| Error::io(lock_path.display(), error))?;
-    let packages = check_lock(&lock, lock_path)?;
-    let lock_sha256 = hex_sha256(&lock);
+    let lock_path = Path::new(lock_name);
+    let packages = check_lock(lock, lock_path)?;
+    let lock_sha256 = hex_sha256(lock);
 
     runner::prepare_directories(root)?;
     let guard = RootLock::exclusive(root)?;
@@ -98,7 +143,7 @@ pub fn install(
         BuildRequest {
             name: &name,
             python: &python,
-            lock: &lock,
+            lock,
             packages,
             lock_sha256: lock_sha256.clone(),
             uv,
@@ -114,6 +159,16 @@ pub fn install(
         lock_sha256,
         path: build.display().to_string(),
     })
+}
+
+/// Number of hashed requirements in a lock, for install summaries.
+pub fn count_lock(lock: &[u8]) -> Result<usize> {
+    check_lock(lock, Path::new("the embedded lock"))
+}
+
+/// The interpreter of an environment, relative to its directory.
+pub fn interpreter_path() -> PathBuf {
+    python_path()
 }
 
 /// Every environment below `engines/`.
@@ -308,6 +363,10 @@ fn build(root: &Root, request: BuildRequest<'_>, root_lock: &RootLock) -> Result
         uv.clone(),
         vec![
             "venv".to_owned(),
+            // The environment is built in a staging directory and renamed into
+            // place, and `uv` writes console scripts with an absolute shebang
+            // by default. Relocatable scripts keep working after the rename.
+            "--relocatable".to_owned(),
             "--python".to_owned(),
             python.to_owned(),
             staging.display().to_string(),
@@ -362,6 +421,7 @@ fn build(root: &Root, request: BuildRequest<'_>, root_lock: &RootLock) -> Result
     let sync = runner::run_with(root, &sandbox, &sync_spec, root_lock)?;
     require_success(&sync, "uv pip sync")?;
 
+    let installed = scan_distributions(&site_packages(&staging)?)?;
     let manifest = EnvironmentManifest {
         format: MANIFEST_FORMAT,
         name: name.to_owned(),
@@ -369,6 +429,7 @@ fn build(root: &Root, request: BuildRequest<'_>, root_lock: &RootLock) -> Result
         uv_version: tool::TOOLS[0].version.to_owned(),
         lock_sha256,
         packages,
+        installed,
         created_at: reinforce_core::Timestamp::now().to_string(),
     };
     let text = toml::to_string_pretty(&manifest).map_err(|error| {
@@ -626,6 +687,189 @@ fn check_requirement(entry: &str, path: &Path) -> Result<()> {
     }
     Ok(())
 }
+/// The `site-packages` directory of a freshly built environment.
+fn site_packages(environment: &Path) -> Result<PathBuf> {
+    if cfg!(windows) {
+        let directory = environment.join("Lib").join("site-packages");
+        if directory.is_dir() {
+            return Ok(directory);
+        }
+    }
+    let lib = environment.join("lib");
+    let entries = fs::read_dir(&lib).map_err(|error| Error::io(lib.display(), error))?;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with("python") {
+            let directory = entry.path().join("site-packages");
+            if directory.is_dir() {
+                return Ok(directory);
+            }
+        }
+    }
+    Err(Error::Environment(format!(
+        "{} has no site-packages directory; the environment is incomplete",
+        environment.display()
+    )))
+}
+
+/// Normalises a distribution name the way the package index does.
+pub fn normalize_name(name: &str) -> String {
+    let mut normalized = String::with_capacity(name.len());
+    let mut last_dash = false;
+    for character in name.chars() {
+        if matches!(character, '-' | '_' | '.') {
+            if !last_dash {
+                normalized.push('-');
+                last_dash = true;
+            }
+        } else {
+            normalized.extend(character.to_lowercase());
+            last_dash = false;
+        }
+    }
+    normalized.trim_matches('-').to_owned()
+}
+
+/// Reads every `*.dist-info/METADATA` below `site_packages`.
+fn scan_distributions(site_packages: &Path) -> Result<Vec<InstalledPackage>> {
+    let mut packages = Vec::new();
+    let entries =
+        fs::read_dir(site_packages).map_err(|error| Error::io(site_packages.display(), error))?;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !name.ends_with(".dist-info") || !entry.path().is_dir() {
+            continue;
+        }
+        let metadata = entry.path().join("METADATA");
+        let Ok(text) = fs::read_to_string(&metadata) else {
+            continue;
+        };
+        let mut package_name = None;
+        let mut version = None;
+        for line in text.lines() {
+            if line.trim().is_empty() {
+                break;
+            }
+            if let Some(value) = line.strip_prefix("Name: ") {
+                package_name = Some(normalize_name(value.trim()));
+            } else if let Some(value) = line.strip_prefix("Version: ") {
+                version = Some(value.trim().to_owned());
+            }
+        }
+        match (package_name, version) {
+            (Some(name), Some(version)) if !name.is_empty() => {
+                packages.push(InstalledPackage { name, version });
+            }
+            _ => {
+                return Err(Error::Environment(format!(
+                    "{} has no Name or Version header",
+                    metadata.display()
+                )));
+            }
+        }
+    }
+    packages.sort();
+    packages.dedup();
+    Ok(packages)
+}
+
+/// True when the lock names exactly `name==version`.
+fn lock_names(lock: &[u8], package: &InstalledPackage) -> bool {
+    let Ok(text) = std::str::from_utf8(lock) else {
+        return false;
+    };
+    let mut logical = String::new();
+    for raw in text.lines() {
+        let line = raw.trim_end();
+        let continued = line.ends_with('\\');
+        let part = line.strip_suffix('\\').unwrap_or(line).trim();
+        if !part.is_empty() {
+            if !logical.is_empty() {
+                logical.push(' ');
+            }
+            logical.push_str(part);
+        }
+        if continued {
+            continue;
+        }
+        let entry = std::mem::take(&mut logical);
+        let entry = entry.trim();
+        if entry.is_empty() || entry.starts_with('#') || entry.starts_with('-') {
+            continue;
+        }
+        let Some((name, rest)) = entry.split_once("==") else {
+            continue;
+        };
+        let version = rest
+            .split([' ', ';'])
+            .next()
+            .unwrap_or("")
+            .trim()
+            .trim_end_matches('\\');
+        if normalize_name(name) == package.name && version == package.version {
+            return true;
+        }
+    }
+    false
+}
+
+/// Compares an installed environment with its recorded package list and with
+/// the lock that built it. Missing, extra and version-changed distributions are
+/// all reported. Pure Rust: it only reads `*.dist-info/METADATA` and the lock.
+pub fn verify_environment(root: &Root, name: &str, lock: &[u8]) -> Vec<String> {
+    let environment = root.path.join("engines").join(name);
+    let manifest = match read_manifest(&environment) {
+        Ok(manifest) => manifest,
+        Err(error) => return vec![error.to_string()],
+    };
+    let mut problems = Vec::new();
+    if manifest.installed.is_empty() {
+        problems.push(
+            "the environment records no installed packages; reinstall it from its lock".to_owned(),
+        );
+        return problems;
+    }
+    let site = match site_packages(&environment) {
+        Ok(site) => site,
+        Err(error) => return vec![error.to_string()],
+    };
+    let actual = match scan_distributions(&site) {
+        Ok(actual) => actual,
+        Err(error) => return vec![error.to_string()],
+    };
+    let recorded: std::collections::BTreeSet<&InstalledPackage> =
+        manifest.installed.iter().collect();
+    for package in &manifest.installed {
+        match actual
+            .iter()
+            .find(|candidate| candidate.name == package.name)
+        {
+            None => problems.push(format!(
+                "{} {} is recorded but missing from site-packages",
+                package.name, package.version
+            )),
+            Some(found) if found.version != package.version => problems.push(format!(
+                "{} is version {} in site-packages but the lock installs {}",
+                package.name, found.version, package.version
+            )),
+            Some(_) => {}
+        }
+        if !lock_names(lock, package) {
+            problems.push(format!(
+                "{} {} is not named by the lock",
+                package.name, package.version
+            ));
+        }
+    }
+    for package in actual.iter().filter(|package| !recorded.contains(package)) {
+        problems.push(format!(
+            "{} {} is in site-packages but was not installed from the lock",
+            package.name, package.version
+        ));
+    }
+    problems
+}
+
 fn hex_sha256(bytes: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(bytes);
@@ -676,6 +920,126 @@ mod tests {
                 String::from_utf8_lossy(bad)
             );
         }
+    }
+
+    #[test]
+    fn distribution_names_are_normalised() {
+        assert_eq!(normalize_name("DocVortex"), "docvortex");
+        assert_eq!(normalize_name("typing_extensions"), "typing-extensions");
+        assert_eq!(normalize_name("zope.interface"), "zope-interface");
+        assert_eq!(normalize_name("a__b..c"), "a-b-c");
+    }
+
+    #[test]
+    fn installed_packages_are_read_and_compared_with_the_lock() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let site = directory.path().join("site-packages");
+        for (name, version) in [("DocVortex-0.5.9", "0.5.9"), ("other-1.0.0", "1.0.0")] {
+            let dist = site.join(format!("{name}.dist-info"));
+            fs::create_dir_all(&dist).expect("dist-info");
+            fs::write(
+                dist.join("METADATA"),
+                format!(
+                    "Metadata-Version: 2.1\nName: {}\nVersion: {version}\n\nbody\n",
+                    name.split('-').next().expect("name")
+                ),
+            )
+            .expect("metadata");
+        }
+        let packages = scan_distributions(&site).expect("scan");
+        assert_eq!(
+            packages,
+            vec![
+                InstalledPackage {
+                    name: "docvortex".to_owned(),
+                    version: "0.5.9".to_owned()
+                },
+                InstalledPackage {
+                    name: "other".to_owned(),
+                    version: "1.0.0".to_owned()
+                },
+            ]
+        );
+        let lock = b"docvortex==0.5.9 \\\n    --hash=sha256:aa\nother==1.0.0 ; python_version >= \"3.9\" --hash=sha256:bb\n";
+        assert!(lock_names(lock, &packages[0]));
+        assert!(lock_names(lock, &packages[1]));
+        assert!(!lock_names(
+            lock,
+            &InstalledPackage {
+                name: "other".to_owned(),
+                version: "1.0.1".to_owned()
+            }
+        ));
+    }
+
+    #[test]
+    fn a_changed_installed_version_is_reported_by_verification() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let config = directory.path().join("config.toml");
+        let root_path = directory.path().join("root");
+        let root = crate::root::Root {
+            path: root_path.clone(),
+            root_id: uuid::Uuid::now_v7(),
+            created_at: reinforce_core::Timestamp::now(),
+        };
+        let environment = root.path.join("engines").join("demo");
+        let site = environment
+            .join("lib")
+            .join("python3.12")
+            .join("site-packages");
+        fs::create_dir_all(&site).expect("site-packages");
+        for (name, version) in [("docvortex", "0.5.9"), ("other", "1.0.0")] {
+            let dist = site.join(format!("{name}-{version}.dist-info"));
+            fs::create_dir_all(&dist).expect("dist-info");
+            fs::write(
+                dist.join("METADATA"),
+                format!("Name: {name}\nVersion: {version}\n\n"),
+            )
+            .expect("metadata");
+        }
+        let lock = b"docvortex==0.5.9 --hash=sha256:aa\nother==1.0.0 --hash=sha256:bb\n";
+        let manifest = EnvironmentManifest {
+            format: MANIFEST_FORMAT,
+            name: "demo".to_owned(),
+            python: "3.12.9".to_owned(),
+            uv_version: tool::TOOLS[0].version.to_owned(),
+            lock_sha256: hex_sha256(lock),
+            packages: 2,
+            installed: scan_distributions(&site).expect("scan"),
+            created_at: "2026-11-30T00:00:00Z".to_owned(),
+        };
+        fs::write(
+            environment.join(MANIFEST_FILE),
+            toml::to_string(&manifest).expect("manifest"),
+        )
+        .expect("write manifest");
+        let _ = config;
+        assert!(verify_environment(&root, "demo", lock).is_empty());
+
+        // Replace the docvortex metadata with another version, as a manual
+        // `pip install` inside the environment would.
+        let dist = site.join("docvortex-0.5.9.dist-info");
+        fs::remove_dir_all(&dist).expect("remove");
+        let changed = site.join("docvortex-0.7.0.dist-info");
+        fs::create_dir_all(&changed).expect("dist-info");
+        fs::write(
+            changed.join("METADATA"),
+            "Name: docvortex\nVersion: 0.7.0\n\n",
+        )
+        .expect("metadata");
+        let problems = verify_environment(&root, "demo", lock);
+        assert!(
+            problems
+                .iter()
+                .any(|problem| problem.contains("0.7.0") && problem.contains("0.5.9")),
+            "{problems:?}"
+        );
+        assert!(
+            problems
+                .iter()
+                .any(|problem| problem.contains("not installed from the lock")),
+            "{problems:?}"
+        );
     }
 
     #[test]

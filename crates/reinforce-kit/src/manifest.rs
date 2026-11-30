@@ -54,22 +54,25 @@ impl Workspace {
     /// change every entity id.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let directory = path.as_ref();
-        let manifest_path = directory.join(WORKSPACE_FILE);
         if !directory.is_dir() {
             return Err(Error::Environment(format!(
                 "{} is not a reinforce-kit workspace: not a directory",
                 directory.display()
             )));
         }
-        if !manifest_path.is_file() {
+        if !directory.join(WORKSPACE_FILE).is_file() {
             return Err(Error::Environment(format!(
                 "{} is not a reinforce-kit workspace: missing {}",
                 directory.display(),
                 WORKSPACE_FILE
             )));
         }
-        let root =
-            fs::canonicalize(directory).map_err(|error| Error::io(directory.display(), error))?;
+        let root = crate::platform::canonicalize(directory)
+            .map_err(|error| Error::io(directory.display(), error))?;
+        // Built from the canonical root, not the caller's spelling, so the
+        // manifest path and every diagnostic go through the same normalization
+        // as the rest of the workspace.
+        let manifest_path = root.join(WORKSPACE_FILE);
         let text = fs::read_to_string(&manifest_path)
             .map_err(|error| Error::io(manifest_path.display(), error))?;
         let manifest = parse_manifest(&text, &manifest_path)?;

@@ -19,7 +19,7 @@ and human review before it is published.
 | `crates/reinforce-desktop` | Native GPUI desktop reader and quiz runner for a local database |
 | `crates/reinforce-ffi` | Synchronous UniFFI bindings for offline Swift and Kotlin clients |
 | `crates/reinforce-export` | Embedded Typst PDF engine and lossless Markdown export |
-| `crates/reinforce-kit` | Offline workspace CLI: workspaces, isolated root, gc and doctor |
+| `crates/reinforce-kit` | Offline workspace CLI: workspaces, isolated root, engines, parsing and doctor |
 | `crates/reinforce-server` | HTTP/WS API, embedded WebApp, MCP server and the `reinforce` CLI |
 | `web/` | Touch-first WebApp (React, TypeScript, Vite, Tailwind CSS, i18n) |
 | `apps/ios/` | Native offline SwiftUI app for iPhone and iPad using `reinforce-ffi` |
@@ -330,6 +330,102 @@ environment exists, `gc` keeps `cache/uv` (it is the only source for that
 rebuild) and lists the reason; `gc --yes --include-uv-cache` is the explicit
 opt-in to delete it.
 
+### Parsing engines and the intermediate document
+
+`parse` turns one PDF from the workspace's `sources/` directory into
+`parsed/<source>/document.json` (`format = 1`) and `parsed/<source>/images/`.
+Parsing is always offline: installing is the only step that may use the network.
+
+```sh
+cargo run -p reinforce-kit -- engine list
+cargo run -p reinforce-kit -- engine install mineru --yes   # prints sources, sizes and licences first
+cargo run -p reinforce-kit -- engine verify mineru          # re-hashes every model file and imports the package
+cargo run -p reinforce-kit -- parse sources/exam.pdf        # default engine: mineru
+cargo run -p reinforce-kit -- parse sources/exam.pdf --engine text-layer
+cargo run -p reinforce-kit -- engine remove mineru --yes
+```
+
+Two engines are built in. `text-layer` is pure Rust and reads the text layer a
+PDF already contains; a page without one is recorded with `"needs_ocr": true`
+and no blocks, never as an empty success. A document in which every page needs
+OCR is written but the command exits 1. `mineru` is MinerU 4.0.10 in a pinned
+environment, run at its `basic` tier (in-process layout and OCR models); the VLM
+tiers are not offered because they are not verified for offline use here.
+
+The document records the source path and SHA-256, the engine name, version,
+parameters and isolation level, and one entry per page from 1 with `width`,
+`height` and blocks of `{kind, text, bbox, images, confidence}`. Every field the
+engine did not report stays `null` (a block always carries `images`, empty when
+it has none). A bounding box that is not already in `0..1` is converted with the
+page size; a value outside `0..1` by at most `0.005` is treated as a rounding
+error and clamped; every other invalid or degenerate box is dropped and recorded
+in the document's `warnings` with the page, block index, original value and
+reason. Nothing is guessed.
+
+Images are separate files whose names (`page-0001-00.png`) are generated here,
+never taken from the engine. A block lists every image it references, including
+`<img src="...">` inside table or figure HTML and multiple images in one block;
+the HTML is rewritten to the document-relative names. A remote, absolute or
+escaping `src` is removed from the text and recorded as a warning. The writer
+refuses a document that references an image it did not produce, or produces an
+image no block references. Nothing outside `parsed/<source>/` is written, and
+the directory is replaced atomically: the new one is staged next to it, the old
+one moved aside and removed only after the rename succeeded. A `parsed/` or
+`parsed/<source>` that is a symbolic link or junction is refused; `--force`
+rebuilds a document directory whose `document.json` no longer parses.
+
+Pages are parsed and cached in chunks of 40 (`--chunk-pages`). The key is the
+source SHA-256, the page range, the engine version, the lock and model digest and
+the parameters, so a different engine version, model set, parameter or chunk
+size never reuses a stale range. Each `cache/parse/<engine>/<key>/` directory
+carries a payload hash and a hash per image; a damaged or stale chunk is
+discarded and only that range is parsed again. An interrupted run keeps its
+finished chunks and the next run continues with the missing ones; `--force`
+re-parses everything. The cache lives in the root's `cache/` and is emptied by
+`gc`.
+
+MinerU is installed from the lock compiled into the crate
+(`crates/reinforce-kit/src/engine/mineru.lock`, with the exact reproducing
+command and the documented exceptions at the top): it is a universal, fully
+hashed lock installed wheel-only with `--require-hashes --no-build`. The lock is
+resolved with `--exclude-newer 2026-10-06T00:00:00Z`, one week after MinerU
+4.0.10, so every dependency is a version that existed when MinerU was released;
+without it the resolver picks newer packages MinerU cannot use (docvortex 0.7.0
+expects a tuple for `private_ranges` and fails on PDFs with a text layer).
+`jieba` is omitted because PyPI publishes only a source archive and MinerU
+imports it only in its optional doclib full-text index path, where the import is
+guarded; `engine verify` imports that module to prove the omission does not
+break parsing. Models are pinned at one upstream revision
+(`opendatalab/MinerU-4_models_torch`, Apache-2.0): twelve files, 894,881,643
+bytes, each with its size and SHA-256 compiled in. `engine install` downloads
+them into temporary files and renames a file into place only after its size and
+hash match. `parse` re-hashes every model file before the first chunk; a missing
+or changed file is reported with exit code 3 and nothing tries to download it.
+`engine verify` also reads every `site-packages/*.dist-info/METADATA`, compares
+the names and versions with the ones recorded at install time and with the lock,
+and reports missing, extra or version-changed distributions (a wheel swapped by
+hand inside the environment is damage). The environment records that list when
+it is built; a manual `pip install` inside it makes verification fail.
+
+Every child runs through the runner and the offline sandbox: argv only, no
+shell, a 30-minute deadline per chunk, bounded output, the whole process tree
+stopped on timeout or Ctrl-C, and a cleared environment. Model files stay
+read-only for the engine; only MinerU's own `models/mineru/models/.locks`
+directory is writable. The engine writes its archive into a staging directory,
+and this process verifies and converts it before moving the result into
+`parsed/`. On a platform without a working sandbox, `parse` refuses unless
+`--allow-redirected` is given, and the actual level is recorded in the document.
+
+`--json` prints exactly one object on stdout; progress and human messages go to
+stderr. A failing engine keeps the last twelve non-empty stderr lines and names
+the full log file, instead of a single truncated line. Exit codes: 0 success, 1 a document whose pages all still need OCR, 2
+usage errors (unknown engine or parameter, a source outside `sources/`,
+`--ocr-mode` on `text-layer`), 3 environment errors (engine not installed,
+missing model, no sandbox without `--allow-redirected`, an unreadable or
+oversized PDF).
+
+### Machine candidates
+
 `doctor` detects the OS, architecture, CPU brand and core count, memory and, on
 macOS Apple Silicon, Metal support; on Linux and Windows it reads an NVIDIA GPU
 only when `nvidia-smi` answers within a short deadline. It installs nothing and
@@ -340,14 +436,14 @@ engine's tier. A root that is unavailable or whose filesystem cannot host
 engines is reported and reflected in the candidates; unknown capabilities lower
 MinerU to `possible` instead of guessing.
 
-Every candidate carries `implemented`, which is `false` for all engines in this
-build: there are no parse or install commands yet, and the human output marks
-them `(not implemented yet)`. A tier therefore only says whether the machine
-fits an engine. MinerU is recommended when memory and free space meet the
-conservative thresholds in `crates/reinforce-kit/src/doctor.rs` (a planning
-estimate for the measured installation, not a vendor minimum); engines without
-verified requirements are listed as `possible` with a `requirements not
-verified` reason.
+Every candidate carries `implemented`: it is `true` for `text-layer` and
+`mineru`, which have parse and install commands, and `false` for docling,
+marker, paddleocr-vl and glm-ocr, which the human output marks
+`(not implemented yet)`. A tier only says whether the machine fits an engine.
+MinerU is recommended when memory and free space meet the conservative
+thresholds in `crates/reinforce-kit/src/doctor.rs` (a planning estimate for the
+measured installation, not a vendor minimum); engines without verified
+requirements are listed as `possible` with a `requirements not verified` reason.
 
 ## Development
 

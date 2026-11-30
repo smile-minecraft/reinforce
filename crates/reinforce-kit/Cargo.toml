@@ -29,6 +29,9 @@ ctrlc = "3"
 # Standards-compliant URL parsing for download, push and lock-file checks: a
 # hand-written splitter cannot see userinfo or a non-default port.
 url = "2"
+# Pure-Rust PDF reader for the text-layer engine. The parser is not trusted
+# with hostile input: it only ever runs inside the isolated child process.
+lopdf = { version = "0.42", default-features = false }
 # The .kit state file is replaced atomically; `persist` is the portable
 # replace-on-rename that std cannot express on Windows.
 tempfile = "3"

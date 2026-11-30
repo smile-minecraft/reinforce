@@ -6049,6 +6049,7 @@ dependencies = [
  "fs4",
  "image",
  "keyring",
+ "lopdf",
  "nix 0.32.0",
  "process-wrap",
  "reinforce-core",

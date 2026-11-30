@@ -178,11 +178,11 @@ fn planned_candidate(engine: &str, facts: &Facts) -> Candidate {
 fn text_layer_candidate() -> Candidate {
     Candidate {
         engine: "text-layer".to_owned(),
-        implemented: false,
+        implemented: true,
         tier: Tier::Possible,
         reasons: vec![
-            "parsing is not implemented in this build of reinforce-kit yet".to_owned(),
-            "would only read an existing PDF text layer".to_owned(),
+            "built in: reads the text layer a PDF already contains".to_owned(),
+            "pages without a text layer are reported as needing OCR".to_owned(),
         ],
     }
 }
@@ -254,7 +254,7 @@ fn mineru_candidate(facts: &Facts) -> Candidate {
     if blocked {
         return Candidate {
             engine: "mineru".to_owned(),
-            implemented: false,
+            implemented: true,
             tier: Tier::Unavailable,
             reasons,
         };
@@ -262,10 +262,12 @@ fn mineru_candidate(facts: &Facts) -> Candidate {
     if reasons.is_empty() {
         Candidate {
             engine: "mineru".to_owned(),
-            implemented: false,
+            implemented: true,
             tier: Tier::Recommended,
             reasons: vec![
-                "MinerU would be the default engine for scanned and complex PDFs".to_owned(),
+                "MinerU is implemented and is the default engine for scanned and complex PDFs"
+                    .to_owned(),
+                "install it with `reinforce-kit engine install mineru --yes`".to_owned(),
                 format!(
                     "memory and free disk space meet the conservative {} GiB RAM and {} GiB disk thresholds",
                     MINERU_MEMORY_BYTES / GIB,
@@ -276,7 +278,7 @@ fn mineru_candidate(facts: &Facts) -> Candidate {
     } else {
         Candidate {
             engine: "mineru".to_owned(),
-            implemented: false,
+            implemented: true,
             tier: Tier::Possible,
             reasons,
         }
@@ -452,7 +454,7 @@ mod tests {
     }
 
     #[test]
-    fn candidate_order_is_fixed_and_nothing_is_implemented() {
+    fn candidate_order_is_fixed_and_only_two_engines_are_implemented() {
         let candidates = decide(&facts("linux", "x86_64", None, None));
         let engines: Vec<&str> = candidates
             .iter()
@@ -464,11 +466,10 @@ mod tests {
                 .iter()
                 .all(|candidate| !candidate.reasons.is_empty())
         );
-        assert!(
-            candidates.iter().all(|candidate| !candidate.implemented),
-            "this build has no parse or install command yet"
-        );
+        assert!(by_engine(&candidates, "text-layer").implemented);
+        assert!(by_engine(&candidates, "mineru").implemented);
         for engine in &ENGINES[2..] {
+            assert!(!by_engine(&candidates, engine).implemented);
             assert_eq!(by_engine(&candidates, engine).tier, Tier::Possible);
         }
     }

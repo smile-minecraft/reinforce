@@ -377,7 +377,7 @@ fn a_multiline_hashed_lock_counts_requirements_and_rejects_missing_hashes() {
         &root,
         &[(
             "uv",
-            b"#!/bin/sh\nif [ \"$1\" = venv ]; then mkdir -p \"$4/bin\"; printf '#!/bin/sh\\nexit 0\\n' > \"$4/bin/python\"; chmod +x \"$4/bin/python\"; fi\nexit 0\n",
+            b"#!/bin/sh\nif [ \"$1\" = venv ]; then for last; do :; done; mkdir -p \"$last/bin\" \"$last/lib/python3.12/site-packages\"; printf '#!/bin/sh\\nexit 0\\n' > \"$last/bin/python\"; chmod +x \"$last/bin/python\"; fi\nexit 0\n",
         )],
     );
     let lock = directory.path().join("requirements.txt");
@@ -490,7 +490,7 @@ fn relocate_retry_after_a_failed_rebuild_succeeds_on_the_same_path() {
             &root,
             &[(
                 "uv",
-                b"#!/bin/sh\nif [ \"$1\" = venv ]; then mkdir -p \"$4/bin\"; printf '#!/bin/sh\\nexit 0\\n' > \"$4/bin/python\"; chmod +x \"$4/bin/python\"; fi\nexit 0\n",
+                b"#!/bin/sh\nif [ \"$1\" = venv ]; then for last; do :; done; mkdir -p \"$last/bin\" \"$last/lib/python3.12/site-packages\"; printf '#!/bin/sh\\nexit 0\\n' > \"$last/bin/python\"; chmod +x \"$last/bin/python\"; fi\nexit 0\n",
             )],
         );
     }

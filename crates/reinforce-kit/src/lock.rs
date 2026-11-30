@@ -118,4 +118,17 @@ mod tests {
         drop(shared);
         assert!(RootLock::exclusive(&root).is_ok());
     }
+
+    #[test]
+    fn a_shared_lock_can_be_taken_again_for_a_child_run() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let root = fake_root(directory.path().to_path_buf());
+        let outer = RootLock::shared(&root).expect("outer shared lock");
+        // The runner takes this lock for every child while a command already
+        // holds one; two shared locks must never deadlock.
+        let inner = RootLock::shared(&root).expect("inner shared lock");
+        drop(inner);
+        drop(outer);
+        assert!(RootLock::exclusive(&root).is_ok());
+    }
 }
