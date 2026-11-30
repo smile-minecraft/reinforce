@@ -108,11 +108,11 @@ fn assert_candidate_order(json: &Value) {
             "{engine} is listed as possible, not unavailable because it is unimplemented"
         );
     }
-    assert_eq!(candidate(&json, "text-layer")["implemented"], true);
-    assert_eq!(candidate(&json, "mineru")["implemented"], true);
+    assert_eq!(candidate(json, "text-layer")["implemented"], true);
+    assert_eq!(candidate(json, "mineru")["implemented"], true);
     for engine in ["docling", "marker", "paddleocr-vl", "glm-ocr"] {
         assert_eq!(
-            candidate(&json, engine)["implemented"],
+            candidate(json, engine)["implemented"],
             false,
             "{engine} is still a plan in this build: {json}"
         );

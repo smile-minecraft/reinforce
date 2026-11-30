@@ -852,3 +852,83 @@ pub fn align_install_record(root: &reinforce_kit::root::Root, tool: &reinforce_k
     fs::write(&path, toml::to_string(&value).expect("serialize record"))
         .expect("write the install record");
 }
+
+/// A minimal, valid PDF with one page per entry. `Some(text)` writes a text
+/// layer with the standard Helvetica encoding; `None` leaves the page without
+/// any text, like a scan. The fixture is generated here, never copied.
+pub fn minimal_pdf(pages: &[Option<&str>]) -> Vec<u8> {
+    assert!(!pages.is_empty(), "a PDF needs at least one page");
+    let mut objects: Vec<String> = Vec::new();
+    objects.push("<< /Type /Catalog /Pages 2 0 R >>".to_owned());
+    let kids: Vec<String> = (0..pages.len())
+        .map(|index| format!("{} 0 R", 4 + index * 2))
+        .collect();
+    objects.push(format!(
+        "<< /Type /Pages /Kids [{}] /Count {} >>",
+        kids.join(" "),
+        pages.len()
+    ));
+    objects.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned());
+    for (index, text) in pages.iter().enumerate() {
+        let content_object = 5 + index * 2;
+        objects.push(format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents {content_object} 0 R >>"
+        ));
+        let content = match text {
+            Some(text) => format!("BT /F1 24 Tf 72 720 Td ({}) Tj ET", escape_pdf(text)),
+            None => String::new(),
+        };
+        objects.push(format!(
+            "<< /Length {} >>\nstream\n{}\nendstream",
+            content.len(),
+            content
+        ));
+    }
+    let mut body = String::from("%PDF-1.4\n");
+    let mut offsets = Vec::new();
+    for (index, object) in objects.iter().enumerate() {
+        offsets.push(body.len());
+        body.push_str(&format!("{} 0 obj\n{}\nendobj\n", index + 1, object));
+    }
+    let xref = body.len();
+    body.push_str(&format!("xref\n0 {}\n", objects.len() + 1));
+    body.push_str("0000000000 65535 f \n");
+    for offset in offsets {
+        body.push_str(&format!("{offset:010} 00000 n \n"));
+    }
+    body.push_str(&format!(
+        "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{}\n%%EOF\n",
+        objects.len() + 1,
+        xref
+    ));
+    body.into_bytes()
+}
+
+fn escape_pdf(text: &str) -> String {
+    text.replace('\\', "\\\\")
+        .replace('(', "\\(")
+        .replace(')', "\\)")
+}
+
+/// Locates an example binary built by `cargo test`. The runner may place the
+/// test executable below the target directory (build script output), so the
+/// ancestors are searched for the `examples/` directory.
+pub fn example_binary(name: &str) -> PathBuf {
+    let file = if cfg!(windows) {
+        format!("{name}.exe")
+    } else {
+        name.to_owned()
+    };
+    let test_binary = std::env::current_exe().expect("locate the test binary");
+    let mut candidate: Option<&Path> = test_binary.parent();
+    while let Some(directory) = candidate {
+        let path = directory.join("examples").join(&file);
+        if path.is_file() {
+            return path;
+        }
+        candidate = directory.parent();
+    }
+    panic!(
+        "the `{name}` example was not built; run `cargo test -p reinforce-kit` (all targets) first"
+    );
+}

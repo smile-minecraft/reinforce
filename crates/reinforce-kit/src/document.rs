@@ -22,8 +22,6 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
-use crate::gc;
-use crate::root::Root;
 use crate::sandbox::Isolation;
 
 /// The only document format this build reads or writes.
@@ -350,12 +348,12 @@ pub fn image_file_name(page: u32, index: usize, extension: &str) -> Result<Strin
     Ok(format!("page-{page:04}-{index:02}.{extension}"))
 }
 
-/// One image a chunk produced, already written inside the given directory.
+/// One image a chunk produced, kept in memory until the caller records it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImageFile {
     /// Safe file name, no directory.
     pub name: String,
-    pub path: PathBuf,
+    pub bytes: Vec<u8>,
 }
 
 /// The result of parsing one page range.
@@ -416,7 +414,10 @@ fn copy_file(source: &Path, destination: &Path) -> Result<()> {
 /// Replaces `destination` with `staging` so a reader never sees a partial
 /// document: the old directory is moved aside, the new one renamed into place,
 /// and only then is the old directory removed. A failed rename restores it.
-pub fn replace_directory(root: &Root, destination: &Path, staging: &Path) -> Result<()> {
+///
+/// The previous directory is one this function renamed itself, so it is removed
+/// with `remove_dir_all`, which never follows symbolic links.
+pub fn replace_directory(destination: &Path, staging: &Path) -> Result<()> {
     let parent = destination.parent().ok_or_else(|| {
         Error::Environment(format!("{} has no parent directory", destination.display()))
     })?;
@@ -446,7 +447,7 @@ pub fn replace_directory(root: &Root, destination: &Path, staging: &Path) -> Res
     })?;
     match fs::rename(staging, destination) {
         Ok(()) => {
-            gc::remove_tree(root, &previous)?;
+            fs::remove_dir_all(&previous).map_err(|error| Error::io(previous.display(), error))?;
             Ok(())
         }
         Err(error) => {

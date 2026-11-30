@@ -791,6 +791,55 @@ mod tests {
     }
 
     #[test]
+    fn model_verification_catches_missing_and_tampered_files() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let file = directory.path().join("weights.bin");
+        fs::write(&file, b"abc").expect("write model file");
+        let record = ModelRecord {
+            format: MODEL_RECORD_FORMAT,
+            engine: "mineru".to_owned(),
+            version: "4.0.10".to_owned(),
+            revision: "revision".to_owned(),
+            source: "https://huggingface.co/example".to_owned(),
+            license: "Apache-2.0".to_owned(),
+            lock_sha256: "lock".to_owned(),
+            inputs_sha256: "inputs".to_owned(),
+            installed_at: "2026-11-30T00:00:00Z".to_owned(),
+            files: vec![ModelFile {
+                path: "weights.bin".to_owned(),
+                sha256: hex(&Sha256::digest(b"abc")),
+                size: 3,
+            }],
+        };
+        let probe = verify_models(directory.path(), &record);
+        assert!(probe.ready, "{:?}", probe.problems);
+
+        fs::write(&file, b"abd").expect("tamper");
+        let probe = verify_models(directory.path(), &record);
+        assert!(!probe.ready);
+        assert!(
+            probe
+                .problems
+                .iter()
+                .any(|problem| problem.contains("SHA-256")),
+            "{:?}",
+            probe.problems
+        );
+
+        fs::remove_file(&file).expect("remove");
+        let probe = verify_models(directory.path(), &record);
+        assert!(!probe.ready);
+        assert!(
+            probe
+                .problems
+                .iter()
+                .any(|problem| problem.contains("missing")),
+            "{:?}",
+            probe.problems
+        );
+    }
+
+    #[test]
     fn the_model_digest_ignores_file_order() {
         let files = vec![
             ModelFile {

@@ -58,7 +58,7 @@ pub const MODEL_LICENSE: &str = "Apache-2.0";
 pub const MODEL_LICENSE_URL: &str = "https://huggingface.co/opendatalab/MinerU-4_models_torch";
 
 /// MinerU's directory name inside the model repository.
-const MODEL_ROOT: &str = "MinerU-4_models_torch";
+pub const MODEL_ROOT: &str = "MinerU-4_models_torch";
 
 /// Parsing tier. `basic` runs the small layout/OCR models in-process; the VLM
 /// tiers are not verified for offline use in this build, so they are not
@@ -73,16 +73,16 @@ const MAX_REPORT_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_IMAGE_BYTES: u64 = 128 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy)]
-struct PinnedModel {
-    path: &'static str,
-    size: u64,
-    sha256: &'static str,
+pub struct PinnedModel {
+    pub path: &'static str,
+    pub size: u64,
+    pub sha256: &'static str,
 }
 
 /// Every file MinerU 4.0.10 needs for its torch small-model tier, pinned at
 /// [`MODEL_REVISION`]. The hashes were taken from the repository at that commit;
 /// a download is verified against them and refused otherwise.
-const MODELS: [PinnedModel; 12] = [
+pub const MODELS: [PinnedModel; 12] = [
     PinnedModel {
         path: "Layout/PP-DocLayoutV2/config.json",
         size: 3787,
@@ -312,7 +312,7 @@ impl Engine for Mineru {
         spec.write_paths = vec![staging.path.clone(), models_dir(job.root).join(".locks")];
         let outcome = runner::run(job.root, job.sandbox, &spec)?;
         require_success(&outcome, range)?;
-        let (pages, images) = convert_archive(&archive, &staging.path, range)?;
+        let (pages, images) = convert_archive(&archive, range)?;
         Ok(Chunk {
             pages,
             images,
@@ -442,6 +442,11 @@ fn environment_probe(root: &Root, full: bool) -> Probe {
         }
         Err(error) => probe.problems.push(error.to_string()),
     }
+    if full && probe.problems.is_empty() {
+        if let Err(problem) = import_check(root) {
+            probe.problems.push(problem);
+        }
+    }
     probe.ready = probe.problems.is_empty();
     if !probe.ready {
         probe.notes.push(
@@ -450,6 +455,35 @@ fn environment_probe(root: &Root, full: bool) -> Probe {
         );
     }
     probe
+}
+
+/// Imports the package and the module that guards its `jieba` import, so a
+/// verified environment is known to work without the excluded package. Runs
+/// offline through the same runner as a parse.
+fn import_check(root: &Root) -> std::result::Result<(), String> {
+    let sandbox = crate::sandbox::Sandbox::detect(root);
+    let spec = RunSpec::new(
+        engine::environment_dir(root, DESCRIPTOR.name).join(crate::python::interpreter_path()),
+        vec![
+            "-c".to_owned(),
+            "import mineru, docvortex; import mineru.doclib.core.fts; print('ok')".to_owned(),
+        ],
+        "mineru-import".to_owned(),
+        Duration::from_secs(300),
+        true,
+    );
+    let outcome = runner::run(root, &sandbox, &spec).map_err(|error| error.to_string())?;
+    if outcome.success {
+        return Ok(());
+    }
+    let detail = outcome
+        .stderr_tail
+        .lines()
+        .rev()
+        .find(|line| !line.trim().is_empty())
+        .map(str::trim)
+        .unwrap_or("no diagnostic");
+    Err(format!("the environment cannot import MinerU: {detail}"))
 }
 
 /// The parameters this build accepts, validated and normalised. Everything else
@@ -747,12 +781,10 @@ fn image_path_of(value: &Value) -> Option<&str> {
 }
 
 /// Reads `middle_json.json` and the referenced images out of the archive
-/// MinerU wrote, and builds the pages of one chunk.
-pub fn convert_archive(
-    archive: &Path,
-    staging: &Path,
-    range: PageRange,
-) -> Result<(Vec<Page>, Vec<ImageFile>)> {
+/// MinerU wrote, and builds the pages of one chunk. Images stay in memory; a
+/// chunk's figures are small compared with the model files and the caller
+/// writes them into the cache and the document.
+pub fn convert_archive(archive: &Path, range: PageRange) -> Result<(Vec<Page>, Vec<ImageFile>)> {
     let file = fs::File::open(archive).map_err(|error| Error::io(archive.display(), error))?;
     let mut zip = zip::ZipArchive::new(file).map_err(|error| {
         Error::Environment(format!(
@@ -766,8 +798,6 @@ pub fn convert_archive(
     })?;
     let drafts = convert_middle_json(&value, range)?;
     let sizes = page_sizes(&value);
-    let images_dir = staging.join(document::IMAGE_DIR);
-    fs::create_dir_all(&images_dir).map_err(|error| Error::io(images_dir.display(), error))?;
     let mut pages = Vec::with_capacity(drafts.len());
     let mut images = Vec::new();
     for (page_number, blocks) in drafts {
@@ -789,12 +819,9 @@ pub fn convert_archive(
                     let name = document::image_file_name(page_number, image_index, extension)?;
                     image_index += 1;
                     let bytes = read_zip_entry(&mut zip, path, MAX_IMAGE_BYTES)?;
-                    let path_on_disk = images_dir.join(&name);
-                    fs::write(&path_on_disk, &bytes)
-                        .map_err(|error| Error::io(path_on_disk.display(), error))?;
                     images.push(ImageFile {
                         name: name.clone(),
-                        path: path_on_disk,
+                        bytes,
                     });
                     Some(format!("{}/{}", document::IMAGE_DIR, name))
                 }
@@ -916,6 +943,23 @@ mod tests {
             "schema": "docvortex.middle",
             "schema_version": "2.0"
         })
+    }
+
+    #[test]
+    fn the_embedded_lock_is_complete_and_documents_its_exception() {
+        let packages =
+            crate::python::count_lock(LOCK.as_bytes()).expect("every requirement has a hash");
+        assert!(packages > 100, "{packages}");
+        assert!(
+            !LOCK
+                .lines()
+                .any(|line| line.trim_start().starts_with("jieba")),
+            "jieba must stay out of the lock"
+        );
+        assert!(LOCK.contains("--no-emit-package jieba"));
+        assert!(LOCK.contains("uv pip compile --universal"));
+        assert!(LOCK.contains("--require-hashes --no-build"));
+        assert!(LOCK.contains("doclib/core/fts.py"));
     }
 
     #[test]
@@ -1077,14 +1121,11 @@ mod tests {
         std::io::Write::write_all(&mut writer, b"jpeg bytes").expect("write");
         writer.finish().expect("finish");
 
-        let staging = directory.path().join("staging");
-        fs::create_dir(&staging).expect("staging");
         let (pages, images) =
-            convert_archive(&archive, &staging, PageRange::new(1, 2).expect("range"))
-                .expect("converted");
+            convert_archive(&archive, PageRange::new(1, 2).expect("range")).expect("converted");
         assert_eq!(images.len(), 1);
         assert_eq!(images[0].name, "page-0001-00.jpg");
-        assert_eq!(fs::read(&images[0].path).expect("image"), b"jpeg bytes");
+        assert_eq!(images[0].bytes, b"jpeg bytes");
         assert_eq!(
             pages[0].blocks[2].image.as_deref(),
             Some("images/page-0001-00.jpg")
@@ -1098,9 +1139,7 @@ mod tests {
         let archive = directory.path().join("empty.zip");
         let file = fs::File::create(&archive).expect("create archive");
         zip::ZipWriter::new(file).finish().expect("finish");
-        let staging = directory.path().join("staging");
-        fs::create_dir(&staging).expect("staging");
-        let error = convert_archive(&archive, &staging, PageRange::new(1, 1).expect("range"))
+        let error = convert_archive(&archive, PageRange::new(1, 1).expect("range"))
             .expect_err("missing middle json");
         assert!(error.to_string().contains("middle_json.json"), "{error}");
     }

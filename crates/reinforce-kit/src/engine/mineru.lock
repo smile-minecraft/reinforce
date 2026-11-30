@@ -1,3 +1,23 @@
+# MinerU 4.0.10 environment lock for reinforce-kit.
+#
+# Every requirement carries a SHA-256 and environments are installed wheel-only
+# (`uv pip sync --require-hashes --no-build`), so a package that PyPI publishes
+# only as a source archive cannot be installed.
+#
+# Reproduce with the pinned uv 0.13.10 (the exact binary `tool install uv`
+# places in runtimes/uv/0.13.10):
+#
+#   printf 'mineru[torch]==4.0.10\n' > requirements.in
+#   uv pip compile --universal --python-version 3.12 --generate-hashes \
+#       --no-header --no-annotate --no-emit-package jieba \
+#       -o mineru.lock requirements.in
+#
+# jieba 0.42.1 is omitted on purpose: PyPI publishes it only as a source
+# archive, building is disabled for every package, and MinerU imports jieba
+# only in its optional doclib full-text index path, where the import is
+# guarded (mineru/doclib/core/fts.py). `engine verify` imports that module to
+# prove the omission does not break the environment.
+#
 accelerate==1.16.0 \
     --hash=sha256:180885b6d7b05a19dc2dd6f722c5ce930f615e81e9e5f79d3ca910ddb9e6859e \
     --hash=sha256:43c446b9affb145220946a63fe32e14e968fcfca645d25b5f1f3fdbc375657ae

@@ -187,10 +187,18 @@ pub fn parse(request: &ParseRequest, progress: &mut dyn FnMut(&str)) -> Result<P
         validate_chunk(&chunk, *range)?;
         write_chunk(&cache, &key, &identity, &chunk)?;
         parsed_chunks += 1;
+        let images = chunk
+            .images
+            .iter()
+            .map(|image| CachedImageFile {
+                name: image.name.clone(),
+                path: cache.join(&key).join("images").join(&image.name),
+            })
+            .collect();
         collected.push(CollectedChunk {
             isolation: chunk.isolation,
             pages: chunk.pages,
-            images: chunk.images,
+            images,
         });
     }
 
@@ -252,7 +260,7 @@ pub fn parse(request: &ParseRequest, progress: &mut dyn FnMut(&str)) -> Result<P
         images: images.into_iter().collect(),
     };
     product.write(&staging.path)?;
-    document::replace_directory(&root, &destination, &staging.path)?;
+    document::replace_directory(&destination, &staging.path)?;
     staging.keep();
 
     Ok(ParseReport {
@@ -280,7 +288,13 @@ pub fn parse(request: &ParseRequest, progress: &mut dyn FnMut(&str)) -> Result<P
 struct CollectedChunk {
     isolation: Isolation,
     pages: Vec<Page>,
-    images: Vec<document::ImageFile>,
+    images: Vec<CachedImageFile>,
+}
+
+/// An image already written into the chunk cache.
+struct CachedImageFile {
+    name: String,
+    path: PathBuf,
 }
 
 /// Everything that shapes one chunk's output, and therefore its cache key.
@@ -554,7 +568,7 @@ fn read_chunk(
                 valid = false;
                 break;
             }
-            images.push(document::ImageFile {
+            images.push(CachedImageFile {
                 name: image.name.clone(),
                 path: file,
             });
@@ -593,14 +607,12 @@ fn write_chunk(cache: &Path, key: &str, identity: &ChunkIdentity<'_>, chunk: &Ch
         document::validate_image_name(&image.name).map_err(|reason| {
             Error::Environment(format!("chunk image `{}`: {reason}", image.name))
         })?;
-        fs::copy(&image.path, &destination)
+        fs::write(&destination, &image.bytes)
             .map_err(|error| Error::io(destination.display(), error))?;
-        let metadata =
-            fs::metadata(&destination).map_err(|error| Error::io(destination.display(), error))?;
         images.push(CachedImage {
             name: image.name.clone(),
-            sha256: engine::sha256_file(&destination)?,
-            size: metadata.len(),
+            sha256: engine::hex(&Sha256::digest(&image.bytes)),
+            size: image.bytes.len() as u64,
         });
     }
     let entry = CachedChunk {
