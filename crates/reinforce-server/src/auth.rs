@@ -17,7 +17,9 @@ use reinforce_core::auth::{
     resolve_agent_token_by_hash, session_by_token_hash, touch_agent_token_last_used,
     update_agent_token,
 };
-use reinforce_core::{ContentHash, SubjectGroupId, Timestamp, UserId};
+use reinforce_core::{
+    AgentTokenIdentity, ContentHash, SubjectGroupId, Timestamp, UserId, oauth_store,
+};
 use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
 use std::collections::BTreeSet;
@@ -159,10 +161,10 @@ pub async fn agent_token_gate(
         return next.run(request).await;
     };
     let resolved = state
-        .with_db(move |database| resolve_agent_policy(database.connection(), &token))
+        .with_db(move |database| resolve_bearer_policy(database.connection(), &token))
         .await;
     match resolved {
-        Ok(Some((summary, policy))) => {
+        Ok(Some((identity, policy))) => {
             let Some(required) = bearer_requirement(request.method(), request.uri().path()) else {
                 // A token is not a session: outside the allowlist it grants
                 // nothing, and the route's own extractor decides (device sync
@@ -188,14 +190,19 @@ pub async fn agent_token_gate(
                     mode: state.auth_mode,
                     policy,
                 },
-                reinforce_core::AgentTokenIdentity {
-                    token_id: summary.id,
-                    name: summary.name,
-                },
+                identity,
             ));
             next.run(request).await
         }
-        Ok(None) => ApiError::unauthorized().into_response(),
+        Ok(None) => {
+            // A rejected bearer token on `/mcp` still deserves the discovery
+            // challenge, so the client can start the OAuth flow instead of
+            // guessing where the metadata lives.
+            if request.uri().path() == crate::routes::oauth::MCP_PATH {
+                return crate::routes::oauth::unauthorized_response(&state, request.headers());
+            }
+            ApiError::unauthorized().into_response()
+        }
         Err(error) => error.into_response(),
     }
 }
@@ -510,6 +517,45 @@ pub fn resolve_agent_policy(
     let policy = policy.with_token_id(&record.id);
     let _ = touch_agent_token_last_used(connection, &record.id, Timestamp::now());
     Ok(Some((AgentTokenSummary::from(record), policy)))
+}
+
+/// Resolves either credential an MCP client may present: a named agent token or
+/// an OAuth access token.
+///
+/// Both end up as an [`AccessPolicy`] built from the owning account's live role
+/// plus the credential's own permission set and subject cap, and both report the
+/// identity later recorded as proposal provenance. Keeping one resolver means a
+/// route cannot accept one credential kind and silently skip the other.
+pub fn resolve_bearer_policy(
+    connection: &Connection,
+    token: &str,
+) -> ApiResult<Option<(AgentTokenIdentity, AccessPolicy)>> {
+    if let Some((summary, policy)) = resolve_agent_policy(connection, token)? {
+        return Ok(Some((agent_token_identity(&summary), policy)));
+    }
+    let Some(resolved) =
+        oauth_store::resolve_oauth_access_token(connection, &hash_token(token), Timestamp::now())?
+    else {
+        return Ok(None);
+    };
+    let grant = &resolved.grant;
+    let Some(policy) = AccessPolicy::resolve(
+        connection,
+        &grant.user_id,
+        Some(grant.permissions.clone()),
+        grant.subject_group_id.as_ref(),
+    )?
+    else {
+        return Ok(None);
+    };
+    let policy = policy.with_token_id(&grant.id);
+    Ok(Some((
+        AgentTokenIdentity {
+            token_id: grant.id.clone(),
+            name: resolved.client_name,
+        },
+        policy,
+    )))
 }
 
 pub fn agent_token_identity(summary: &AgentTokenSummary) -> reinforce_core::AgentTokenIdentity {

@@ -4,12 +4,14 @@ import type {
   ExamSet,
   GraphNode,
   KnowledgeCard,
+  InviteSummary,
   Note,
   Proposal,
   QuestionCard,
   QuestionGroup,
   Resource,
   SubjectGroup,
+  UserAccount,
   WeaknessReport,
 } from '../types'
 
@@ -912,5 +914,50 @@ export const MOCK_PROPOSALS: Proposal[] = [
     created_at: '2026-11-25T12:00:00.000000Z',
     updated_at: '2026-11-25T12:30:00.000000Z',
     sync_cursor: 91,
+  },
+]
+
+export const MOCK_INVITES: InviteSummary[] = [
+  {
+    id: 'mock-invite-1',
+    role: 'contributor',
+    grants: [
+      { scope_kind: 'subject_group', scope_id: '01a21714-c98d-7000-8000-000000001002', role: 'reviewer' },
+    ],
+    note: 'Contributor preview',
+    created_by: '01a21714-0000-7000-8000-000000000001',
+    created_at: '2026-11-01T00:00:00.000000Z',
+    expires_at: '2026-12-01T00:00:00.000000Z',
+  },
+]
+
+export const MOCK_USERS: UserAccount[] = [
+  {
+    user_id: '01a21714-0000-7000-8000-000000000001',
+    username: 'owner',
+    display_name: 'Owner',
+    role: 'owner',
+    disabled_at: null,
+    created_at: '2026-01-01T00:00:00.000000Z',
+    grants: [],
+  },
+  {
+    user_id: '01a21714-0000-7000-8000-000000000002',
+    username: 'reader',
+    display_name: 'Reader',
+    role: 'member',
+    disabled_at: null,
+    created_at: '2026-02-01T00:00:00.000000Z',
+    grants: [
+      {
+        id: 'mock-grant-1',
+        user_id: '01a21714-0000-7000-8000-000000000002',
+        scope_kind: 'subject_group',
+        scope_id: '01a21714-c98d-7000-8000-000000001002',
+        role: 'contributor',
+        granted_by: '01a21714-0000-7000-8000-000000000001',
+        created_at: '2026-02-02T00:00:00.000000Z',
+      },
+    ],
   },
 ]

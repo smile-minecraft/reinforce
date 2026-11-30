@@ -29,7 +29,7 @@ use rmcp::{ErrorData, ServerHandler, tool_handler};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-use crate::auth::resolve_agent_policy;
+use crate::auth::resolve_bearer_policy;
 use crate::config::{AuthMode, McpArgs, ServeArgs};
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
@@ -333,21 +333,21 @@ async fn require_agent_token(
         .filter(|token| !token.is_empty())
         .map(str::to_owned);
     let Some(token) = token else {
-        return ApiError::unauthorized().into_response();
+        return crate::routes::oauth::unauthorized_response(&state, request.headers());
     };
     let resolved = state
-        .with_db(move |database| resolve_agent_policy(database.connection(), &token))
+        .with_db(move |database| resolve_bearer_policy(database.connection(), &token))
         .await;
     match resolved {
-        Ok(Some((summary, policy))) => {
+        Ok(Some((identity, policy))) => {
             request.extensions_mut().insert(McpAuth {
-                agent_name: summary.name,
-                token_id: Some(summary.id),
+                agent_name: identity.name,
+                token_id: Some(identity.token_id),
                 policy,
             });
             next.run(request).await
         }
-        Ok(None) => ApiError::unauthorized().into_response(),
+        Ok(None) => crate::routes::oauth::unauthorized_response(&state, request.headers()),
         Err(error) => error.into_response(),
     }
 }
