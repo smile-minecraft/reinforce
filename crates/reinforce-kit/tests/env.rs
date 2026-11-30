@@ -6,11 +6,16 @@ mod support;
 use std::fs;
 use std::path::Path;
 
+#[cfg(unix)]
 use reinforce_kit::fetch::HttpPolicy;
+#[cfg(unix)]
 use reinforce_kit::root::Root;
+#[cfg(unix)]
 use reinforce_kit::tool::{self, Consent, PlatformSource};
 
-use support::{TestResponse, TestServer, library_root, sha256_hex, stdout_json, tempdir};
+#[cfg(unix)]
+use support::{TestResponse, TestServer, sha256_hex};
+use support::{library_root, stdout_json, tempdir};
 
 #[cfg(unix)]
 const FAKE_UV: &[u8] = br#"#!/bin/sh
