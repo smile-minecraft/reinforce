@@ -178,7 +178,9 @@ pub fn resolve_workspace_file(root: &Path, relative: &str) -> std::result::Resul
         return Err("file path is empty".to_owned());
     }
     let path = Path::new(relative);
-    if path.is_absolute() {
+    // `is_absolute` is false for `/etc/passwd` on Windows; such a rooted path
+    // must still be rejected as not relative to the workspace.
+    if path.is_absolute() || path.has_root() {
         return Err(format!(
             "file `{relative}` must be relative to the workspace"
         ));

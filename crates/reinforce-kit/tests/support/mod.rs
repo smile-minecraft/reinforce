@@ -36,6 +36,118 @@ pub fn run(current: &Path, args: &[&str]) -> Output {
         .expect("run reinforce-kit")
 }
 
+/// Runs the CLI with its settings file redirected so no test can touch the real
+/// per-user configuration.
+pub fn run_kit(config: &Path, current: &Path, args: &[&str]) -> Output {
+    kit()
+        .env("REINFORCE_KIT_CONFIG", config)
+        .current_dir(current)
+        .args(args)
+        .output()
+        .expect("run reinforce-kit")
+}
+
+/// `root init` that must succeed, returning its JSON report.
+pub fn init_root(config: &Path, current: &Path, root: &Path) -> Value {
+    let output = run_kit(
+        config,
+        current,
+        &["root", "init", root.to_str().expect("root path"), "--json"],
+    );
+    assert_eq!(output.status.code(), Some(0), "root init: {output:?}");
+    stdout_json(&output)
+}
+
+/// A section entry from `root status` or `root show`.
+pub fn section<'a>(json: &'a Value, name: &str) -> &'a Value {
+    json["sections"]
+        .as_array()
+        .expect("sections")
+        .iter()
+        .find(|section| section["name"] == name)
+        .unwrap_or_else(|| panic!("section {name} missing from {json}"))
+}
+
+/// Writes a file of exactly `len` bytes, creating parent directories.
+pub fn write_sized(path: &Path, len: usize) {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).expect("create parent directory");
+    }
+    fs::write(path, vec![b'x'; len]).expect("write sized file");
+}
+
+/// Every entry below `directory`, with its kind and size, in a stable order.
+/// Links are listed but never followed.
+pub fn tree_snapshot(directory: &Path) -> Vec<String> {
+    fn walk(base: &Path, directory: &Path, out: &mut Vec<String>) {
+        let mut entries: Vec<fs::DirEntry> = fs::read_dir(directory)
+            .expect("read directory")
+            .map(|entry| entry.expect("directory entry"))
+            .collect();
+        entries.sort_by_key(fs::DirEntry::file_name);
+        for entry in entries {
+            let path = entry.path();
+            let relative = path
+                .strip_prefix(base)
+                .expect("entry is inside the base")
+                .to_string_lossy()
+                .replace('\\', "/");
+            let metadata = fs::symlink_metadata(&path).expect("symlink metadata");
+            let kind = if metadata.file_type().is_symlink() {
+                "link"
+            } else if metadata.is_dir() {
+                "dir"
+            } else {
+                "file"
+            };
+            out.push(format!("{kind} {relative} {}", metadata.len()));
+            if kind == "dir" {
+                walk(base, &path, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(directory, directory, &mut out);
+    out
+}
+
+/// Removes a directory link itself: a symbolic link on Unix, a junction on
+/// Windows.
+pub fn unlink_dir(path: &Path) {
+    #[cfg(unix)]
+    {
+        fs::remove_file(path).expect("remove directory symlink");
+    }
+    #[cfg(windows)]
+    {
+        fs::remove_dir(path).expect("remove junction");
+    }
+}
+
+/// Creates a directory link: a symbolic link on Unix, a junction on Windows
+/// (junctions need no privilege).
+pub fn link_dir(target: &Path, link: &Path) {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(target, link).expect("create directory symlink");
+    }
+    #[cfg(windows)]
+    {
+        let output = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .arg(link)
+            .arg(target)
+            .output()
+            .expect("run mklink");
+        assert!(
+            output.status.success(),
+            "mklink /J failed: {}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
 pub fn stdout_json(output: &Output) -> Value {
     let text = String::from_utf8(output.stdout.clone()).expect("stdout is UTF-8");
     assert_eq!(

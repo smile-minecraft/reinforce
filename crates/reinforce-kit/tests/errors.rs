@@ -435,6 +435,29 @@ fn symlinks_must_resolve_inside_the_workspace() {
     );
 }
 
+#[cfg(windows)]
+#[test]
+fn junctions_must_resolve_inside_the_workspace() {
+    let directory = tempdir("junction");
+    let workspace = fixture(&directory);
+    let outside = directory.path().join("outside-dir");
+    fs::create_dir_all(&outside).expect("create outside dir");
+    fs::write(outside.join("fig.png"), b"outside image").expect("write outside file");
+    link_dir(&outside, &workspace.join("assets/linked"));
+    let resource = workspace.join("content/resources/fig.toml");
+    let body = fs::read_to_string(&resource).expect("read entity");
+    fs::write(
+        &resource,
+        body.replace("assets/fig.png", "assets/linked/fig.png"),
+    )
+    .expect("write entity");
+    let (json, _) = check_failure(&workspace);
+    assert!(
+        error_text(&json).contains("outside the workspace"),
+        "a junction escape must be rejected: {json}"
+    );
+}
+
 #[test]
 fn exit_codes_and_single_json_object_follow_the_contract() {
     let directory = tempdir("exit");
