@@ -7,7 +7,6 @@ pub mod content;
 pub mod db;
 pub mod fsrs;
 pub mod hash;
-pub mod plugin;
 pub mod primitives;
 pub mod proposal;
 pub mod quiz;
@@ -21,11 +20,10 @@ pub use content::{
     ProposalTarget, QuestionCard, QuestionGroup, Resource,
 };
 pub use hash::ContentHash;
-pub use plugin::{JobError, JobErrorCode, PluginJob};
 pub use primitives::{
-    AnchorId, CardId, CardStatus, Confidence, EdgeId, Error, ExamSetId, JobId, JobStatus,
-    KnowledgeCardId, NoteId, ProposalId, QuestionCardId, QuestionGroupId, ResourceId, Result,
-    SubjectGroupId, UserId, Verification,
+    AnchorId, CardId, CardStatus, Confidence, EdgeId, Error, ExamSetId, KnowledgeCardId, NoteId,
+    ProposalId, QuestionCardId, QuestionGroupId, ResourceId, Result, SubjectGroupId, UserId,
+    Verification,
 };
 pub use proposal::{
     AgentReviewDecision, AgentReviewOutcome, AgentReviewParams, AgentTokenIdentity,
@@ -45,7 +43,6 @@ pub use db::access;
 pub use db::auth;
 pub use db::catalog as catalog_store;
 pub use db::content as content_store;
-pub use db::plugins as plugin_store;
 pub use db::quiz as quiz_store;
 pub use db::search;
 pub use db::settings as settings_store;

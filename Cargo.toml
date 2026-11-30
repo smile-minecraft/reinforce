@@ -1,11 +1,6 @@
 [workspace]
 resolver = "3"
-members = [
-    "crates/*",
-    "plugins/reinforce-plugin-acp",
-    "plugins/reinforce-plugin-mineru",
-    "plugins/reinforce-plugin-tikz",
-]
+members = ["crates/*"]
 
 [workspace.package]
 version = "0.2.0"
@@ -26,7 +21,6 @@ rand = "0.10"
 reinforce-core = { path = "crates/reinforce-core", version = "0.2.0" }
 reinforce-ffi = { path = "crates/reinforce-ffi", version = "0.2.0" }
 reinforce-export = { path = "crates/reinforce-export", version = "0.2.0" }
-reinforce-plugin-protocol = { path = "crates/reinforce-plugin-protocol", version = "0.2.0" }
 rusqlite = { version = "0.43", default-features = false, features = ["bundled"] }
 rust-embed = "8.14"
 serde = { version = "1", features = ["derive"] }

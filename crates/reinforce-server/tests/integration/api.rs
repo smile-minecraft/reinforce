@@ -50,7 +50,6 @@ async fn test_state_with_host(mode: AuthMode, host: &str) -> (TestApp, AppState,
         fonts: directory.join("fonts"),
         auth: mode,
         demo: true,
-        plugins: None,
     };
     let state = AppState::open(&config).await.expect("open test state");
     demo::seed(&state).await.expect("seed demo data");
@@ -955,12 +954,158 @@ async fn proposal_review_pins_and_rejection() {
 }
 
 #[tokio::test]
+async fn proposals_written_by_plugin_workers_stay_readable_and_reviewable() {
+    let (app, state, _dir) = test_state(AuthMode::Single).await;
+
+    let approve_card = uuid::Uuid::now_v7().to_string();
+    let approve = expect_json(
+        json_call(
+            &app,
+            Method::POST,
+            "/api/proposals",
+            Some(pin_batch(&approve_card, 0.1)),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let approve_id = approve["id"].as_str().expect("proposal id").to_owned();
+
+    let reject_card = uuid::Uuid::now_v7().to_string();
+    let reject = expect_json(
+        json_call(
+            &app,
+            Method::POST,
+            "/api/proposals",
+            Some(pin_batch(&reject_card, 0.2)),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let reject_id = reject["id"].as_str().expect("proposal id").to_owned();
+
+    // Rewrite both rows to the author identity the retired plugin runtime
+    // wrote: an `Actor::Agent` named `plugin:<name>` becomes
+    // `agent:plugin:<name>`. Older imports used the bare `plugin:<name>` form,
+    // so the review pipeline must accept either as plain historical text.
+    let ids = (approve_id.clone(), reject_id.clone());
+    state
+        .with_db(move |database| {
+            for (id, author) in [(&ids.0, "agent:plugin:mineru"), (&ids.1, "plugin:mineru")] {
+                database.connection().execute(
+                    "UPDATE proposals SET submitted_by = ?2 WHERE id = ?1",
+                    rusqlite::params![id, author],
+                )?;
+            }
+            Ok(())
+        })
+        .await
+        .expect("rewrite proposal author");
+
+    let pending = expect_json(
+        json_call(&app, Method::GET, "/api/proposals", None, None).await,
+        StatusCode::OK,
+    )
+    .await;
+    let listed: Vec<&str> = pending
+        .as_array()
+        .expect("proposal list")
+        .iter()
+        .filter_map(|proposal| proposal["id"].as_str())
+        .collect();
+    assert!(
+        listed.contains(&approve_id.as_str()),
+        "a plugin-authored proposal must still be listed"
+    );
+    assert!(listed.contains(&reject_id.as_str()));
+
+    let stored = expect_json(
+        json_call(
+            &app,
+            Method::GET,
+            &format!("/api/proposals/{approve_id}"),
+            None,
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(stored["submitted_by"], "agent:plugin:mineru");
+
+    expect_json(
+        json_call(
+            &app,
+            Method::POST,
+            &format!("/api/proposals/{approve_id}/approve"),
+            Some(json!({"promote_verified": true})),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let applied = expect_json(
+        json_call(
+            &app,
+            Method::GET,
+            &format!("/api/knowledge_cards/{approve_card}"),
+            None,
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(applied["verification"], "verified");
+
+    let rejected = expect_json(
+        json_call(
+            &app,
+            Method::POST,
+            &format!("/api/proposals/{reject_id}/reject"),
+            Some(json!({"review_note": "superseded by the local toolkit"})),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(rejected["status"], "rejected");
+    assert_eq!(rejected["review_note"], "superseded by the local toolkit");
+}
+
+#[tokio::test]
 async fn api_errors_use_the_shared_json_shape() {
     let (app, _state, _dir) = test_state(AuthMode::Single).await;
     let response = json_call(&app, Method::GET, "/api/missing", None, None).await;
     let body = expect_json(response, StatusCode::NOT_FOUND).await;
     assert_eq!(body["error"]["code"], "not_found");
     assert!(body["error"]["message"].is_string());
+
+    // The retired plugin API must 404 as unknown JSON, never fall through to
+    // the SPA shell with a 200 HTML response.
+    for path in ["/api/plugins", "/api/plugins/jobs"] {
+        let response = json_call(&app, Method::GET, path, None, None).await;
+        assert_eq!(
+            response.status(),
+            StatusCode::NOT_FOUND,
+            "{path} should be an unknown API endpoint"
+        );
+        assert_eq!(
+            response
+                .headers()
+                .get(header::CONTENT_TYPE)
+                .and_then(|value| value.to_str().ok()),
+            Some("application/json"),
+            "{path} should not serve the SPA"
+        );
+        let body = expect_json(response, StatusCode::NOT_FOUND).await;
+        assert_eq!(body["error"]["code"], "not_found");
+    }
 }
 
 async fn raw_call(
