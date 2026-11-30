@@ -147,7 +147,7 @@ pub fn parse_root_id(value: &str, source: &Path) -> Result<Uuid> {
 
 /// Writes a uniquely named temporary file in the target directory, flushes it
 /// to disk and renames it over the target.
-fn write_atomic(path: &Path, contents: &[u8]) -> Result<()> {
+pub(crate) fn write_atomic(path: &Path, contents: &[u8]) -> Result<()> {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     let name = path
         .file_name()

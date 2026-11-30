@@ -225,8 +225,16 @@ fn a_filesystem_that_cannot_host_engines_makes_mineru_unavailable() {
     );
     let text = reasons(&json, "mineru");
     assert!(text.contains("cannot live on this filesystem"), "{text}");
-    // The unimplemented engines stay possible; the tier is about the machine.
-    assert_eq!(candidate(&json, "docling")["tier"], "possible");
+    // Every engine needs engines/ on this root, so the unimplemented engines
+    // are unavailable too, for the same reason.
+    for engine in ["docling", "marker", "paddleocr-vl", "glm-ocr"] {
+        assert_eq!(
+            candidate(&json, engine)["tier"],
+            "unavailable",
+            "{engine} needs engines/ on this root"
+        );
+        assert!(reasons(&json, engine).contains("cannot live on this filesystem"));
+    }
 }
 
 #[test]

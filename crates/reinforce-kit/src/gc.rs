@@ -38,9 +38,17 @@ pub struct PlannedEntry {
     pub item: GcItem,
 }
 
+/// Something deliberately kept, with the reason shown to the user.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Retention {
+    pub path: String,
+    pub reason: String,
+}
+
 #[derive(Debug, Default)]
 pub struct GcPlan {
     pub entries: Vec<PlannedEntry>,
+    pub retained: Vec<Retention>,
 }
 
 impl GcPlan {
@@ -56,8 +64,23 @@ impl GcPlan {
     }
 }
 
-/// Lists what would be deleted. Nothing is written.
-pub fn plan(root: &Root) -> Result<GcPlan> {
+/// True when at least one engine environment exists, which makes `cache/uv`
+/// the only source for an offline rebuild after the root moves.
+fn engines_need_the_uv_cache(root: &Root) -> Option<usize> {
+    let engines = root.path.join("engines");
+    let entries = fs::read_dir(&engines).ok()?;
+    let count = entries
+        .flatten()
+        .filter(|entry| entry.path().is_dir())
+        .filter(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
+        .filter(|entry| entry.path().join("environment.toml").is_file())
+        .count();
+    (count > 0).then_some(count)
+}
+
+/// Lists what would be deleted. Nothing is written. `cache/uv` is kept while any
+/// engine environment exists, unless the caller explicitly asks for it.
+pub fn plan(root: &Root, include_uv_cache: bool) -> Result<GcPlan> {
     let mut planned = GcPlan::default();
     for name in GC_SECTIONS {
         let section = root.path.join(name);
@@ -92,8 +115,23 @@ pub fn plan(root: &Root) -> Result<GcPlan> {
             .map(|entry| entry.map_err(|error| Error::io(section.display(), error)))
             .collect::<Result<Vec<_>>>()?;
         entries.sort_by_key(fs::DirEntry::file_name);
+        let environment_count = engines_need_the_uv_cache(root);
         for entry in entries {
             let path = entry.path();
+            if name == "cache"
+                && entry.file_name() == "uv"
+                && !include_uv_cache
+                && environment_count.is_some()
+            {
+                planned.retained.push(Retention {
+                    path: display_path(&root.path, &path),
+                    reason: format!(
+                        "kept because {} engine environment(s) need it for an offline rebuild after the root moves; pass --include-uv-cache to delete it",
+                        environment_count.unwrap_or(0)
+                    ),
+                });
+                continue;
+            }
             let usage = root::measure_entry(&path)?;
             planned.entries.push(PlannedEntry {
                 relative: PathBuf::from(name).join(entry.file_name()),
@@ -133,6 +171,12 @@ pub fn apply(root: &Root, plan: &GcPlan) -> Result<Vec<GcItem>> {
         }
     }
     Ok(removed)
+}
+
+/// Removes one path inside the root, never following links and never leaving
+/// the root. Used by `gc`, `env remove` and by installation retries.
+pub fn remove_tree(root: &Root, path: &Path) -> Result<()> {
+    remove_entry(root, path).map(|_| ())
 }
 
 fn remove_entry(root: &Root, path: &Path) -> Result<bool> {
