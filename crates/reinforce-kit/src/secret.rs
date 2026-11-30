@@ -16,6 +16,9 @@ use crate::error::{Error, Result};
 
 /// Environment variable consulted before the credential store.
 pub const TOKEN_ENV: &str = "REINFORCE_TOKEN";
+/// Names the server explicitly, like `--server`, so the environment token may
+/// be used without repeating the flag on every command.
+pub const SERVER_ENV: &str = "REINFORCE_SERVER";
 
 /// Service name every keychain entry is stored under.
 pub const KEYRING_SERVICE: &str = "reinforce-kit";
@@ -53,15 +56,6 @@ impl Token {
     /// this.
     pub fn expose(&self) -> &str {
         &self.0
-    }
-
-    /// A short non-reversible label used in messages: never the token itself.
-    pub fn label(&self) -> String {
-        format!(
-            "{}… ({} bytes)",
-            &self.0[..self.0.len().min(4)],
-            self.0.len()
-        )
     }
 }
 
@@ -163,9 +157,18 @@ fn describe(error: &keyring::Error) -> String {
 }
 
 /// Resolves the token for one server: environment first, keychain second.
-pub fn resolve(store: &dyn SecretStore, account: &str) -> Result<Token> {
-    let environment = std::env::var_os(TOKEN_ENV);
-    resolve_with(store, account, environment)
+///
+/// The environment token is only used when the caller explicitly named the
+/// server (`--server` or `REINFORCE_SERVER`). A server remembered in `.kit`
+/// belongs to the workspace, which may be untrusted, so it may only use the
+/// credential stored for exactly that origin.
+pub fn resolve(store: &dyn SecretStore, account: &str, allow_environment: bool) -> Result<Token> {
+    let environment = if allow_environment {
+        std::env::var_os(TOKEN_ENV)
+    } else {
+        None
+    };
+    resolve_with(store, account, environment, allow_environment)
 }
 
 /// The testable half of [`resolve`]: the environment value is injected instead
@@ -174,8 +177,9 @@ fn resolve_with(
     store: &dyn SecretStore,
     account: &str,
     environment: Option<std::ffi::OsString>,
+    allow_environment: bool,
 ) -> Result<Token> {
-    if let Some(value) = environment {
+    if allow_environment && let Some(value) = environment {
         let value = value
             .into_string()
             .map_err(|_| Error::Environment(format!("{TOKEN_ENV} is not valid UTF-8")))?;
@@ -183,8 +187,11 @@ fn resolve_with(
     }
     match store.get(account)? {
         Some(value) => Token::parse(&value),
-        None => Err(Error::Environment(format!(
+        None if allow_environment => Err(Error::Environment(format!(
             "no token for {account}: set {TOKEN_ENV} or run `reinforce-kit login --server {account}`"
+        ))),
+        None => Err(Error::Environment(format!(
+            "no stored token for {account}; a server remembered in .kit only uses a token from the system keychain. Pass --server or set {SERVER_ENV} to this origin, or run `reinforce-kit login --server {account}`"
         ))),
     }
 }
@@ -279,16 +286,33 @@ mod tests {
     #[test]
     fn the_environment_wins_and_the_store_is_the_fallback() {
         let store = MemoryStore::with("https://example.test", "stored-token");
-        let from_store = resolve_with(&store, "https://example.test", None).expect("store token");
+        let from_store =
+            resolve_with(&store, "https://example.test", None, true).expect("store token");
         assert_eq!(from_store.expose(), "stored-token");
         let from_env = resolve_with(
             &store,
             "https://example.test",
             Some(std::ffi::OsString::from("env-token")),
+            true,
         )
         .expect("environment token");
         assert_eq!(from_env.expose(), "env-token");
-        assert!(resolve_with(&store, "https://other.test", None).is_err());
+        // Without an explicit server the environment token is ignored.
+        let remembered = resolve_with(
+            &store,
+            "https://example.test",
+            Some(std::ffi::OsString::from("env-token")),
+            false,
+        )
+        .expect("stored token");
+        assert_eq!(remembered.expose(), "stored-token");
+        assert!(resolve_with(&store, "https://other.test", None, true).is_err());
+        assert!(
+            resolve_with(&store, "https://other.test", None, false)
+                .expect_err("no stored token")
+                .to_string()
+                .contains("REINFORCE_SERVER")
+        );
         assert!(store.get("missing").expect("get").is_none());
         store.set("missing", "other").expect("set");
         assert_eq!(store.get("missing").expect("get"), Some("other".to_owned()));

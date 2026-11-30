@@ -80,10 +80,15 @@ store second (macOS Keychain, Windows Credential Manager, Linux kernel keyring).
 `login` reads the token from standard input only and refuses a terminal, so it is
 never an argument, a file, a log line or part of `.kit`; on a platform without a
 backend the command reports it instead of writing the token somewhere else.
-`logout` removes the stored entry. `--server` is remembered in `.kit`, so later
-commands can omit it. Plain HTTP is accepted only on a loopback host, redirects
-are never followed and environment proxies are ignored, so the bearer token
-cannot travel to another origin.
+`logout` removes the stored entry. `--server` (or `REINFORCE_SERVER`) is
+remembered in `.kit`, so later commands can omit it.
+
+An environment token is only used for a server the caller named explicitly with
+`--server` or `REINFORCE_SERVER`. A workspace can be untrusted, so an origin it
+remembers may only use the credential stored for exactly that origin; otherwise
+`push` fails before any request is sent. Plain HTTP is accepted only on a
+loopback host, redirects are never followed and environment proxies are ignored,
+so the bearer token cannot travel to another origin.
 
 The first push compares every entity three ways: the current local file, the
 content `.kit` recorded as last synced, and what the server holds now.
@@ -94,36 +99,53 @@ content `.kit` recorded as last synced, and what the server holds now.
   deleting `.kit`): exit code 4 and nothing is sent in that run.
 - Identical content on both sides: nothing is sent; an identical pending
   proposal is not resubmitted.
+- A pending proposal that holds different content blocks the new version: the
+  run reports waiting with the proposal id until that proposal is approved or
+  rejected, so an older approval can never land after a newer version.
 
 A run uploads missing images first (the server deduplicates by SHA-256 and
 rejects a token proposal that references an image whose bytes are not stored,
-so `upload = false` is only for non-image material), then groups the changed
-entities into proposals of at most 256 KiB. Entities that
-reference each other travel in one request because the server resolves
-references inside a batch or against already published rows; a group that would
-exceed the limit, or a single entity that large, is reported by name instead of
-being split into proposals that cannot validate. A proposal must carry at least
-one subject-bearing entity, so a change set with only resources or edges waits
-for the next subject-bearing change and says so. A batch that references an
-entity whose proposal is still pending, or one that was rejected and has not
-been edited since, is reported as waiting with the blocking proposal ids instead
-of sending a request the server would reject.
+so `upload = false` is only for non-image material), then packs the changed
+entities into proposals of about 256 KiB. Entities that reference each other
+travel in one request because the server resolves references inside a batch or
+against already published rows.
+
+A single connected group may be larger than the packing target: the real limit
+is the request body the server accepts (2 MiB), and a group is sent whole while
+it fits, with the packed size as a target rather than a hard cap. A group above
+that limit is split along its dependency order: the referenced entities go
+first, and the referring ones wait for the earlier part to be approved. Only a
+reference cycle larger than one request is refused, because it cannot be split
+at all. A proposal must carry at least one subject-bearing entity, so a change
+set with only resources or edges waits for the next subject-bearing change and
+says so. A batch that references an entity whose proposal is still pending, or
+one rejected and not published, is reported as waiting with the blocking
+proposal ids instead of sending a request the server would reject.
+
+A rejection is not a dead end: when any member of a rejected proposal changes,
+every still-unpublished member of that proposal is sent again as one corrected
+batch, because the edited entity usually references the rest of it. A rejected
+proposal whose members are all unchanged is not resent automatically.
 
 Every step is recorded in `.kit/state.json` before and after the request, under a
-lock and keyed by server origin, so an interrupted push converges: a blob that
-already reached the server is not duplicated, and a proposal that was submitted
-but whose response was lost is adopted from the server's own copy (only when it
-was submitted by this workspace's token, or, for the very first run, when it is
-newer than the recorded intent and has identical content). Deleting `.kit` only
-loses the baseline: identical remote content is treated as synced, different
-remote content is a conflict, and edges are reported as skipped because the
-server exposes no endpoint that returns an edge's type and endpoints.
+lock that makes a second concurrent push fail with a clear error, keyed by server
+origin. An interrupted push therefore converges: a blob that already reached the
+server is not duplicated, and a proposal that was submitted but whose response
+was lost is recovered at the start of the next run (from this workspace's own
+token; for the very first run by identical content submitted after the recorded
+intent). Deleting `.kit` only loses the baseline: identical remote content is
+treated as synced, different remote content is a conflict, and edges are reported
+as skipped because the server exposes no endpoint that returns an edge's type and
+both endpoints.
 
-A token that carries the `publish` permission and belongs to a holder with
-reviewer rights on every subject in the batch publishes immediately instead of
-waiting for review, provided review is disabled in the server settings and every
-entity in the batch resolves to a subject. Without a token the command fails with
-exit code 3; conflicts exit 4; check failures exit 1; usage errors exit 2.
+`status` reports one of `up-to-date`, `changes`, `pending`, `waiting`,
+`rejected`, `skipped` (push only) or `conflict`; `up-to-date` is reserved for a
+workspace with nothing open. A token that carries the `publish` permission and
+belongs to a holder with reviewer rights on every subject in the batch publishes
+immediately instead of waiting for review, provided review is disabled in the
+server settings and every entity in the batch resolves to a subject. Without a
+token the command fails with exit code 3; conflicts exit 4; check failures exit
+1; usage errors exit 2.
 
 `reinforce-kit` also keeps every generated artifact inside one *root* directory,
 which may sit on a large or external drive. The root layout is:

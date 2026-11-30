@@ -73,17 +73,30 @@ pub struct ProposalRecord {
     pub hash: String,
     #[serde(default)]
     pub entities: Vec<String>,
+    /// Entity name to the canonical content hash that was sent, so a rejection
+    /// can tell which members changed afterwards.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub entity_hashes: BTreeMap<String, String>,
     pub created_at: String,
 }
 
 /// A batch that was about to be submitted. Written before the POST so a crash
 /// between the request and the response can be reconciled on the next run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IntentEntity {
+    pub name: String,
+    pub id: String,
+    pub hash: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Intent {
     pub hash: String,
     /// The exact operations, with resource aliases kept so they can be compared
     /// with the server's stored payload.
     pub operations: serde_json::Value,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub entities: Vec<IntentEntity>,
     pub created_at: String,
 }
 

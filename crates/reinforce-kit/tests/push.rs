@@ -558,7 +558,7 @@ async fn push_uploads_review_reads_back_and_never_resends() {
     assert_eq!(output.status.code(), Some(0), "push: {output:?}");
     let json = push_json(&output);
     assert_eq!(json["ok"], true, "push json: {json}");
-    assert_eq!(json["status"], "done", "push json: {json}");
+    assert_eq!(json["status"], "pending", "push json: {json}");
     assert_eq!(json["uploaded"], 2, "two image blobs: {json}");
     assert!(!json["batches"].as_array().expect("batches").is_empty());
     assert_no_token_anywhere(&server.token, &workspace, &output);
@@ -797,20 +797,28 @@ async fn interrupted_uploads_and_proposals_converge_without_duplicates() {
         "proposal interruption: {failed:?}"
     );
     let reached = server.proposals("pending").await;
-    assert_eq!(reached.len(), 1, "the first batch reached the server");
+    assert_eq!(reached.len(), 1, "the batch reached the server");
     let reached_id = reached[0]["id"].as_str().expect("id").to_owned();
     assert_eq!(server.proposal_total().await, 1);
     let retried = server.push(&workspace);
     assert_eq!(retried.status.code(), Some(0), "retry: {retried:?}");
     let json = push_json(&retried);
     assert!(
-        proposal_ids(&json).contains(&reached_id),
-        "the interrupted batch is adopted, not resubmitted: {json}"
+        json["proposals"]
+            .as_array()
+            .is_some_and(|proposals| proposals
+                .iter()
+                .any(|proposal| proposal["id"] == json!(reached_id))),
+        "the interrupted batch is adopted during reconciliation, not resubmitted: {json}"
+    );
+    assert!(
+        json["batches"].as_array().is_none_or(Vec::is_empty),
+        "nothing is submitted twice: {json}"
     );
     assert_eq!(
         server.proposal_total().await,
-        2,
-        "one adopted and one new proposal, never a duplicate: {json}"
+        1,
+        "exactly one proposal exists, never a duplicate: {json}"
     );
 
     // A third run writes nothing and the state is stable.
@@ -819,15 +827,15 @@ async fn interrupted_uploads_and_proposals_converge_without_duplicates() {
     let third = push_json(&third);
     assert!(third["batches"].as_array().is_none_or(Vec::is_empty));
     assert_eq!(third["uploaded"], 0);
-    assert_eq!(server.proposal_total().await, 2, "no further proposals");
+    assert_eq!(server.proposal_total().await, 1, "no further proposals");
     let status = server.status(&workspace);
     assert_eq!(status.status.code(), Some(0), "status: {status:?}");
-    assert_eq!(push_json(&status)["status"], "up-to-date");
+    assert_eq!(push_json(&status)["status"], "pending");
     assert!(
         push_json(&status)["pending"]
             .as_array()
-            .is_some_and(|pending| pending.len() == 2),
-        "both proposals stay recorded: {status:?}"
+            .is_some_and(|pending| pending.len() == 1),
+        "the proposal stays recorded: {status:?}"
     );
 
     // 3. Nothing reached the server at all: the same batch is submitted once.
@@ -871,29 +879,13 @@ async fn a_rejection_keeps_its_reason_and_unchanged_content_is_not_resent() {
     let first = server.push(&workspace);
     assert_eq!(first.status.code(), Some(0), "push: {first:?}");
     let ids = proposal_ids(&push_json(&first));
-    assert!(!ids.is_empty());
-    let extra = card_id(&workspace, "extra");
-    let pending = server.proposals("pending").await;
-    let target = pending
-        .iter()
-        .find(|proposal| {
-            let operations = proposal["payload"]["operations"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default();
-            operations.len() == 1 && operations[0]["data"]["id"] == json!(extra)
-        })
-        .expect("the card/extra proposal");
-    server
-        .reject(
-            target["id"].as_str().expect("id"),
-            "Please cite the source.",
-        )
-        .await;
+    assert_eq!(ids.len(), 1, "the whole batch is one proposal");
+    server.reject(&ids[0], "Please cite the source.").await;
 
     let pulled = server.pull_status(&workspace);
     assert_eq!(pulled.status.code(), Some(0), "pull-status: {pulled:?}");
     let json = push_json(&pulled);
+    assert_eq!(json["status"], "rejected");
     assert!(
         json["rejected"].as_array().is_some_and(|rejected| rejected
             .iter()
@@ -909,30 +901,47 @@ async fn a_rejection_keeps_its_reason_and_unchanged_content_is_not_resent() {
         "the review note is shown to a human too: {human:?}"
     );
 
-    // Content unchanged since the rejection: nothing is resubmitted.
+    // Content unchanged since the rejection: nothing is resubmitted, and the
+    // run says so instead of claiming the workspace is in sync.
     let resend = server.push(&workspace);
     assert_eq!(resend.status.code(), Some(0), "push: {resend:?}");
+    let json = push_json(&resend);
+    assert_eq!(json["status"], "rejected", "{json}");
     assert!(
-        push_json(&resend)["batches"]
-            .as_array()
-            .is_none_or(Vec::is_empty),
-        "a rejected, unchanged proposal is not resent"
+        json["batches"].as_array().is_none_or(Vec::is_empty),
+        "a rejected, unchanged proposal is not resent: {json}"
     );
+    let human = server.kit(&workspace, &["push", ".", "--server", &server.origin]);
+    let stderr = String::from_utf8_lossy(&human.stderr);
+    assert!(
+        !stderr.contains("already in sync"),
+        "a rejected workspace is not reported as synced: {stderr}"
+    );
+    assert!(stderr.contains("rejected"), "{stderr}");
 
-    // Editing the rejected entity makes it eligible again.
+    // Editing one member revives the whole unpublished batch: the card cannot
+    // be sent without the anchors and entities it references.
     edit(
-        &workspace.join("content/cards/extra.toml"),
-        "\"Extra card\"",
-        "\"Extra card, now cited\"",
+        &workspace.join("content/cards/basics.toml"),
+        "\"Membrane basics\"",
+        "\"Membrane basics, now cited\"",
     );
     let resend = server.push(&workspace);
     assert_eq!(resend.status.code(), Some(0), "push after edit: {resend:?}");
     let json = push_json(&resend);
     let batches = json["batches"].as_array().expect("batches");
-    assert!(
-        !batches.is_empty(),
-        "the edited entity is sent again: {json}"
+    assert_eq!(batches.len(), 1, "one corrected batch: {json}");
+    assert_eq!(
+        batches[0]["entities"].as_array().map(Vec::len),
+        Some(18),
+        "every unpublished member of the rejected proposal travels again: {json}"
     );
+    let new_id = batches[0]["proposal"].as_str().expect("id").to_owned();
+    assert!(!ids.contains(&new_id));
+    server.approve(&new_id).await;
+    let status = server.status(&workspace);
+    assert_eq!(push_json(&status)["status"], "up-to-date");
+    assert_eq!(push_json(&status)["unchanged"], 20);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -958,8 +967,33 @@ async fn a_direct_publish_token_publishes_without_review() {
         assert_eq!(batch["status"], "approved", "directly published: {batch}");
     }
     assert_eq!(server.proposals("pending").await.len(), 0);
-    let status = server.status(&workspace);
-    assert_eq!(push_json(&status)["status"], "up-to-date");
+    // The final status is settled immediately: every entity matches, nothing
+    // waits for review, and a later edit is a single update.
+    let status = push_json(&server.status(&workspace));
+    assert_eq!(status["status"], "up-to-date", "{status}");
+    assert_eq!(status["unchanged"], 20, "{status}");
+    assert!(
+        status["notes"].as_array().is_none_or(|notes| notes
+            .iter()
+            .all(|note| !note.as_str().unwrap_or_default().contains("waiting"))),
+        "a directly published batch leaves nothing waiting: {status}"
+    );
+    assert!(status["pending"].as_array().is_none_or(Vec::is_empty));
+
+    edit(
+        &workspace.join("content/cards/basics.toml"),
+        "\"Membrane basics\"",
+        "\"Published edit\"",
+    );
+    let edited = server.push(&workspace);
+    assert_eq!(edited.status.code(), Some(0), "edited push: {edited:?}");
+    let edited = push_json(&edited);
+    let batches = edited["batches"].as_array().expect("batches");
+    assert_eq!(batches.len(), 1, "one update: {edited}");
+    assert_eq!(batches[0]["operations"], 1);
+    assert_eq!(batches[0]["status"], "approved");
+    assert_eq!(push_json(&server.status(&workspace))["unchanged"], 20);
+
     let again = server.push(&workspace);
     assert!(
         push_json(&again)["batches"]
@@ -1184,6 +1218,10 @@ async fn edges_rely_on_the_baseline_and_are_never_silently_reported_as_synced() 
     assert_eq!(resync.status.code(), Some(0), "resync: {resync:?}");
     let json = push_json(&resync);
     assert_eq!(json["status"], "skipped", "not reported as synced: {json}");
+    let human = server.kit(&workspace, &["push", ".", "--server", &server.origin]);
+    let stderr = String::from_utf8_lossy(&human.stderr);
+    assert!(!stderr.contains("already in sync"), "{stderr}");
+    assert!(stderr.contains("were not sent"), "{stderr}");
     let notes = json["notes"].to_string();
     for edge in ["edge/figures-confusable", "edge/q1-tests-basics"] {
         assert!(notes.contains(edge), "the skipped edge is named: {json}");
@@ -1248,6 +1286,373 @@ fn kitchen_push(server: &Harness, workspace: &Path) -> Output {
         .args(["push", ".", "--server", &server.origin, "--json"])
         .output()
         .expect("run kit")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn independent_cards_are_packed_into_one_proposal() {
+    let server = Harness::start(true).await;
+    let directory = tempdir("push-packed");
+    let workspace = fixture(&directory);
+    for index in 0..40 {
+        fs::write(
+            workspace.join(format!("content/cards/x{index}.toml")),
+            format!("title = \"t{index}\"\ntopics = []\n\n[[blocks]]\ntype = \"markdown\"\ntext = \"b\"\n"),
+        )
+        .expect("extra card");
+    }
+    let output = server.push(&workspace);
+    assert_eq!(output.status.code(), Some(0), "push: {output:?}");
+    let json = push_json(&output);
+    let batches = json["batches"].as_array().expect("batches");
+    assert_eq!(
+        batches.len(),
+        1,
+        "independent components are packed into one proposal: {json}"
+    );
+    assert_eq!(
+        batches[0]["operations"], 58,
+        "every changed entity is in that proposal: {json}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_large_connected_group_is_sent_whole_under_the_request_limit() {
+    let server = Harness::start(true).await;
+    let directory = tempdir("push-large-group");
+    let workspace = fixture(&directory);
+    // Just under the request limit: above the packing target, below 2 MiB.
+    let big = "x".repeat(9500);
+    let mut note = String::from("title = \"big note\"\nstatus = \"published\"\n");
+    for index in 0..180 {
+        fs::write(
+            workspace.join(format!("content/cards/y{index}.toml")),
+            format!("title = \"t{index}\"\ntopics = []\n\n[[blocks]]\ntype = \"markdown\"\ntext = \"{big}\"\n"),
+        )
+        .expect("big card");
+        note.push_str(&format!(
+            "\n[[outline]]\ntype = \"card_ref\"\ncard_id = \"$card/y{index}\"\n"
+        ));
+    }
+    fs::write(workspace.join("content/notes/bign.toml"), note).expect("note");
+
+    let output = server.push(&workspace);
+    assert_eq!(output.status.code(), Some(0), "push: {output:?}");
+    let json = push_json(&output);
+    let batches = json["batches"].as_array().expect("batches");
+    let group = batches
+        .iter()
+        .find(|batch| {
+            batch["entities"]
+                .as_array()
+                .is_some_and(|entities| entities.iter().any(|entity| entity == "note/bign"))
+        })
+        .expect("the connected group is one request");
+    assert!(
+        group["bytes"].as_u64().unwrap_or(0) > 256 * 1024,
+        "the request is above the packing target: {json}"
+    );
+    assert!(
+        group["operations"].as_u64().unwrap_or(0) >= 41,
+        "the note and its cards travel together: {json}"
+    );
+    for batch in batches {
+        server
+            .approve(batch["proposal"].as_str().expect("id"))
+            .await;
+    }
+    let status = push_json(&server.status(&workspace));
+    assert_eq!(status["unchanged"], 201, "{status}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_group_above_the_request_limit_is_sent_in_dependency_order() {
+    let server = Harness::start(true).await;
+    let directory = tempdir("push-split-group");
+    let workspace = fixture(&directory);
+    let big = "y".repeat(8000);
+    let mut note = String::from("title = \"huge note\"\nstatus = \"published\"\n");
+    for index in 0..260 {
+        fs::write(
+            workspace.join(format!("content/cards/z{index}.toml")),
+            format!("title = \"t{index}\"\ntopics = []\n\n[[blocks]]\ntype = \"markdown\"\ntext = \"{big}\"\n"),
+        )
+        .expect("huge card");
+        note.push_str(&format!(
+            "\n[[outline]]\ntype = \"card_ref\"\ncard_id = \"$card/z{index}\"\n"
+        ));
+    }
+    fs::write(workspace.join("content/notes/hugen.toml"), note).expect("note");
+
+    let output = server.push(&workspace);
+    assert_eq!(output.status.code(), Some(0), "push: {output:?}");
+    let json = push_json(&output);
+    let batches = json["batches"].as_array().expect("batches");
+    assert!(batches.len() > 1, "the group is split: {json}");
+    assert!(
+        json["waiting"]
+            .as_array()
+            .is_some_and(|waiting| waiting.iter().any(|item| item["entities"]
+                .as_array()
+                .is_some_and(|entities| entities.iter().any(|entity| entity == "note/hugen")))),
+        "the referrer waits for its cards to be approved: {json}"
+    );
+    for batch in batches {
+        let entities = batch["entities"].as_array().expect("entities");
+        assert!(
+            !entities.iter().any(|entity| entity == "note/hugen"),
+            "the note is not sent before its cards are published: {batch}"
+        );
+    }
+
+    // Approve every part; the note and any card chunk that shared a request
+    // with it follow on the next runs.
+    for proposal in server.proposals("pending").await {
+        server.approve(proposal["id"].as_str().expect("id")).await;
+    }
+    let second = server.push(&workspace);
+    assert_eq!(second.status.code(), Some(0), "second push: {second:?}");
+    let json = push_json(&second);
+    let batches = json["batches"].as_array().expect("batches");
+    assert!(
+        !batches.is_empty()
+            && batches.iter().any(|batch| batch["entities"]
+                .as_array()
+                .is_some_and(|entities| entities.iter().any(|entity| entity == "note/hugen"))),
+        "the note is sent once its cards are published: {json}"
+    );
+    for batch in batches {
+        server
+            .approve(batch["proposal"].as_str().expect("id"))
+            .await;
+    }
+    let third = server.push(&workspace);
+    assert_eq!(third.status.code(), Some(0), "third push: {third:?}");
+    let json = push_json(&third);
+    assert!(
+        json["batches"].as_array().is_none_or(Vec::is_empty),
+        "{json}"
+    );
+    assert_eq!(json["status"], "up-to-date", "{json}");
+    assert_eq!(json["unchanged"], 281, "{json}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_edited_intent_is_settled_before_new_content_is_sent() {
+    let server = Harness::start(true).await;
+    let directory = tempdir("push-intent-edit");
+    let workspace = fixture(&directory);
+    server
+        .fault
+        .0
+        .store(FAULT_PROPOSAL_AFTER_APPLY, Ordering::SeqCst);
+    let failed = server.push(&workspace);
+    assert_eq!(failed.status.code(), Some(3), "interrupted: {failed:?}");
+    let reached = server.proposals("pending").await;
+    assert_eq!(reached.len(), 1);
+    let reached_id = reached[0]["id"].as_str().expect("id").to_owned();
+
+    // Change the content before retrying: the lost proposal must still be
+    // recorded, and the new version must wait for it.
+    edit(
+        &workspace.join("content/cards/basics.toml"),
+        "\"Membrane basics\"",
+        "\"Changed after interrupt\"",
+    );
+    let retried = server.push(&workspace);
+    assert_eq!(retried.status.code(), Some(0), "retry: {retried:?}");
+    let json = push_json(&retried);
+    assert!(
+        json["batches"].as_array().is_none_or(Vec::is_empty),
+        "the changed content waits for the recovered proposal: {json}"
+    );
+    assert_eq!(json["status"], "waiting", "{json}");
+    assert!(
+        json["waiting"]
+            .as_array()
+            .is_some_and(|waiting| waiting.iter().any(|item| item["proposals"]
+                .as_array()
+                .is_some_and(|proposals| proposals.contains(&json!(reached_id))))),
+        "the recovered proposal is named as the blocker: {json}"
+    );
+    assert_eq!(server.proposal_total().await, 1, "no overlapping proposal");
+
+    server.approve(&reached_id).await;
+    let third = server.push(&workspace);
+    assert_eq!(third.status.code(), Some(0), "third push: {third:?}");
+    let json = push_json(&third);
+    let batches = json["batches"].as_array().expect("batches");
+    assert_eq!(batches.len(), 1, "the new version follows: {json}");
+    assert_eq!(batches[0]["entities"], json!(["card/basics"]));
+    assert_eq!(server.proposal_total().await, 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_remembered_origin_never_receives_the_environment_token() {
+    let directory = tempdir("push-evil-origin");
+    let workspace = directory.path().join("ws");
+    init_workspace(&workspace, "physiology");
+    // A listener that only records whether anything connected.
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("bind");
+    listener.set_nonblocking(true).expect("nonblocking");
+    let address = listener.local_addr().expect("address");
+    let connected = Arc::new(AtomicU8::new(0));
+    let flag = connected.clone();
+    let watcher = std::thread::spawn(move || {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(700);
+        while std::time::Instant::now() < deadline {
+            match listener.accept() {
+                Ok(_) => {
+                    flag.store(1, Ordering::SeqCst);
+                    return;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                Err(_) => return,
+            }
+        }
+    });
+    let manifest =
+        fs::read_to_string(workspace.join("reinforce-workspace.toml")).expect("manifest");
+    let namespace = manifest
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("namespace = \""))
+        .and_then(|value| value.strip_suffix('"'))
+        .expect("namespace");
+    let state = json!({
+        "format": 1,
+        "namespace": namespace,
+        "servers": { format!("http://{address}"): {} }
+    });
+    fs::write(
+        workspace.join(".kit/state.json"),
+        serde_json::to_string(&state).expect("state"),
+    )
+    .expect("write state");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_reinforce-kit"))
+        .current_dir(&workspace)
+        .env("REINFORCE_TOKEN", "0123456789abcdef0123456789abcdef")
+        .env("REINFORCE_KIT_CONFIG", directory.path().join("cfg.json"))
+        .args(["push", ".", "--json"])
+        .output()
+        .expect("run kit");
+    watcher.join().expect("watcher");
+    assert_eq!(output.status.code(), Some(3), "refused: {output:?}");
+    let text = String::from_utf8_lossy(&output.stdout).to_string()
+        + &String::from_utf8_lossy(&output.stderr);
+    assert!(text.contains("system keychain"), "{text}");
+    assert!(text.contains("REINFORCE_SERVER"), "{text}");
+    assert_eq!(
+        connected.load(Ordering::SeqCst),
+        0,
+        "the environment token must never reach a remembered origin"
+    );
+    assert!(!text.contains("0123456789abcdef"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_resource_the_token_may_not_read_stops_the_comparison() {
+    // A server that serves one card whose image the token may not read: the
+    // comparison must stop with that error instead of calling the content
+    // different.
+    let directory = tempdir("push-denied-resource");
+    let workspace = directory.path().join("ws");
+    init_workspace(&workspace, "physiology");
+    fs::create_dir_all(workspace.join("content/cards")).expect("cards");
+    fs::write(
+        workspace.join("content/cards/scoped.toml"),
+        "title = \"Scoped card\"\nstatus = \"published\"\n\n[[blocks]]\ntype = \"markdown\"\ntext = \"body\"\n",
+    )
+    .expect("card");
+    let id = card_id(&workspace, "scoped");
+    let restricted = "00000000-0000-7000-8000-0000000000aa".to_owned();
+    let card = json!({
+        "id": id,
+        "subject": "physiology",
+        "topics": [],
+        "title": "Remote card",
+        "blocks": [{
+            "type": "image",
+            "resource_id": restricted,
+            "alt": "restricted",
+            "caption": null
+        }],
+        "anchor_ids": [],
+        "status": "published",
+        "verification": "unchecked",
+        "unsure_count": 0,
+        "metadata": {},
+        "created_at": "2026-01-01T00:00:00Z",
+        "updated_at": "2026-01-01T00:00:00Z"
+    });
+    let card_path = format!("/api/knowledge_cards/{id}");
+    let resource_path = format!("/api/resources/{restricted}");
+    let app = Router::new()
+        .route(
+            &card_path,
+            axum::routing::get(move || {
+                let card = card.clone();
+                async move { axum::Json(card) }
+            }),
+        )
+        .route(
+            &resource_path,
+            axum::routing::get(|| async {
+                (
+                    StatusCode::FORBIDDEN,
+                    axum::Json(json!({"error": {"code": "forbidden"}})),
+                )
+            }),
+        )
+        .fallback(|| async { (StatusCode::NOT_FOUND, axum::Json(json!({}))) });
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .expect("bind");
+    let origin = format!("http://{}", listener.local_addr().expect("address"));
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    let output = Command::new(env!("CARGO_BIN_EXE_reinforce-kit"))
+        .current_dir(&workspace)
+        .env("REINFORCE_TOKEN", "0123456789abcdef0123456789abcdef")
+        .env("REINFORCE_KIT_CONFIG", directory.path().join("cfg.json"))
+        .args(["status", ".", "--server", &origin, "--json"])
+        .output()
+        .expect("run kit");
+    server.abort();
+    assert_eq!(output.status.code(), Some(3), "denied: {output:?}");
+    let text = String::from_utf8_lossy(&output.stdout).to_string()
+        + &String::from_utf8_lossy(&output.stderr);
+    assert!(
+        text.contains("may not read resource"),
+        "the permission error is reported instead of a false comparison: {text}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_second_push_cannot_take_the_workspace_lock() {
+    let server = Harness::start(true).await;
+    let directory = tempdir("push-lock");
+    let workspace = fixture(&directory);
+    let lock_path = workspace.join(".kit/push.lock");
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock_path)
+        .expect("lock file");
+    fs4::FileExt::try_lock(&lock).expect("take the lock");
+    let output = server.push(&workspace);
+    assert_eq!(output.status.code(), Some(3), "locked: {output:?}");
+    let text = String::from_utf8_lossy(&output.stdout).to_string()
+        + &String::from_utf8_lossy(&output.stderr);
+    assert!(text.contains("another reinforce-kit push"), "{text}");
+    fs4::FileExt::unlock(&lock).expect("unlock");
+    drop(lock);
+    let after = server.push(&workspace);
+    assert_eq!(after.status.code(), Some(0), "after release: {after:?}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -292,8 +292,8 @@ impl Client {
                 .headers()
                 .get("location")
                 .and_then(|value| value.to_str().ok())
-                .unwrap_or("(no Location header)")
-                .to_owned();
+                .unwrap_or("(no Location header)");
+            let location = truncate(&scrub(location, &self.token), 200);
             return Err(Error::Environment(format!(
                 "{} answered HTTP {status} and redirected to {location}; redirects are never followed because the token must not travel to another origin",
                 self.origin.as_str()

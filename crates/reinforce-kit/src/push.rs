@@ -158,6 +158,11 @@ impl SyncReport {
                 "reinforce-kit: {} proposal(s) were rejected; see the review notes",
                 self.rejected.len()
             )),
+            "pending" => lines.push(format!(
+                "reinforce-kit: {} change(s) were submitted and are waiting for review ({} proposal(s) pending); run pull-status for the result",
+                self.changes.len(),
+                self.pending.len()
+            )),
             "waiting" => lines.push(format!(
                 "reinforce-kit: {} change(s) wait for an earlier proposal to be approved",
                 self.waiting
@@ -169,6 +174,10 @@ impl SyncReport {
                 "reinforce-kit: {} change(s) are ready to push to {}",
                 self.changes.len(),
                 self.server
+            )),
+            "skipped" => lines.push(format!(
+                "reinforce-kit: {} change(s) were not sent; see the notes",
+                self.changes.len()
             )),
             _ => lines.push(format!(
                 "reinforce-kit: already in sync with {} ({} entity(s))",
@@ -261,6 +270,7 @@ enum Verdict {
     Update,
     RemoteChanged,
     PendingSame,
+    PendingChanged(Vec<String>),
     RejectedSame,
     Conflict(String),
 }
@@ -272,6 +282,9 @@ struct PlanItem {
     detail: Option<String>,
     /// True when the item contributes an operation to a proposal.
     send: bool,
+    /// Rejected proposals this item corrects; they are marked superseded when
+    /// the new proposal is submitted.
+    revives: BTreeSet<String>,
 }
 
 #[derive(Debug, Default)]
@@ -282,6 +295,8 @@ struct Plan {
     metadata_resources: BTreeSet<String>,
     /// Resource key to server id, for resources that already exist.
     resource_ids: BTreeMap<String, String>,
+    /// Rejected proposals that a changed member revives.
+    revived_proposals: BTreeSet<String>,
 }
 
 /// Runs a sync against `options.server` (or the remembered origin).
@@ -293,9 +308,9 @@ pub fn sync(
     options: &Options,
 ) -> Result<SyncReport> {
     let mut state = Store::open(workspace)?;
-    let raw_server = target_server(&state, options)?;
-    let origin = Origin::parse(&raw_server, true)?;
-    let token = secret::resolve(store, origin.as_str())?;
+    let target = target_server(&state, options)?;
+    let origin = Origin::parse(&target.origin, true)?;
+    let token = secret::resolve(store, origin.as_str(), target.environment_token)?;
     let client = Client::new(origin, token, options.timeout);
     let server_origin = client.origin().to_owned();
     let mut server = state.server(&server_origin).cloned().unwrap_or_default();
@@ -315,6 +330,7 @@ pub fn sync(
         notes: Vec::new(),
     };
 
+    reconcile_intents(&client, &mut server, &mut report)?;
     reconcile(&client, &mut server, &mut report)?;
     let plan = plan(&client, compiled, &server, &mut report)?;
 
@@ -351,16 +367,34 @@ pub fn sync(
     report.pending = collect_pending_proposals(&server);
     report.rejected = collect_rejected(&server);
     report.proposals = collect_active(&server);
-    report.status = match (mode, report.conflicts.is_empty()) {
-        (_, false) => "conflict".to_owned(),
-        (Mode::Push, true) if !report.batches.is_empty() => "done".to_owned(),
-        (Mode::Push, true) if !report.changes.is_empty() => "skipped".to_owned(),
-        (Mode::Push, true) if report.uploaded > 0 => "done".to_owned(),
-        (Mode::Push, true) if !report.waiting.is_empty() => "waiting".to_owned(),
-        (Mode::Push, true) => "up-to-date".to_owned(),
-        (Mode::Status, true) if !report.changes.is_empty() => "changes".to_owned(),
-        (Mode::Status, true) if !report.waiting.is_empty() => "waiting".to_owned(),
-        (Mode::Status, true) => "up-to-date".to_owned(),
+    // `up-to-date` is reserved for a workspace where nothing is open: no
+    // conflict, no rejection, no waiting change and no pending proposal.
+    let has_rejected = server
+        .proposals
+        .values()
+        .any(|record| record.status == "rejected");
+    let has_pending = server
+        .proposals
+        .values()
+        .any(|record| record.status == "pending");
+    report.status = if !report.conflicts.is_empty() {
+        "conflict".to_owned()
+    } else if has_rejected {
+        "rejected".to_owned()
+    } else if !report.waiting.is_empty() {
+        "waiting".to_owned()
+    } else if has_pending {
+        "pending".to_owned()
+    } else if !report.changes.is_empty() {
+        if mode == Mode::Push {
+            "skipped".to_owned()
+        } else {
+            "changes".to_owned()
+        }
+    } else if mode == Mode::Push && (!report.batches.is_empty() || report.uploaded > 0) {
+        "done".to_owned()
+    } else {
+        "up-to-date".to_owned()
     };
     if !report.rejected.is_empty() {
         report.notes.push(
@@ -378,9 +412,9 @@ pub fn pull_status(
     options: &Options,
 ) -> Result<SyncReport> {
     let mut state = Store::open(workspace)?;
-    let raw_server = target_server(&state, options)?;
-    let origin = Origin::parse(&raw_server, true)?;
-    let token = secret::resolve(store, origin.as_str())?;
+    let target = target_server(&state, options)?;
+    let origin = Origin::parse(&target.origin, true)?;
+    let token = secret::resolve(store, origin.as_str(), target.environment_token)?;
     let client = Client::new(origin, token, options.timeout);
     let server_origin = client.origin().to_owned();
     let mut server = state.server(&server_origin).cloned().unwrap_or_default();
@@ -399,30 +433,58 @@ pub fn pull_status(
         proposals: Vec::new(),
         notes: Vec::new(),
     };
+    reconcile_intents(&client, &mut server, &mut report)?;
     reconcile(&client, &mut server, &mut report)?;
     report.pending = collect_pending_proposals(&server);
     report.rejected = collect_rejected(&server);
     report.proposals = collect_proposals(&server);
-    report.status = if report.rejected.is_empty() {
-        "up-to-date".to_owned()
-    } else {
+    report.status = if !report.rejected.is_empty() {
         "rejected".to_owned()
+    } else if !report.pending.is_empty() {
+        "pending".to_owned()
+    } else {
+        "up-to-date".to_owned()
     };
     state.put_server(&server_origin, server);
     state.save()?;
     Ok(report)
 }
 
-fn target_server(state: &Store, options: &Options) -> Result<String> {
+/// The server a command runs against, and whether the environment token may be
+/// used for it. Only an explicitly named server (--server or REINFORCE_SERVER)
+/// qualifies: a workspace may be untrusted, so an origin it remembers may not
+/// receive an environment token.
+struct Target {
+    origin: String,
+    environment_token: bool,
+}
+
+fn target_server(state: &Store, options: &Options) -> Result<Target> {
     if let Some(server) = &options.server {
-        return Ok(server.clone());
+        return Ok(Target {
+            origin: server.clone(),
+            environment_token: true,
+        });
+    }
+    if let Some(server) = std::env::var_os(secret::SERVER_ENV) {
+        let origin = server
+            .into_string()
+            .map_err(|_| Error::Usage(format!("{} is not valid UTF-8", secret::SERVER_ENV)))?;
+        return Ok(Target {
+            origin,
+            environment_token: true,
+        });
     }
     let mut origins = state.state().servers.keys().cloned();
     match (origins.next(), origins.next()) {
-        (Some(origin), None) => Ok(origin),
-        (None, _) => Err(Error::Usage(
-            "no server: pass --server for the first push of this workspace".to_owned(),
-        )),
+        (Some(origin), None) => Ok(Target {
+            origin,
+            environment_token: false,
+        }),
+        (None, _) => Err(Error::Usage(format!(
+            "no server: pass --server or set {} for the first push of this workspace",
+            secret::SERVER_ENV
+        ))),
         _ => Err(Error::Usage(
             "this workspace has state for several servers; pass --server to choose one".to_owned(),
         )),
@@ -487,55 +549,28 @@ fn collect_active(server: &ServerState) -> Vec<ProposalInfo> {
 /// Refreshes recorded proposals: a resolved one moves the entity baseline and
 /// keeps the review note.
 fn reconcile(client: &Client, server: &mut ServerState, report: &mut SyncReport) -> Result<()> {
-    let pending: Vec<(String, ProposalRecord)> = server
+    let open: Vec<(String, ProposalRecord)> = server
         .proposals
         .iter()
-        .filter(|(_, record)| record.status == "pending")
+        .filter(|(_, record)| record.status == "pending" || record.status == "unknown")
         .map(|(id, record)| (id.clone(), record.clone()))
         .collect();
-    for (id, record) in pending {
+    for (id, record) in open {
         let path = format!("/api/proposals/{id}");
         match client.get::<Proposal>(&path)? {
             Fetched::Found(proposal) => {
-                record_resource_ids(server, &proposal, &record.entities);
                 let status = proposal.status.as_str().to_owned();
                 let note = proposal.review_note.clone();
-                server.proposals.insert(
-                    id.clone(),
-                    ProposalRecord {
-                        status: status.clone(),
-                        note: note.clone(),
-                        ..record.clone()
-                    },
-                );
-                if status == "pending" {
-                    continue;
+                if let Some(token_id) = proposal.submitted_by_token_id.clone() {
+                    server.token_id = Some(token_id);
                 }
-                for entity in &record.entities {
-                    let Some(state) = server.entities.get_mut(entity) else {
-                        continue;
-                    };
-                    let hash = state
-                        .pending
-                        .iter()
-                        .find(|pending| pending.proposal == id)
-                        .map(|pending| pending.hash.clone());
-                    state.pending.retain(|pending| pending.proposal != id);
-                    match hash {
-                        Some(hash) if status == "approved" => state.base = Some(hash),
-                        Some(hash) if status == "rejected" => {
-                            state.last_rejected = Some(RejectedRef {
-                                proposal: id.clone(),
-                                hash,
-                                note: note.clone(),
-                            });
-                        }
-                        _ => {}
-                    }
-                }
+                let names: Vec<String> = record.entities.clone();
+                record_resource_ids(server, &proposal, &names);
+                let sent = sent_from_record(&record);
+                record_proposal(server, &id, &status, &record.hash, note.clone(), &sent);
                 match status.as_str() {
                     "approved" => report.notes.push(format!(
-                        "proposal {id} was approved; the server now holds the pushed content"
+                        "proposal {id} was approved; the server now holds the sent content"
                     )),
                     "rejected" => report.notes.push(format!(
                         "proposal {id} was rejected: {}",
@@ -566,6 +601,55 @@ fn reconcile(client: &Client, server: &mut ServerState, report: &mut SyncReport)
                 report.notes.push(format!(
                     "cannot read proposal {id} with this token; its entities stay pending"
                 ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Settles every recorded intent before the plan runs, so a proposal whose
+/// response was lost is known to the comparison even if the local content has
+/// changed since.
+fn reconcile_intents(
+    client: &Client,
+    server: &mut ServerState,
+    report: &mut SyncReport,
+) -> Result<()> {
+    let intents: Vec<Intent> = server.intents.values().cloned().collect();
+    for intent in intents {
+        match find_submitted(client, server, &intent)? {
+            Some(proposal) => {
+                let id = proposal.id.as_str().to_owned();
+                let status = proposal.status.as_str().to_owned();
+                let note = proposal.review_note.clone();
+                if let Some(token_id) = proposal.submitted_by_token_id.clone() {
+                    server.token_id = Some(token_id);
+                }
+                let names: Vec<String> = intent
+                    .entities
+                    .iter()
+                    .map(|entity| entity.name.clone())
+                    .collect();
+                record_resource_ids(server, &proposal, &names);
+                let sent: Vec<SentEntity> = intent
+                    .entities
+                    .iter()
+                    .map(|entity| SentEntity {
+                        name: entity.name.clone(),
+                        id: entity.id.clone(),
+                        hash: entity.hash.clone(),
+                    })
+                    .collect();
+                record_proposal(server, &id, &status, &intent.hash, note, &sent);
+                server.intents.remove(&intent.hash);
+                report.notes.push(format!(
+                    "recovered proposal {id} ({status}) that was submitted before its response was lost"
+                ));
+            }
+            None => {
+                // Nothing on the server matches, so the request never reached
+                // it; the next run may submit the current content normally.
+                server.intents.remove(&intent.hash);
             }
         }
     }
@@ -611,8 +695,42 @@ fn plan(
     report: &mut SyncReport,
 ) -> Result<Plan> {
     let locals = collect_locals(compiled);
+    let locals_by_name: BTreeMap<String, &Local> = locals
+        .iter()
+        .map(|local| (local.name.clone(), local))
+        .collect();
     let mut resources = ResourceIndex::new(server);
     let mut plan = Plan::default();
+
+    // A rejected proposal is revived when any of its members changed locally:
+    // the corrected batch must carry the whole unpublished group again, not
+    // just the edited entity.
+    let mut revive_names: BTreeSet<String> = BTreeSet::new();
+    let mut revive_by_name: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for (id, record) in &server.proposals {
+        if record.status != "rejected" {
+            continue;
+        }
+        let any_changed = record.entity_hashes.iter().any(|(name, sent)| {
+            locals_by_name
+                .get(name)
+                .is_some_and(|local| local.hash() != *sent)
+        });
+        if !any_changed {
+            continue;
+        }
+        plan.revived_proposals.insert(id.clone());
+        for name in record.entity_hashes.keys() {
+            if !locals_by_name.contains_key(name) {
+                continue;
+            }
+            revive_names.insert(name.clone());
+            revive_by_name
+                .entry(name.clone())
+                .or_default()
+                .insert(id.clone());
+        }
+    }
 
     for local in &locals {
         let Some(asset) = &local.resource else {
@@ -658,25 +776,36 @@ fn plan(
             let same = mapped
                 .as_ref()
                 .is_some_and(|mapped| mapped.sha256 == asset.sha256.as_str());
-            if !same {
-                return Err(Error::Environment(format!(
-                    "resource {} changed while an earlier proposal is still pending; approve or reject that proposal first",
-                    local.name
-                )));
+            if same {
+                if let Some(mapped) = &mapped {
+                    resources
+                        .by_sha
+                        .insert(asset.sha256.as_str().to_owned(), mapped.id.clone());
+                    plan.resource_ids
+                        .insert(local.key.clone(), mapped.id.clone());
+                }
+                plan.items.push(PlanItem {
+                    local: local.clone(),
+                    verdict: Verdict::PendingSame,
+                    detail: Some("the resource is waiting for review".to_owned()),
+                    send: false,
+                    revives: BTreeSet::new(),
+                });
+            } else {
+                let proposals = entity_state
+                    .map(|state| state.pending.iter().map(|p| p.proposal.clone()).collect())
+                    .unwrap_or_default();
+                plan.items.push(PlanItem {
+                    local: local.clone(),
+                    verdict: Verdict::PendingChanged(proposals),
+                    detail: Some(
+                        "the pending proposal holds different bytes; approve or reject it before sending this version"
+                            .to_owned(),
+                    ),
+                    send: false,
+                    revives: BTreeSet::new(),
+                });
             }
-            if let Some(mapped) = &mapped {
-                resources
-                    .by_sha
-                    .insert(asset.sha256.as_str().to_owned(), mapped.id.clone());
-                plan.resource_ids
-                    .insert(local.key.clone(), mapped.id.clone());
-            }
-            plan.items.push(PlanItem {
-                local: local.clone(),
-                verdict: Verdict::PendingSame,
-                detail: Some("the resource is waiting for review".to_owned()),
-                send: false,
-            });
             continue;
         }
         if approved {
@@ -711,6 +840,7 @@ fn plan(
                         verdict: Verdict::Unchanged,
                         detail: None,
                         send: false,
+                        revives: BTreeSet::new(),
                     });
                 }
                 Fetched::Missing => {
@@ -734,29 +864,43 @@ fn plan(
             .and_then(|state| state.last_rejected.as_ref())
             .filter(|rejected| rejected.hash == asset.sha256.as_str())
             .map(|rejected| rejected.note.clone());
-        if let Some(note) = rejected_note {
+        if let Some(note) = rejected_note
+            && !revive_names.contains(&local.name)
+        {
             plan.items.push(PlanItem {
                 local: local.clone(),
                 verdict: Verdict::RejectedSame,
                 detail: note,
                 send: false,
+                revives: BTreeSet::new(),
             });
             continue;
         }
+        let revives = revive_by_name.get(&local.name).cloned().unwrap_or_default();
         if asset.upload {
             plan.items.push(PlanItem {
                 local: local.clone(),
                 verdict: Verdict::New,
-                detail: Some("upload the blob".to_owned()),
+                detail: Some(if revives.is_empty() {
+                    "upload the blob".to_owned()
+                } else {
+                    "upload the blob and correct the rejected batch".to_owned()
+                }),
                 send: false,
+                revives,
             });
             plan.uploads.push(asset.clone());
         } else {
             plan.items.push(PlanItem {
                 local: local.clone(),
                 verdict: Verdict::New,
-                detail: Some("register metadata only".to_owned()),
+                detail: Some(if revives.is_empty() {
+                    "register metadata only".to_owned()
+                } else {
+                    "register metadata only and correct the rejected batch".to_owned()
+                }),
                 send: true,
+                revives,
             });
             plan.metadata_resources.insert(local.name.clone());
         }
@@ -777,13 +921,39 @@ fn plan(
             )));
         }
         let local_hash = local.hash();
-        if entity_state.is_some_and(|state| state.pending.iter().any(|p| p.hash == local_hash)) {
-            plan.items.push(PlanItem {
-                local: local.clone(),
-                verdict: Verdict::PendingSame,
-                detail: Some("the same content is already waiting for review".to_owned()),
-                send: false,
-            });
+        if let Some(state) = entity_state
+            && !state.pending.is_empty()
+        {
+            if state
+                .pending
+                .iter()
+                .any(|pending| pending.hash == local_hash)
+            {
+                plan.items.push(PlanItem {
+                    local: local.clone(),
+                    verdict: Verdict::PendingSame,
+                    detail: Some("the same content is already waiting for review".to_owned()),
+                    send: false,
+                    revives: BTreeSet::new(),
+                });
+            } else {
+                plan.items.push(PlanItem {
+                    local: local.clone(),
+                    verdict: Verdict::PendingChanged(
+                        state
+                            .pending
+                            .iter()
+                            .map(|pending| pending.proposal.clone())
+                            .collect(),
+                    ),
+                    detail: Some(
+                        "the pending proposal holds different content; approve or reject it before sending this version"
+                            .to_owned(),
+                    ),
+                    send: false,
+                    revives: BTreeSet::new(),
+                });
+            }
             continue;
         }
         let rejected_note = entity_state
@@ -793,12 +963,14 @@ fn plan(
         if entity_state
             .and_then(|state| state.last_rejected.as_ref())
             .is_some_and(|rejected| rejected.hash == local_hash)
+            && !revive_names.contains(&local.name)
         {
             plan.items.push(PlanItem {
                 local: local.clone(),
                 verdict: Verdict::RejectedSame,
                 detail: rejected_note,
                 send: false,
+                revives: BTreeSet::new(),
             });
             continue;
         }
@@ -815,11 +987,13 @@ fn plan(
                 Some(_) => Verdict::Update,
                 None => Verdict::New,
             };
+            let revives = revive_by_name.get(&local.name).cloned().unwrap_or_default();
             plan.items.push(PlanItem {
                 local: local.clone(),
                 verdict: verdict.clone(),
                 detail: None,
                 send: matches!(verdict, Verdict::New | Verdict::Update),
+                revives,
             });
             continue;
         }
@@ -848,11 +1022,17 @@ fn plan(
             client,
         )?;
         let send = matches!(verdict, Verdict::New | Verdict::Update);
+        let revives = if matches!(verdict, Verdict::RejectedSame | Verdict::Unchanged) {
+            BTreeSet::new()
+        } else {
+            revive_by_name.get(&local.name).cloned().unwrap_or_default()
+        };
         plan.items.push(PlanItem {
             local: local.clone(),
             verdict,
             detail,
             send,
+            revives,
         });
     }
 
@@ -883,6 +1063,14 @@ fn plan(
                 "{entity}: {}",
                 item.detail.as_deref().unwrap_or("waiting for review")
             )),
+            Verdict::PendingChanged(proposals) => report.waiting.push(Waiting {
+                entities: vec![entity.clone()],
+                reason: item
+                    .detail
+                    .clone()
+                    .unwrap_or_else(|| "a pending proposal holds different content".to_owned()),
+                proposals: proposals.clone(),
+            }),
             Verdict::RejectedSame => report.notes.push(format!(
                 "{entity}: rejected earlier and unchanged since: {}",
                 item.detail.as_deref().unwrap_or("no review note")
@@ -921,9 +1109,10 @@ fn classify(
     };
     // The local operation still carries the volatile fields the contract lets
     // the server refresh, so compare the canonical form of both sides.
-    let local_canonical = canonical_local(local.kind, &local.data)?;
-    let aligned = align(&local_canonical, remote, resources, client);
-    let remote_hash = hash_json(&aligned);
+    // Normalise the remote side on its own terms: the local shape may have
+    // gained or lost blocks, so resource ids must not depend on matching it.
+    let remote_normalized = normalize_remote_resources(remote, resources, client)?;
+    let remote_hash = hash_json(&remote_normalized);
     if remote_hash == *local_hash.as_str() {
         return Ok((Verdict::Unchanged, None));
     }
@@ -1185,59 +1374,70 @@ where
         .map_err(|error| Error::Environment(format!("cannot encode an entity: {error}")))
 }
 
-/// Rewrites resource ids in `remote` to the local `$r_<sha>` aliases, so the
-/// two sides can be compared as text. Content that differs is kept as the
-/// remote value: the caller only needs equal content to hash equally.
-fn align(local: &Value, remote: &Value, resources: &mut ResourceIndex, client: &Client) -> Value {
-    match (local, remote) {
-        (Value::Object(local), Value::Object(remote)) => {
-            if local.len() != remote.len() || local.keys().any(|key| !remote.contains_key(key)) {
-                return Value::Object(remote.clone());
+/// Rewrites every resource id field in remote content to the local
+/// `$r_<sha>` alias, without looking at the local shape. A lookup that fails
+/// because the token may not read the resource is an error, never "equal".
+fn normalize_remote_resources(
+    value: &Value,
+    resources: &mut ResourceIndex,
+    client: &Client,
+) -> Result<Value> {
+    match value {
+        Value::Object(map) => {
+            let mut normalized = Map::new();
+            for (key, item) in map {
+                let is_identifier = key == "resource_id" || key.ends_with("_resource_id");
+                let is_collection = key == "resource_ids" || key.ends_with("_resource_ids");
+                let value = if is_identifier {
+                    normalize_resource_id(item, resources, client)?
+                } else if is_collection {
+                    normalize_resource_ids(item, resources, client)?
+                } else {
+                    normalize_remote_resources(item, resources, client)?
+                };
+                normalized.insert(key.clone(), value);
             }
-            let mut aligned = Map::new();
-            for (key, local_value) in local {
-                let remote_value = remote.get(key).expect("keys were checked");
-                aligned.insert(
-                    key.clone(),
-                    align(local_value, remote_value, resources, client),
-                );
-            }
-            Value::Object(aligned)
+            Ok(Value::Object(normalized))
         }
-        (Value::Array(local), Value::Array(remote)) => {
-            if local.len() != remote.len() {
-                return Value::Array(remote.clone());
+        Value::Array(items) => {
+            let mut normalized = Vec::with_capacity(items.len());
+            for item in items {
+                normalized.push(normalize_remote_resources(item, resources, client)?);
             }
-            Value::Array(
-                local
-                    .iter()
-                    .zip(remote)
-                    .map(|(local_value, remote_value)| {
-                        align(local_value, remote_value, resources, client)
-                    })
-                    .collect(),
-            )
+            Ok(Value::Array(normalized))
         }
-        (Value::String(local), Value::String(remote)) => {
-            if local == remote {
-                return Value::String(local.clone());
+        other => Ok(other.clone()),
+    }
+}
+
+fn normalize_resource_id(
+    value: &Value,
+    resources: &mut ResourceIndex,
+    client: &Client,
+) -> Result<Value> {
+    match value {
+        Value::String(id) if !id.starts_with("$r_") => match resources.sha_for(client, id)? {
+            Some(sha) => Ok(Value::String(format!("$r_{sha}"))),
+            None => Ok(Value::String(id.clone())),
+        },
+        other => Ok(other.clone()),
+    }
+}
+
+fn normalize_resource_ids(
+    value: &Value,
+    resources: &mut ResourceIndex,
+    client: &Client,
+) -> Result<Value> {
+    match value {
+        Value::Array(items) => {
+            let mut normalized = Vec::with_capacity(items.len());
+            for item in items {
+                normalized.push(normalize_resource_id(item, resources, client)?);
             }
-            if let Some(sha) = local.strip_prefix("$r_") {
-                if let Ok(Some(resolved)) = resources.sha_for(client, remote)
-                    && resolved == sha
-                {
-                    return Value::String(local.clone());
-                }
-            }
-            Value::String(remote.clone())
+            Ok(Value::Array(normalized))
         }
-        _ => {
-            if local == remote {
-                local.clone()
-            } else {
-                remote.clone()
-            }
-        }
+        other => Ok(other.clone()),
     }
 }
 
@@ -1285,7 +1485,12 @@ impl ResourceIndex {
                     .insert(resource.sha256.as_str().to_owned(), id.to_owned());
                 Some(resource.sha256.as_str().to_owned())
             }
-            Fetched::Missing | Fetched::Denied(_) => None,
+            Fetched::Missing => None,
+            Fetched::Denied(_) => {
+                return Err(Error::Environment(format!(
+                    "the token may not read resource {id}, so the server content cannot be compared"
+                )));
+            }
         };
         self.cache.insert(id.to_owned(), resolved.clone());
         Ok(resolved)
@@ -1368,19 +1573,31 @@ fn adopt_unchanged(server: &mut ServerState, plan: &Plan) {
     }
 }
 
+/// The server accepts a 2 MiB JSON body by default; a proposal stays below it
+/// with room for the envelope, so a valid request is never rejected for size.
+const MAX_BATCH_BYTES: usize = 1_900_000;
+
 /// One proposal-to-be.
 #[derive(Debug)]
 struct Batch {
     operations: Vec<BatchOperation>,
     entities: Vec<String>,
-    keys: Vec<String>,
+    revives: BTreeSet<String>,
+}
+
+/// A group of operations that may be packed with others. A whole component fits
+/// when it is small, otherwise one strongly connected group at a time is used
+/// so a dependency order is preserved.
+struct Unit {
+    ops: Vec<usize>,
     bytes: usize,
+    packable: bool,
 }
 
 fn build_batches(
     server: &ServerState,
     plan: &Plan,
-    limit: usize,
+    target: usize,
     report: &mut SyncReport,
 ) -> Result<Vec<Batch>> {
     let mut send: Vec<&PlanItem> = plan.items.iter().filter(|item| item.send).collect();
@@ -1404,8 +1621,7 @@ fn build_batches(
         nodes.insert(node_of(item), index);
     }
     // Connected components: the server resolves references only inside one
-    // request or against published rows, so a group that references itself must
-    // travel together.
+    // request or against published rows.
     let mut parent: Vec<usize> = (0..send.len()).collect();
     fn find(parent: &mut [usize], index: usize) -> usize {
         let mut current = index;
@@ -1427,10 +1643,10 @@ fn build_batches(
         }
     }
     // Targets that a batch cannot reference yet: an entity whose proposal is
-    // still pending, or one that was rejected and has not been edited since.
+    // still pending, or one rejected and not published.
     let mut blockers: BTreeMap<String, Blocker> = BTreeMap::new();
     for (name, state) in &server.entities {
-        if state.pending.is_empty() && state.last_rejected.is_none() {
+        if state.base.is_some() {
             continue;
         }
         let blocker = if !state.pending.is_empty() {
@@ -1443,29 +1659,26 @@ fn build_batches(
                     .map(|pending| pending.proposal.clone())
                     .collect(),
             }
-        } else {
+        } else if let Some(rejected) = &state.last_rejected {
             Blocker {
                 name: name.clone(),
                 kind: "rejected",
-                proposals: state
-                    .last_rejected
-                    .iter()
-                    .map(|rejected| rejected.proposal.clone())
-                    .collect(),
+                proposals: vec![rejected.proposal.clone()],
             }
+        } else {
+            continue;
         };
         if nodes.contains_key(&state.id) {
-            // The target is being sent in this run, so it shares a component
-            // with every dependent and needs no blocking.
             continue;
         }
-        blockers.insert(state.id.clone(), blocker.clone());
-        if let Some(resource) = server.resources.get(name)
-            && !nodes.contains_key(&format!("$r_{}", resource.sha256))
-        {
+        if !state.id.is_empty() {
+            blockers.insert(state.id.clone(), blocker.clone());
+        }
+        if let Some(resource) = server.resources.get(name) {
             blockers.insert(format!("$r_{}", resource.sha256), blocker);
         }
     }
+
     let mut groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     for index in 0..send.len() {
         let root = find(&mut parent, index);
@@ -1480,26 +1693,12 @@ fn build_batches(
         sort_key(left).cmp(&sort_key(right))
     });
 
-    let mut published: BTreeMap<String, String> = BTreeMap::new();
-    for (name, resource) in &server.resources {
-        let approved = !resource.metadata_only
-            || server
-                .entities
-                .get(name)
-                .and_then(|state| state.base.as_ref())
-                .is_some();
-        if approved {
-            published.insert(resource.sha256.clone(), resource.id.clone());
-        }
-    }
-    for (resource_sha, id) in &server.uploads {
-        published.insert(resource_sha.clone(), id.clone());
-    }
-
-    let mut batches: Vec<Batch> = Vec::new();
-    for component in components {
+    // Build packable units; a component larger than the target is split only
+    // along its dependency order.
+    let mut units: Vec<Unit> = Vec::new();
+    for component in &components {
         let mut blocked = BTreeSet::new();
-        for index in &component {
+        for index in component {
             collect_pending(&send[*index].local.data, &blockers, &mut blocked);
         }
         if !blocked.is_empty() {
@@ -1522,17 +1721,182 @@ fn build_batches(
             });
             continue;
         }
-        // A resource published in this same batch keeps its alias; the server
-        // resolves it against the operation in the same request.
-        let in_batch: BTreeSet<String> = component
+        let total = encoded_len_of(&send, component);
+        if total <= target {
+            units.push(Unit {
+                ops: component.clone(),
+                bytes: total,
+                packable: true,
+            });
+        } else if total <= MAX_BATCH_BYTES {
+            // One connected group may exceed the packing target; the server's
+            // real limit is what matters.
+            units.push(Unit {
+                ops: component.clone(),
+                bytes: total,
+                packable: false,
+            });
+        } else {
+            for group in dependency_order(&send, &nodes, component)? {
+                let bytes = encoded_len_of(&send, &group);
+                if bytes > MAX_BATCH_BYTES {
+                    return Err(Error::Environment(format!(
+                        "{} are mutually dependent and together need {bytes} bytes, above the {} byte request limit",
+                        group
+                            .iter()
+                            .map(|index| send[*index].local.name.clone())
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                        MAX_BATCH_BYTES
+                    )));
+                }
+                units.push(Unit {
+                    ops: group,
+                    bytes,
+                    packable: true,
+                });
+            }
+        }
+    }
+
+    // Pack small units together up to the target.
+    let mut packed: Vec<Vec<usize>> = Vec::new();
+    let mut current: Vec<usize> = Vec::new();
+    let mut current_bytes = 0;
+    for unit in units {
+        if !unit.packable {
+            if !current.is_empty() {
+                packed.push(std::mem::take(&mut current));
+                current_bytes = 0;
+            }
+            packed.push(unit.ops);
+            continue;
+        }
+        if !current.is_empty() && current_bytes + unit.bytes > target {
+            packed.push(std::mem::take(&mut current));
+            current_bytes = 0;
+        }
+        current.extend(unit.ops);
+        current_bytes += unit.bytes;
+    }
+    if !current.is_empty() {
+        packed.push(current);
+    }
+
+    // A proposal must carry a subject; merge such a batch into another one when
+    // it fits, otherwise leave it out with an explicit note.
+    let mut index = 0;
+    while index < packed.len() {
+        let has_subject = packed[index]
+            .iter()
+            .any(|op| data_has_subject(&send[*op].local.data));
+        if has_subject {
+            index += 1;
+            continue;
+        }
+        if packed.len() == 1 {
+            let skipped: Vec<String> = packed[index]
+                .iter()
+                .map(|op| send[*op].local.name.clone())
+                .collect();
+            report.notes.push(format!(
+                "{} was not sent: a proposal must carry a subject, so these changes will travel with the next subject-bearing change",
+                skipped.join(", ")
+            ));
+            packed.clear();
+            break;
+        }
+        let mut merged = false;
+        for candidate in 0..packed.len() {
+            if candidate == index {
+                continue;
+            }
+            let mut combined = packed[candidate].clone();
+            combined.extend(packed[index].iter().copied());
+            if encoded_len_of(&send, &combined) <= MAX_BATCH_BYTES {
+                packed[candidate] = combined;
+                packed.remove(index);
+                merged = true;
+                break;
+            }
+        }
+        if !merged {
+            let skipped: Vec<String> = packed[index]
+                .iter()
+                .map(|op| send[*op].local.name.clone())
+                .collect();
+            report.notes.push(format!(
+                "{} was not sent: a proposal must carry a subject and merging it would exceed the request limit",
+                skipped.join(", ")
+            ));
+            packed.remove(index);
+            continue;
+        }
+        index = 0;
+    }
+
+    // A batch that references an entity from another batch cannot be sent: the
+    // server resolves references only inside one request or against published
+    // rows. Such a batch waits for the earlier part to be approved.
+    let mut node_batch: BTreeMap<String, usize> = BTreeMap::new();
+    for (batch_index, ops) in packed.iter().enumerate() {
+        for op in ops {
+            node_batch.insert(node_of(send[*op]), batch_index);
+        }
+    }
+    let mut sendable: Vec<Vec<usize>> = Vec::new();
+    for (batch_index, ops) in packed.iter().enumerate() {
+        let mut blocking: BTreeSet<String> = BTreeSet::new();
+        for op in ops {
+            let mut refs = BTreeSet::new();
+            collect_references(&send[*op].local.data, &nodes, &mut refs);
+            for target in refs {
+                if node_batch.get(&node_of(send[target])) != Some(&batch_index) {
+                    blocking.insert(send[target].local.name.clone());
+                }
+            }
+        }
+        if !blocking.is_empty() {
+            report.waiting.push(Waiting {
+                entities: ops.iter().map(|op| send[*op].local.name.clone()).collect(),
+                reason: format!(
+                    "needs {} published first; they are an earlier part of the same new group",
+                    blocking.into_iter().collect::<Vec<_>>().join(", ")
+                ),
+                proposals: Vec::new(),
+            });
+            continue;
+        }
+        sendable.push(ops.clone());
+    }
+
+    let mut published: BTreeMap<String, String> = BTreeMap::new();
+    for (name, resource) in &server.resources {
+        let approved = !resource.metadata_only
+            || server
+                .entities
+                .get(name)
+                .and_then(|state| state.base.as_ref())
+                .is_some();
+        if approved {
+            published.insert(resource.sha256.clone(), resource.id.clone());
+        }
+    }
+    for (resource_sha, id) in &server.uploads {
+        published.insert(resource_sha.clone(), id.clone());
+    }
+
+    let mut batches = Vec::with_capacity(sendable.len());
+    for ops in sendable {
+        let in_batch: BTreeSet<String> = ops
             .iter()
             .filter_map(|index| send[*index].local.resource.as_ref())
             .map(|resource| resource.sha256.as_str().to_owned())
             .collect();
         let mut operations = Vec::new();
         let mut entities = Vec::new();
-        let mut keys = Vec::new();
-        for index in component {
+        let mut revives = BTreeSet::new();
+        for index in ops {
             let item = send[index];
             let temp_ref = item
                 .local
@@ -1546,77 +1910,180 @@ fn build_batches(
                 data,
             ));
             entities.push(item.local.name.clone());
-            keys.push(item.local.key.clone());
+            revives.extend(item.revives.iter().cloned());
         }
         let bytes = encoded_len(&operations);
-        if bytes > limit {
-            if operations.len() == 1 {
-                return Err(Error::Environment(format!(
-                    "{} encodes to {bytes} bytes, above the {limit}-byte proposal limit; shorten the entity before pushing",
-                    entities.join(", ")
-                )));
-            }
+        if bytes > MAX_BATCH_BYTES {
             return Err(Error::Environment(format!(
-                "{} need {bytes} bytes in one proposal but the limit is {limit}; these entities reference each other, so they cannot be split across proposals",
-                entities.join(", ")
+                "{} encodes to {bytes} bytes, above the {} byte request limit; shorten the content or push it in parts",
+                entities.join(", "),
+                MAX_BATCH_BYTES
             )));
         }
         batches.push(Batch {
             operations,
             entities,
-            keys,
-            bytes,
+            revives,
         });
-    }
-
-    // Every proposal must carry a subject: a batch with only resources or edges
-    // is rejected by the server.
-    let mut index = 0;
-    while index < batches.len() {
-        if batches[index].operations.iter().any(operation_has_subject) {
-            index += 1;
-            continue;
-        }
-        if batches.len() == 1 {
-            let skipped: Vec<String> = batches.remove(index).entities;
-            report.notes.push(format!(
-                "{} was not sent: a proposal must carry a subject, so these changes will travel with the next subject-bearing change",
-                skipped.join(", ")
-            ));
-            break;
-        }
-        let target = if index > 0 { index - 1 } else { 1 };
-        let moved = batches.remove(index);
-        let target_index = if target > index { target - 1 } else { target };
-        let merged_operations: Vec<BatchOperation> = batches[target_index]
-            .operations
-            .iter()
-            .chain(moved.operations.iter())
-            .cloned()
-            .collect();
-        let bytes = encoded_len(&merged_operations);
-        if bytes > limit {
-            return Err(Error::Environment(format!(
-                "{} has no subject, so it must travel with another change, but merging would exceed the {limit}-byte limit",
-                moved.entities.join(", ")
-            )));
-        }
-        let target_batch = &mut batches[target_index];
-        target_batch.operations = merged_operations;
-        target_batch.entities.extend(moved.entities);
-        target_batch.keys.extend(moved.keys);
-        target_batch.bytes = bytes;
-        index = 0;
     }
     Ok(batches)
 }
 
-fn operation_has_subject(operation: &BatchOperation) -> bool {
-    operation
-        .data()
-        .get("subject")
+/// Splits a component larger than one request into strongly connected groups
+/// in dependency order: a group only references groups that come earlier.
+fn dependency_order(
+    send: &[&PlanItem],
+    nodes: &BTreeMap<String, usize>,
+    component: &[usize],
+) -> Result<Vec<Vec<usize>>> {
+    let index_of: BTreeMap<usize, usize> = component
+        .iter()
+        .enumerate()
+        .map(|(position, op)| (*op, position))
+        .collect();
+    let count = component.len();
+    let mut adjacency: Vec<Vec<usize>> = vec![Vec::new(); count];
+    for (position, op) in component.iter().enumerate() {
+        let mut refs = BTreeSet::new();
+        collect_references(&send[*op].local.data, nodes, &mut refs);
+        for target in refs {
+            if let Some(other) = index_of.get(&target) {
+                adjacency[position].push(*other);
+            }
+        }
+    }
+    let components = strongly_connected(count, &adjacency);
+    let mut scc_of = vec![0_usize; count];
+    for (scc, members) in components.iter().enumerate() {
+        for member in members {
+            scc_of[*member] = scc;
+        }
+    }
+    let mut successors: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); components.len()];
+    for (position, targets) in adjacency.iter().enumerate() {
+        for target in targets {
+            let (from, to) = (scc_of[position], scc_of[*target]);
+            if from != to {
+                successors[from].insert(to);
+            }
+        }
+    }
+    let mut levels = vec![0_usize; components.len()];
+    fn level_of(
+        node: usize,
+        successors: &[BTreeSet<usize>],
+        levels: &mut [usize],
+        visiting: &mut BTreeSet<usize>,
+    ) -> usize {
+        if levels[node] > 0 || visiting.contains(&node) {
+            return levels[node];
+        }
+        visiting.insert(node);
+        let deepest = successors[node]
+            .iter()
+            .map(|next| level_of(*next, successors, levels, visiting))
+            .max()
+            .map_or(0, |value| value + 1);
+        visiting.remove(&node);
+        levels[node] = deepest;
+        deepest
+    }
+    for node in 0..components.len() {
+        let mut visiting = BTreeSet::new();
+        level_of(node, &successors, &mut levels, &mut visiting);
+    }
+    let mut order: Vec<usize> = (0..components.len()).collect();
+    order.sort_by_key(|scc| {
+        let item = send[component[components[*scc][0]]];
+        (levels[*scc], item.local.kind, item.local.key.clone())
+    });
+    Ok(order
+        .into_iter()
+        .map(|scc| {
+            let mut members = components[scc].clone();
+            members.sort_by_key(|member| {
+                let item = send[component[*member]];
+                (item.local.kind, item.local.key.clone())
+            });
+            members
+                .into_iter()
+                .map(|member| component[member])
+                .collect()
+        })
+        .collect())
+}
+
+/// Strongly connected groups (Kosaraju), so a reference cycle stays in one
+/// request instead of being split illegally.
+fn strongly_connected(count: usize, adjacency: &[Vec<usize>]) -> Vec<Vec<usize>> {
+    let mut reverse: Vec<Vec<usize>> = vec![Vec::new(); count];
+    for (from, targets) in adjacency.iter().enumerate() {
+        for target in targets {
+            reverse[*target].push(from);
+        }
+    }
+    let mut visited = vec![false; count];
+    let mut order = Vec::with_capacity(count);
+    for start in 0..count {
+        if visited[start] {
+            continue;
+        }
+        let mut stack = vec![(start, 0_usize)];
+        visited[start] = true;
+        while let Some((node, next)) = stack.pop() {
+            if next < adjacency[node].len() {
+                stack.push((node, next + 1));
+                let target = adjacency[node][next];
+                if !visited[target] {
+                    visited[target] = true;
+                    stack.push((target, 0));
+                }
+            } else {
+                order.push(node);
+            }
+        }
+    }
+    let mut assigned = vec![false; count];
+    let mut components = Vec::new();
+    for start in order.into_iter().rev() {
+        if assigned[start] {
+            continue;
+        }
+        let mut members = Vec::new();
+        let mut stack = vec![start];
+        assigned[start] = true;
+        while let Some(node) = stack.pop() {
+            members.push(node);
+            for target in &reverse[node] {
+                if !assigned[*target] {
+                    assigned[*target] = true;
+                    stack.push(*target);
+                }
+            }
+        }
+        components.push(members);
+    }
+    components
+}
+
+fn data_has_subject(data: &Value) -> bool {
+    data.get("subject")
         .and_then(Value::as_str)
         .is_some_and(|subject| !subject.is_empty())
+}
+
+/// A conservative encoded size for a group of local operations: the data plus
+/// the per-operation envelope. Ids are shorter than the aliases they replace,
+/// so the final request is never larger than this estimate.
+fn encoded_len_of(send: &[&PlanItem], ops: &[usize]) -> usize {
+    let mut total = 16;
+    for index in ops {
+        total += serde_json::to_vec(&send[*index].local.data)
+            .map(|bytes| bytes.len())
+            .unwrap_or(MAX_BATCH_BYTES)
+            + 64;
+    }
+    total
 }
 
 fn collect_references(value: &Value, nodes: &BTreeMap<String, usize>, found: &mut BTreeSet<usize>) {
@@ -1760,6 +2227,27 @@ fn upload(
     Ok(())
 }
 
+/// One entity as it was sent: its name, its server id and the canonical local
+/// hash of the content.
+#[derive(Debug, Clone)]
+struct SentEntity {
+    name: String,
+    id: String,
+    hash: String,
+}
+
+fn sent_from_record(record: &ProposalRecord) -> Vec<SentEntity> {
+    record
+        .entity_hashes
+        .iter()
+        .map(|(name, hash)| SentEntity {
+            name: name.clone(),
+            id: String::new(),
+            hash: hash.clone(),
+        })
+        .collect()
+}
+
 /// Submits one batch, or adopts the proposal an interrupted run already sent.
 fn submit(
     state: &mut Store,
@@ -1774,7 +2262,7 @@ fn submit(
     let bytes = serde_json::to_vec(&body)
         .map_err(|error| Error::Environment(format!("cannot encode a proposal: {error}")))?;
     let hash = hash_bytes(&bytes);
-    let hashes: Vec<(String, String)> = batch
+    let sent: Vec<SentEntity> = batch
         .entities
         .iter()
         .map(|name| {
@@ -1783,36 +2271,47 @@ fn submit(
                 .iter()
                 .find(|item| &item.local.name == name)
                 .expect("a batch entity comes from the plan");
-            (name.clone(), local.local.hash())
+            let id = if local.local.id.is_empty() {
+                server
+                    .resources
+                    .get(name)
+                    .map(|resource| resource.id.clone())
+                    .unwrap_or_default()
+            } else {
+                local.local.id.clone()
+            };
+            SentEntity {
+                name: name.clone(),
+                id,
+                hash: local.local.hash(),
+            }
         })
         .collect();
 
     if let Some(recorded) = server.intents.get(&hash).cloned() {
-        match find_submitted(client, server, &recorded)? {
-            Some(proposal) => {
-                let id = proposal.id.as_str().to_owned();
-                let status = proposal.status.as_str().to_owned();
-                if let Some(token_id) = proposal.submitted_by_token_id.clone() {
-                    server.token_id = Some(token_id);
-                }
-                record_resource_ids(server, &proposal, &batch.entities);
-                record_proposal(server, &id, &status, &hash, &hashes, batch);
-                server.intents.remove(&hash);
-                state.put_server(origin, server.clone());
-                state.save()?;
-                report.batches.push(BatchReport {
-                    proposal: id,
-                    status,
-                    operations: batch.operations.len(),
-                    bytes: bytes.len(),
-                    entities: batch.entities.clone(),
-                });
-                return Ok(());
+        if let Some(proposal) = find_submitted(client, server, &recorded)? {
+            let id = proposal.id.as_str().to_owned();
+            let status = proposal.status.as_str().to_owned();
+            let note = proposal.review_note.clone();
+            if let Some(token_id) = proposal.submitted_by_token_id.clone() {
+                server.token_id = Some(token_id);
             }
-            None => {
-                server.intents.remove(&hash);
-            }
+            record_resource_ids(server, &proposal, &batch.entities);
+            record_proposal(server, &id, &status, &hash, note, &sent);
+            server.intents.remove(&hash);
+            mark_superseded(server, &batch.revives, &id);
+            state.put_server(origin, server.clone());
+            state.save()?;
+            report.batches.push(BatchReport {
+                proposal: id,
+                status,
+                operations: batch.operations.len(),
+                bytes: bytes.len(),
+                entities: batch.entities.clone(),
+            });
+            return Ok(());
         }
+        server.intents.remove(&hash);
     }
 
     server.intents.insert(
@@ -1821,6 +2320,14 @@ fn submit(
             hash: hash.clone(),
             operations: serde_json::to_value(&batch.operations)
                 .map_err(|error| Error::Environment(format!("cannot encode an intent: {error}")))?,
+            entities: sent
+                .iter()
+                .map(|entity| crate::sync_state::IntentEntity {
+                    name: entity.name.clone(),
+                    id: entity.id.clone(),
+                    hash: entity.hash.clone(),
+                })
+                .collect(),
             created_at: Timestamp::now().to_string(),
         },
     );
@@ -1830,12 +2337,14 @@ fn submit(
     let proposal: Proposal = client.post_json("/api/proposals", &body)?;
     let id = proposal.id.as_str().to_owned();
     let status = proposal.status.as_str().to_owned();
+    let note = proposal.review_note.clone();
     if let Some(token_id) = proposal.submitted_by_token_id.clone() {
         server.token_id = Some(token_id);
     }
     record_resource_ids(server, &proposal, &batch.entities);
-    record_proposal(server, &id, &status, &hash, &hashes, batch);
+    record_proposal(server, &id, &status, &hash, note, &sent);
     server.intents.remove(&hash);
+    mark_superseded(server, &batch.revives, &id);
     state.put_server(origin, server.clone());
     state.save()?;
     report.batches.push(BatchReport {
@@ -1848,36 +2357,72 @@ fn submit(
     Ok(())
 }
 
+/// Marks the rejected proposals a corrected batch replaces, so they are not
+/// revived again on the next run.
+fn mark_superseded(server: &mut ServerState, revived: &BTreeSet<String>, new_id: &str) {
+    for proposal in revived {
+        if let Some(record) = server.proposals.get_mut(proposal) {
+            record.status = "superseded".to_owned();
+            record.note = Some(format!("resubmitted as {new_id}"));
+        }
+    }
+}
+
 fn record_proposal(
     server: &mut ServerState,
     id: &str,
     status: &str,
-    hash: &str,
-    hashes: &[(String, String)],
-    batch: &Batch,
+    batch_hash: &str,
+    note: Option<String>,
+    sent: &[SentEntity],
 ) {
-    for (name, entity_hash) in hashes {
-        let entry = server
-            .entities
-            .entry(name.clone())
-            .or_insert_with(|| EntityState {
-                id: String::new(),
-                ..EntityState::default()
-            });
-        if !entry.pending.iter().any(|pending| pending.proposal == id) {
-            entry.pending.push(PendingRef {
-                proposal: id.to_owned(),
-                hash: entity_hash.clone(),
-            });
+    for entity in sent {
+        let resolved_id = if entity.id.is_empty() {
+            server
+                .resources
+                .get(&entity.name)
+                .map(|resource| resource.id.clone())
+                .unwrap_or_default()
+        } else {
+            entity.id.clone()
+        };
+        let entry = server.entities.entry(entity.name.clone()).or_default();
+        if entry.id.is_empty() {
+            entry.id = resolved_id;
+        }
+        entry.pending.retain(|pending| pending.proposal != id);
+        match status {
+            "approved" => {
+                entry.base = Some(entity.hash.clone());
+                entry.last_rejected = None;
+            }
+            "rejected" => {
+                entry.last_rejected = Some(RejectedRef {
+                    proposal: id.to_owned(),
+                    hash: entity.hash.clone(),
+                    note: note.clone(),
+                });
+            }
+            _ => {
+                entry.last_rejected = None;
+                entry.pending.push(PendingRef {
+                    proposal: id.to_owned(),
+                    hash: entity.hash.clone(),
+                });
+            }
         }
     }
     server.proposals.insert(
         id.to_owned(),
         ProposalRecord {
             status: status.to_owned(),
-            note: None,
-            hash: hash.to_owned(),
-            entities: batch.entities.clone(),
+            note,
+            hash: batch_hash.to_owned(),
+            entities: sent.iter().map(|entity| entity.name.clone()).collect(),
+            entity_hashes: sent
+                .iter()
+                .map(|entity| (entity.name.clone(), entity.hash.clone()))
+                .collect(),
             created_at: Timestamp::now().to_string(),
         },
     );
@@ -2089,9 +2634,16 @@ mod tests {
     }
 
     #[test]
-    fn alignment_maps_resource_ids_back_to_hash_aliases() {
-        let local = json!({"type": "image", "resource_id": "$r_abc", "alt": null});
-        let remote = json!({"type": "image", "resource_id": "00000000-0000-7000-8000-000000000001", "alt": null});
+    fn remote_resource_ids_are_normalised_without_the_local_shape() {
+        let remote = json!({
+            "blocks": [
+                {"type": "image", "resource_id": "00000000-0000-7000-8000-000000000001", "alt": "a"},
+                {"type": "interactive_pins", "resource_id": "00000000-0000-7000-8000-000000000001",
+                 "overlay_resource_id": null}
+            ],
+            "source_resource_id": "00000000-0000-7000-8000-000000000001",
+            "resource_ids": ["00000000-0000-7000-8000-000000000001"]
+        });
         let mut index = ResourceIndex {
             by_sha: BTreeMap::new(),
             by_id: BTreeMap::from([(
@@ -2100,12 +2652,13 @@ mod tests {
             )]),
             cache: BTreeMap::new(),
         };
-        assert_eq!(
-            align(&local, &remote, &mut index, &test_client()),
-            local.clone()
-        );
-        let other = json!({"type": "image", "resource_id": "00000000-0000-7000-8000-000000000002", "alt": null});
-        assert_ne!(align(&local, &other, &mut index, &test_client()), local);
+        let normalized =
+            normalize_remote_resources(&remote, &mut index, &test_client()).expect("normalized");
+        assert_eq!(normalized["blocks"][0]["resource_id"], "$r_abc");
+        assert_eq!(normalized["blocks"][1]["resource_id"], "$r_abc");
+        assert_eq!(normalized["source_resource_id"], "$r_abc");
+        assert_eq!(normalized["resource_ids"][0], "$r_abc");
+        assert_eq!(normalized["blocks"][0]["alt"], "a");
     }
 
     #[test]
