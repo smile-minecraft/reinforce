@@ -31,7 +31,7 @@ ctrlc = "3"
 url = "2"
 # Pure-Rust PDF reader for the text-layer engine. The parser is not trusted
 # with hostile input: it only ever runs inside the isolated child process.
-lopdf = "0.42"
+lopdf = { version = "0.42", default-features = false }
 # Strips the Windows `\\?\` prefix from canonical paths when the plain form is
 # still valid, so stored paths stay usable by other programs.
 dunce = "1"
