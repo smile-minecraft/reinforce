@@ -365,7 +365,9 @@ fn resolve_source(workspace_root: &Path, source: &Path) -> Result<PathBuf> {
     })?;
     let canonical =
         platform::canonicalize(&absolute).map_err(|error| Error::io(absolute.display(), error))?;
-    if !canonical.starts_with(&sources) {
+    // One containment check for the whole crate: `starts_with` on the raw
+    // encoding would fail whenever the two canonical spellings differ.
+    if !workspace::is_inside(&sources, &canonical) {
         return Err(Error::Usage(format!(
             "{} is outside {}/; only sources inside the workspace are parsed",
             absolute.display(),

@@ -169,8 +169,8 @@ fn canonicalize_lenient(path: &Path) -> Result<PathBuf> {
         suffix.push(name);
         existing.pop();
     }
-    let mut canonical =
-        fs::canonicalize(&existing).map_err(|error| Error::io(existing.display(), error))?;
+    let mut canonical = crate::platform::canonicalize(&existing)
+        .map_err(|error| Error::io(existing.display(), error))?;
     for part in suffix.iter().rev() {
         canonical.push(part);
     }
@@ -193,7 +193,7 @@ pub fn prepare_out_dir(workspace_root: &Path, out: &Path) -> Result<PathBuf> {
     };
     let absolute = normalize(&absolute);
     let resolved = canonicalize_lenient(&absolute)?;
-    if resolved.starts_with(workspace_root) {
+    if crate::workspace::is_inside(workspace_root, &resolved) {
         return Err(Error::Environment(format!(
             "refusing to write inside the workspace: {}",
             absolute.display()
