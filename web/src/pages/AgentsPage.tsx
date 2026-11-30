@@ -3,6 +3,7 @@ import { useAuthSession, useAuthStatus } from '../api/hooks/useAuth'
 import { PageHeader } from '../components/PageHeader'
 import { AgentTokenManager } from '../settings/AgentTokenManager'
 import { ConnectionSamples } from '../settings/ConnectionSamples'
+import { OAuthManager } from '../settings/OAuthManager'
 import { deriveManageAccess } from '../settings/permissions'
 import { deriveSettingsAccess } from '../settings/settingsLogic'
 
@@ -31,6 +32,7 @@ export function AgentsPage() {
                 {t('settings.mcp.tokensSingleMode')}
               </p>
             )}
+            <OAuthManager isOwner={access.isOwner} />
             <ConnectionSamples origin={origin} isInviteMode={access.isInviteMode} />
           </div>
         )}

@@ -61,6 +61,26 @@ alt = "Membrane cross-section"
 with its file and field. `build` writes `bundle.jsonl` plus content-addressed
 `assets/` and refuses to write into a non-empty or in-workspace directory.
 
+Five authoring helpers cover the work around those entity files:
+
+```sh
+cargo run -p reinforce-kit -- crop --input page.png --out crop-a.png \
+  --page 2 --bbox '0.1,0.1,0.6,0.6' --page-size 60x40 --json
+cargo run -p reinforce-kit -- sheet --input crop-a.png --out sheet.png --columns 2 --json
+cargo run -p reinforce-kit -- pins --markers markers.json \
+  --base-image page.png --overlay-image page.png \
+  --base-id <base-uuidv7> --overlay-id <overlay-uuidv7> --json
+cargo run -p reinforce-kit -- snapshot --workspace my-workspace --out before.json --json
+cargo run -p reinforce-kit -- compare --workspace my-workspace --snapshot before.json --json
+```
+
+`crop` takes a rendered page image plus its page size and `/Rotate` value; bboxes
+are expressed in displayed page coordinates. `sheet` builds a labelled contact
+sheet, `pins` emits a core-validated `interactive_pins` block, and
+`snapshot`/`compare` guard locked fields such as `answer` during batch rewrites.
+Agent-neutral guides for splitting questions, answer discipline, source
+textbooks and batch rewrites live in `skills/zh-TW/` and `skills/en/`.
+
 ### Pushing a workspace
 
 `push` sends a checked workspace to a running server as proposals; `status`

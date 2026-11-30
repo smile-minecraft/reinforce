@@ -45,6 +45,7 @@ export function samePermissions(a: AgentPermission[], b: AgentPermission[]): boo
 export interface ManageAccess {
   review: boolean
   agents: boolean
+  access: boolean
 }
 
 /** Decides which management pages the navigation shows. */
@@ -52,13 +53,14 @@ export function deriveManageAccess(
   status: AuthStatus | undefined,
   session: AuthSession | undefined,
 ): ManageAccess {
-  if (!status) return { review: false, agents: false }
-  if (status.auth_mode !== 'invite') return { review: true, agents: true }
-  if (!status.authenticated) return { review: false, agents: false }
+  if (!status) return { review: false, agents: false, access: false }
+  if (status.auth_mode !== 'invite') return { review: true, agents: true, access: false }
+  if (!status.authenticated) return { review: false, agents: false, access: false }
   const isOwner = status.role === 'owner'
   return {
     // Contributors follow their own proposals on the same page.
     review: isOwner || Boolean(session?.can_review || session?.can_submit_proposals),
     agents: isOwner || Boolean(session?.can_manage_tokens),
+    access: isOwner,
   }
 }

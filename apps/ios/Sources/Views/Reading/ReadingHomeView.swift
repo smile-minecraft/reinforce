@@ -80,6 +80,8 @@ struct ReadingHomeView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     }
 
+                    groupFilterStrip
+
                     searchAndSubjectBar
 
                     if hasSearch {
@@ -222,6 +224,35 @@ struct ReadingHomeView: View {
             }
         }
         .reinforceCard()
+    }
+
+    @ViewBuilder
+    private var groupFilterStrip: some View {
+        if let node = store.activeGroupNode {
+            HStack(spacing: 8) {
+                Image(systemName: "folder")
+                    .font(.caption)
+                    .foregroundStyle(ReinforceTheme.accent)
+                Text(l10n.t("study.groupScope.active", node.name, node.resolvedSubjects.count))
+                    .font(.caption)
+                    .foregroundStyle(ReinforceTheme.accent)
+                    .lineLimit(2)
+                Spacer(minLength: 0)
+                Button {
+                    store.selectedGroupId = nil
+                } label: {
+                    Text(l10n.t("study.groupScope.clear"))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(ReinforceTheme.accent)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("reading-clear-group-filter")
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(ReinforceTheme.accentSoft)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
     }
 
     private var searchAndSubjectBar: some View {

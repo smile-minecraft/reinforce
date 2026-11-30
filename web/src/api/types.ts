@@ -37,6 +37,87 @@ export type Confidence = 'certain' | 'split' | 'guessed'
 export type SchedulingState = 'new' | 'learning' | 'review' | 'relearning'
 export type AuthMode = 'single' | 'invite'
 export type UserRole = 'owner' | 'reviewer' | 'contributor' | 'member' | 'none'
+/** Roles assignable through an invite template or a user-scope grant. */
+export type AssignableRole = Exclude<UserRole, 'none' | 'owner'>
+export type ScopeKind = 'subject_group' | 'subject'
+
+export interface ScopeGrant {
+  id: string
+  user_id: string
+  scope_kind: ScopeKind
+  scope_id: string
+  role: AssignableRole
+  granted_by?: string | null
+  created_at: string
+}
+
+/** Wire shape of InviteGrantSpec; subject-group templates use scope_kind. */
+export interface ScopeGrantSpec {
+  scope_kind: ScopeKind
+  scope_id: string
+  role: AssignableRole
+}
+
+export interface InviteSummary {
+  id: string
+  role: AssignableRole
+  grants: ScopeGrantSpec[]
+  note: string | null
+  created_by: string
+  created_at: string
+  expires_at: string
+}
+
+export interface UserAccount {
+  user_id: string
+  username: string
+  display_name: string
+  role: UserRole
+  disabled_at: string | null
+  created_at: string
+  grants: ScopeGrant[]
+}
+
+export interface InviteList {
+  invites: InviteSummary[]
+}
+
+export interface UserList {
+  users: UserAccount[]
+}
+
+/** Plaintext is returned only once when the invite is created. */
+export interface CreatedInvite {
+  id: string
+  code: string
+  role: AssignableRole
+  grants: ScopeGrantSpec[]
+  note: string | null
+  expires_at: string
+}
+
+export interface CreateInviteRequest {
+  expires_in_secs?: number
+  role?: AssignableRole
+  grants?: ScopeGrantSpec[]
+  note?: string
+}
+
+export interface UpdateUserRequest {
+  role?: UserRole
+  disabled?: boolean
+  grants?: ScopeGrantSpec[]
+}
+
+export interface ChangePasswordRequest {
+  current_password: string
+  new_password: string
+}
+
+export interface RevokedResponse {
+  ok: boolean
+  revoked: boolean
+}
 
 export interface NormalizedRect {
   x: number
@@ -830,4 +911,79 @@ export interface CreatedAgentToken extends AgentTokenSummary {
 export interface RevokeAgentTokenResponse {
   ok: boolean
   revoked: boolean
+}
+
+// MCP OAuth 2.1
+export type OAuthDecision = 'approve' | 'deny'
+
+export interface OAuthConsentClient {
+  client_id: string
+  name: string
+  is_dynamic: boolean
+  redirect_uri: string
+  redirect_origin: string
+}
+
+export interface OAuthAuthorizeContext {
+  client: OAuthConsentClient
+  requested_scopes: string[]
+  allowed_scopes: string[]
+  default_scopes: string[]
+  subject_groups: Array<{ id: string; name: string }>
+  resource: string | null
+  state: string | null
+  code_challenge: string
+}
+
+export interface OAuthAuthorizationRequest {
+  decision: OAuthDecision
+  client_id: string
+  redirect_uri: string
+  state: string | null
+  code_challenge: string
+  code_challenge_method: 'S256'
+  resource: string | null
+  permissions: AgentPermission[]
+  subject_group_id: string | null
+}
+
+export interface OAuthRedirectResponse {
+  redirect_to: string
+}
+
+export interface OAuthMeta {
+  mcp_url: string
+  dcr_enabled: boolean
+}
+
+export interface OAuthGrant {
+  id: string
+  client_id: string
+  client_name: string | null
+  is_dynamic: boolean
+  permissions: string[]
+  subject_group_id: string | null
+  created_at: string
+  last_used_at: string | null
+  revoked_at: string | null
+}
+
+export interface OAuthClient {
+  client_id: string
+  name: string
+  redirect_uris: string[]
+  is_dynamic: boolean
+  is_confidential: boolean
+  created_at: string
+}
+
+/** The secret is present only in the response that creates the client. */
+export interface CreatedOAuthClient extends OAuthClient {
+  client_secret?: string | null
+}
+
+export interface CreateOAuthClientRequest {
+  name: string
+  redirect_uris: string[]
+  is_confidential: boolean
 }

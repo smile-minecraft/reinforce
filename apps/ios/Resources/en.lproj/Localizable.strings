@@ -274,3 +274,71 @@
 "question.revealAnswer" = "Reveal answer & explanation";
 "question.hideAnswer" = "Hide answer";
 "question.missing" = "Referenced question could not be found locally.";
+
+/* Workspace */
+"workspace.tabs.home" = "Home";
+"workspace.tabs.study" = "Practice";
+"workspace.tabs.practical" = "Practical";
+"workspace.tabs.card" = "Knowledge";
+"workspace.tabs.closeTab" = "Close tab";
+"workspace.tabs.new" = "New tab";
+"workspace.tabs.reviewWithTitle" = "Review %@";
+
+"workspace.sidebar.toggleLeft" = "Toggle left sidebar";
+"workspace.sidebar.toggleRight" = "Toggle right sidebar";
+"workspace.sidebar.resizeLeft" = "Drag to resize the left sidebar";
+"workspace.sidebar.resizeRight" = "Drag to resize the right sidebar";
+"workspace.sidebar.documentList" = "Outline";
+"workspace.sidebar.questionList" = "Questions";
+"workspace.sidebar.context" = "On this page";
+"workspace.sidebar.showChecked" = "Show read";
+"workspace.sidebar.hideChecked" = "Hide read";
+"workspace.sidebar.resetChecked" = "Read again";
+"workspace.sidebar.checkedProgress" = "%1$d / %2$d read";
+"workspace.sidebar.allCheckedTitle" = "You have read this note";
+"workspace.sidebar.allCheckedDesc" = "Points you have read are folded away. Read them again, or show them.";
+"workspace.sidebar.chapterDone" = "Every point in this chapter is read.";
+"workspace.sidebar.relatedQuestions" = "Practice";
+"workspace.sidebar.noRelatedQuestions" = "No linked questions yet";
+"workspace.sidebar.ungroupedExam" = "General";
+"workspace.sidebar.questionNumber" = "Q%d";
+"workspace.sidebar.questionRange" = "Q%1$d–%2$d";
+"workspace.sidebar.prevQuestion" = "Previous";
+"workspace.sidebar.nextQuestion" = "Next";
+"workspace.sidebar.submitGroup" = "Submit group";
+"workspace.sidebar.answeredCount" = "%1$d / %2$d answered";
+"workspace.sidebar.markDone" = "Mark as read: %@";
+
+"workspace.confidence5.certain" = "Certain";
+"workspace.confidence5.fairly_sure" = "Fairly sure";
+"workspace.confidence5.hesitant" = "Hesitant";
+"workspace.confidence5.unfamiliar" = "Unfamiliar";
+"workspace.confidence5.guessed" = "Guessed";
+
+"workspace.groups.title" = "Subject groups";
+"workspace.groups.manage" = "Manage groups";
+"workspace.groups.allGroups" = "All subjects";
+"workspace.groups.createRoot" = "New group";
+"workspace.groups.createChild" = "Add subgroup";
+"workspace.groups.edit" = "Edit group";
+"workspace.groups.delete" = "Delete group";
+"workspace.groups.deleteConfirm" = "Delete this group and its subgroups? Notes and questions stay untouched.";
+"workspace.groups.namePlaceholder" = "e.g. Basic Sciences, Midterm…";
+"workspace.groups.parentLabel" = "Parent group";
+"workspace.groups.parentNone" = "None (top level)";
+"workspace.groups.subjectsLabel" = "Included subjects";
+"workspace.groups.noSubjectsAvailable" = "No subjects available yet.";
+"workspace.groups.save" = "Save group";
+"workspace.groups.empty" = "No groups yet. Use the plus button to put subjects together for review.";
+"workspace.groups.selectedGroupSummary" = "%1$d subject(s): %2$@";
+"workspace.groups.groupHasNoSubjects" = "No subjects assigned to this group or its subgroups.";
+"workspace.groups.reviewNamed" = "Review %@";
+"workspace.groups.toggle" = "Expand or collapse %@";
+"workspace.groups.hintTitle" = "Folders of subjects";
+"workspace.groups.hintBody" = "Group subjects into nested folders, then review a whole folder in one session.";
+
+/* Study group scope */
+"study.groupScope.active" = "Sessions stay inside “%1$@” (%2$d subjects).";
+"study.groupScope.clear" = "Clear";
+"study.modes.subject_group.name" = "Group Review";
+"study.modes.subject_group.desc" = "Reviews every published question of one subject folder and its subgroups.";

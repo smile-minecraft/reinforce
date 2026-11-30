@@ -20,6 +20,7 @@ export type WorkspaceTabKind =
   | 'triage'
   | 'export'
   | 'agents'
+  | 'access'
   | 'settings'
   | 'login'
 
@@ -28,6 +29,86 @@ export interface WorkspaceTab {
   kind: WorkspaceTabKind
   path: string
   title: string
+}
+
+export function localizedBuiltinTitle(
+  tabId: string,
+  t: (key: string) => string,
+): string | null {
+  switch (tabId) {
+    case 'home':
+      return t('workspace.tabs.home')
+    case 'study':
+      return t('workspace.tabs.study')
+    case 'analytics':
+      return t('workspace.tabs.analytics')
+    case 'export':
+      return t('workspace.tabs.export')
+    case 'agents':
+      return t('nav.agents')
+    case 'access':
+      return t('nav.access')
+    case 'settings':
+      return t('workspace.tabs.settings')
+    case 'login':
+      return t('nav.signIn')
+    default:
+      return null
+  }
+}
+
+export function routeToTabDescriptor(
+  pathname: string,
+  t: (key: string) => string,
+): WorkspaceTab {
+  if (pathname === '/' || pathname === '') {
+    return { id: 'home', kind: 'home', path: '/', title: t('workspace.tabs.home') }
+  }
+  const noteMatch = pathname.match(/^\/notes\/([^/]+)$/)
+  if (noteMatch) {
+    const id = decodeURIComponent(noteMatch[1])
+    return { id: `note:${id}`, kind: 'note', path: pathname, title: t('workspace.tabs.note') }
+  }
+  const cardMatch = pathname.match(/^\/cards\/([^/]+)$/)
+  if (cardMatch) {
+    const id = decodeURIComponent(cardMatch[1])
+    return { id: `card:${id}`, kind: 'card', path: pathname, title: t('workspace.tabs.card') }
+  }
+  const sessionMatch = pathname.match(/^\/study\/session\/([^/]+)$/)
+  if (sessionMatch) {
+    const id = decodeURIComponent(sessionMatch[1])
+    return {
+      id: `session:${id}`,
+      kind: 'session',
+      path: pathname,
+      title: t('workspace.tabs.review'),
+    }
+  }
+  if (pathname === '/study' || pathname === '/practical') {
+    return { id: 'study', kind: 'study', path: pathname, title: t('workspace.tabs.study') }
+  }
+  if (pathname === '/analytics') {
+    return { id: 'analytics', kind: 'analytics', path: '/analytics', title: t('workspace.tabs.analytics') }
+  }
+  if (pathname === '/triage' || pathname.startsWith('/triage/')) {
+    return { id: `triage:${pathname}`, kind: 'triage', path: pathname, title: t('workspace.tabs.triage') }
+  }
+  if (pathname === '/export') {
+    return { id: 'export', kind: 'export', path: '/export', title: t('workspace.tabs.export') }
+  }
+  if (pathname === '/manage/agents') {
+    return { id: 'agents', kind: 'agents', path: pathname, title: t('nav.agents') }
+  }
+  if (pathname === '/manage/access') {
+    return { id: 'access', kind: 'access', path: pathname, title: t('nav.access') }
+  }
+  if (pathname === '/settings') {
+    return { id: 'settings', kind: 'settings', path: '/settings', title: t('workspace.tabs.settings') }
+  }
+  if (pathname === '/login') {
+    return { id: 'login', kind: 'login', path: '/login', title: t('nav.signIn') }
+  }
+  return { id: `route:${pathname}`, kind: 'home', path: pathname, title: t('workspace.tabs.home') }
 }
 
 export function openOrFocusTab(

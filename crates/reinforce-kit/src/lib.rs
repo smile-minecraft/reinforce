@@ -15,9 +15,11 @@
 
 pub mod archive;
 pub mod assets;
+pub mod authoring;
 pub mod bundle;
 pub mod check;
 pub mod cli;
+pub mod cli_authoring;
 pub mod cli_parse;
 pub mod cli_push;
 pub mod cli_tikz;

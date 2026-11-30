@@ -203,7 +203,7 @@ fn require_owner_for_review(
     Ok(())
 }
 
-fn validate_subject_group_grant(
+pub(crate) fn validate_subject_group_grant(
     connection: &rusqlite::Connection,
     group_id: &SubjectGroupId,
     policy: &reinforce_core::access::AccessPolicy,

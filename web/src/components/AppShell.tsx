@@ -11,6 +11,7 @@ import {
   PanelLeft,
   PanelRight,
   Settings,
+  ShieldCheck,
   User,
   X,
 } from 'lucide-react'
@@ -42,6 +43,8 @@ function tabIcon(kind: WorkspaceTabKind): ComponentType<{ className?: string }> 
       return FileOutput
     case 'agents':
       return Bot
+    case 'access':
+      return ShieldCheck
     case 'settings':
       return Settings
     case 'login':
@@ -207,6 +210,14 @@ export function AppShell() {
           label: t('nav.agents'),
           icon: Bot,
           match: (p: string) => p === '/manage/agents',
+        },
+        manage.access && {
+          id: 'access',
+          kind: 'access' as const,
+          path: '/manage/access',
+          label: t('nav.access'),
+          icon: ShieldCheck,
+          match: (p: string) => p === '/manage/access',
         },
       ].filter((item) => item !== false),
     },
