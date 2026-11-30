@@ -10,13 +10,16 @@ use std::time::Duration;
 
 use reinforce_kit::fetch::HttpPolicy;
 use reinforce_kit::root::Root;
-use reinforce_kit::sandbox::{Isolation, Sandbox};
+#[cfg(unix)]
+use reinforce_kit::sandbox::Isolation;
+use reinforce_kit::sandbox::Sandbox;
 use reinforce_kit::tool::{self, Consent, PlatformSource};
 
 use support::{TestResponse, TestServer, library_root, sha256_hex, stdout_json, tempdir};
 
 /// On macOS a sandbox always exists; CI sets the variable so Linux must prove
 /// bwrap works instead of accepting the two-branch fallback.
+#[cfg(unix)]
 fn sandbox_is_required() -> bool {
     cfg!(target_os = "macos")
         || std::env::var("REINFORCE_KIT_REQUIRE_SANDBOX").as_deref() == Ok("1")
