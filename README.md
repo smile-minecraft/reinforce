@@ -421,8 +421,6 @@ change settings, manage tokens, approve proposals or reach the device sync API.
 
 The repository ships a multi-stage [`Dockerfile`](Dockerfile) and [`docker-compose.yml`](docker-compose.yml) for both local self-hosting and remote VPS deployments. The runtime image builds and embeds the WebApp (`web/dist`), installs `reinforce` under `/usr/local/bin/`, runs as a non-root `reinforce` user with data stored in `/data`, and checks `GET /api/meta` for container health.
 
-Heavy external toolchains (TeX Live, MinerU Python environments, ACP agent CLIs) are intentionally **not** baked into the base image so the default container stays small. Mount or layer only the tools you actually use.
-
 ### Local quick start
 
 ```sh
