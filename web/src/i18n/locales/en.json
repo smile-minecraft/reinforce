@@ -1,7 +1,6 @@
 {
   "app": {
     "name": "Reinforce",
-    "tagline": "Source-grounded notes, active recall and practical exams.",
     "language": "Language",
     "theme": "Theme",
     "themeLight": "Light",
@@ -12,7 +11,7 @@
   },
   "nav": {
     "reading": "Notes",
-    "study": "Exams",
+    "study": "Practice",
     "practical": "Practical",
     "analytics": "Analytics",
     "triage": "Triage",
@@ -32,35 +31,34 @@
       "home": "Home",
       "note": "Note",
       "card": "Knowledge",
-      "study": "Exams",
+      "study": "Practice",
       "review": "Review",
       "reviewWithTitle": "Review {{title}}",
       "analytics": "Analytics",
       "triage": "Triage",
       "export": "Export",
       "settings": "Settings",
-      "newTab": "Open Home tab",
-      "closeTab": "Close tab"
+      "closeTab": "Close tab",
+      "label": "Open tabs"
     },
     "sidebar": {
       "toggleLeft": "Toggle left sidebar",
       "toggleRight": "Toggle right sidebar",
       "resizeLeft": "Drag to resize left sidebar",
       "resizeRight": "Drag to resize right sidebar",
-      "documentList": "Document Outline",
-      "questionList": "Grouped Questions",
+      "documentList": "Outline",
+      "questionList": "Questions",
       "subjectGroups": "Subject Groups",
-      "quickOverview": "Workspace",
-      "showChecked": "Show checked",
-      "hideChecked": "Hide checked",
-      "resetChecked": "Reset",
-      "checkedProgress": "{{done}} / {{total}} reviewed",
-      "allCheckedTitle": "All knowledge points reviewed",
-      "allCheckedDesc": "Uncheck items in the right outline or reset progress to read them again.",
+      "showChecked": "Show read",
+      "hideChecked": "Hide read",
+      "resetChecked": "Read again",
+      "checkedProgress": "{{done}} / {{total}} read",
+      "allCheckedTitle": "You have read this note",
+      "allCheckedDesc": "Cards you have read are folded away. Read them again, or show them.",
       "relatedQuestions": "Practice",
-      "relatedQuestionsCount": "Practice ({{count}})",
+      "relatedQuestionsCount": "Practice {{count}}",
       "openReviewTab": "Open review tab",
-      "noRelatedQuestions": "No linked questions",
+      "noRelatedQuestions": "No questions yet",
       "ungroupedExam": "General",
       "questionGroupBadge": "Group ({{count}}Q)",
       "questionNumber": "Q{{no}}",
@@ -68,7 +66,10 @@
       "prevQuestion": "Previous",
       "nextQuestion": "Next",
       "submitGroup": "Submit group",
-      "answeredCount": "{{answered}} / {{total}} answered"
+      "answeredCount": "{{answered}} / {{total}} answered",
+      "context": "On this page",
+      "markDone": "Mark as read: {{title}}",
+      "markDoneShort": "Mark as read"
     },
     "confidence5": {
       "certain": "Certain",
@@ -78,7 +79,7 @@
       "guessed": "Guessed"
     },
     "groups": {
-      "title": "Nested Subject Groups",
+      "title": "Subject groups",
       "allGroups": "All subjects",
       "createRoot": "New group",
       "createChild": "Add subgroup",
@@ -92,20 +93,33 @@
       "subjectsLabel": "Included subjects",
       "noSubjectsAvailable": "No subjects available yet.",
       "save": "Save group",
-      "empty": "No subject groups yet. Create nested folders to organize subjects for study.",
+      "empty": "No groups yet. Use the plus button to put subjects together for review.",
       "selectForExam": "Study group filter (optional)",
-      "selectedGroupSummary": "{{count}} subject(s) in group: {{subjects}}",
+      "selectedGroupSummary": "{{count}} subject(s): {{subjects}}",
       "groupHasNoSubjects": "No subjects assigned to this group or its subgroups.",
-      "reviewThisGroup": "Study this group"
+      "reviewThisGroup": "Study this group",
+      "toggle": "Expand or collapse {{name}}",
+      "reviewNamed": "Review {{name}}",
+      "actionsNamed": "Actions for {{name}}",
+      "clearNamed": "Stop filtering by {{name}}"
     },
     "analytics": {
-      "title": "Weakness Analytics",
-      "subtitle": "Inspect high-error cards, confusable option pairs, and slow answers, then launch a drill tab.",
-      "weakCards": "Weak knowledge points",
-      "weakQuestions": "High-error questions",
-      "confusablePairs": "Confusable option pairs",
-      "startWeaknessTab": "Open weakness drill tab",
-      "wrongVsCorrect": "Picked {{wrong}} (Answer {{correct}}) · {{count}}x"
+      "title": "Learning report",
+      "subtitle": "See what you miss most, then practice it.",
+      "weakCards": "Cards to work on",
+      "weakQuestions": "Questions you miss most",
+      "confusablePairs": "Options you mix up",
+      "startWeaknessTab": "Practice weak spots",
+      "wrongVsCorrect": "Picked {{wrong}} instead of {{correct}}, {{count}} time(s)",
+      "goStudy": "Practice questions",
+      "columns": {
+        "card": "Card",
+        "question": "Question",
+        "attempts": "Attempts",
+        "errorRate": "Wrong",
+        "hesitantRate": "Unsure",
+        "duration": "Avg. time"
+      }
     },
     "settings": {
       "title": "Settings",
@@ -123,7 +137,6 @@
     "back": "Back",
     "close": "Close",
     "cancel": "Cancel",
-    "confirm": "Confirm",
     "reset": "Reset",
     "search": "Search notes, cards, questions…",
     "allSubjects": "All subjects",
@@ -136,7 +149,9 @@
       "published": "Published",
       "archived": "Archived"
     },
-    "errorGeneric": "Something went wrong. Please try again."
+    "errorGeneric": "Something went wrong. Please try again.",
+    "listSeparator": ", ",
+    "clearSearch": "Clear search"
   },
   "auth": {
     "titleSignIn": "Sign in to Reinforce",
@@ -154,10 +169,10 @@
   },
   "reading": {
     "title": "Reading Room",
-    "dailyDueBannerTitle": "Daily recall queue",
-    "dailyDueBannerDesc": "Review due cards and new items scheduled by FSRS.",
-    "startDailyDue": "Start daily due",
-    "startWeakness": "Weakness drill",
+    "dailyDueBannerTitle": "Today's review",
+    "dailyDueBannerDesc": "Questions due today first, then new ones.",
+    "startDailyDue": "Start today's review",
+    "startWeakness": "Practice weak spots",
     "notesHeading": "Notes",
     "cardsHeading": "Knowledge cards",
     "searchResultsHeading": "Search results",
@@ -165,19 +180,24 @@
     "noCards": "No knowledge cards found.",
     "noSearchResults": "No matching notes, cards, or questions.",
     "outline": "Outline",
-    "sources": "Sources",
     "openSource": "View source",
-    "sourceAnchor": "Source anchor",
+    "sourceAnchor": "View source",
     "openCard": "Open card",
-    "drillThisCard": "Drill this card",
-    "relatedNodes": "Related knowledge",
-    "noRelatedNodes": "No linked cards or questions yet.",
-    "missingCard": "Referenced card could not be loaded.",
+    "relatedNodes": "Related cards",
+    "missingCard": "This card could not be loaded. It may have been removed.",
     "subjectCount": "{{count}} items",
     "cardCount": "{{count}} cards",
     "viewModeLabel": "Note view mode",
     "viewReading": "Reading",
-    "viewCanvas": "Canvas"
+    "viewCanvas": "Canvas",
+    "kindNote": "Note",
+    "kindCard": "Card",
+    "kindQuestion": "Question",
+    "searchFailed": "Search failed. Try again.",
+    "notesFailed": "Notes could not be loaded.",
+    "cardsFailed": "Cards could not be loaded.",
+    "missingTitle": "Removed or not visible to you",
+    "sourceAnchorNo": "Source {{no}}"
   },
   "canvas": {
     "stageLabel": "2D knowledge canvas",
@@ -247,71 +267,76 @@
     "license": "License"
   },
   "study": {
-    "title": "Study & Quiz",
-    "subtitle": "Choose a study mode to launch a live session.",
+    "title": "Practice",
+    "subtitle": "Choose how to practice.",
     "modes": {
       "daily_due": {
-        "name": "FSRS Daily Due",
-        "desc": "Overdue reviews first, followed by new cards within your daily cap."
+        "name": "Today's review",
+        "desc": "Due questions first, then new ones."
       },
       "full_exam": {
-        "name": "Full Exam Simulation",
-        "desc": "Ordered exam set with optional total countdown and deferred grading until finish."
+        "name": "Full exam",
+        "desc": "In order, with an optional time limit. Results appear after you finish."
       },
       "topic_drill": {
-        "name": "Topic / Card Drill",
-        "desc": "Target specific knowledge cards via their linked test questions."
+        "name": "Chosen cards",
+        "desc": "Pick cards and answer only their questions."
       },
       "practical_exam": {
-        "name": "Practical / Specimen Exam",
-        "desc": "Timed per-question image & pin identification or location with pinch-to-zoom."
+        "name": "Image practical",
+        "desc": "Name or point out structures against the clock."
       },
       "weakness_drill": {
-        "name": "Weakness & Low-Confidence Drill",
-        "desc": "Prioritizes high-error, hesitant, and slow questions from your attempt history."
+        "name": "Weak spots",
+        "desc": "Questions you miss, hesitate on or answer slowly."
       }
     },
     "options": {
-      "questionLimit": "Question limit",
-      "newCardLimit": "New card limit",
+      "questionLimit": "Questions at most",
+      "newCardLimit": "New ones at most",
       "selectExamSet": "Exam set",
       "noExamSets": "No exam sets available.",
       "totalTimeMins": "Total time (minutes, optional)",
       "noTimeLimit": "Untimed",
       "selectCards": "Knowledge cards to drill",
       "selectedCardsCount": "{{count}} selected",
-      "secondsPerQuestion": "Seconds per question (1–300)",
-      "pinRadius": "Pin hit tolerance",
-      "affectsScheduling": "Update FSRS scheduling",
+      "secondsPerQuestion": "Time per question",
+      "pinRadius": "Click tolerance",
+      "affectsScheduling": "Count toward review schedule",
       "startSession": "Start session",
       "starting": "Starting…",
-      "emptySessionError": "No eligible questions found for this mode."
+      "emptySessionError": "There are no questions to practice here yet.",
+      "seconds": "{{count}} s",
+      "examQuestionCount": "{{count}} questions",
+      "pinRadiusLevel": {
+        "strict": "Strict",
+        "normal": "Normal",
+        "loose": "Loose"
+      },
+      "pinRadiusHint": "Within {{pct}}% of the image height counts as correct.",
+      "affectsSchedulingHint": "When off, this session does not move your next review."
     },
     "weaknessPreview": {
-      "heading": "Current weakness hotspots",
-      "empty": "No attempt history yet. Complete a session to build your weakness profile.",
-      "errorRate": "Error {{pct}}%",
-      "hesitantRate": "Hesitant {{pct}}%",
-      "avgDuration": "Avg {{secs}}s",
-      "attempts": "{{count}} attempts"
+      "heading": "Weakest cards now",
+      "empty": "No answers yet. Finish a session and your weak spots appear here.",
+      "errorRate": "Error {{pct}}%"
     },
     "runner": {
       "progress": "Question {{current}} of {{total}}",
       "pause": "Pause",
       "resume": "Resume",
-      "finish": "Finish & grade",
+      "finish": "Finish",
       "exit": "Exit",
       "pausedTitle": "Session paused",
-      "pausedVisibility": "Timer paused automatically while the tab was in the background.",
+      "pausedVisibility": "You left this page, so the timer paused.",
       "pausedManual": "Timer is paused. Resume when you are ready to continue.",
       "expiredTitle": "Time expired",
       "expiredDesc": "The session timer reached zero. Finish now to calculate your score.",
-      "deferredBanner": "Full exam mode: grading is deferred until you submit the exam.",
+      "deferredBanner": "Results and explanations appear after you finish.",
       "recorded": "Answer recorded",
       "submitAnswer": "Submit answer",
       "nextQuestion": "Next question",
       "viewSummary": "View summary",
-      "typeAnswer": "Type your answer…",
       "pinIdentifyPrompt": "Identify the marked pin structure(s)",
       "pinLocatePrompt": "Tap on the image to place pin #{{no}}",
       "pinLocateAllPlaced": "All required pins placed. Tap again to adjust or submit.",
@@ -356,24 +381,41 @@
         "explanation": "Explanation",
         "linkedCards": "Linked knowledge cards ({{count}})",
         "hideLinkedCards": "Hide linked cards",
-        "officialAnswer": "Answer"
+        "officialAnswer": "Answer",
+        "yourCorrect": "Your answer, correct",
+        "correctOption": "Correct answer",
+        "yourOption": "Your answer"
       },
       "summary": {
         "title": "Session complete",
         "score": "Score",
-        "correctOf": "{{correct}} / {{scoreable}} scoreable",
+        "correctOf": "{{correct}} of {{scoreable}} correct",
         "voidedCount": "{{count}} voided (excluded from denominator)",
-        "attemptsSaved": "{{count}} attempt(s) recorded",
+        "attemptsSaved": "{{count}} recorded",
         "reviewHeading": "Question review",
-        "backToStudy": "Back to Study Hub",
-        "backToReading": "Back to Reading Room",
-        "yourAnswer": "Your answer"
+        "backToStudy": "Keep practicing",
+        "backToReading": "Back to home",
+        "yourAnswerLine": "Your answer: {{answer}} ({{confidence}})",
+        "pinsPlaced": "{{count}} position(s) marked",
+        "showAll": "All {{count}}",
+        "showWrong": "Incorrect {{count}}"
+      },
+      "finishUnanswered": "{{count}} question(s) unanswered. You cannot answer them after finishing.",
+      "keepAnswering": "Keep answering",
+      "answerLabel": "Your answer",
+      "unitState": {
+        "open": "Not answered",
+        "answered": "Answered",
+        "correct": "Correct",
+        "wrong": "Incorrect"
       }
-    }
+    },
+    "groupScope": "Only questions from {{name}}.",
+    "modeLabel": "Practice mode"
   },
   "triage": {
     "title": "Triage Workbench",
-    "subtitle": "Compare staged AI drafts against source anchors, calibrate pins, and approve or reject.",
+    "subtitle": "Check drafts against their source, then approve or return them.",
     "ownerOnlyTitle": "Owner access required",
     "ownerOnlyDesc": "Only the workspace owner can inspect, edit, and approve staged proposals.",
     "startTriaging": "Start triaging",
@@ -403,15 +445,13 @@
     "prevProposal": "Previous pending",
     "nextProposal": "Next pending",
     "sourcePane": "Source anchor",
-    "sourceAnchorIndex": "Source #{{index}}",
     "noAnchorInProposal": "No source anchor attached to this proposal.",
     "toggleSourcePane": "Source preview",
     "draftPane": "Staged draft",
     "viewInSource": "Show source",
-    "promoteVerified": "Mark as verified on approve",
+    "promoteVerified": "Also mark as verified",
     "approve": "Approve",
     "approving": "Approving…",
-    "approveShortcut": "Space",
     "reject": "Reject",
     "rejecting": "Rejecting…",
     "rejectTitle": "Reject proposal",
@@ -489,53 +529,53 @@
     "reviewedBy": "Reviewed by {{name}}"
   },
   "export": {
-    "title": "Export Center",
-    "subtitle": "Generate print-grade Typst PDFs or lossless Markdown archives from your library.",
-    "scopeHeading": "1. Choose scope",
-    "scopeNote": "Single note",
+    "title": "Export",
+    "subtitle": "Turn notes, subjects or weak spots into a PDF or Markdown.",
+    "scopeHeading": "What to export",
+    "scopeNote": "One note",
     "scopeNoteDesc": "Export one note outline and all transcluded knowledge cards.",
-    "scopeSubject": "By subject",
+    "scopeSubject": "A whole subject",
     "scopeSubjectDesc": "Export all published notes and cards under a subject.",
-    "scopeWeakness": "Weakness filter",
+    "scopeWeakness": "My weak spots",
     "scopeWeaknessDesc": "Export cards and questions at or above your weakness threshold.",
     "selectNote": "Note",
     "noNotes": "No notes available to export.",
     "selectSubject": "Subject",
     "noSubjects": "No subjects available yet.",
-    "weaknessThreshold": "Minimum weakness score",
-    "weaknessMatchSummary": "Matches approx. {{cards}} card(s) and {{questions}} question(s) in current report.",
-    "formatHeading": "2. Format & layout",
-    "formatPdf": "PDF (Typst)",
+    "weaknessThreshold": "Weakness score at least",
+    "weaknessMatchSummary": "{{cards}} card(s) and {{questions}} question(s) match.",
+    "formatHeading": "File format",
+    "formatPdf": "PDF",
     "formatPdfDesc": "Print-grade study sheet with vector math, diagrams, and deep links.",
     "formatMarkdown": "Markdown (.zip)",
     "formatMarkdownDesc": "Lossless Markdown bundle with assets and metadata.",
     "presetHeading": "PDF layout preset",
     "presets": {
       "standard": {
-        "name": "Standard",
+        "name": "Handout",
         "desc": "Compact handout with repeating table headers and sharp vector figures."
       },
       "goodnotes": {
-        "name": "GoodNotes",
+        "name": "Handwriting",
         "desc": "32% right-hand margin and generous line spacing for stylus annotation."
       },
       "worksheet": {
-        "name": "Worksheet",
+        "name": "Pin worksheet",
         "desc": "Interactive pins with numbered leader lines, blank lines, and answer key page."
       }
     },
     "deepLinkHeading": "Deep link base URL (optional)",
     "deepLinkPlaceholder": "https://reinforce.local",
     "deepLinkHint": "Used to generate jump-back links next to each card heading.",
-    "generatePdf": "Generate PDF preview",
+    "generatePdf": "Create PDF",
     "generating": "Generating…",
     "downloadPdf": "Download PDF",
     "openPdfTab": "Open in new tab",
     "downloadMarkdown": "Download Markdown (.zip)",
     "downloadAgain": "Download again",
-    "previewHeading": "Live preview",
-    "previewEmpty": "Configure scope and format, then generate a PDF to preview it here.",
-    "markdownReady": "Archive ready: {{filename}} ({{size}})",
+    "previewHeading": "Preview",
+    "previewEmpty": "Your PDF appears here.",
+    "markdownReady": "Downloaded {{filename}} ({{size}})",
     "errors": {
       "emptyExport": "Nothing matched this export scope. Try choosing a different note, subject, or lowering the weakness threshold.",
       "fontsMissing": "Server fonts are missing for PDF rendering. Ensure CJK and math fonts are installed in the server's fonts/ directory, or export as Markdown instead.",

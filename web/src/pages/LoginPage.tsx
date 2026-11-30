@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router'
 import { ApiError } from '../api/client'
 import { useAuthStatus, useLogin, useRegister } from '../api/hooks/useAuth'
+import { Notice } from '../components/Notice'
 
 export function LoginPage() {
   const { t } = useTranslation()
@@ -38,25 +39,25 @@ export function LoginPage() {
   }
 
   return (
-    <div className="mx-auto flex max-w-md flex-col px-4 py-12">
-      <div className="rounded-xl border border-border bg-surface p-6">
-        <h1 className="text-xl font-semibold text-ink">
+    <div className="mx-auto flex max-w-sm flex-col px-5 py-12">
+      <div>
+        <h1 className="text-2xl font-semibold tracking-tight text-ink">
           {mode === 'login' ? t('auth.titleSignIn') : t('auth.titleRegister')}
         </h1>
         <p className="mt-1.5 text-sm text-ink-muted">{t('auth.subtitleInvite')}</p>
 
         {status?.needs_owner_setup && (
-          <div className="mt-4 rounded-lg bg-warn-soft p-3 text-sm text-warn">
+          <div className="mt-4"><Notice tone="warn">
             {t('auth.needsOwnerSetup')}
-          </div>
+          </Notice></div>
         )}
 
         {notice && (
-          <div className="mt-4 rounded-lg bg-ok-soft p-3 text-sm text-ok">{notice}</div>
+          <div className="mt-4"><Notice tone="ok">{notice}</Notice></div>
         )}
 
         {errorMsg && (
-          <div className="mt-4 rounded-lg bg-bad-soft p-3 text-sm text-bad">{errorMsg}</div>
+          <div className="mt-4"><Notice tone="bad">{errorMsg}</Notice></div>
         )}
 
         <form onSubmit={handleSubmit} className="mt-5 space-y-4">
@@ -68,7 +69,7 @@ export function LoginPage() {
                 required
                 value={inviteCode}
                 onChange={(e) => setInviteCode(e.target.value)}
-                className="mt-1.5 block min-h-11 w-full rounded-lg border border-border bg-canvas px-3 text-sm text-ink"
+                className="rf-field mt-1.5"
               />
             </label>
           )}
@@ -81,7 +82,7 @@ export function LoginPage() {
               autoComplete="username"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
-              className="mt-1.5 block min-h-11 w-full rounded-lg border border-border bg-canvas px-3 text-sm text-ink"
+              className="rf-field mt-1.5"
             />
           </label>
 
@@ -93,14 +94,14 @@ export function LoginPage() {
               autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="mt-1.5 block min-h-11 w-full rounded-lg border border-border bg-canvas px-3 text-sm text-ink"
+              className="rf-field mt-1.5"
             />
           </label>
 
           <button
             type="submit"
             disabled={login.isPending || register.isPending}
-            className="flex min-h-11 w-full items-center justify-center rounded-lg bg-accent px-4 text-sm font-medium text-on-accent hover:bg-accent-hover disabled:opacity-50"
+            className="rf-btn rf-btn-primary w-full"
           >
             {mode === 'login' ? t('auth.submitSignIn') : t('auth.submitRegister')}
           </button>
@@ -112,7 +113,7 @@ export function LoginPage() {
             setMode(mode === 'login' ? 'register' : 'login')
             setErrorMsg(null)
           }}
-          className="mt-4 flex min-h-11 w-full items-center justify-center rounded-lg text-sm font-medium text-accent hover:bg-subtle"
+          className="rf-btn rf-btn-ghost mt-3 w-full"
         >
           {mode === 'login' ? t('auth.switchToRegister') : t('auth.switchToSignIn')}
         </button>
