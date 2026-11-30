@@ -246,33 +246,65 @@ fn scoped_subjects(policy: &reinforce_core::access::AccessPolicy) -> Option<Vec<
     Some(subjects)
 }
 
-/// Lowercase word/CJK-character terms used for similarity scoring. Topics are
-/// weighted by repetition only through the shared-topic bonus, so a card with
-/// the same words in a different order still scores.
+/// Lowercase word and CJK bigram terms used for similarity scoring.
+///
+/// Latin runs stay whole words (at least three characters). Every run of CJK
+/// characters becomes overlapping bigrams, so a Chinese stem that differs in a
+/// few characters still shares most of its terms. Topics feed the same
+/// extractor; the shared-topic bonus is applied separately.
 fn question_terms(topics: &[String], text: &str) -> std::collections::HashSet<String> {
     let mut terms = std::collections::HashSet::new();
     for topic in topics {
-        for term in topic.split_whitespace() {
-            let term = term.trim().to_lowercase();
-            if term.chars().count() >= 2 {
-                terms.insert(term);
-            }
-        }
+        add_question_terms(topic, &mut terms);
     }
-    for word in text.split(|character: char| !character.is_alphanumeric()) {
-        if word.is_empty() {
-            continue;
-        }
-        let word = word.to_lowercase();
-        let count = word.chars().count();
-        if count >= 3 {
-            terms.insert(word);
-        } else if count >= 2 && !word.is_ascii() {
-            // CJK words are often two characters; keep them as terms.
-            terms.insert(word);
-        }
-    }
+    add_question_terms(text, &mut terms);
     terms
+}
+
+/// CJK ideographs, kana and hangul: scripts written without word spacing.
+fn is_cjk(character: char) -> bool {
+    matches!(
+        character as u32,
+        0x3040..=0x30FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF
+            | 0xAC00..=0xD7AF | 0x20000..=0x2FA1F
+    )
+}
+
+fn add_question_terms(text: &str, terms: &mut std::collections::HashSet<String>) {
+    let mut run = String::new();
+    let mut run_is_cjk = false;
+    // The sentinel flushes the final run without duplicating the flush code.
+    for character in text.chars().chain(std::iter::once('\u{0}')) {
+        let class = if is_cjk(character) {
+            Some(true)
+        } else if character.is_alphanumeric() {
+            Some(false)
+        } else {
+            None
+        };
+        if class != Some(run_is_cjk) && !run.is_empty() {
+            push_question_run(&run, run_is_cjk, terms);
+            run.clear();
+        }
+        if let Some(run_is_cjk_next) = class {
+            run_is_cjk = run_is_cjk_next;
+            run.push(character);
+        }
+    }
+}
+
+fn push_question_run(run: &str, is_cjk: bool, terms: &mut std::collections::HashSet<String>) {
+    if is_cjk {
+        let characters: Vec<char> = run.chars().collect();
+        for pair in characters.windows(2) {
+            terms.insert(pair.iter().collect());
+        }
+    } else {
+        let word = run.to_lowercase();
+        if word.chars().count() >= 3 {
+            terms.insert(word);
+        }
+    }
 }
 
 fn question_summary(card: &reinforce_core::QuestionCard) -> Value {
@@ -641,63 +673,52 @@ impl McpServer {
         let topic = option_subject(params.topic);
         let limit = limit_or(params.limit, 50, 200);
         let offset = offset_or(params.offset);
-        // Bounded scan: offset and visibility are applied after the SQL filter,
-        // so paging never depends on how many rows the caller may not read.
-        let scan = (offset + limit).saturating_add(200).min(2000);
         let policy = auth.policy;
         let result = self
             .state
             .with_db(move |database| {
                 let connection = database.connection();
-                let mut statement = connection.prepare(
-                    "SELECT id FROM question_cards
-                     WHERE (?1 IS NULL OR subject = ?1)
-                       AND (?2 IS NULL OR status = ?2)
-                       AND (?3 IS NULL OR exam_set_id = ?3)
-                       AND (?4 IS NULL OR question_group_id = ?4)
-                     ORDER BY question_no IS NULL, question_no, id
-                     LIMIT ?5",
+                // Only the columns the filters need come out of SQL; visibility
+                // and topic checks run per row before paging so a page never
+                // depends on how many earlier rows the caller may not read.
+                let rows = reinforce_core::catalog_store::list_question_filter_rows(
+                    connection,
+                    reinforce_core::catalog_store::QuestionFilters {
+                        subject: subject.as_deref(),
+                        status,
+                        exam_set_id: exam_set_id.as_ref(),
+                        question_group_id: group_id.as_ref(),
+                    },
+                    topic.is_some(),
                 )?;
-                let ids = statement
-                    .query_map(
-                        rusqlite::params![
-                            subject,
-                            status,
-                            exam_set_id,
-                            group_id,
-                            i64::try_from(scan).unwrap_or(2000)
-                        ],
-                        |row| row.get::<_, QuestionCardId>(0),
-                    )?
-                    .collect::<std::result::Result<Vec<_>, _>>()?;
-                let mut visible = Vec::new();
-                for id in ids {
-                    let Some(card) = content_store::get_question_card(connection, &id)? else {
-                        continue;
-                    };
-                    if !policy.can_read_card_status(&card.subject, card.status) {
+                let mut matching = 0_usize;
+                let mut page: Vec<Value> = Vec::new();
+                for row in rows {
+                    if !policy.can_read_card_status(&row.subject, row.status) {
                         continue;
                     }
                     if let Some(topic) = &topic
-                        && !card.topics.iter().any(|value| value == topic)
+                        && !row
+                            .topics
+                            .as_ref()
+                            .is_some_and(|topics| topics.iter().any(|value| value == topic))
                     {
                         continue;
                     }
-                    visible.push(card);
+                    matching += 1;
+                    if matching <= offset || page.len() >= limit {
+                        continue;
+                    }
+                    if let Some(card) = content_store::get_question_card(connection, &row.id)? {
+                        page.push(question_summary(&card));
+                    }
                 }
-                let matching = visible.len();
-                let page: Vec<Value> = visible
-                    .into_iter()
-                    .skip(offset)
-                    .take(limit)
-                    .map(|card| question_summary(&card))
-                    .collect();
                 Ok(json!({
                     "questions": page,
                     "returned": page.len(),
                     "offset": offset,
                     "matching": matching,
-                    "has_more": matching > offset + page.len(),
+                    "has_more": matching > offset.saturating_add(page.len()),
                 }))
             })
             .await
@@ -763,49 +784,39 @@ impl McpServer {
             .await
             .map_err(mcp_error)?;
         let published_only = !policy.can_submit_any_proposal() && !policy.can_review_any_proposal();
+        // A stored question is compared within its own subject unless the
+        // caller names another one.
         let scan_subject = subject.clone().or(source_subject.clone());
         let source_id = source_id.clone();
         let hits = self
             .state
             .with_db(move |database| {
                 let connection = database.connection();
-                // Visibility is filtered in Rust, so the candidate scan is a
-                // bounded slice of the readable catalogue rather than an index
-                // query that could leak hidden rows through ranking.
-                let mut statement = connection.prepare(
-                    "SELECT id FROM question_cards
-                     WHERE (?1 IS NULL OR subject = ?1)
-                     ORDER BY question_no IS NULL, question_no, id
-                     LIMIT 500",
+                // One pass over the stored search text rather than a truncated
+                // slice of the catalogue: only the winning rows are loaded as
+                // full cards, and a question far down the display order still
+                // matches.
+                let rows = reinforce_core::catalog_store::list_question_similarity_rows(
+                    connection,
+                    scan_subject.as_deref(),
                 )?;
-                let ids = statement
-                    .query_map(rusqlite::params![scan_subject], |row| {
-                        row.get::<_, QuestionCardId>(0)
-                    })?
-                    .collect::<std::result::Result<Vec<_>, _>>()?;
-                let mut scored: Vec<(f64, Value)> = Vec::new();
-                for id in ids {
-                    if source_id.as_ref() == Some(&id) {
+                let mut scored: Vec<(f64, QuestionCardId, Vec<String>)> = Vec::new();
+                for row in rows {
+                    if source_id.as_ref() == Some(&row.id) {
                         continue;
                     }
-                    let Some(card) = content_store::get_question_card(connection, &id)? else {
-                        continue;
-                    };
-                    if !policy.can_read_card_status(&card.subject, card.status) {
+                    if !policy.can_read_card_status(&row.subject, row.status) {
                         continue;
                     }
-                    if published_only && card.status != CardStatus::Published {
+                    if published_only && row.status != CardStatus::Published {
                         continue;
                     }
                     if let Some(subject) = &subject
-                        && &card.subject != subject
+                        && &row.subject != subject
                     {
                         continue;
                     }
-                    let candidate_terms = question_terms(
-                        &card.topics,
-                        &reinforce_core::content::search_text_for_question_card(&card),
-                    );
+                    let candidate_terms = question_terms(&row.topics, &row.search_text);
                     let overlap = source_terms
                         .iter()
                         .filter(|term| candidate_terms.contains(*term))
@@ -813,7 +824,7 @@ impl McpServer {
                     if overlap == 0 {
                         continue;
                     }
-                    let shared_topics: Vec<String> = card
+                    let shared_topics: Vec<String> = row
                         .topics
                         .iter()
                         .filter(|topic| source_topics.iter().any(|existing| existing == *topic))
@@ -825,7 +836,7 @@ impl McpServer {
                     } else {
                         overlap as f64 / union as f64
                             + 0.25 * shared_topics.len() as f64
-                            + if source_subject.as_deref() == Some(card.subject.as_str()) {
+                            + if source_subject.as_deref() == Some(row.subject.as_str()) {
                                 0.1
                             } else {
                                 0.0
@@ -834,6 +845,20 @@ impl McpServer {
                     if score <= 0.0 {
                         continue;
                     }
+                    scored.push((score, row.id, shared_topics));
+                }
+                scored.sort_by(|left, right| {
+                    right
+                        .0
+                        .partial_cmp(&left.0)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                        .then_with(|| left.1.as_str().cmp(&right.1.as_str()))
+                });
+                let mut results = Vec::new();
+                for (score, id, shared_topics) in scored.into_iter().take(limit) {
+                    let Some(card) = content_store::get_question_card(connection, &id)? else {
+                        continue;
+                    };
                     let mut summary = question_summary(&card);
                     if let Value::Object(map) = &mut summary {
                         map.insert("shared_topics".to_owned(), json!(shared_topics));
@@ -848,25 +873,9 @@ impl McpServer {
                             ),
                         );
                     }
-                    scored.push((score, summary));
+                    results.push(summary);
                 }
-                scored.sort_by(|left, right| {
-                    right
-                        .0
-                        .partial_cmp(&left.0)
-                        .unwrap_or(std::cmp::Ordering::Equal)
-                        .then_with(|| {
-                            left.1["id"]
-                                .as_str()
-                                .unwrap_or_default()
-                                .cmp(right.1["id"].as_str().unwrap_or_default())
-                        })
-                });
-                Ok(scored
-                    .into_iter()
-                    .take(limit)
-                    .map(|(_, summary)| summary)
-                    .collect::<Vec<_>>())
+                Ok(results)
             })
             .await
             .map_err(mcp_error)?;
@@ -1028,17 +1037,26 @@ impl McpServer {
                     }
                 }
                 let groups = reinforce_core::catalog_store::list_question_groups(
-                    connection, &set.id, limit,
+                    connection,
+                    &set.id,
+                    usize::MAX,
                 )?;
+                let mut visible_groups = Vec::new();
+                for group in groups {
+                    if visible_groups.len() >= limit {
+                        break;
+                    }
+                    if !policy.can_view_question_group_with_db(connection, &group.id)? {
+                        continue;
+                    }
+                    visible_groups.push(json!({"id": group.id, "title": group.title}));
+                }
                 Ok(json!({
                     "exam_set": set,
                     "question_count": questions.len(),
                     "published_question_count": published,
                     "questions": questions,
-                    "question_groups": groups
-                        .into_iter()
-                        .map(|group| json!({"id": group.id, "title": group.title}))
-                        .collect::<Vec<_>>(),
+                    "question_groups": visible_groups,
                 }))
             })
             .await
@@ -1511,6 +1529,10 @@ impl McpServer {
                 let mut truncated = false;
                 let mut scanned_resources = 0_usize;
                 let mut scanned_questions = 0_usize;
+                // One scan builds every referenced resource id, instead of
+                // walking three tables (and decoding their JSON) once per image
+                // while the database lock is held.
+                let referenced = content_store::referenced_resource_ids(connection)?;
 
                 let resource_ids =
                     crate::cli::ids::<ResourceId>(connection, "resources")?;
@@ -1544,9 +1566,7 @@ impl McpServer {
                             "detail": "pdf has no parsed page count",
                         }));
                     }
-                    if resource.kind == ResourceKind::Image
-                        && !content_store::resource_is_referenced(connection, &resource.id)?
-                    {
+                    if resource.kind == ResourceKind::Image && !referenced.contains(&resource.id) {
                         issues.push(json!({
                             "kind": "unlinked_image",
                             "entity": "resource",
@@ -1640,5 +1660,42 @@ impl McpServer {
             .await
             .map_err(mcp_error)?;
         success(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cjk_runs_become_bigrams_while_latin_words_stay_whole() {
+        let terms = question_terms(&[], "粒線體是細胞進行有氧呼吸");
+        for expected in ["粒線", "線體", "體是", "細胞", "呼吸"] {
+            assert!(terms.contains(expected), "missing {expected} in {terms:?}");
+        }
+        assert!(
+            !terms.iter().any(|term| term.chars().count() > 2),
+            "CJK text must not stay one long word: {terms:?}"
+        );
+
+        let latin = question_terms(&[], "A Frictionless Ramp");
+        assert!(latin.contains("frictionless"));
+        assert!(latin.contains("ramp"));
+        assert!(!latin.contains("a"));
+    }
+
+    #[test]
+    fn a_chinese_stem_still_overlaps_after_a_small_edit() {
+        let original = question_terms(&[], "粒線體是細胞進行有氧呼吸的主要場所，能產生大量能量");
+        let edited = question_terms(&[], "粒線體是細胞進行有氧呼吸的主要場所，可產生大量能量");
+        let overlap = original
+            .iter()
+            .filter(|term| edited.contains(*term))
+            .count();
+        assert!(
+            overlap * 4 > original.len() * 3,
+            "a few changed characters should keep most bigrams: {overlap}/{}",
+            original.len()
+        );
     }
 }

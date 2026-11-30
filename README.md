@@ -541,7 +541,7 @@ request, and a disabled or demoted account loses access immediately.
 | Capability | Grants |
 | --- | --- |
 | `read` | Reading library content over `/mcp` and the read-only HTTP endpoints. Always present. |
-| `propose` | `proposal_validate`, `proposal_submit_batch`, `proposal_revise`, `entity_patch` and `POST /api/proposals`. |
+| `propose` | `proposal_validate`, `proposal_submit_batch`, `proposal_revise`, `proposal_withdraw`, `entity_patch` and `POST /api/proposals`. |
 | `upload` | `resource_upload`, `resource_upload_begin`, `POST /api/resources/upload` and the one-time upload URL. A contributor can reference their own upload in the next proposal even before any card links to it. |
 | `publish` | `proposal_publish` and skipping review on submit, when review is disabled and the holder is a reviewer on every affected subject. |
 | `study` | `study_weakness_report`, `study_history`, `study_due_list` and the study report endpoints. Only the holder's own rows are returned, filtered by the token's subject scope. |
@@ -571,7 +571,9 @@ stays pending. Turning review off never widens what a token may touch.
 
 Own pending proposals can be revised (`proposal_revise`, which re-runs the whole
 submit gate and records the current token) or withdrawn (`proposal_withdraw`,
-stored as rejected with a withdrawal note). A revision moves `updated_at`, so a
+stored as rejected with a withdrawal note). Both need `propose`, the
+`updated_at` the caller last saw, and sight of the stored proposal, so a
+subject-capped token cannot touch one outside its cap. A revision moves `updated_at`, so a
 reviewer holding the previous timestamp gets a conflict instead of approving
 stale content. `proposal_approve` and `proposal_reject` need the `review`
 capability, a token distinct from the submitter and the current `updated_at`;
@@ -581,7 +583,8 @@ ineligible, foreign or stale proposals answer without any payload. Note that
 Image material must really exist. A batch submitted, validated or revised by an
 agent may only reference image resources whose bytes were uploaded first, and an
 image resource row added by an agent batch must already have a stored blob.
-Humans, the browser upload endpoint and offline bundle imports are unaffected.
+This covers `/mcp` and token calls to `POST /api/proposals`. Browser sessions
+and offline bundle imports are unaffected.
 
 Bearer tokens are accepted only on an explicit allowlist: `/mcp`,
 `POST /api/proposals`, `POST /api/resources/upload`,

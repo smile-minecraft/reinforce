@@ -9,8 +9,8 @@ use std::str::FromStr;
 use base64::Engine;
 use reinforce_core::primitives::{ExportPolicy, ResourceKind, Sensitivity};
 use reinforce_core::proposal::{
-    AutoSubmitOutcome, BatchCheck, ReviseOutcome, SubmitOptions, WithdrawOutcome, check_batch,
-    revise_pending_proposal, submit_batch_with_options, withdraw_pending_proposal,
+    AutoSubmitOutcome, BatchCheck, EditOptions, ReviseOutcome, SubmitOptions, WithdrawOutcome,
+    check_batch, revise_pending_proposal, submit_batch_with_options, withdraw_pending_proposal,
 };
 use reinforce_core::{ProposalId, Timestamp, content_store};
 use rmcp::handler::server::wrapper::Parameters;
@@ -115,8 +115,9 @@ pub struct ResourceUploadBeginParams {
 pub struct ProposalWithdrawParams {
     /// UUIDv7 of the pending proposal to withdraw.
     pub id: String,
-    /// Optional guard: the updated_at the caller last saw.
-    pub expected_updated_at: Option<String>,
+    /// Required guard: the updated_at the caller last saw. A newer row is a
+    /// conflict, so a withdrawal cannot discard work the caller has not seen.
+    pub expected_updated_at: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -396,7 +397,7 @@ impl McpServer {
     }
 
     #[tool(
-        description = "Withdraw one of your own pending proposals. The row keeps the existing rejected status with a withdrawal note, so nothing else changes."
+        description = "Withdraw one of your own pending proposals. Needs the propose capability and read access to the existing proposal, plus the updated_at you last saw. The row keeps the rejected status with a withdrawal note."
     )]
     pub async fn proposal_withdraw(
         &self,
@@ -405,14 +406,11 @@ impl McpServer {
     ) -> Result<CallToolResult, ErrorData> {
         let auth = self.auth_from_extensions(&extensions);
         let id = parse_id::<ProposalId>(&params.id, "id")?;
-        let expected = params
-            .expected_updated_at
-            .as_deref()
-            .map(|value| parse_timestamp(value, "expected_updated_at"))
-            .transpose()?;
+        let expected = parse_timestamp(&params.expected_updated_at, "expected_updated_at")?;
         let user_id = auth.policy.user_id.clone();
         let token = Self::token_identity(&auth);
         let actor_name = auth.agent_name.clone();
+        let policy = auth.policy;
         let outcome = self
             .state
             .with_db(move |database| {
@@ -420,9 +418,12 @@ impl McpServer {
                     database.connection_mut(),
                     &id,
                     expected,
-                    &user_id,
-                    token.as_ref(),
-                    &actor_name,
+                    EditOptions {
+                        user_id: &user_id,
+                        policy: &policy,
+                        token: token.as_ref(),
+                        actor_name: &actor_name,
+                    },
                 )?)
             })
             .await
@@ -442,7 +443,7 @@ impl McpServer {
     }
 
     #[tool(
-        description = "Replace the operations of your own pending proposal. Re-runs the full submit gate, records the current token and moves updated_at so stale reviewers conflict."
+        description = "Replace the operations of your own pending proposal. Needs the propose capability and read access to the existing proposal, re-runs the full submit gate, records the current token and moves updated_at so stale reviewers conflict."
     )]
     pub async fn proposal_revise(
         &self,
@@ -461,9 +462,6 @@ impl McpServer {
         let outcome = self
             .state
             .with_db(move |database| {
-                if !policy.can_submit_operations_with_db(database.connection(), &operations)? {
-                    return Ok(ReviseOutcome::NotEligible);
-                }
                 Ok(revise_pending_proposal(
                     database.connection_mut(),
                     SubmitOptions {

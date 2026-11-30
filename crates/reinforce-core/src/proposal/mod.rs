@@ -11,7 +11,7 @@ pub use batch::{
     submitted_by,
 };
 pub use edit::{
-    ReviseOutcome, WithdrawOutcome, revise_pending_proposal, withdraw_pending_proposal,
+    EditOptions, ReviseOutcome, WithdrawOutcome, revise_pending_proposal, withdraw_pending_proposal,
 };
 pub use engine::{
     ApprovalOptions, ApprovalOutcome, BatchCheck, SubmitOutcome, approve_batch, check_batch,

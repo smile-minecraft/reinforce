@@ -13,9 +13,9 @@ use reinforce_core::primitives::{
     Sensitivity, Verification,
 };
 use reinforce_core::proposal::{
-    AgentTokenIdentity, BatchCheck, BatchOperation, OperationKind, ReviseOutcome, SubmitOptions,
-    WithdrawOutcome, check_batch, revise_pending_proposal, submit_batch_with_optional_publish,
-    withdraw_pending_proposal,
+    AgentTokenIdentity, BatchCheck, BatchOperation, EditOptions, OperationKind, ReviseOutcome,
+    SubmitOptions, WithdrawOutcome, check_batch, revise_pending_proposal,
+    submit_batch_with_optional_publish, withdraw_pending_proposal,
 };
 use reinforce_core::schema_doc;
 use reinforce_core::validation::Actor;
@@ -150,6 +150,98 @@ fn schema_document_lists_every_operation_and_block_type() {
     let blocks = document["block_types"].as_array().expect("block types");
     assert_eq!(blocks.len(), 6);
     assert_eq!(document["question_types"].as_array().map(Vec::len), Some(8));
+}
+
+#[test]
+fn schema_document_reports_real_types_and_allowed_enum_values() {
+    use reinforce_core::primitives::{
+        AnchorKind, AnswerSourceKind, CardStatus, EdgeType, ExportPolicy, GradingMode,
+        QuestionType, ResourceKind, Sensitivity, SourceKind, Verification,
+    };
+
+    let document = schema_doc::document();
+    let operations = document["operations"].as_object().expect("operations");
+    for (name, entry) in operations {
+        let fields = entry["fields"].as_object().expect("fields");
+        let example = entry["example_data"].as_object().expect("example data");
+        let field_names: std::collections::BTreeSet<&String> = fields.keys().collect();
+        let example_names: std::collections::BTreeSet<&String> = example.keys().collect();
+        assert_eq!(
+            field_names, example_names,
+            "{name} documents different fields"
+        );
+        for (field, spec) in fields {
+            let kind = spec["type"].as_str().expect("type");
+            assert_ne!(kind, "null", "{name}.{field} must declare a real type");
+            let nullable = spec["nullable"].as_bool().expect("nullable");
+            let value = &example[field];
+            if value.is_null() {
+                assert!(
+                    nullable,
+                    "{name}.{field} is null in the example but not documented nullable"
+                );
+                continue;
+            }
+            let matches = match kind {
+                "string" => value.is_string(),
+                "integer" => value.as_i64().is_some() || value.as_u64().is_some(),
+                "number" => value.is_number(),
+                "boolean" => value.is_boolean(),
+                "array" => value.is_array(),
+                "object" => value.is_object(),
+                other => panic!("unknown documented type {other} for {name}.{field}"),
+            };
+            assert!(matches, "{name}.{field} is not a {kind}: {value}");
+            if let Some(allowed) = spec["allowed"].as_array() {
+                let allowed: Vec<&str> = allowed.iter().filter_map(|item| item.as_str()).collect();
+                assert!(
+                    value.as_str().is_some_and(|text| allowed.contains(&text)),
+                    "{name}.{field} value {value} is not in its allowed set"
+                );
+            }
+        }
+    }
+
+    // Spot-check the fields the example-derived version got wrong.
+    let resource = &operations["resource"]["fields"];
+    assert_eq!(resource["page_count"]["type"], json!("integer"));
+    assert_eq!(resource["page_count"]["nullable"], json!(true));
+    assert_eq!(resource["kind"]["allowed"], json!(ResourceKind::ALL));
+    assert_eq!(resource["sensitivity"]["allowed"], json!(Sensitivity::ALL));
+    assert_eq!(
+        resource["export_policy"]["allowed"],
+        json!(ExportPolicy::ALL)
+    );
+    let anchor = &operations["anchor"]["fields"];
+    assert_eq!(anchor["rect"]["type"], json!("object"));
+    assert_eq!(anchor["rect"]["nullable"], json!(true));
+    assert_eq!(anchor["anchor_kind"]["allowed"], json!(AnchorKind::ALL));
+    let exam_set = &operations["exam_set"]["fields"];
+    assert_eq!(exam_set["exam_year"]["type"], json!("integer"));
+    assert_eq!(exam_set["exam_year"]["nullable"], json!(true));
+    assert_eq!(exam_set["source_kind"]["allowed"], json!(SourceKind::ALL));
+    let group = &operations["question_group"]["fields"];
+    assert_eq!(group["title"]["type"], json!("string"));
+    assert_eq!(group["title"]["nullable"], json!(true));
+    let question = &operations["question_card"]["fields"];
+    assert_eq!(
+        question["question_type"]["allowed"],
+        json!(QuestionType::ALL)
+    );
+    assert_eq!(question["grading_mode"]["allowed"], json!(GradingMode::ALL));
+    assert_eq!(
+        question["answer_source_kind"]["allowed"],
+        json!(AnswerSourceKind::ALL)
+    );
+    assert_eq!(question["status"]["allowed"], json!(CardStatus::ALL));
+    assert_eq!(
+        question["verification"]["allowed"],
+        json!(Verification::ALL)
+    );
+    assert_eq!(question["accepted_answers"]["type"], json!("array"));
+    let edge = &operations["edge"]["fields"];
+    assert_eq!(edge["edge_type"]["allowed"], json!(EdgeType::ALL));
+    assert_eq!(edge["from"]["type"], json!("object"));
 }
 
 #[test]
@@ -415,6 +507,16 @@ impl Fixture {
         policy.with_token_id("token-submit")
     }
 
+    /// The same account with only the `read` capability.
+    fn read_only_policy(&self, user: &UserId) -> AccessPolicy {
+        let permissions = permissions(&[AgentPermission::Read]);
+        let policy =
+            AccessPolicy::resolve(self.database.connection(), user, Some(permissions), None)
+                .expect("resolve policy")
+                .expect("policy");
+        policy.with_token_id("token-read")
+    }
+
     fn submit(
         &mut self,
         subject: &str,
@@ -487,7 +589,9 @@ fn revise_requires_ownership_and_moves_the_review_timestamp() {
         revised_card_operation("physics", "Hijacked"),
     )
     .expect("revise");
-    assert!(matches!(outcome, ReviseOutcome::NotOwned));
+    // The outsider cannot see the proposal either, so the answer is the same
+    // one a missing proposal gets.
+    assert!(matches!(outcome, ReviseOutcome::NotFound));
 
     // A stale timestamp is a conflict.
     let policy = fixture.policy(&fixture.contributor, false);
@@ -542,6 +646,22 @@ fn revise_requires_ownership_and_moves_the_review_timestamp() {
     assert!(revised.updated_at > original.updated_at);
     assert_eq!(revised.status, ProposalStatus::Pending);
     assert!(revised.payload.to_string().contains("Second draft"));
+
+    // The stored row must change too; a fresh read is the evidence.
+    let stored = content_store::get_proposal(fixture.database.connection(), &proposal_id)
+        .expect("read revised proposal")
+        .expect("proposal");
+    assert_eq!(stored.payload, revised.payload);
+    assert_eq!(stored.target, revised.target);
+    assert_eq!(stored.submitted_by, "agent:writer-two");
+    assert_eq!(
+        stored.submitted_by_token_id.as_deref(),
+        Some("token-second")
+    );
+    assert_eq!(stored.updated_at, revised.updated_at);
+    assert!(stored.payload.to_string().contains("Second draft"));
+    assert!(!stored.payload.to_string().contains("First draft"));
+    assert_ne!(stored.target.id(), original.target.id());
 }
 
 #[test]
@@ -583,29 +703,58 @@ fn withdraw_marks_an_owned_pending_proposal_and_hides_strangers() {
         token_id: "token-submit".to_owned(),
         name: "writer".to_owned(),
     };
+    let stored = content_store::get_proposal(fixture.database.connection(), &proposal_id)
+        .expect("read proposal")
+        .expect("proposal");
 
     let outsider = AgentTokenIdentity {
         token_id: "token-outsider".to_owned(),
         name: "outsider".to_owned(),
     };
+    let outsider_policy = fixture.policy(&fixture.outsider, false);
     let outcome = withdraw_pending_proposal(
         fixture.database.connection_mut(),
         &proposal_id,
-        None,
-        &fixture.outsider,
-        Some(&outsider),
-        "outsider",
+        stored.updated_at,
+        EditOptions {
+            user_id: &fixture.outsider,
+            policy: &outsider_policy,
+            token: Some(&outsider),
+            actor_name: "outsider",
+        },
     )
     .expect("withdraw");
-    assert!(matches!(outcome, WithdrawOutcome::NotOwned));
+    // The outsider cannot see the proposal either, so the answer is the same
+    // one a missing proposal gets.
+    assert!(matches!(outcome, WithdrawOutcome::NotFound));
 
+    // A read-only token of the same account gains nothing from owning the row.
+    let read_only = fixture.read_only_policy(&fixture.contributor);
     let outcome = withdraw_pending_proposal(
         fixture.database.connection_mut(),
         &proposal_id,
-        None,
-        &fixture.contributor,
-        Some(&identity),
-        "writer",
+        stored.updated_at,
+        EditOptions {
+            user_id: &fixture.contributor,
+            policy: &read_only,
+            token: Some(&identity),
+            actor_name: "writer",
+        },
+    )
+    .expect("withdraw");
+    assert!(matches!(outcome, WithdrawOutcome::NotFound));
+
+    let policy = fixture.policy(&fixture.contributor, false);
+    let outcome = withdraw_pending_proposal(
+        fixture.database.connection_mut(),
+        &proposal_id,
+        stored.updated_at,
+        EditOptions {
+            user_id: &fixture.contributor,
+            policy: &policy,
+            token: Some(&identity),
+            actor_name: "writer",
+        },
     )
     .expect("withdraw");
     let withdrawn = match outcome {
@@ -621,17 +770,83 @@ fn withdraw_marks_an_owned_pending_proposal_and_hides_strangers() {
         withdrawn.reviewed_by_token_id.as_deref(),
         Some("token-submit")
     );
+    // Re-read rather than trusting the returned value.
+    let stored = content_store::get_proposal(fixture.database.connection(), &proposal_id)
+        .expect("read withdrawn proposal")
+        .expect("proposal");
+    assert_eq!(stored.status, ProposalStatus::Rejected);
+    assert_eq!(stored.review_note, withdrawn.review_note);
+    assert_eq!(stored.updated_at, withdrawn.updated_at);
 
     let again = withdraw_pending_proposal(
         fixture.database.connection_mut(),
         &proposal_id,
-        None,
-        &fixture.contributor,
-        Some(&identity),
-        "writer",
+        stored.updated_at,
+        EditOptions {
+            user_id: &fixture.contributor,
+            policy: &policy,
+            token: Some(&identity),
+            actor_name: "writer",
+        },
     )
     .expect("withdraw again");
     assert!(matches!(again, WithdrawOutcome::NotPending));
+}
+
+#[test]
+fn edits_require_visibility_of_the_stored_proposal() {
+    let mut fixture = Fixture::new();
+    let proposal_id = fixture.submit("chemistry", "Outside the cap", "writer", "token-submit");
+    let stored = content_store::get_proposal(fixture.database.connection(), &proposal_id)
+        .expect("read proposal")
+        .expect("proposal");
+    let identity = AgentTokenIdentity {
+        token_id: "token-capped".to_owned(),
+        name: "capped".to_owned(),
+    };
+    let capped = fixture.policy(&fixture.contributor, true);
+
+    // The cap hides the stored proposal even though the replacement content is
+    // inside it, for both a withdrawal and a revision.
+    let outcome = withdraw_pending_proposal(
+        fixture.database.connection_mut(),
+        &proposal_id,
+        stored.updated_at,
+        EditOptions {
+            user_id: &fixture.contributor,
+            policy: &capped,
+            token: Some(&identity),
+            actor_name: "capped",
+        },
+    )
+    .expect("withdraw");
+    assert!(matches!(outcome, WithdrawOutcome::NotFound));
+
+    let outcome = revise_pending_proposal(
+        fixture.database.connection_mut(),
+        SubmitOptions {
+            actor: &Actor::Agent {
+                name: "capped".to_owned(),
+            },
+            submitted_by_user_id: Some(&fixture.contributor),
+            policy: Some(&capped),
+            token: Some(&identity),
+            blobs_root: None,
+        },
+        &proposal_id,
+        stored.updated_at,
+        revised_card_operation("physics", "Inside the cap"),
+    )
+    .expect("revise");
+    assert!(matches!(outcome, ReviseOutcome::NotFound));
+
+    // Nothing changed.
+    let unchanged = content_store::get_proposal(fixture.database.connection(), &proposal_id)
+        .expect("read proposal")
+        .expect("proposal");
+    assert_eq!(unchanged.status, ProposalStatus::Pending);
+    assert_eq!(unchanged.payload, stored.payload);
+    assert!(unchanged.payload.to_string().contains("Outside the cap"));
 }
 
 #[test]

@@ -3,8 +3,10 @@
 //! Every write tool submits as `Actor::Agent { name }` through the same domain
 //! core the HTTP API uses; tools never re-implement permission or validation
 //! rules. Review, publish and withdrawal are separate tools with their own
-//! capability checks, and a token can never approve its own work. Both the
-//! stdio transport and the Streamable HTTP transport share this handler.
+//! capability checks, and a token can never approve its own work. The stdio
+//! transport acts as the local owner, while every Streamable HTTP request is
+//! authorized against its own bearer token and carries that token's policy into
+//! each call.
 
 use std::path::PathBuf;
 use std::str::FromStr;
@@ -35,6 +37,11 @@ use crate::state::AppState;
 mod read;
 mod review;
 mod write;
+
+/// Request body allowance for `/mcp`. An 8 MiB inline upload arrives as roughly
+/// 10.7 MiB of base64 plus its JSON envelope, so the framework default of 4 MiB
+/// would truncate a payload the tool documents as supported.
+const MAX_MCP_BODY_BYTES: usize = 16 * 1024 * 1024;
 
 pub use read::{
     CardGetParams, CardSearchParams, ContentAuditParams, ExamSetGetParams, ExamSetListParams,
@@ -96,17 +103,42 @@ impl McpServer {
 
     /// The URL prefix an agent can use to redeem an upload ticket. The HTTP
     /// transport sees the request headers; stdio callers get a relative path.
+    ///
+    /// An absolute URL is only returned for a transport that will not leak the
+    /// bearer token: `https` always, and plain `http` only towards a loopback
+    /// host. An unknown `x-forwarded-proto` or a public host behind cleartext
+    /// yields `None`, so the caller keeps the relative `upload_path` instead of
+    /// being told to send credentials over plain HTTP.
     fn request_origin(extensions: &Extensions) -> Option<String> {
         let parts = extensions.get::<axum::http::request::Parts>()?;
         let host = parts
             .headers
             .get(header::HOST)
-            .and_then(|value| value.to_str().ok())?;
-        let scheme = parts
+            .and_then(|value| value.to_str().ok())
+            .map(str::trim)
+            .filter(|host| !host.is_empty())?;
+        let scheme = match parts
             .headers
             .get("x-forwarded-proto")
             .and_then(|value| value.to_str().ok())
-            .unwrap_or("http");
+        {
+            Some(value) => {
+                let scheme = value
+                    .split(',')
+                    .next()
+                    .unwrap_or_default()
+                    .trim()
+                    .to_ascii_lowercase();
+                match scheme.as_str() {
+                    "http" | "https" => scheme,
+                    _ => return None,
+                }
+            }
+            None => "http".to_owned(),
+        };
+        if scheme == "http" && !crate::guard::is_local_hostname(crate::guard::hostname(host)) {
+            return None;
+        }
         Some(format!("{scheme}://{host}"))
     }
 
@@ -247,8 +279,10 @@ pub async fn run_stdio(args: McpArgs) -> ApiResult<()> {
 }
 
 pub fn http_router(state: AppState) -> axum::Router<AppState> {
-    // HTTP callers act as one shared agent identity: no per-client privilege
-    // difference exists, and approval is never exposed over MCP.
+    // Invite mode resolves each request to its own bearer token below, so every
+    // call sees that token's capabilities and grants. The shared identity here
+    // is only the fallback for single mode, where the loopback caller is the
+    // owner and no token exists.
     let server = McpServer::new(state.clone(), "mcp-http".to_owned());
     let allowed_hosts = [
         state.bind_host.clone(),
@@ -256,7 +290,9 @@ pub fn http_router(state: AppState) -> axum::Router<AppState> {
         "127.0.0.1".to_owned(),
         "::1".to_owned(),
     ];
-    let config = StreamableHttpServerConfig::default().with_json_response(true);
+    let config = StreamableHttpServerConfig::default()
+        .with_json_response(true)
+        .with_max_request_body_bytes(MAX_MCP_BODY_BYTES);
     // Single mode has no login, so DNS-rebinding protection stays on. Invite
     // mode authorizes every call with a bearer token and is usually served
     // behind a reverse proxy under a public hostname, so the Host check is off.
@@ -383,5 +419,55 @@ mod tests {
             data: json!({"id": "x"}),
         }];
         assert!(support::batch_lines_to_operations(lines).is_err());
+    }
+
+    fn origin(host: &str, forwarded: Option<&str>) -> Option<String> {
+        let builder = axum::http::Request::builder()
+            .uri("/mcp")
+            .header(header::HOST, host);
+        let builder = match forwarded {
+            Some(scheme) => builder.header("x-forwarded-proto", scheme),
+            None => builder,
+        };
+        let (parts, ()) = builder.body(()).expect("build request").into_parts();
+        let mut extensions = Extensions::new();
+        extensions.insert(parts);
+        McpServer::request_origin(&extensions)
+    }
+
+    #[test]
+    fn upload_urls_stay_relative_when_the_transport_is_not_trusted() {
+        // A public host without TLS must never receive an absolute URL: the
+        // agent would send its bearer token in cleartext.
+        assert_eq!(origin("reinforce.example.org", None), None);
+        assert_eq!(origin("reinforce.example.org", Some("http")), None);
+        // Only http and https are accepted at all.
+        assert_eq!(origin("reinforce.example.org", Some("ftp")), None);
+        assert_eq!(origin("127.0.0.1:3000", Some("gopher")), None);
+        // TLS on a public host is fine, including a proxy list.
+        assert_eq!(
+            origin("reinforce.example.org", Some("https")),
+            Some("https://reinforce.example.org".to_owned())
+        );
+        assert_eq!(
+            origin("reinforce.example.org", Some("https, http")),
+            Some("https://reinforce.example.org".to_owned())
+        );
+    }
+
+    #[test]
+    fn upload_urls_are_absolute_for_loopback_http() {
+        for host in [
+            "127.0.0.1:3000",
+            "localhost:2486",
+            "[::1]:3000",
+            "127.0.0.2",
+        ] {
+            assert_eq!(
+                origin(host, None),
+                Some(format!("http://{host}")),
+                "{host} is loopback"
+            );
+        }
     }
 }

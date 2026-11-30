@@ -341,10 +341,24 @@ impl Env {
         token: Option<&str>,
         session: Option<&str>,
     ) -> axum::response::Response {
+        self.mcp_post_as(body, token, session, "127.0.0.1", &[])
+            .await
+    }
+
+    /// Like [`Self::mcp_post`], with an explicit Host header and extra request
+    /// headers so reverse-proxy configurations can be reproduced.
+    async fn mcp_post_as(
+        &self,
+        body: Value,
+        token: Option<&str>,
+        session: Option<&str>,
+        host: &str,
+        extra: &[(&str, &str)],
+    ) -> axum::response::Response {
         let mut builder = Request::builder()
             .method(Method::POST)
             .uri("/mcp")
-            .header(header::HOST, "127.0.0.1")
+            .header(header::HOST, host)
             .header(header::CONTENT_TYPE, "application/json")
             .header(header::ACCEPT, "application/json, text/event-stream");
         if let Some(token) = token {
@@ -352,6 +366,9 @@ impl Env {
         }
         if let Some(session) = session {
             builder = builder.header("mcp-session-id", session);
+        }
+        for (name, value) in extra {
+            builder = builder.header(*name, *value);
         }
         self.app
             .clone()
@@ -1555,7 +1572,7 @@ async fn proposal_withdraw_and_revise_only_touch_the_callers_own_pending_work() 
         &other,
         &other_session,
         "proposal_withdraw",
-        json!({"id": id}),
+        json!({"id": id, "expected_updated_at": new_updated}),
     )
     .await;
 
@@ -1578,8 +1595,13 @@ async fn proposal_withdraw_and_revise_only_touch_the_callers_own_pending_work() 
         json!("withdrawn by the submitter")
     );
     // A withdrawn proposal is no longer pending.
-    env.call_refused(&writer, &session, "proposal_withdraw", json!({"id": id}))
-        .await;
+    env.call_refused(
+        &writer,
+        &session,
+        "proposal_withdraw",
+        json!({"id": id, "expected_updated_at": new_updated}),
+    )
+    .await;
     env.call_refused(
         &writer,
         &session,
@@ -1956,6 +1978,77 @@ async fn content_audit_reports_missing_blobs_unparsed_and_unlinked_content() {
         StatusCode::OK
     );
 
+    // An image that a card, a group stem and a question really reference is
+    // linked, so the audit must leave it alone.
+    let linked_ticket = env
+        .upload_ticket(
+            &publisher,
+            &session,
+            json!({"title": "Linked figure", "kind": "image", "mime": "image/png", "max_bytes": 1024}),
+        )
+        .await;
+    let linked_path = linked_ticket["upload_path"]
+        .as_str()
+        .expect("path")
+        .to_owned();
+    let linked_bytes = png_of_size(PNG_BYTES.len() + 1);
+    let stored = env
+        .put_upload(&publisher, &linked_path, &linked_bytes)
+        .await;
+    assert_eq!(stored.status(), StatusCode::OK);
+    let linked_id = json_body(stored).await["id"]
+        .as_str()
+        .expect("linked resource id")
+        .to_owned();
+    let linked = env
+        .publish_batch(
+            &publisher,
+            &session,
+            json!([
+                exam_set_operation("$linked_exam", "physics", "Linked exam"),
+                {
+                    "op": "knowledge_card",
+                    "temp_ref": "$linked_card",
+                    "data": {
+                        "id": "$linked_card",
+                        "subject": "physics",
+                        "title": "Linked figure card",
+                        "topics": [],
+                        "blocks": [{"type": "image", "resource_id": linked_id, "alt": "linked", "caption": null}],
+                        "anchor_ids": [],
+                        "status": "published",
+                        "verification": "unchecked",
+                        "unsure_count": 0,
+                        "metadata": {},
+                        "created_at": "2026-01-01T00:00:00.000000Z",
+                        "updated_at": "2026-01-01T00:00:00.000000Z"
+                    }
+                },
+                {
+                    "op": "question_group",
+                    "temp_ref": "$linked_group",
+                    "data": {
+                        "id": "$linked_group",
+                        "exam_set_id": "$linked_exam",
+                        "title": "Linked passage",
+                        "shared_stem_blocks": [
+                            {"type": "image", "resource_id": linked_id, "alt": "passage", "caption": null}
+                        ]
+                    }
+                },
+                question_operation(
+                    "$linked_question",
+                    "physics",
+                    "Which structure is linked?",
+                    Some("$linked_exam"),
+                    Some("$linked_group"),
+                    "published"
+                )
+            ]),
+        )
+        .await;
+    assert_eq!(linked["published"], json!(true), "{linked}");
+
     let audit = env
         .call_ok(&publisher, &session, "content_audit", json!({"limit": 50}))
         .await;
@@ -1972,6 +2065,12 @@ async fn content_audit_reports_missing_blobs_unparsed_and_unlinked_content() {
         );
     }
     assert_eq!(audit["truncated"], json!(false));
+    assert!(
+        !issues.iter().any(
+            |issue| issue["kind"] == json!("unlinked_image") && issue["id"] == json!(linked_id)
+        ),
+        "a referenced image must not be reported as unlinked: {audit}"
+    );
 
     // A caller that cannot preview anything gets an empty audit, not a leak.
     let reader = env.reader_token().await;
@@ -2152,4 +2251,970 @@ async fn narrowing_a_token_immediately_invalidates_its_upload_url() {
         env.put_upload(&writer, &path, PNG_BYTES).await.status(),
         StatusCode::FORBIDDEN
     );
+}
+
+/// A PNG payload of exactly `bytes` length that still passes the magic check.
+fn png_of_size(bytes: usize) -> Vec<u8> {
+    let mut buffer = vec![0_u8; bytes];
+    let prefix = PNG_BYTES.len().min(bytes);
+    buffer[..prefix].copy_from_slice(&PNG_BYTES[..prefix]);
+    buffer
+}
+
+/// A question operation with explicit topics and numbering, so paging and
+/// similarity tests control the display order.
+fn topic_question(
+    temp_ref: &str,
+    subject: &str,
+    stem: &str,
+    topics: &[&str],
+    question_no: u32,
+    status: &str,
+) -> Value {
+    let mut operation = question_operation(temp_ref, subject, stem, None, None, status);
+    operation["data"]["topics"] = json!(topics);
+    operation["data"]["question_no"] = json!(question_no);
+    operation
+}
+
+impl Env {
+    /// Stored id of a named agent token.
+    async fn token_id(&self, name: &str) -> String {
+        let name = name.to_owned();
+        self.state
+            .with_db(move |database| {
+                Ok(database.connection().query_row(
+                    "SELECT id FROM agent_tokens WHERE name = ?1",
+                    [name],
+                    |row| row.get::<_, String>(0),
+                )?)
+            })
+            .await
+            .expect("token id")
+    }
+
+    /// A read-only learner account with a member grant on one subject.
+    async fn member_token(&self, name: &str, subject: &str) -> String {
+        let name = name.to_owned();
+        let subject = subject.to_owned();
+        self.state
+            .with_db({
+                let owner = self.owner.clone();
+                move |database| {
+                    let connection = database.connection_mut();
+                    let now = Timestamp::now();
+                    let user = create_user(connection, &name, now)?;
+                    insert_credential(connection, &user, &name, "hash", Role::None, now)?;
+                    upsert_user_grant(
+                        connection,
+                        &user,
+                        ScopeKind::Subject,
+                        &subject,
+                        ScopeRole::Member,
+                        Some(&owner),
+                        now,
+                    )?;
+                    Ok(create_agent_token_for_user(
+                        connection,
+                        &user,
+                        Some(&name),
+                        permissions(&[AgentPermission::Read]),
+                        None,
+                    )?
+                    .token)
+                }
+            })
+            .await
+            .expect("member token")
+    }
+}
+
+#[tokio::test]
+async fn revision_is_persisted_and_stales_the_previous_reviewer() {
+    let env = env().await;
+    let writer = env.writer_token().await;
+    let writer_session = env.session(&writer).await;
+    let reviewer = env.reviewer_token().await;
+    let reviewer_session = env.session(&reviewer).await;
+
+    let submitted = env
+        .submit_batch(
+            &writer,
+            &writer_session,
+            json!([card_operation("$c1", "physics", "Draft title")]),
+        )
+        .await;
+    let proposal = &submitted["structuredContent"]["proposal"];
+    let id = proposal["id"].as_str().expect("id").to_owned();
+    let original_updated = proposal["updated_at"]
+        .as_str()
+        .expect("updated at")
+        .to_owned();
+    let original_target = proposal["target"]["knowledge_card"]
+        .as_str()
+        .expect("first target")
+        .to_owned();
+    assert_eq!(
+        proposal["submitted_by_token_id"],
+        json!(env.token_id("writer").await)
+    );
+
+    let revised = env
+        .call_ok(
+            &writer,
+            &writer_session,
+            "proposal_revise",
+            json!({
+                "id": id,
+                "expected_updated_at": original_updated,
+                "operations": [card_operation("$c1", "physics", "Revised title")],
+            }),
+        )
+        .await;
+    assert_eq!(revised["revised"], json!(true));
+    let revised_updated = revised["proposal"]["updated_at"]
+        .as_str()
+        .expect("new updated at")
+        .to_owned();
+    assert!(revised_updated > original_updated);
+
+    // Read the row back from the store: the tool echo is not the evidence.
+    let fetched = env
+        .call_ok(&writer, &writer_session, "proposal_get", json!({"id": id}))
+        .await;
+    let stored = &fetched["proposal"];
+    assert_eq!(stored["status"], json!("pending"));
+    let payload = stored["payload"].to_string();
+    assert!(payload.contains("Revised title"), "{stored}");
+    assert!(!payload.contains("Draft title"), "{stored}");
+    assert_eq!(stored["updated_at"], json!(revised_updated));
+    assert_eq!(stored["submitted_by"], json!("agent:writer"));
+    assert_eq!(
+        stored["submitted_by_token_id"],
+        json!(env.token_id("writer").await)
+    );
+    let revised_target = stored["target"]["knowledge_card"]
+        .as_str()
+        .expect("revised target")
+        .to_owned();
+    assert_ne!(revised_target, original_target);
+
+    // A reviewer holding the pre-revision timestamp must not approve.
+    env.call_refused(
+        &reviewer,
+        &reviewer_session,
+        "proposal_approve",
+        json!({"id": id, "expected_updated_at": original_updated}),
+    )
+    .await;
+    // The approval that does go through applies the new content.
+    let approved = env
+        .call_ok(
+            &reviewer,
+            &reviewer_session,
+            "proposal_approve",
+            json!({"id": id, "expected_updated_at": revised_updated}),
+        )
+        .await;
+    assert_eq!(approved["approved"], json!(true), "{approved}");
+    let card = env
+        .call_ok(
+            &writer,
+            &writer_session,
+            "card_get",
+            json!({"id": revised_target}),
+        )
+        .await;
+    assert_eq!(card["card"]["title"], json!("Revised title"));
+    env.call_refused(
+        &writer,
+        &writer_session,
+        "card_get",
+        json!({"id": original_target}),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn revision_moves_self_review_to_the_revising_token() {
+    let env = env().await;
+    let first = env
+        .mint(
+            &env.moderator,
+            "reviewer-first",
+            &[
+                AgentPermission::Read,
+                AgentPermission::Propose,
+                AgentPermission::Review,
+            ],
+            Some(&env.science),
+        )
+        .await;
+    let first_session = env.session(&first).await;
+    let second = env
+        .mint(
+            &env.moderator,
+            "reviewer-second",
+            &[
+                AgentPermission::Read,
+                AgentPermission::Propose,
+                AgentPermission::Review,
+            ],
+            Some(&env.science),
+        )
+        .await;
+    let second_session = env.session(&second).await;
+
+    let submitted = env
+        .submit_batch(
+            &first,
+            &first_session,
+            json!([card_operation("$r", "physics", "First version")]),
+        )
+        .await;
+    let proposal = &submitted["structuredContent"]["proposal"];
+    let id = proposal["id"].as_str().expect("id").to_owned();
+    let updated = proposal["updated_at"].as_str().expect("at").to_owned();
+    let first_token = env.token_id("reviewer-first").await;
+    let second_token = env.token_id("reviewer-second").await;
+    assert_eq!(proposal["submitted_by_token_id"], json!(first_token));
+
+    // Another token of the same account may revise it.
+    let revised = env
+        .call_ok(
+            &second,
+            &second_session,
+            "proposal_revise",
+            json!({
+                "id": id,
+                "expected_updated_at": updated,
+                "operations": [card_operation("$r", "physics", "Second version")],
+            }),
+        )
+        .await;
+    let revised_updated = revised["proposal"]["updated_at"]
+        .as_str()
+        .expect("new at")
+        .to_owned();
+    let fetched = env
+        .call_ok(&first, &first_session, "proposal_get", json!({"id": id}))
+        .await;
+    assert_eq!(
+        fetched["proposal"]["submitted_by"],
+        json!("agent:reviewer-second")
+    );
+    assert_eq!(
+        fetched["proposal"]["submitted_by_token_id"],
+        json!(second_token)
+    );
+
+    // The revising token is now the submitter and may not approve its own work.
+    let self_review = env
+        .call_refused(
+            &second,
+            &second_session,
+            "proposal_approve",
+            json!({"id": id, "expected_updated_at": revised_updated}),
+        )
+        .await;
+    assert!(
+        self_review["error"]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("not allowed to review")),
+        "{self_review}"
+    );
+    // The token that no longer hold the revision may review it.
+    let approved = env
+        .call_ok(
+            &first,
+            &first_session,
+            "proposal_approve",
+            json!({"id": id, "expected_updated_at": revised_updated}),
+        )
+        .await;
+    assert_eq!(approved["approved"], json!(true), "{approved}");
+}
+
+#[tokio::test]
+async fn proposal_edits_need_propose_permission_and_scope_visibility() {
+    let env = env().await;
+    let writer = env.writer_token().await;
+    let writer_session = env.session(&writer).await;
+
+    let submitted = env
+        .submit_batch(
+            &writer,
+            &writer_session,
+            json!([card_operation("$own", "physics", "Owned draft")]),
+        )
+        .await;
+    let proposal = &submitted["structuredContent"]["proposal"];
+    let id = proposal["id"].as_str().expect("id").to_owned();
+    let updated = proposal["updated_at"].as_str().expect("at").to_owned();
+
+    // A read-only token of the same account may not edit the row it owns.
+    let read_only = env
+        .mint(
+            &env.contributor,
+            "read-only-same-account",
+            &[AgentPermission::Read],
+            None,
+        )
+        .await;
+    let read_only_session = env.session(&read_only).await;
+    let refused = env
+        .call_refused(
+            &read_only,
+            &read_only_session,
+            "proposal_withdraw",
+            json!({"id": id, "expected_updated_at": updated}),
+        )
+        .await;
+    assert!(
+        refused["error"]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("not found")),
+        "{refused}"
+    );
+    env.call_refused(
+        &read_only,
+        &read_only_session,
+        "proposal_revise",
+        json!({
+            "id": id,
+            "expected_updated_at": updated,
+            "operations": [card_operation("$own", "physics", "Read-only rewrite")],
+        }),
+    )
+    .await;
+    let fetched = env
+        .call_ok(&writer, &writer_session, "proposal_get", json!({"id": id}))
+        .await;
+    assert_eq!(fetched["proposal"]["status"], json!("pending"));
+    assert!(
+        fetched["proposal"]["payload"]
+            .to_string()
+            .contains("Owned draft")
+    );
+
+    // A subject-capped token cannot touch a proposal outside its cap, even when
+    // the replacement content would be inside it.
+    let outside = env
+        .submit_batch(
+            &writer,
+            &writer_session,
+            json!([card_operation("$hist", "history", "Outside the cap")]),
+        )
+        .await;
+    let outside_proposal = &outside["structuredContent"]["proposal"];
+    let outside_id = outside_proposal["id"].as_str().expect("id").to_owned();
+    let outside_updated = outside_proposal["updated_at"]
+        .as_str()
+        .expect("at")
+        .to_owned();
+    let capped = env
+        .mint(
+            &env.contributor,
+            "capped-editor",
+            &[AgentPermission::Read, AgentPermission::Propose],
+            Some(&env.science),
+        )
+        .await;
+    let capped_session = env.session(&capped).await;
+    let hidden = env
+        .call_refused(
+            &capped,
+            &capped_session,
+            "proposal_withdraw",
+            json!({"id": outside_id, "expected_updated_at": outside_updated}),
+        )
+        .await;
+    assert!(
+        hidden["error"]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("not found")),
+        "{hidden}"
+    );
+    let hidden_revise = env
+        .call_refused(
+            &capped,
+            &capped_session,
+            "proposal_revise",
+            json!({
+                "id": outside_id,
+                "expected_updated_at": outside_updated,
+                "operations": [card_operation("$inside", "physics", "Inside the cap")],
+            }),
+        )
+        .await;
+    assert!(
+        hidden_revise["error"]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("not found")),
+        "{hidden_revise}"
+    );
+
+    // Both answers are identical to a proposal that does not exist at all.
+    let absent = env
+        .call_refused(
+            &capped,
+            &capped_session,
+            "proposal_withdraw",
+            json!({
+                "id": "01930000-0000-7000-8000-000000000000",
+                "expected_updated_at": outside_updated,
+            }),
+        )
+        .await;
+    assert_eq!(absent["error"]["message"], hidden["error"]["message"]);
+
+    // The version guard is mandatory now.
+    env.call_refused(
+        &writer,
+        &writer_session,
+        "proposal_withdraw",
+        json!({"id": outside_id}),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn http_bearer_proposals_enforce_the_media_blob_gate() {
+    let env = env().await;
+    let writer = env.writer_token().await;
+    let missing_sha = "33".repeat(32);
+    let operations = json!([
+        image_resource_operation("$img", &missing_sha),
+        {
+            "op": "knowledge_card",
+            "temp_ref": "$card",
+            "data": {
+                "id": "$card",
+                "subject": "physics",
+                "title": "HTTP figure",
+                "topics": [],
+                "blocks": [{"type": "image", "resource_id": "$img", "alt": "figure", "caption": null}],
+                "anchor_ids": [],
+                "status": "draft",
+                "verification": "unchecked",
+                "unsure_count": 0,
+                "metadata": {},
+                "created_at": "2026-01-01T00:00:00.000000Z",
+                "updated_at": "2026-01-01T00:00:00.000000Z"
+            }
+        }
+    ]);
+
+    // A token submission goes through the same media gate as /mcp.
+    let refused = request(
+        &env.app,
+        Method::POST,
+        "/api/proposals",
+        json!({"operations": operations}),
+        &[(header::AUTHORIZATION.as_str(), format!("Bearer {writer}"))],
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body = json_body(refused).await;
+    assert_eq!(body["error"]["code"], json!("validation_failed"), "{body}");
+    assert!(
+        body["error"]["details"].to_string().contains("media_blob"),
+        "{body}"
+    );
+
+    // A browser session keeps the previous behaviour: offline bundle imports
+    // register their blobs outside this gate.
+    let accepted = request(
+        &env.app,
+        Method::POST,
+        "/api/proposals",
+        json!({"operations": operations}),
+        &[(header::COOKIE.as_str(), env.owner_cookie.clone())],
+    )
+    .await;
+    let status = accepted.status();
+    let body = json_body(accepted).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+#[tokio::test]
+async fn inline_upload_accepts_a_seven_mib_file_and_explains_the_cap() {
+    use base64::Engine;
+
+    let env = env().await;
+    let writer = env.writer_token().await;
+    let session = env.session(&writer).await;
+
+    let seven_mib = png_of_size(7 * 1024 * 1024);
+    let encoded = base64::engine::general_purpose::STANDARD.encode(&seven_mib);
+    let uploaded = env
+        .call_ok(
+            &writer,
+            &session,
+            "resource_upload",
+            json!({
+                "title": "Seven MiB figure",
+                "kind": "image",
+                "mime": "image/png",
+                "data_base64": encoded,
+                "width": 1,
+                "height": 1,
+            }),
+        )
+        .await;
+    assert_eq!(uploaded["resource"]["byte_size"], json!(7 * 1024 * 1024));
+
+    // Above the documented 8 MiB cap the tool answers clearly instead of the
+    // transport truncating the request.
+    let nine_mib = png_of_size(9 * 1024 * 1024);
+    let encoded = base64::engine::general_purpose::STANDARD.encode(&nine_mib);
+    let refused = env
+        .call_refused(
+            &writer,
+            &session,
+            "resource_upload",
+            json!({
+                "title": "Too large",
+                "kind": "image",
+                "mime": "image/png",
+                "data_base64": encoded,
+            }),
+        )
+        .await;
+    assert!(
+        refused["error"]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("8 MiB")),
+        "{refused}"
+    );
+
+    // A body above the transport allowance is refused before dispatch.
+    let huge = "x".repeat(17 * 1024 * 1024);
+    let response = env
+        .mcp_post(
+            json!({"jsonrpc": "2.0", "id": 9, "method": "tools/list", "params": {"padding": huge}}),
+            Some(&writer),
+            Some(&session),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+}
+
+#[tokio::test]
+async fn upload_ticket_urls_are_absolute_only_for_trusted_transports() {
+    let env = env().await;
+    let writer = env.writer_token().await;
+    let session = env.session(&writer).await;
+    let body = json!({
+        "jsonrpc": "2.0",
+        "id": 11,
+        "method": "tools/call",
+        "params": {
+            "name": "resource_upload_begin",
+            "arguments": {
+                "title": "Origin check",
+                "kind": "image",
+                "mime": "image/png",
+                "max_bytes": 1024,
+            },
+        },
+    });
+
+    // A public host without TLS gets no absolute URL: the agent must not be told
+    // to send its bearer token over cleartext.
+    let public = env
+        .mcp_post_as(
+            body.clone(),
+            Some(&writer),
+            Some(&session),
+            "reinforce.example.org",
+            &[],
+        )
+        .await;
+    assert_eq!(public.status(), StatusCode::OK);
+    let public = json_body(public).await;
+    let result = public["result"]["structuredContent"].clone();
+    let path = result["upload_path"].as_str().expect("path").to_owned();
+    assert!(
+        path.starts_with("/api/resources/upload-tickets/"),
+        "{public}"
+    );
+    assert_eq!(result["upload_url"], json!(path));
+
+    // Behind a TLS-terminating proxy the forwarded scheme is honoured.
+    let proxied = env
+        .mcp_post_as(
+            body.clone(),
+            Some(&writer),
+            Some(&session),
+            "reinforce.example.org",
+            &[("x-forwarded-proto", "https")],
+        )
+        .await;
+    let proxied = json_body(proxied).await;
+    let proxied_result = &proxied["result"]["structuredContent"];
+    assert_eq!(
+        proxied_result["upload_url"],
+        json!(format!(
+            "https://reinforce.example.org{}",
+            proxied_result["upload_path"]
+                .as_str()
+                .expect("proxied path")
+        ))
+    );
+
+    // A forwarded http scheme on a public host is refused like plain http.
+    let cleartext = env
+        .mcp_post_as(
+            body.clone(),
+            Some(&writer),
+            Some(&session),
+            "reinforce.example.org",
+            &[("x-forwarded-proto", "http")],
+        )
+        .await;
+    let cleartext = json_body(cleartext).await;
+    assert_eq!(
+        cleartext["result"]["structuredContent"]["upload_url"],
+        cleartext["result"]["structuredContent"]["upload_path"]
+    );
+
+    // Loopback keeps the plain-http absolute URL it always had.
+    let loopback = env
+        .mcp_post_as(body, Some(&writer), Some(&session), "127.0.0.1:3000", &[])
+        .await;
+    let loopback = json_body(loopback).await;
+    assert!(
+        loopback["result"]["structuredContent"]["upload_url"]
+            .as_str()
+            .is_some_and(
+                |url| url.starts_with("http://127.0.0.1:3000/api/resources/upload-tickets/")
+            ),
+        "{loopback}"
+    );
+}
+
+#[tokio::test]
+async fn question_list_filters_before_it_pages() {
+    let env = env().await;
+    let publisher = env.publisher_token().await;
+    let session = env.session(&publisher).await;
+
+    // Only the last five rows of the display order match for a Science-capped
+    // token: the 295 history rows share the topic but are unreadable.
+    let mut operations = Vec::new();
+    for number in 1..=295_u32 {
+        operations.push(topic_question(
+            &format!("$h{number}"),
+            "history",
+            &format!("History question {number}"),
+            &["needle"],
+            number,
+            "published",
+        ));
+    }
+    for number in 296..=300_u32 {
+        operations.push(topic_question(
+            &format!("$p{number}"),
+            "physics",
+            &format!("Physics question {number}"),
+            &["needle"],
+            number,
+            "published",
+        ));
+    }
+    let published = env
+        .publish_batch(&publisher, &session, json!(operations))
+        .await;
+    assert_eq!(published["applied"], json!(300), "{published}");
+
+    let capped = env
+        .mint(
+            &env.contributor,
+            "capped-list",
+            &[AgentPermission::Read],
+            Some(&env.science),
+        )
+        .await;
+    let capped_session = env.session(&capped).await;
+    let page = env
+        .call_ok(
+            &capped,
+            &capped_session,
+            "question_list",
+            json!({"topic": "needle", "limit": 10}),
+        )
+        .await;
+    assert_eq!(page["matching"], json!(5), "{page}");
+    assert_eq!(page["questions"].as_array().map(Vec::len), Some(5));
+    assert_eq!(page["has_more"], json!(false));
+    assert!(
+        page["questions"]
+            .as_array()
+            .is_some_and(|questions| questions
+                .iter()
+                .all(|question| question["subject"] == json!("physics"))),
+        "{page}"
+    );
+
+    // Paging counts visible matches only, and a huge offset must not overflow.
+    let first_page = env
+        .call_ok(
+            &capped,
+            &capped_session,
+            "question_list",
+            json!({"topic": "needle", "limit": 3, "offset": 0}),
+        )
+        .await;
+    assert_eq!(first_page["matching"], json!(5));
+    assert_eq!(first_page["returned"], json!(3));
+    assert_eq!(first_page["has_more"], json!(true));
+    let last_page = env
+        .call_ok(
+            &capped,
+            &capped_session,
+            "question_list",
+            json!({"topic": "needle", "limit": 3, "offset": 3}),
+        )
+        .await;
+    assert_eq!(last_page["returned"], json!(2));
+    assert_eq!(last_page["has_more"], json!(false));
+    let beyond = env
+        .call_ok(
+            &capped,
+            &capped_session,
+            "question_list",
+            json!({"topic": "needle", "limit": 10, "offset": 9007199254740991_u64}),
+        )
+        .await;
+    assert_eq!(beyond["returned"], json!(0));
+    assert_eq!(beyond["matching"], json!(5));
+    assert_eq!(beyond["has_more"], json!(false));
+
+    // An uncapped caller sees the whole matching set.
+    let all = env
+        .call_ok(
+            &publisher,
+            &session,
+            "question_list",
+            json!({"topic": "needle", "limit": 200}),
+        )
+        .await;
+    assert_eq!(all["matching"], json!(300));
+    assert_eq!(all["returned"], json!(200));
+    assert_eq!(all["has_more"], json!(true));
+    let tail = env
+        .call_ok(
+            &publisher,
+            &session,
+            "question_list",
+            json!({"topic": "needle", "limit": 10, "offset": 295}),
+        )
+        .await;
+    assert_eq!(tail["returned"], json!(5));
+    assert_eq!(tail["has_more"], json!(false));
+}
+
+#[tokio::test]
+async fn question_similarity_matches_chinese_bigrams_across_the_catalogue() {
+    let env = env().await;
+    let publisher = env.publisher_token().await;
+    let session = env.session(&publisher).await;
+
+    let target_stem = "粒線體是細胞進行有氧呼吸的主要場所，能產生大量能量";
+    let mut operations = Vec::new();
+    for number in 1..=599_u32 {
+        operations.push(topic_question(
+            &format!("$f{number}"),
+            "physics",
+            &format!("Filler question number {number}"),
+            &[],
+            number,
+            "published",
+        ));
+    }
+    operations.push(topic_question(
+        "$target",
+        "physics",
+        target_stem,
+        &["細胞生物學"],
+        600,
+        "published",
+    ));
+    // A near-duplicate the Science-capped token cannot see.
+    operations.push(topic_question(
+        "$hidden",
+        "history",
+        "粒線體是細胞進行有氧呼吸的主要場所，能產生大量能量。",
+        &[],
+        601,
+        "published",
+    ));
+    let published = env
+        .publish_batch(&publisher, &session, json!(operations))
+        .await;
+    assert_eq!(published["applied"], json!(601), "{published}");
+
+    let (target_id, hidden_id) = env
+        .state
+        .with_db(|database| {
+            let mut statement = database.connection().prepare(
+                "SELECT id, question_no FROM question_cards WHERE question_no IN (600, 601)",
+            )?;
+            let rows = statement
+                .query_map([], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, u32>(1)?))
+                })?
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            let target = rows
+                .iter()
+                .find(|(_, number)| *number == 600)
+                .map(|(id, _)| id.clone())
+                .expect("target question");
+            let hidden = rows
+                .iter()
+                .find(|(_, number)| *number == 601)
+                .map(|(id, _)| id.clone())
+                .expect("hidden question");
+            Ok((target, hidden))
+        })
+        .await
+        .expect("question ids");
+
+    // A slightly different Chinese wording still ranks the stored question.
+    let query = "粒線體是細胞進行有氧呼吸的主要場所，可產生大量能量";
+    let similar = env
+        .call_ok(
+            &publisher,
+            &session,
+            "question_find_similar",
+            json!({"text": query, "subject": "physics", "limit": 5}),
+        )
+        .await;
+    let matches = similar["questions"].as_array().expect("matches");
+    assert_eq!(matches.len(), 1, "{similar}");
+    assert_eq!(matches[0]["id"], json!(target_id));
+    assert_ne!(matches[0]["id"], json!(hidden_id));
+
+    // The near-duplicate in another subject is found when that subject is named.
+    let by_id = env
+        .call_ok(
+            &publisher,
+            &session,
+            "question_find_similar",
+            json!({"question_id": target_id, "subject": "history", "limit": 5}),
+        )
+        .await;
+    let matches = by_id["questions"].as_array().expect("matches");
+    assert_eq!(matches.len(), 1, "{by_id}");
+    assert_eq!(matches[0]["id"], json!(hidden_id));
+
+    // A caller that cannot read the history row never sees it.
+    let capped = env
+        .mint(
+            &env.contributor,
+            "capped-similar",
+            &[AgentPermission::Read],
+            Some(&env.science),
+        )
+        .await;
+    let capped_session = env.session(&capped).await;
+    let capped_by_id = env
+        .call_ok(
+            &capped,
+            &capped_session,
+            "question_find_similar",
+            json!({"question_id": target_id, "subject": "history", "limit": 5}),
+        )
+        .await;
+    assert_eq!(
+        capped_by_id["questions"].as_array().map(Vec::len),
+        Some(0),
+        "{capped_by_id}"
+    );
+    let capped_text = env
+        .call_ok(
+            &capped,
+            &capped_session,
+            "question_find_similar",
+            json!({"text": query, "limit": 5}),
+        )
+        .await;
+    let visible = capped_text["questions"].as_array().expect("matches");
+    assert_eq!(visible.len(), 1, "{capped_text}");
+    assert_eq!(visible[0]["id"], json!(target_id));
+}
+
+#[tokio::test]
+async fn exam_set_get_hides_question_groups_without_readable_questions() {
+    let env = env().await;
+    let publisher = env.publisher_token().await;
+    let session = env.session(&publisher).await;
+
+    let mut open_question = topic_question(
+        "$q_open",
+        "physics",
+        "Published member question",
+        &[],
+        1,
+        "published",
+    );
+    open_question["data"]["exam_set_id"] = json!("$exam");
+    open_question["data"]["question_group_id"] = json!("$open");
+    let mut closed_question = topic_question(
+        "$q_closed",
+        "physics",
+        "Draft member question",
+        &[],
+        2,
+        "draft",
+    );
+    closed_question["data"]["exam_set_id"] = json!("$exam");
+    closed_question["data"]["question_group_id"] = json!("$closed");
+    let published = env
+        .publish_batch(
+            &publisher,
+            &session,
+            json!([
+                exam_set_operation("$exam", "physics", "Group visibility"),
+                group_operation("$open", "$exam", "Readable passage"),
+                group_operation("$closed", "$exam", "Draft only passage"),
+                open_question,
+                closed_question
+            ]),
+        )
+        .await;
+    assert_eq!(published["applied"], json!(5), "{published}");
+
+    let exam_id = env
+        .state
+        .with_db(|database| {
+            Ok(database.connection().query_row(
+                "SELECT id FROM exam_sets WHERE title = 'Group visibility'",
+                [],
+                |row| row.get::<_, String>(0),
+            )?)
+        })
+        .await
+        .expect("exam set id");
+
+    let learner = env.member_token("learner", "physics").await;
+    let learner_session = env.session(&learner).await;
+    let exam = env
+        .call_ok(
+            &learner,
+            &learner_session,
+            "exam_set_get",
+            json!({"id": exam_id}),
+        )
+        .await;
+    let groups = exam["question_groups"].as_array().expect("groups");
+    assert_eq!(groups.len(), 1, "{exam}");
+    assert_eq!(groups[0]["title"], json!("Readable passage"));
+
+    // A contributor still sees both groups.
+    let full = env
+        .call_ok(&publisher, &session, "exam_set_get", json!({"id": exam_id}))
+        .await;
+    assert_eq!(full["question_groups"].as_array().map(Vec::len), Some(2));
 }

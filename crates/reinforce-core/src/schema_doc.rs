@@ -36,15 +36,159 @@ fn ts() -> Timestamp {
         .expect("the documented timestamp is valid")
 }
 
-fn json_type(value: &Value) -> &'static str {
-    match value {
-        Value::Null => "null",
-        Value::Bool(_) => "boolean",
-        Value::Number(number) if number.is_i64() || number.is_u64() => "integer",
-        Value::Number(_) => "number",
-        Value::String(_) => "string",
-        Value::Array(_) => "array",
-        Value::Object(_) => "object",
+/// Declared shape of one documented field.
+#[derive(Debug, Clone, Copy)]
+struct FieldSpec {
+    kind: &'static str,
+    nullable: bool,
+    /// Accepted wire values for an enumerated field.
+    allowed: Option<&'static [&'static str]>,
+}
+
+const fn field(kind: &'static str) -> FieldSpec {
+    FieldSpec {
+        kind,
+        nullable: false,
+        allowed: None,
+    }
+}
+
+const fn nullable(kind: &'static str) -> FieldSpec {
+    FieldSpec {
+        kind,
+        nullable: true,
+        allowed: None,
+    }
+}
+
+const fn enum_field(allowed: &'static [&'static str]) -> FieldSpec {
+    FieldSpec {
+        kind: "string",
+        nullable: false,
+        allowed: Some(allowed),
+    }
+}
+
+const RESOURCE_FIELDS: &[(&str, FieldSpec)] = &[
+    ("id", field("string")),
+    ("kind", enum_field(ResourceKind::ALL)),
+    ("title", field("string")),
+    ("sha256", field("string")),
+    ("byte_size", field("integer")),
+    ("page_count", nullable("integer")),
+    ("width", nullable("integer")),
+    ("height", nullable("integer")),
+    ("license", nullable("string")),
+    ("attribution_url", nullable("string")),
+    ("attribution_notice", nullable("string")),
+    ("sensitivity", enum_field(Sensitivity::ALL)),
+    ("export_policy", enum_field(ExportPolicy::ALL)),
+    ("created_at", field("string")),
+];
+
+const ANCHOR_FIELDS: &[(&str, FieldSpec)] = &[
+    ("id", field("string")),
+    ("resource_id", field("string")),
+    ("anchor_kind", enum_field(AnchorKind::ALL)),
+    ("pdf_page", nullable("integer")),
+    ("printed_page", nullable("integer")),
+    ("legend_pdf_page", nullable("integer")),
+    ("rect", nullable("object")),
+    ("media_span", nullable("object")),
+];
+
+const EXAM_SET_FIELDS: &[(&str, FieldSpec)] = &[
+    ("id", field("string")),
+    ("subject", field("string")),
+    ("title", field("string")),
+    ("source_kind", enum_field(SourceKind::ALL)),
+    ("exam_year", nullable("integer")),
+    ("source_resource_id", nullable("string")),
+    ("expected_questions", nullable("integer")),
+    ("metadata", field("object")),
+    ("is_complete", field("boolean")),
+];
+
+const QUESTION_GROUP_FIELDS: &[(&str, FieldSpec)] = &[
+    ("id", field("string")),
+    ("exam_set_id", nullable("string")),
+    ("title", nullable("string")),
+    ("shared_stem_blocks", field("array")),
+];
+
+const KNOWLEDGE_CARD_FIELDS: &[(&str, FieldSpec)] = &[
+    ("id", field("string")),
+    ("subject", field("string")),
+    ("topics", field("array")),
+    ("title", field("string")),
+    ("blocks", field("array")),
+    ("anchor_ids", field("array")),
+    ("status", enum_field(CardStatus::ALL)),
+    ("verification", enum_field(Verification::ALL)),
+    ("unsure_count", field("integer")),
+    ("metadata", field("object")),
+    ("created_at", field("string")),
+    ("updated_at", field("string")),
+];
+
+const NOTE_FIELDS: &[(&str, FieldSpec)] = &[
+    ("id", field("string")),
+    ("subject", field("string")),
+    ("title", field("string")),
+    ("outline", field("array")),
+    ("view_settings", field("object")),
+    ("status", enum_field(CardStatus::ALL)),
+    ("created_at", field("string")),
+    ("updated_at", field("string")),
+];
+
+const QUESTION_CARD_FIELDS: &[(&str, FieldSpec)] = &[
+    ("id", field("string")),
+    ("exam_set_id", nullable("string")),
+    ("question_group_id", nullable("string")),
+    ("question_no", nullable("integer")),
+    ("subject", field("string")),
+    ("topics", field("array")),
+    ("stem_blocks", field("array")),
+    ("explanation_blocks", field("array")),
+    ("anchor_ids", field("array")),
+    ("question_type", enum_field(QuestionType::ALL)),
+    ("grading_mode", enum_field(GradingMode::ALL)),
+    ("options", field("array")),
+    ("answer", field("array")),
+    ("accepted_answers", field("array")),
+    ("answer_source_kind", enum_field(AnswerSourceKind::ALL)),
+    ("answer_basis", nullable("string")),
+    ("duplicate_question_id", nullable("string")),
+    ("status", enum_field(CardStatus::ALL)),
+    ("verification", enum_field(Verification::ALL)),
+    ("unsure_count", field("integer")),
+    ("metadata", field("object")),
+    ("created_at", field("string")),
+    ("updated_at", field("string")),
+];
+
+const EDGE_FIELDS: &[(&str, FieldSpec)] = &[
+    ("id", field("string")),
+    ("edge_type", enum_field(EdgeType::ALL)),
+    ("from", field("object")),
+    ("to", field("object")),
+    ("created_at", field("string")),
+];
+
+/// Declared types for one operation, kept alongside the real structs: a field
+/// added to a domain struct without a spec is caught by the schema tests.
+fn field_specs(op: &str) -> &'static [(&'static str, FieldSpec)] {
+    match op {
+        "resource" => RESOURCE_FIELDS,
+        "anchor" => ANCHOR_FIELDS,
+        "exam_set" => EXAM_SET_FIELDS,
+        "question_group" => QUESTION_GROUP_FIELDS,
+        "knowledge_card" => KNOWLEDGE_CARD_FIELDS,
+        "note" => NOTE_FIELDS,
+        "question_card" => QUESTION_CARD_FIELDS,
+        "edge" => EDGE_FIELDS,
+        _ => &[],
     }
 }
 
@@ -82,15 +226,23 @@ fn example<T: Serialize>(
     EntityExample { op, temp_ref, data }
 }
 
-fn field_map(data: &Value) -> Map<String, Value> {
+/// Documented fields for one operation, with the real type of each field.
+fn field_map(op: &str, data: &Value) -> Map<String, Value> {
     let mut fields = Map::new();
-    if let Value::Object(map) = data {
-        for (name, value) in map {
-            fields.insert(
-                name.clone(),
-                json!({ "type": json_type(value), "nullable": value.is_null() }),
+    for (name, spec) in field_specs(op) {
+        let mut entry = Map::new();
+        entry.insert("type".to_owned(), json!(spec.kind));
+        entry.insert("nullable".to_owned(), json!(spec.nullable));
+        if let Some(allowed) = spec.allowed {
+            entry.insert("allowed".to_owned(), json!(allowed));
+        }
+        if let Some(value) = data.get(*name) {
+            debug_assert!(
+                spec.nullable || !value.is_null(),
+                "documented field {op}.{name} is null but not nullable"
             );
         }
+        fields.insert((*name).to_owned(), Value::Object(entry));
     }
     fields
 }
@@ -435,7 +587,7 @@ pub fn document() -> Value {
             entity.op.to_owned(),
             json!({
                 "temp_ref_example": entity.temp_ref,
-                "fields": field_map(&entity.data),
+                "fields": field_map(entity.op, &entity.data),
                 "example_data": entity.data,
             }),
         );
