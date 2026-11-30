@@ -112,6 +112,10 @@ pub fn parse(request: &ParseRequest, progress: &mut dyn FnMut(&str)) -> Result<P
     }
 
     let root = Root::open()?;
+    // Hold the shared lock for the whole command: gc must not empty the cache
+    // between verification and the final document. The runner takes its own
+    // shared lock for each child, which shared locks allow.
+    let _lock = RootLock::shared(&root)?;
     let sandbox = Sandbox::detect(&root);
     if sandbox.isolation() != Isolation::Sandboxed && !request.allow_redirected {
         return Err(Error::Environment(format!(
@@ -140,8 +144,6 @@ pub fn parse(request: &ParseRequest, progress: &mut dyn FnMut(&str)) -> Result<P
 
     let cache = root.path.join("cache").join("parse").join(descriptor.name);
     fs::create_dir_all(&cache).map_err(|error| Error::io(cache.display(), error))?;
-    // A shared lock keeps `gc` from emptying the cache while this run uses it.
-    let _lock = RootLock::shared(&root)?;
 
     let mut cached_chunks = 0usize;
     let mut parsed_chunks = 0usize;
@@ -185,6 +187,7 @@ pub fn parse(request: &ParseRequest, progress: &mut dyn FnMut(&str)) -> Result<P
         };
         let chunk = engine.parse(&job, *range)?;
         validate_chunk(&chunk, *range)?;
+        ensure_source_unchanged(&source, &source_sha256)?;
         write_chunk(&cache, &key, &identity, &chunk)?;
         parsed_chunks += 1;
         let images = chunk
@@ -199,13 +202,16 @@ pub fn parse(request: &ParseRequest, progress: &mut dyn FnMut(&str)) -> Result<P
             isolation: chunk.isolation,
             pages: chunk.pages,
             images,
+            warnings: chunk.warnings,
         });
     }
 
     let mut pages: Vec<Page> = Vec::with_capacity(page_count as usize);
     let mut images: BTreeMap<String, PathBuf> = BTreeMap::new();
+    let mut warnings = Vec::new();
     let mut isolation = Isolation::Sandboxed;
     for chunk in &collected {
+        warnings.extend(chunk.warnings.iter().cloned());
         isolation = weakest(isolation, chunk.isolation);
         for page in &chunk.pages {
             pages.push(page.clone());
@@ -245,6 +251,7 @@ pub fn parse(request: &ParseRequest, progress: &mut dyn FnMut(&str)) -> Result<P
         created_at: reinforce_core::Timestamp::now().to_string(),
         page_count,
         complete: needs_ocr_pages.is_empty(),
+        warnings,
         pages,
     };
     document.validate()?;
@@ -252,13 +259,16 @@ pub fn parse(request: &ParseRequest, progress: &mut dyn FnMut(&str)) -> Result<P
     let key = document_key(&source)?;
     let parsed_dir = workspace.root.join(workspace::PARSED_DIR);
     fs::create_dir_all(&parsed_dir).map_err(|error| Error::io(parsed_dir.display(), error))?;
+    document::require_real_directory(&parsed_dir, "the parsed/ directory")?;
     let destination = parsed_dir.join(&key);
-    check_existing_source(&destination, &document.source.path)?;
+    document::require_real_directory(&destination, "the document directory")?;
+    check_existing_source(&destination, &document.source.path, request.force)?;
     let mut staging = document::Staging::create(&parsed_dir, &key)?;
     let product = Product {
         document,
         images: images.into_iter().collect(),
     };
+    ensure_source_unchanged(&source, &source_sha256)?;
     product.write(&staging.path)?;
     document::replace_directory(&destination, &staging.path)?;
     staging.keep();
@@ -289,6 +299,7 @@ struct CollectedChunk {
     isolation: Isolation,
     pages: Vec<Page>,
     images: Vec<CachedImageFile>,
+    warnings: Vec<document::Warning>,
 }
 
 /// An image already written into the chunk cache.
@@ -372,6 +383,19 @@ fn resolve_source(workspace_root: &Path, source: &Path) -> Result<PathBuf> {
     Ok(canonical)
 }
 
+/// Fails when the source changed while it was being parsed, so a chunk or a
+/// document can never be recorded against bytes that were not read.
+pub fn ensure_source_unchanged(source: &Path, expected_sha256: &str) -> Result<()> {
+    let actual = engine::sha256_file(source)?;
+    if actual != expected_sha256 {
+        return Err(Error::Environment(format!(
+            "{} changed while it was being parsed (sha256 {actual}, started with {expected_sha256}); nothing was recorded",
+            source.display()
+        )));
+    }
+    Ok(())
+}
+
 /// The key of the document directory: the source stem, normalised like an entity
 /// key. A name that cannot be a key is reduced to a safe, stable form instead of
 /// refusing a perfectly readable PDF.
@@ -412,7 +436,12 @@ pub fn document_key(source: &Path) -> Result<String> {
 }
 
 /// Refuses to overwrite a document directory that belongs to another source.
-fn check_existing_source(destination: &Path, source: &str) -> Result<()> {
+/// `--force` replaces whatever is there, including a document that no longer
+/// parses.
+fn check_existing_source(destination: &Path, source: &str, force: bool) -> Result<()> {
+    if force {
+        return Ok(());
+    }
     let document = destination.join(document::DOCUMENT_FILE);
     let text = match fs::read_to_string(&document) {
         Ok(text) => text,
@@ -481,6 +510,8 @@ struct CachedChunk {
     range: PageRange,
     isolation: Isolation,
     payload_sha256: String,
+    #[serde(default)]
+    warnings: Vec<document::Warning>,
     pages: Vec<Page>,
     images: Vec<CachedImage>,
 }
@@ -494,8 +525,8 @@ struct CachedImage {
 }
 
 impl CachedChunk {
-    fn payload(pages: &[Page]) -> Result<String> {
-        let bytes = serde_json::to_vec(pages).map_err(|error| {
+    fn payload(pages: &[Page], warnings: &[document::Warning]) -> Result<String> {
+        let bytes = serde_json::to_vec(&(pages, warnings)).map_err(|error| {
             Error::Environment(format!("cannot serialize the chunk payload: {error}"))
         })?;
         Ok(engine::hex(&Sha256::digest(&bytes)))
@@ -536,7 +567,7 @@ fn read_chunk(
         let _ = gc_remove(&directory);
         return Ok(None);
     }
-    let mut valid = entry.payload_sha256 == CachedChunk::payload(&entry.pages)?;
+    let mut valid = entry.payload_sha256 == CachedChunk::payload(&entry.pages, &entry.warnings)?;
     if valid {
         for (index, page) in entry.pages.iter().enumerate() {
             if page.page != identity.range.first + index as u32 || page.validate().is_err() {
@@ -582,6 +613,7 @@ fn read_chunk(
         isolation: entry.isolation,
         pages: entry.pages,
         images,
+        warnings: entry.warnings,
     }))
 }
 
@@ -625,7 +657,8 @@ fn write_chunk(cache: &Path, key: &str, identity: &ChunkIdentity<'_>, chunk: &Ch
         parameters_digest: identity.parameters_digest.to_owned(),
         range: identity.range,
         isolation: chunk.isolation,
-        payload_sha256: CachedChunk::payload(&chunk.pages)?,
+        payload_sha256: CachedChunk::payload(&chunk.pages, &chunk.warnings)?,
+        warnings: chunk.warnings.clone(),
         pages: chunk.pages.clone(),
         images,
     };
@@ -721,6 +754,7 @@ mod tests {
             pages: vec![page(1), page(2)],
             images: Vec::new(),
             isolation: Isolation::Sandboxed,
+            warnings: Vec::new(),
         };
         validate_chunk(&chunk, range).expect("valid chunk");
         let mut wrong = chunk.clone();
@@ -729,6 +763,77 @@ mod tests {
         let mut missing = chunk.clone();
         missing.pages.pop();
         assert!(validate_chunk(&missing, range).is_err());
+    }
+
+    #[test]
+    fn a_source_that_changes_under_the_parser_is_detected() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let source = directory.path().join("source.pdf");
+        fs::write(&source, b"first").expect("write");
+        let digest = engine::sha256_file(&source).expect("hash");
+        ensure_source_unchanged(&source, &digest).expect("unchanged");
+        fs::write(&source, b"second").expect("rewrite");
+        let error = ensure_source_unchanged(&source, &digest).expect_err("changed");
+        assert!(
+            error
+                .to_string()
+                .contains("changed while it was being parsed"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_cached_chunk_keeps_and_verifies_its_images_and_warnings() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let cache = directory.path().join("cache");
+        fs::create_dir_all(&cache).expect("cache");
+        let identity = identity(
+            "source",
+            "inputs",
+            "params",
+            PageRange::new(1, 1).expect("range"),
+        );
+        let key = identity.key();
+        let chunk = Chunk {
+            pages: vec![Page {
+                page: 1,
+                width: None,
+                height: None,
+                needs_ocr: false,
+                blocks: vec![document::Block {
+                    kind: "image".to_owned(),
+                    text: None,
+                    bbox: None,
+                    images: vec!["images/page-0001-00.png".to_owned()],
+                    confidence: None,
+                }],
+            }],
+            images: vec![document::ImageFile {
+                name: "page-0001-00.png".to_owned(),
+                bytes: b"png".to_vec(),
+            }],
+            isolation: Isolation::Sandboxed,
+            warnings: vec![document::Warning::new(
+                Some(1),
+                Some(0),
+                "bbox",
+                Some("[2, 3, 4, 5]".to_owned()),
+                "dropped",
+            )],
+        };
+        write_chunk(&cache, &key, &identity, &chunk).expect("write chunk");
+        let read = read_chunk(&cache, &key, &identity)
+            .expect("read chunk")
+            .expect("cached chunk");
+        assert_eq!(read.images.len(), 1);
+        assert_eq!(read.images[0].name, "page-0001-00.png");
+        assert_eq!(read.warnings.len(), 1);
+        fs::write(
+            cache.join(&key).join("images").join("page-0001-00.png"),
+            b"not the image",
+        )
+        .expect("corrupt the image");
+        assert!(read_chunk(&cache, &key, &identity).expect("read").is_none());
     }
 
     #[test]

@@ -268,13 +268,25 @@ tiers are not offered because they are not verified for offline use here.
 
 The document records the source path and SHA-256, the engine name, version,
 parameters and isolation level, and one entry per page from 1 with `width`,
-`height` and blocks of `{kind, text, bbox, image, confidence}`. Every field the
-engine did not report stays `null`; a bounding box that is not already in `0..1`
-is converted with the page size or refused, and images are written as separate
-files whose names (`page-0001-00.png`) are generated here, never taken from the
-engine. Nothing outside `parsed/<source>/` is written, and the directory is
-replaced atomically: the new one is staged next to it, the old one moved aside
-and removed only after the rename succeeded.
+`height` and blocks of `{kind, text, bbox, images, confidence}`. Every field the
+engine did not report stays `null` (a block always carries `images`, empty when
+it has none). A bounding box that is not already in `0..1` is converted with the
+page size; a value outside `0..1` by at most `0.005` is treated as a rounding
+error and clamped; every other invalid or degenerate box is dropped and recorded
+in the document's `warnings` with the page, block index, original value and
+reason. Nothing is guessed.
+
+Images are separate files whose names (`page-0001-00.png`) are generated here,
+never taken from the engine. A block lists every image it references, including
+`<img src="...">` inside table or figure HTML and multiple images in one block;
+the HTML is rewritten to the document-relative names. A remote, absolute or
+escaping `src` is removed from the text and recorded as a warning. The writer
+refuses a document that references an image it did not produce, or produces an
+image no block references. Nothing outside `parsed/<source>/` is written, and
+the directory is replaced atomically: the new one is staged next to it, the old
+one moved aside and removed only after the rename succeeded. A `parsed/` or
+`parsed/<source>` that is a symbolic link or junction is refused; `--force`
+rebuilds a document directory whose `document.json` no longer parses.
 
 Pages are parsed and cached in chunks of 40 (`--chunk-pages`). The key is the
 source SHA-256, the page range, the engine version, the lock and model digest and
@@ -288,8 +300,12 @@ re-parses everything. The cache lives in the root's `cache/` and is emptied by
 
 MinerU is installed from the lock compiled into the crate
 (`crates/reinforce-kit/src/engine/mineru.lock`, with the exact reproducing
-command and the one documented exception at the top): it is a universal,
-fully hashed lock installed wheel-only with `--require-hashes --no-build`.
+command and the documented exceptions at the top): it is a universal, fully
+hashed lock installed wheel-only with `--require-hashes --no-build`. The lock is
+resolved with `--exclude-newer 2026-10-06T00:00:00Z`, one week after MinerU
+4.0.10, so every dependency is a version that existed when MinerU was released;
+without it the resolver picks newer packages MinerU cannot use (docvortex 0.7.0
+expects a tuple for `private_ranges` and fails on PDFs with a text layer).
 `jieba` is omitted because PyPI publishes only a source archive and MinerU
 imports it only in its optional doclib full-text index path, where the import is
 guarded; `engine verify` imports that module to prove the omission does not
@@ -299,6 +315,11 @@ bytes, each with its size and SHA-256 compiled in. `engine install` downloads
 them into temporary files and renames a file into place only after its size and
 hash match. `parse` re-hashes every model file before the first chunk; a missing
 or changed file is reported with exit code 3 and nothing tries to download it.
+`engine verify` also reads every `site-packages/*.dist-info/METADATA`, compares
+the names and versions with the ones recorded at install time and with the lock,
+and reports missing, extra or version-changed distributions (a wheel swapped by
+hand inside the environment is damage). The environment records that list when
+it is built; a manual `pip install` inside it makes verification fail.
 
 Every child runs through the runner and the offline sandbox: argv only, no
 shell, a 30-minute deadline per chunk, bounded output, the whole process tree
@@ -310,7 +331,8 @@ and this process verifies and converts it before moving the result into
 `--allow-redirected` is given, and the actual level is recorded in the document.
 
 `--json` prints exactly one object on stdout; progress and human messages go to
-stderr. Exit codes: 0 success, 1 a document whose pages all still need OCR, 2
+stderr. A failing engine keeps the last twelve non-empty stderr lines and names
+the full log file, instead of a single truncated line. Exit codes: 0 success, 1 a document whose pages all still need OCR, 2
 usage errors (unknown engine or parameter, a source outside `sources/`,
 `--ocr-mode` on `text-layer`), 3 environment errors (engine not installed,
 missing model, no sandbox without `--allow-redirected`, an unreadable or

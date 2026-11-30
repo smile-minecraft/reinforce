@@ -168,7 +168,7 @@ fn the_text_layer_document_records_everything_it_knows() {
         "{block}"
     );
     assert_eq!(block["bbox"], Value::Null);
-    assert_eq!(block["image"], Value::Null);
+    assert_eq!(block["images"], json!([]));
     assert_eq!(block["confidence"], Value::Null);
 
     // The cache is inside the root and the second run reads it.
@@ -507,7 +507,7 @@ fn engine_list_install_and_verify_agree_with_doctor() {
         engines[1]["license"]
             .as_str()
             .expect("license")
-            .contains("AGPL"),
+            .contains("LicenseRef-MinerU-Open-Source-License"),
         "{report}"
     );
 
@@ -567,10 +567,49 @@ fn install_fake_mineru(root: &Root) {
     #[cfg(windows)]
     fs::create_dir_all(environment.join("Scripts")).expect("Scripts");
     let lock_sha256 = engine::hex(&Sha256::digest(mineru::LOCK.as_bytes()));
-    let manifest = format!(
-        "format = 1\nname = \"mineru\"\npython = \"{PYTHON}\"\nuv_version = \"0.13.10\"\nlock_sha256 = \"{lock_sha256}\"\npackages = 146\ncreated_at = \"2026-11-30T00:00:00Z\"\n"
-    );
-    fs::write(environment.join("environment.toml"), manifest).expect("manifest");
+    let installed = vec![
+        reinforce_kit::python::InstalledPackage {
+            name: "docvortex".to_owned(),
+            version: "0.5.9".to_owned(),
+        },
+        reinforce_kit::python::InstalledPackage {
+            name: "mineru".to_owned(),
+            version: "4.0.10".to_owned(),
+        },
+    ];
+    let site = if cfg!(windows) {
+        environment.join("Lib").join("site-packages")
+    } else {
+        environment
+            .join("lib")
+            .join(format!("python{}", &PYTHON[..4]))
+            .join("site-packages")
+    };
+    fs::create_dir_all(&site).expect("site-packages");
+    for package in &installed {
+        let dist = site.join(format!("{}-{}.dist-info", package.name, package.version));
+        fs::create_dir_all(&dist).expect("dist-info");
+        fs::write(
+            dist.join("METADATA"),
+            format!("Name: {}\nVersion: {}\n\n", package.name, package.version),
+        )
+        .expect("metadata");
+    }
+    let manifest = reinforce_kit::python::EnvironmentManifest {
+        format: reinforce_kit::python::MANIFEST_FORMAT,
+        name: "mineru".to_owned(),
+        python: PYTHON.to_owned(),
+        uv_version: "0.13.10".to_owned(),
+        lock_sha256: lock_sha256.clone(),
+        packages: 145,
+        installed,
+        created_at: "2026-11-30T00:00:00Z".to_owned(),
+    };
+    fs::write(
+        environment.join("environment.toml"),
+        toml::to_string(&manifest).expect("manifest"),
+    )
+    .expect("manifest");
     fs::write(environment.join("requirements.lock"), mineru::LOCK).expect("lock");
     fs::write(
         environment.join(reinforce_kit::python::interpreter_path()),
@@ -651,8 +690,8 @@ fn the_mineru_engine_runs_the_stand_in_and_materialises_images() {
     );
     assert_eq!(chunk.pages[0].blocks[1].kind, "image");
     assert_eq!(
-        chunk.pages[0].blocks[1].image.as_deref(),
-        Some("images/page-0001-00.png")
+        chunk.pages[0].blocks[1].images,
+        vec!["images/page-0001-00.png".to_owned()]
     );
     let image = chunk
         .images
@@ -689,6 +728,76 @@ fn the_mineru_engine_runs_the_stand_in_and_materialises_images() {
     assert!(
         !message.contains("fake mineru-kit") && !message.contains("asked to fail"),
         "the stand-in must never start when a model is missing: {message}"
+    );
+}
+
+#[test]
+fn the_document_directory_may_not_be_a_link() {
+    let fixture = fixture("parse-link", "linked.pdf", &[Some("page")]);
+    let outside = fixture._directory.path().join("outside-parsed");
+    fs::create_dir_all(&outside).expect("outside");
+    let parsed = fixture.workspace.join("parsed");
+    fs::remove_dir_all(&parsed).expect("remove parsed");
+    support::link_dir(&outside, &parsed);
+    let output = parse(
+        &fixture,
+        &[
+            "sources/linked.pdf",
+            "--engine",
+            "text-layer",
+            "--allow-redirected",
+            "--json",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    let report = stdout_json(&output);
+    assert!(
+        report["errors"][0]["message"]
+            .as_str()
+            .expect("message")
+            .contains("symbolic link"),
+        "{report}"
+    );
+    assert!(
+        fs::read_dir(&outside).expect("outside").next().is_none(),
+        "nothing may be written through the link"
+    );
+    support::unlink_dir(&parsed);
+}
+
+#[test]
+fn force_replaces_a_damaged_document() {
+    let fixture = fixture("parse-force", "damaged.pdf", &[Some("rebuilt page")]);
+    let arguments = [
+        "sources/damaged.pdf",
+        "--engine",
+        "text-layer",
+        "--allow-redirected",
+        "--json",
+    ];
+    assert_eq!(parse(&fixture, &arguments).status.code(), Some(0));
+    fs::write(
+        fixture.workspace.join("parsed/damaged/document.json"),
+        b"{ not a document",
+    )
+    .expect("damage the document");
+    let refused = parse(&fixture, &arguments);
+    assert_eq!(refused.status.code(), Some(3), "{refused:?}");
+    let forced = parse(
+        &fixture,
+        &[
+            "sources/damaged.pdf",
+            "--engine",
+            "text-layer",
+            "--allow-redirected",
+            "--force",
+            "--json",
+        ],
+    );
+    assert_eq!(forced.status.code(), Some(0), "{forced:?}");
+    assert_eq!(
+        document(&fixture, "damaged")["pages"][0]["blocks"][0]["text"],
+        "rebuilt page"
     );
 }
 
@@ -741,9 +850,21 @@ fn image_paths_and_boxes_from_an_engine_are_validated_before_writing() {
     assert!(validate_image_path("images/ok.png").is_ok());
     assert!(validate_image_path("../escape.png").is_err());
     assert!(validate_image_path("images/../../escape.png").is_err());
-    assert!(normalize_bbox([0.1, 0.1, 0.9, 0.9], None, "test").is_ok());
-    assert!(normalize_bbox([10.0, 10.0, 90.0, 90.0], None, "test").is_err());
-    assert!(normalize_bbox([10.0, 10.0, 90.0, 90.0], Some((100.0, 100.0)), "test").is_ok());
+    assert!(
+        normalize_bbox([0.1, 0.1, 0.9, 0.9], None, "test")
+            .0
+            .is_some()
+    );
+    assert!(
+        normalize_bbox([10.0, 10.0, 90.0, 90.0], None, "test")
+            .0
+            .is_none()
+    );
+    assert!(
+        normalize_bbox([10.0, 10.0, 90.0, 90.0], Some((100.0, 100.0)), "test")
+            .0
+            .is_some()
+    );
     // A generated image name ignores the engine's own name entirely.
     assert_eq!(
         reinforce_kit::document::image_file_name(3, 1, "PNG").expect("name"),

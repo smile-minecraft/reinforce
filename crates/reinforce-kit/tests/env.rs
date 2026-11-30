@@ -22,7 +22,7 @@ const FAKE_UV: &[u8] = br#"#!/bin/sh
 case "$1" in
   venv)
     for last; do :; done
-    mkdir -p "$last/bin"
+    mkdir -p "$last/bin" "$last/lib/python3.12/site-packages"
     printf '#!/bin/sh\nexit 0\n' > "$last/bin/python"
     chmod +x "$last/bin/python"
     exit 0

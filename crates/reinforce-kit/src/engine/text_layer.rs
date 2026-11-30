@@ -45,6 +45,8 @@ pub const MAX_PAGES: u32 = 10_000;
 
 const COUNT_TIMEOUT: Duration = Duration::from_secs(120);
 const EXTRACT_TIMEOUT: Duration = Duration::from_secs(600);
+/// The child's JSON report is bounded; a page range never needs more.
+const MAX_REPORT_BYTES: u64 = 64 * 1024 * 1024;
 
 pub struct TextLayer;
 
@@ -137,7 +139,7 @@ impl Engine for TextLayer {
                     kind: "text".to_owned(),
                     text: Some(text.to_owned()),
                     bbox: None,
-                    image: None,
+                    images: Vec::new(),
                     confidence: None,
                 }]
             };
@@ -153,6 +155,7 @@ impl Engine for TextLayer {
             pages,
             images: Vec::new(),
             isolation: output.isolation,
+            warnings: Vec::new(),
         })
     }
 }
@@ -251,6 +254,21 @@ fn run_internal(
     spec.write_paths = vec![staging.path.clone()];
     let outcome = runner::run(root, sandbox, &spec)?;
     require_success(&outcome, label)?;
+    let metadata =
+        fs::symlink_metadata(&output).map_err(|error| Error::io(output.display(), error))?;
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return Err(Error::Environment(format!(
+            "the {label} reader did not write a regular report at {}",
+            output.display()
+        )));
+    }
+    if metadata.len() > MAX_REPORT_BYTES {
+        return Err(Error::Environment(format!(
+            "the {label} report at {} is {} bytes, above the {MAX_REPORT_BYTES}-byte limit",
+            output.display(),
+            metadata.len()
+        )));
+    }
     let text = fs::read_to_string(&output).map_err(|error| Error::io(output.display(), error))?;
     let value: Value = serde_json::from_str(&text).map_err(|error| {
         Error::Environment(format!(

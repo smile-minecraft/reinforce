@@ -26,7 +26,7 @@
 //! is disabled for every package (`--no-build`), and MinerU imports `jieba` only
 //! in the optional doclib full-text index path, where the import is guarded.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -35,7 +35,7 @@ use std::time::Duration;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::document::{self, Block, Chunk, ImageFile, Page};
+use crate::document::{self, Block, Chunk, ImageFile, Page, Warning};
 use crate::engine::{
     self, Descriptor, DownloadStep, Engine, InstallPlan, InstallStep, MODEL_RECORD_FORMAT,
     ModelFile, ModelRecord, PageRange, ParseJob, Probe,
@@ -71,6 +71,10 @@ const PARSE_TIMEOUT: Duration = Duration::from_secs(60 * 30);
 const MAX_REPORT_BYTES: u64 = 256 * 1024 * 1024;
 /// One extracted image is refused above this size.
 const MAX_IMAGE_BYTES: u64 = 128 * 1024 * 1024;
+/// All images of one chunk together are refused above this size.
+const MAX_CHUNK_IMAGE_BYTES: u64 = 512 * 1024 * 1024;
+/// MinerU's archive is refused above this size before it is opened.
+const MAX_ARCHIVE_BYTES: u64 = 1024 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy)]
 pub struct PinnedModel {
@@ -195,8 +199,8 @@ pub const DESCRIPTOR: Descriptor = Descriptor {
     version: "4.0.10",
     summary: "MinerU 4.0.10 for scanned and complex PDFs; runs fully offline",
     homepage: "https://mineru.net/",
-    license: "MinerU Open Source License (AGPL-3.0 based)",
-    license_url: "https://github.com/opendatalab/MinerU",
+    license: "MinerU Open Source License (Apache-2.0 with additional terms; LicenseRef-MinerU-Open-Source-License)",
+    license_url: "https://github.com/opendatalab/MinerU/blob/master/LICENSE.md",
     builtin: false,
     model_license: Some(MODEL_LICENSE),
     model_license_url: Some(MODEL_LICENSE_URL),
@@ -352,11 +356,12 @@ impl Engine for Mineru {
         spec.write_paths = vec![staging.path.clone(), models_dir(job.root).join(".locks")];
         let outcome = runner::run(job.root, job.sandbox, &spec)?;
         require_success(&outcome, range)?;
-        let (pages, images) = convert_archive(&archive, range)?;
+        let (pages, images, warnings) = convert_archive(&archive, range)?;
         Ok(Chunk {
             pages,
             images,
             isolation: outcome.isolation,
+            warnings,
         })
     }
 }
@@ -429,6 +434,13 @@ fn environment_probe(root: &Root, full: bool) -> Probe {
             environment.join(crate::python::LOCK_COPY).display()
         )),
     }
+    // The recorded distribution list must still match site-packages and the
+    // lock: a wheel replaced by hand inside the environment is damage.
+    probe.problems.extend(crate::python::verify_environment(
+        root,
+        DESCRIPTOR.name,
+        LOCK.as_bytes(),
+    ));
     let directory = models_dir(root);
     match engine::read_model_record(&directory) {
         Ok(None) => probe
@@ -611,18 +623,29 @@ pub fn parse_arguments(
     Ok(arguments)
 }
 
+/// The last few non-empty lines of a child's error stream. MinerU prints a rich
+/// traceback whose last line is often a fragment ("object is not an instance of
+/// 'tuple'"), so the surrounding lines are kept too.
+fn stderr_excerpt(text: &str, lines: usize) -> String {
+    let tail: Vec<&str> = text
+        .lines()
+        .map(str::trim_end)
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    let start = tail.len().saturating_sub(lines);
+    tail[start..].join("\n")
+}
+
 fn require_success(outcome: &RunOutcome, range: PageRange) -> Result<()> {
     if outcome.success {
         return Ok(());
     }
-    let detail = outcome
-        .stderr_tail
-        .lines()
-        .rev()
-        .find(|line| !line.trim().is_empty())
-        .map(str::trim)
-        .unwrap_or("no diagnostic")
-        .to_owned();
+    let excerpt = stderr_excerpt(&outcome.stderr_tail, 12);
+    let detail = if excerpt.is_empty() {
+        "no diagnostic".to_owned()
+    } else {
+        excerpt
+    };
     let why = if outcome.timed_out {
         "timed out; the whole process tree was stopped"
     } else if outcome.cancelled {
@@ -632,8 +655,13 @@ fn require_success(outcome: &RunOutcome, range: PageRange) -> Result<()> {
     } else {
         "failed"
     };
+    let log = outcome
+        .log
+        .as_ref()
+        .map(|path| format!("; full log: {}", path.display()))
+        .unwrap_or_default();
     Err(Error::Environment(format!(
-        "MinerU {why} on pages {} (exit {}): {detail}",
+        "MinerU {why} on pages {} (exit {}){log}:\n{detail}",
         range.label(),
         outcome
             .exit_code
@@ -642,28 +670,40 @@ fn require_success(outcome: &RunOutcome, range: PageRange) -> Result<()> {
     )))
 }
 
-/// A block as MinerU reported it, before the images are materialised.
+/// A block as MinerU reported it, before images are materialised.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DraftBlock {
     kind: String,
     text: Option<String>,
     bbox: Option<[f64; 4]>,
-    image_path: Option<String>,
+    /// Engine-relative image references, in the order they appear (including
+    /// `src` attributes inside HTML content).
+    images: Vec<String>,
     confidence: Option<f64>,
 }
 
-/// Converts MinerU's `docvortex.middle` 2.0 document into draft blocks per page.
-/// Nothing is filled in: a field MinerU did not report stays `None`.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct DraftPage {
+    number: u32,
+    width: Option<f64>,
+    height: Option<f64>,
+    blocks: Vec<DraftBlock>,
+}
+
+/// Converts MinerU's `docvortex.middle` 2.0 document into draft pages. Nothing
+/// is filled in: a field MinerU did not report stays `None`, and a box that
+/// cannot be normalised is dropped with a warning.
 pub(crate) fn convert_middle_json(
     value: &Value,
     range: PageRange,
-) -> Result<Vec<(u32, Vec<DraftBlock>)>> {
+) -> Result<(Vec<DraftPage>, Vec<Warning>)> {
     let pages = value
         .get("pages")
         .and_then(Value::as_array)
         .ok_or_else(|| Error::Environment("MinerU returned no `pages` array".to_owned()))?;
     let sizes = page_sizes(value);
     let mut converted = Vec::new();
+    let mut warnings = Vec::new();
     let mut expected = range.first;
     for page in pages {
         let index = page
@@ -691,12 +731,20 @@ pub(crate) fn convert_middle_json(
             .map(|blocks| {
                 blocks
                     .iter()
-                    .map(|block| convert_block(block, number, size))
+                    .enumerate()
+                    .map(|(position, block)| {
+                        convert_block(block, number, position, size, &mut warnings)
+                    })
                     .collect::<Result<Vec<_>>>()
             })
             .transpose()?
             .unwrap_or_default();
-        converted.push((number, blocks));
+        converted.push(DraftPage {
+            number,
+            width: size.map(|(width, _)| width),
+            height: size.map(|(_, height)| height),
+            blocks,
+        });
         expected += 1;
     }
     if expected != range.last + 1 {
@@ -706,10 +754,16 @@ pub(crate) fn convert_middle_json(
             range.label()
         )));
     }
-    Ok(converted)
+    Ok((converted, warnings))
 }
 
-fn convert_block(block: &Value, page: u32, size: Option<(f64, f64)>) -> Result<DraftBlock> {
+fn convert_block(
+    block: &Value,
+    page: u32,
+    position: usize,
+    size: Option<(f64, f64)>,
+    warnings: &mut Vec<Warning>,
+) -> Result<DraftBlock> {
     let kind = block
         .get("type")
         .and_then(Value::as_str)
@@ -733,18 +787,40 @@ fn convert_block(block: &Value, page: u32, size: Option<(f64, f64)>) -> Result<D
                         "page {page}: MinerU block `{kind}` has an invalid bbox {value}"
                     ))
                 })?;
-            Some(document::normalize_bbox(
+            let (bbox, warning) = document::normalize_bbox(
                 raw,
                 size,
-                &format!("page {page} block `{kind}`"),
-            )?)
+                &format!("page {page} block {position} `{kind}`"),
+            );
+            if let Some(reason) = warning {
+                warnings.push(Warning::new(
+                    Some(page),
+                    Some(position),
+                    "bbox",
+                    Some(format!("{raw:?}")),
+                    reason,
+                ));
+            }
+            bbox
         }
     };
+    let text = content_text(block);
+    let mut images = Vec::new();
+    if let Some(path) = image_path_of(block) {
+        images.push(path.to_owned());
+    }
+    if let Some(text) = &text {
+        for value in html_srcs(text) {
+            if !images.contains(&value) {
+                images.push(value);
+            }
+        }
+    }
     Ok(DraftBlock {
         kind,
-        text: content_text(block),
+        text,
         bbox,
-        image_path: image_path_of(block).map(str::to_owned),
+        images,
         confidence: None,
     })
 }
@@ -828,12 +904,129 @@ fn image_path_of(value: &Value) -> Option<&str> {
         .find_map(image_path_of)
 }
 
-/// Reads `middle_json.json` and the referenced images out of the archive
-/// MinerU wrote, and builds the pages of one chunk. Images stay in memory; a
-/// chunk's figures are small compared with the model files and the caller
-/// writes them into the cache and the document.
-pub fn convert_archive(archive: &Path, range: PageRange) -> Result<(Vec<Page>, Vec<ImageFile>)> {
+/// Byte spans of the value inside every `src="..."` or `src='...'` attribute.
+fn html_src_spans(text: &str) -> Vec<(usize, usize, String)> {
+    let bytes = text.as_bytes();
+    let mut spans = Vec::new();
+    let mut index = 0;
+    while index + 4 < bytes.len() {
+        if bytes[index..index + 3].eq_ignore_ascii_case(b"src") {
+            let mut cursor = index + 3;
+            while cursor < bytes.len() && (bytes[cursor] == b' ' || bytes[cursor] == b'\t') {
+                cursor += 1;
+            }
+            if cursor < bytes.len() && bytes[cursor] == b'=' {
+                cursor += 1;
+                while cursor < bytes.len() && (bytes[cursor] == b' ' || bytes[cursor] == b'\t') {
+                    cursor += 1;
+                }
+                if cursor < bytes.len() && (bytes[cursor] == b'"' || bytes[cursor] == b'\'') {
+                    let quote = bytes[cursor];
+                    let start = cursor + 1;
+                    let mut end = start;
+                    while end < bytes.len() && bytes[end] != quote {
+                        end += 1;
+                    }
+                    if end < bytes.len() {
+                        if let Ok(value) = std::str::from_utf8(&bytes[start..end]) {
+                            spans.push((start, end, value.to_owned()));
+                        }
+                        index = end + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        index += 1;
+    }
+    spans
+}
+
+fn html_srcs(text: &str) -> Vec<String> {
+    html_src_spans(text)
+        .into_iter()
+        .map(|(_, _, value)| value)
+        .filter(|value| !value.is_empty())
+        .collect()
+}
+
+/// Replaces accepted image references in HTML with their document paths and
+/// blanks the rest, so no link points outside the document.
+fn rewrite_html_images(
+    text: &str,
+    mapping: &BTreeMap<String, String>,
+    rejected: &mut Vec<String>,
+) -> String {
+    let spans = html_src_spans(text);
+    if spans.is_empty() {
+        return text.to_owned();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut cursor = 0;
+    for (start, end, value) in spans {
+        out.push_str(&text[cursor..start]);
+        match mapping.get(&value) {
+            Some(path) => out.push_str(path),
+            None => {
+                if !rejected.contains(&value) {
+                    rejected.push(value);
+                }
+            }
+        }
+        cursor = end;
+    }
+    out.push_str(&text[cursor..]);
+    out
+}
+
+/// True for a reference that is a relative file path the archive could contain.
+fn safe_engine_image(path: &str) -> bool {
+    if path.is_empty()
+        || path.contains('\\')
+        || path.contains("://")
+        || path.starts_with('/')
+        || path.starts_with("data:")
+        || path.starts_with("file:")
+    {
+        return false;
+    }
+    let candidate = Path::new(path);
+    if candidate.is_absolute() || candidate.has_root() {
+        return false;
+    }
+    !path.split('/').any(|part| part == ".." || part == ".")
+        && document::validate_image_name(
+            candidate
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or(""),
+        )
+        .is_ok()
+}
+
+/// Reads `middle_json.json` and every referenced image out of the archive
+/// MinerU wrote, and builds the pages of one chunk. Images stay in memory; the
+/// caller writes them into the cache and the document.
+pub fn convert_archive(
+    archive: &Path,
+    range: PageRange,
+) -> Result<(Vec<Page>, Vec<ImageFile>, Vec<Warning>)> {
     let file = fs::File::open(archive).map_err(|error| Error::io(archive.display(), error))?;
+    let metadata =
+        fs::symlink_metadata(archive).map_err(|error| Error::io(archive.display(), error))?;
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return Err(Error::Environment(format!(
+            "MinerU's archive at {} is not a regular file",
+            archive.display()
+        )));
+    }
+    if metadata.len() > MAX_ARCHIVE_BYTES {
+        return Err(Error::Environment(format!(
+            "MinerU's archive at {} is {} bytes, above the {MAX_ARCHIVE_BYTES}-byte limit",
+            archive.display(),
+            metadata.len()
+        )));
+    }
     let mut zip = zip::ZipArchive::new(file).map_err(|error| {
         Error::Environment(format!(
             "MinerU did not write a readable archive to {}: {error}",
@@ -844,53 +1037,110 @@ pub fn convert_archive(archive: &Path, range: PageRange) -> Result<(Vec<Page>, V
     let value: Value = serde_json::from_slice(&middle).map_err(|error| {
         Error::Environment(format!("MinerU wrote an invalid middle JSON: {error}"))
     })?;
-    let drafts = convert_middle_json(&value, range)?;
-    let sizes = page_sizes(&value);
-    let mut pages = Vec::with_capacity(drafts.len());
+    let (drafts, mut warnings) = convert_middle_json(&value, range)?;
+
+    // Materialise every referenced image once, with a generated name.
+    let mut mapping: BTreeMap<String, String> = BTreeMap::new();
     let mut images = Vec::new();
-    for (page_number, blocks) in drafts {
-        let size = sizes.get(&page_number).copied().flatten();
-        let mut converted = Vec::with_capacity(blocks.len());
-        let mut image_index = 0usize;
-        for draft in blocks {
-            let image = match &draft.image_path {
-                None => None,
-                Some(path) => {
-                    let extension = Path::new(path)
-                        .extension()
-                        .and_then(|extension| extension.to_str())
-                        .ok_or_else(|| {
-                            Error::Environment(format!(
-                                "page {page_number}: MinerU image `{path}` has no extension"
-                            ))
-                        })?;
-                    let name = document::image_file_name(page_number, image_index, extension)?;
-                    image_index += 1;
-                    let bytes = read_zip_entry(&mut zip, path, MAX_IMAGE_BYTES)?;
-                    images.push(ImageFile {
-                        name: name.clone(),
-                        bytes,
-                    });
-                    Some(format!("{}/{}", document::IMAGE_DIR, name))
+    let mut total_bytes = 0u64;
+    for page in &drafts {
+        let mut index = 0usize;
+        for (position, block) in page.blocks.iter().enumerate() {
+            for reference in &block.images {
+                if mapping.contains_key(reference) {
+                    continue;
                 }
-            };
-            converted.push(Block {
+                if !safe_engine_image(reference) {
+                    warnings.push(Warning::new(
+                        Some(page.number),
+                        Some(position),
+                        "image",
+                        Some(reference.clone()),
+                        "reference is remote, absolute or escapes the archive; removed",
+                    ));
+                    continue;
+                }
+                let extension = Path::new(reference)
+                    .extension()
+                    .and_then(|extension| extension.to_str())
+                    .ok_or_else(|| {
+                        Error::Environment(format!(
+                            "page {}: MinerU image `{reference}` has no extension",
+                            page.number
+                        ))
+                    })?;
+                let name = document::image_file_name(page.number, index, extension)?;
+                index += 1;
+                let bytes = read_zip_entry(&mut zip, reference, MAX_IMAGE_BYTES)?;
+                total_bytes = total_bytes.saturating_add(bytes.len() as u64);
+                if total_bytes > MAX_CHUNK_IMAGE_BYTES {
+                    return Err(Error::Environment(format!(
+                        "MinerU's images for pages {} exceed the {MAX_CHUNK_IMAGE_BYTES}-byte chunk limit",
+                        range.label()
+                    )));
+                }
+                mapping.insert(
+                    reference.clone(),
+                    format!("{}/{}", document::IMAGE_DIR, name),
+                );
+                images.push(ImageFile { name, bytes });
+            }
+        }
+    }
+
+    let mut pages = Vec::with_capacity(drafts.len());
+    for page in drafts {
+        let mut blocks = Vec::with_capacity(page.blocks.len());
+        for (position, draft) in page.blocks.into_iter().enumerate() {
+            let mut rejected = Vec::new();
+            let text = draft
+                .text
+                .map(|text| rewrite_html_images(&text, &mapping, &mut rejected));
+            for value in rejected {
+                warnings.push(Warning::new(
+                    Some(page.number),
+                    Some(position),
+                    "image",
+                    Some(value),
+                    "reference is remote, absolute or escapes the archive; removed",
+                ));
+            }
+            let mut referenced = Vec::new();
+            for reference in &draft.images {
+                if let Some(path) = mapping.get(reference) {
+                    if !referenced.contains(path) {
+                        referenced.push(path.clone());
+                    }
+                }
+            }
+            blocks.push(Block {
                 kind: draft.kind,
-                text: draft.text,
+                text,
                 bbox: draft.bbox,
-                image,
+                images: referenced,
                 confidence: draft.confidence,
             });
         }
         pages.push(Page {
-            page: page_number,
-            width: size.map(|(width, _)| width),
-            height: size.map(|(_, height)| height),
+            page: page.number,
+            width: page.width,
+            height: page.height,
             needs_ocr: false,
-            blocks: converted,
+            blocks,
         });
     }
-    Ok((pages, images))
+    // The same reference can be rejected once while materialising and once
+    // while rewriting the text; record it once.
+    let mut seen = BTreeSet::new();
+    warnings.retain(|warning| {
+        seen.insert((
+            warning.page,
+            warning.block,
+            warning.field.clone(),
+            warning.value.clone(),
+        ))
+    });
+    Ok((pages, images, warnings))
 }
 
 fn read_zip_entry<R: Read + std::io::Seek>(
@@ -914,10 +1164,19 @@ fn read_zip_entry<R: Read + std::io::Seek>(
             entry.size()
         )));
     }
+    // The declared size is untrusted: read at most one byte past the limit and
+    // fail if the stream is longer.
     let mut bytes = Vec::with_capacity(entry.size().min(limit) as usize);
     entry
+        .by_ref()
+        .take(limit + 1)
         .read_to_end(&mut bytes)
         .map_err(|error| Error::Environment(format!("cannot read MinerU's `{name}`: {error}")))?;
+    if bytes.len() as u64 > limit {
+        return Err(Error::Environment(format!(
+            "MinerU's `{name}` exceeds the {limit}-byte limit"
+        )));
+    }
     Ok(bytes)
 }
 
@@ -993,6 +1252,28 @@ mod tests {
         })
     }
 
+    fn archive(directory: &Path, middle: &Value, images: &[(&str, &[u8])]) -> PathBuf {
+        let path = directory.join("middle.zip");
+        let file = fs::File::create(&path).expect("create archive");
+        let mut writer = zip::ZipWriter::new(file);
+        writer
+            .start_file("middle_json.json", zip::write::SimpleFileOptions::default())
+            .expect("start");
+        std::io::Write::write_all(
+            &mut writer,
+            serde_json::to_string(middle).unwrap().as_bytes(),
+        )
+        .expect("write");
+        for (name, bytes) in images {
+            writer
+                .start_file(*name, zip::write::SimpleFileOptions::default())
+                .expect("start");
+            std::io::Write::write_all(&mut writer, bytes).expect("write");
+        }
+        writer.finish().expect("finish");
+        path
+    }
+
     #[test]
     fn the_embedded_lock_is_complete_and_documents_its_exception() {
         let packages =
@@ -1006,8 +1287,13 @@ mod tests {
         );
         assert!(LOCK.contains("--no-emit-package jieba"));
         assert!(LOCK.contains("uv pip compile --universal"));
+        assert!(LOCK.contains("--exclude-newer 2026-10-06T00:00:00Z"));
         assert!(LOCK.contains("--require-hashes --no-build"));
         assert!(LOCK.contains("doclib/core/fts.py"));
+        assert!(
+            LOCK.contains("docvortex==0.5."),
+            "the lock must stay on the docvortex line that MinerU 4.0.10 supports"
+        );
     }
 
     #[test]
@@ -1052,25 +1338,30 @@ mod tests {
     #[test]
     fn middle_json_is_converted_without_inventing_fields() {
         let range = PageRange::new(1, 2).expect("range");
-        let pages = convert_middle_json(&sample(), range).expect("converted");
+        let (pages, warnings) = convert_middle_json(&sample(), range).expect("converted");
+        assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(pages.len(), 2);
-        let (number, blocks) = &pages[0];
-        assert_eq!(*number, 1);
-        assert_eq!(blocks.len(), 3);
-        assert_eq!(blocks[0].kind, "paragraph_title");
-        assert_eq!(blocks[0].text.as_deref(), Some("臨床護理模擬試題 第1頁"));
+        let page = &pages[0];
+        assert_eq!(page.number, 1);
+        assert_eq!(page.width, Some(595.2));
+        assert_eq!(page.blocks.len(), 3);
+        assert_eq!(page.blocks[0].kind, "paragraph_title");
         assert_eq!(
-            blocks[1].text.as_deref(),
+            page.blocks[0].text.as_deref(),
+            Some("臨床護理模擬試題 第1頁")
+        );
+        assert_eq!(
+            page.blocks[1].text.as_deref(),
             Some("靜脈注射藥物外滲時，最優先的處置為何？")
         );
-        assert_eq!(blocks[2].kind, "image");
-        assert_eq!(blocks[2].text.as_deref(), Some("圖一"));
+        assert_eq!(page.blocks[2].kind, "image");
+        assert_eq!(page.blocks[2].text.as_deref(), Some("圖一"));
         assert_eq!(
-            blocks[2].image_path.as_deref(),
-            Some("images/page_0_image_1.jpg")
+            page.blocks[2].images,
+            vec!["images/page_0_image_1.jpg".to_owned()]
         );
-        assert!(blocks.iter().all(|block| block.confidence.is_none()));
-        assert!(pages[1].1.is_empty());
+        assert!(page.blocks.iter().all(|block| block.confidence.is_none()));
+        assert!(pages[1].blocks.is_empty());
     }
 
     #[test]
@@ -1080,52 +1371,120 @@ mod tests {
     }
 
     #[test]
-    fn a_bbox_in_page_units_is_normalised_and_a_broken_one_is_refused() {
+    fn bbox_rounding_errors_are_clamped_and_broken_boxes_dropped_with_warnings() {
+        let mut value = sample();
+        value["pages"][0]["blocks"] = serde_json::json!([
+            {
+                "type": "text",
+                "index": 0,
+                "bbox": [-0.002, 0.1, 1.003, 0.4],
+                "content": [{"type": "text", "content": "clamped"}]
+            },
+            {
+                "type": "text",
+                "index": 1,
+                "bbox": [59.52, 84.19, 297.6, 336.76],
+                "content": [{"type": "text", "content": "page units"}]
+            },
+            {
+                "type": "text",
+                "index": 2,
+                "bbox": [0.5, 0.5, 0.5, 0.6],
+                "content": [{"type": "text", "content": "degenerate"}]
+            }
+        ]);
+        let (pages, warnings) =
+            convert_middle_json(&value, PageRange::new(1, 2).expect("range")).expect("converted");
+        let blocks = &pages[0].blocks;
+        assert_eq!(blocks[0].bbox, Some([0.0, 0.1, 1.0, 0.4]));
+        assert!((blocks[1].bbox.expect("converted")[0] - 0.1).abs() < 1e-9);
+        assert_eq!(blocks[2].bbox, None);
+        assert_eq!(warnings.len(), 3, "{warnings:?}");
+        assert!(warnings.iter().any(|warning| warning.field == "bbox"
+            && warning.value.as_deref() == Some("[-0.002, 0.1, 1.003, 0.4]")));
+        assert!(warnings.iter().any(|warning| warning.block == Some(2)));
+    }
+
+    #[test]
+    fn html_images_are_materialised_rewritten_and_bounded() {
         let mut value = sample();
         value["pages"][0]["blocks"] = serde_json::json!([{
-            "type": "text",
+            "type": "table",
             "index": 0,
-            "bbox": [59.52, 84.19, 297.6, 336.76],
-            "content": [{"type": "text", "content": "x"}]
+            "bbox": [0.1, 0.1, 0.9, 0.9],
+            "content": "<table><tr><td><img src=\"images/page_0_table_image_2_1.jpg\"/></td>                        <td><img src=\"images/page_0_table_image_2_2.jpg\"/></td>                        <td><img src=\"https://example.com/x.png\"/></td>                        <td><img src=\"../escape.png\"/></td></tr></table>"
         }]);
-        let pages =
-            convert_middle_json(&value, PageRange::new(1, 2).expect("range")).expect("normalised");
-        let bbox = pages[0].1[0].bbox.expect("bbox");
-        assert!((bbox[0] - 0.1).abs() < 1e-9, "{bbox:?}");
-        assert!((bbox[3] - 0.4).abs() < 1e-9, "{bbox:?}");
+        let directory = tempfile::tempdir().expect("temp dir");
+        let path = archive(
+            directory.path(),
+            &value,
+            &[
+                ("images/page_0_table_image_2_1.jpg", b"one"),
+                ("images/page_0_table_image_2_2.jpg", b"two"),
+            ],
+        );
+        let (pages, images, warnings) =
+            convert_archive(&path, PageRange::new(1, 2).expect("range")).expect("converted");
+        assert_eq!(images.len(), 2);
+        assert_eq!(images[0].name, "page-0001-00.jpg");
+        assert_eq!(images[1].name, "page-0001-01.jpg");
+        assert_eq!(images[0].bytes, b"one");
+        let text = pages[0].blocks[0].text.as_deref().expect("text");
+        assert!(text.contains("images/page-0001-00.jpg"), "{text}");
+        assert!(text.contains("images/page-0001-01.jpg"), "{text}");
+        assert!(!text.contains("page_0_table_image"), "{text}");
+        assert!(!text.contains("example.com"), "remote src removed: {text}");
+        assert!(
+            !text.contains("escape.png"),
+            "traversal src removed: {text}"
+        );
+        assert_eq!(
+            pages[0].blocks[0].images,
+            vec![
+                "images/page-0001-00.jpg".to_owned(),
+                "images/page-0001-01.jpg".to_owned()
+            ]
+        );
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
+        assert!(warnings.iter().all(|warning| warning.field == "image"));
+    }
 
-        let mut broken = sample();
-        broken["pages"][0]["blocks"] = serde_json::json!([{
-            "type": "text",
-            "index": 0,
-            "bbox": [-5.0, 0.0, 2.0, 0.5],
-            "content": "x"
-        }]);
-        assert!(convert_middle_json(&broken, PageRange::new(1, 2).expect("range")).is_err());
+    #[test]
+    fn an_entry_longer_than_the_limit_is_refused() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let path = archive(directory.path(), &sample(), &[("big.bin", b"0123456789")]);
+        let file = fs::File::open(&path).expect("open");
+        let mut zip = zip::ZipArchive::new(file).expect("zip");
+        assert!(read_zip_entry(&mut zip, "big.bin", 10).is_ok());
+        assert!(read_zip_entry(&mut zip, "big.bin", 9).is_err());
     }
 
     #[test]
     fn only_local_parse_arguments_are_built() {
+        let base = std::env::temp_dir().join("reinforce-kit-parse-test");
+        let source = base.join("sources").join("exam.pdf");
+        let zip = base.join("run").join("middle.zip");
         let range = PageRange::new(3, 7).expect("range");
         let parameters =
             parse_parameters(&BTreeMap::from([("ocr_mode".to_owned(), "ocr".to_owned())]))
                 .expect("parameters");
-        let arguments = parse_arguments(
-            Path::new("/workspace/sources/exam.pdf"),
-            Path::new("/root/tmp/run/middle.zip"),
-            range,
-            &parameters,
-        )
-        .expect("arguments");
+        let arguments = parse_arguments(&source, &zip, range, &parameters).expect("arguments");
         let joined = arguments.join(" ");
-        assert!(joined.starts_with("parse /workspace/sources/exam.pdf"));
-        assert!(joined.contains("--output /root/tmp/run/middle.zip"));
+        assert!(
+            joined.starts_with(&format!("parse {}", source.display())),
+            "{joined}"
+        );
+        assert!(
+            joined.contains(&format!("--output {}", zip.display())),
+            "{joined}"
+        );
         assert!(joined.contains("--format zip"));
         assert!(joined.contains("--tier basic"));
         assert!(joined.contains("--ocr-mode ocr"));
         assert!(joined.contains("--pages 3-7"));
         assert!(!joined.contains("--remote"));
         assert!(engine::reject_remote(&arguments).is_ok());
+        assert!(parse_arguments(Path::new("relative.pdf"), &zip, range, &parameters).is_err());
     }
 
     #[test]
@@ -1147,41 +1506,6 @@ mod tests {
     }
 
     #[test]
-    fn the_archive_is_read_and_images_are_materialised() {
-        let directory = tempfile::tempdir().expect("temp dir");
-        let archive = directory.path().join("middle.zip");
-        let file = fs::File::create(&archive).expect("create archive");
-        let mut writer = zip::ZipWriter::new(file);
-        writer
-            .start_file("middle_json.json", zip::write::SimpleFileOptions::default())
-            .expect("start");
-        std::io::Write::write_all(
-            &mut writer,
-            serde_json::to_string(&sample()).unwrap().as_bytes(),
-        )
-        .expect("write");
-        writer
-            .start_file(
-                "images/page_0_image_1.jpg",
-                zip::write::SimpleFileOptions::default(),
-            )
-            .expect("start");
-        std::io::Write::write_all(&mut writer, b"jpeg bytes").expect("write");
-        writer.finish().expect("finish");
-
-        let (pages, images) =
-            convert_archive(&archive, PageRange::new(1, 2).expect("range")).expect("converted");
-        assert_eq!(images.len(), 1);
-        assert_eq!(images[0].name, "page-0001-00.jpg");
-        assert_eq!(images[0].bytes, b"jpeg bytes");
-        assert_eq!(
-            pages[0].blocks[2].image.as_deref(),
-            Some("images/page-0001-00.jpg")
-        );
-        assert_eq!(pages[0].width, Some(595.2));
-    }
-
-    #[test]
     fn a_missing_middle_json_is_an_error() {
         let directory = tempfile::tempdir().expect("temp dir");
         let archive = directory.path().join("empty.zip");
@@ -1190,5 +1514,33 @@ mod tests {
         let error = convert_archive(&archive, PageRange::new(1, 1).expect("range"))
             .expect_err("missing middle json");
         assert!(error.to_string().contains("middle_json.json"), "{error}");
+    }
+
+    #[test]
+    fn stderr_excerpts_keep_the_last_lines() {
+        let text = "line one\nline two\n\nlast line\n";
+        assert_eq!(stderr_excerpt(text, 2), "line two\nlast line");
+        assert_eq!(stderr_excerpt(text, 10), "line one\nline two\nlast line");
+        assert_eq!(stderr_excerpt("", 3), "");
+    }
+
+    #[test]
+    fn the_archive_is_read_and_images_are_materialised() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let path = archive(
+            directory.path(),
+            &sample(),
+            &[("images/page_0_image_1.jpg", b"jpeg bytes")],
+        );
+        let (pages, images, _warnings) =
+            convert_archive(&path, PageRange::new(1, 2).expect("range")).expect("converted");
+        assert_eq!(images.len(), 1);
+        assert_eq!(images[0].name, "page-0001-00.jpg");
+        assert_eq!(images[0].bytes, b"jpeg bytes");
+        assert_eq!(
+            pages[0].blocks[2].images,
+            vec!["images/page-0001-00.jpg".to_owned()]
+        );
+        assert_eq!(pages[0].width, Some(595.2));
     }
 }
