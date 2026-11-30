@@ -1,16 +1,4 @@
-import {
-  ArrowLeft,
-  Check,
-  CheckCircle2,
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  ChevronUp,
-  FileText,
-  Lock,
-  MessageSquareWarning,
-  XCircle,
-} from 'lucide-react'
+import { ArrowLeft, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Lock, XCircle } from 'lucide-react'
 import {
   useCallback,
   useEffect,
@@ -31,6 +19,7 @@ import {
 } from '../api/hooks/useProposals'
 import type { ValidationReport } from '../api/types'
 import { AnchorSourceViewer } from '../components/AnchorSourceViewer'
+import { EmptyState, Notice } from '../components/Notice'
 import { OperationPreviewCard } from '../triage/OperationPreviewCard'
 import { OperationTextEditor } from '../triage/OperationTextEditor'
 import { PinCalibrationBlock } from '../triage/PinCalibrationBlock'
@@ -309,49 +298,36 @@ function TriageDetailWorkspace({
     : null
 
   return (
-    <div className="mx-auto max-w-7xl space-y-4 px-4 py-4 sm:px-6 lg:py-6">
-      {/* Top workbench bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface px-4 py-3">
-        <div className="flex min-w-0 items-center gap-3">
-          <Link
-            to="/triage"
-            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-border bg-canvas text-ink-muted hover:bg-subtle hover:text-ink"
-            aria-label={t('common.back')}
-          >
-            <ArrowLeft className="h-4 w-4" />
+    <div className="mx-auto max-w-7xl space-y-5 px-4 pt-5 sm:px-6 lg:pt-8">
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex min-w-0 items-start gap-1">
+          <Link to="/triage" className="rf-icon-btn -ml-2" aria-label={t('common.back')}>
+            <ArrowLeft className="h-5 w-5" />
           </Link>
           <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="truncate text-base font-semibold text-ink">
-                {getProposalSummaryTitle(proposal)}
-              </h1>
+            <h1 className="text-xl font-semibold tracking-tight text-ink">
+              {getProposalSummaryTitle(proposal)}
+            </h1>
+            <p className="rf-meta mt-0.5">
               <span
-                className={`rounded-md px-2 py-0.5 text-xs font-medium ${
+                className={`font-medium ${
                   proposal.status === 'pending'
-                    ? 'bg-warn-soft text-warn'
+                    ? 'text-warn'
                     : proposal.status === 'approved'
-                      ? 'bg-ok-soft text-ok'
-                      : 'bg-bad-soft text-bad'
+                      ? 'text-ok'
+                      : 'text-bad'
                 }`}
               >
                 {t(`triage.status.${proposal.status}`)}
               </span>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
               <span>{t('triage.submittedBy', { actor: proposal.submitted_by })}</span>
-              <span>· {formatShortTimestamp(proposal.updated_at)}</span>
-              {pendingIndex >= 0 && (
-                <span>
-                  · {t('triage.queueProgress', { current: pendingIndex + 1, total: pendingList.length })}
-                </span>
-              )}
-            </div>
+              <span>{formatShortTimestamp(proposal.updated_at)}</span>
+            </p>
           </div>
         </div>
 
-        {/* Queue prev / next */}
         {pendingList.length > 1 && (
-          <div className="flex items-center gap-1.5">
+          <div className="flex shrink-0 items-center">
             <button
               type="button"
               disabled={!prevPendingId}
@@ -359,10 +335,23 @@ function TriageDetailWorkspace({
                 prevPendingId && void navigate(`/triage/${encodeURIComponent(prevPendingId)}`)
               }
               aria-label={t('triage.prevProposal')}
-              className="flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-border bg-canvas text-ink hover:bg-subtle disabled:opacity-40"
+              className="rf-icon-btn"
             >
-              <ChevronLeft className="h-4 w-4" />
+              <ChevronLeft className="h-5 w-5" />
             </button>
+            {pendingIndex >= 0 && (
+              <span className="text-sm text-ink-muted tabular-nums">
+                <span className="sr-only">
+                  {t('triage.queueProgress', {
+                    current: pendingIndex + 1,
+                    total: pendingList.length,
+                  })}
+                </span>
+                <span aria-hidden="true">
+                  {pendingIndex + 1} / {pendingList.length}
+                </span>
+              </span>
+            )}
             <button
               type="button"
               disabled={!nextPendingId}
@@ -370,50 +359,31 @@ function TriageDetailWorkspace({
                 nextPendingId && void navigate(`/triage/${encodeURIComponent(nextPendingId)}`)
               }
               aria-label={t('triage.nextProposal')}
-              className="flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-border bg-canvas text-ink hover:bg-subtle disabled:opacity-40"
+              className="rf-icon-btn"
             >
-              <ChevronRight className="h-4 w-4" />
+              <ChevronRight className="h-5 w-5" />
             </button>
           </div>
         )}
       </div>
 
-      {toast && (
-        <div className="flex items-center gap-2 rounded-xl border border-ok/40 bg-ok-soft px-4 py-2.5 text-sm font-medium text-ok">
-          <CheckCircle2 className="h-4 w-4 shrink-0" />
-          <span>{toast}</span>
-        </div>
-      )}
-
-      {actionError && !rejectOpen && (
-        <div role="alert" className="rounded-xl border border-bad/40 bg-bad-soft px-4 py-3 text-sm text-bad">
-          {actionError}
-        </div>
-      )}
+      {toast && <Notice tone="ok">{toast}</Notice>}
+      {actionError && !rejectOpen && <Notice tone="bad">{actionError}</Notice>}
 
       <ValidationBanner report={validationReport} onSelectOperation={jumpToOperation} />
 
       {/* Split-pane Workbench: Stacked on mobile, Side-by-side on lg+ */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] lg:items-start">
-        {/* LEFT / TOP: Source Anchor Pane */}
-        <section className="rounded-xl border border-border bg-surface lg:sticky lg:top-6 lg:flex lg:max-h-[calc(100dvh-3rem)] lg:flex-col">
-          <div className="flex items-center justify-between border-b border-border px-4 py-3">
-            <div className="flex items-center gap-2 text-sm font-semibold text-ink">
-              <FileText className="h-4 w-4 text-accent" />
-              <h2>{t('triage.sourcePane')}</h2>
-              {anchorCtx.anchorIds.length > 0 && (
-                <span className="rounded bg-subtle px-1.5 py-0.5 font-mono text-xs text-ink-muted">
-                  {anchorCtx.anchorIds.length}
-                </span>
-              )}
-            </div>
-
+      <div className="grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] lg:items-start">
+        <section className="lg:sticky lg:top-6 lg:flex lg:max-h-[calc(100dvh-3rem)] lg:flex-col">
+          <div className="flex min-h-11 items-center justify-between gap-2">
+            <h2 className="text-base font-semibold text-ink">{t('triage.sourcePane')}</h2>
             <button
               type="button"
+              aria-expanded={mobileSourceOpen}
               onClick={() => setMobileSourceOpen((v) => !v)}
-              className="inline-flex min-h-10 items-center gap-1 rounded-lg border border-border px-2.5 text-xs font-medium text-ink-muted hover:bg-subtle lg:hidden"
+              className="rf-btn rf-btn-ghost lg:hidden"
             >
-              <span>{t('triage.toggleSourcePane')}</span>
+              {t('triage.toggleSourcePane')}
               {mobileSourceOpen ? (
                 <ChevronUp className="h-4 w-4" />
               ) : (
@@ -423,33 +393,27 @@ function TriageDetailWorkspace({
           </div>
 
           <div
-            className={`${mobileSourceOpen ? 'block' : 'hidden'} overflow-y-auto p-4 lg:block`}
+            className={`${mobileSourceOpen ? 'block' : 'hidden'} rf-pane-scroll overflow-y-auto pt-2 lg:block`}
           >
             {anchorCtx.anchorIds.length === 0 ? (
-              <div className="rounded-lg border border-dashed border-border bg-subtle/30 p-8 text-center text-sm text-ink-muted">
-                {t('triage.noAnchorInProposal')}
-              </div>
+              <EmptyState>{t('triage.noAnchorInProposal')}</EmptyState>
             ) : (
-              <div className="space-y-3">
+              <div className="space-y-4">
                 {anchorCtx.anchorIds.length > 1 && (
-                  <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="flex flex-wrap gap-1.5">
                     {anchorCtx.anchorIds.map((aid, idx) => (
                       <button
                         key={aid}
                         type="button"
+                        aria-pressed={activeAnchorId === aid}
                         onClick={() => setSelectedAnchorId(aid)}
-                        className={`min-h-10 rounded-lg border px-3 text-xs font-medium transition-colors ${
-                          activeAnchorId === aid
-                            ? 'border-accent bg-accent-soft text-accent'
-                            : 'border-border bg-canvas text-ink-muted hover:bg-subtle hover:text-ink'
-                        }`}
+                        className="rf-chip"
                       >
-                        {t('triage.sourceAnchorIndex', { index: idx + 1 })}
+                        {t('reading.sourceAnchorNo', { no: idx + 1 })}
                       </button>
                     ))}
                   </div>
                 )}
-
                 <AnchorSourceViewer
                   anchorId={activeAnchorId}
                   inlineAnchor={activeAnchor}
@@ -465,20 +429,14 @@ function TriageDetailWorkspace({
         {/* RIGHT / BOTTOM: Staged Draft & Review Actions */}
         <section className="space-y-4">
           {!isPendingProposal && (
-            <div className="rounded-xl border border-border bg-subtle/60 p-4 text-sm text-ink-muted">
-              <div>
-                {t('triage.alreadyReviewed', { status: t(`triage.status.${proposal.status}`) })}
-              </div>
+            <Notice tone={proposal.status === 'rejected' ? 'bad' : 'info'}>
+              {t('triage.alreadyReviewed', { status: t(`triage.status.${proposal.status}`) })}
               {proposal.review_note && (
-                <div className="mt-2 flex items-start gap-2 rounded-lg bg-bad-soft p-3 text-xs text-bad">
-                  <MessageSquareWarning className="mt-0.5 h-4 w-4 shrink-0" />
-                  <div>
-                    <span className="font-semibold">{t('triage.reviewNote')}: </span>
-                    {proposal.review_note}
-                  </div>
-                </div>
+                <p className="mt-1">
+                  {t('triage.reviewNote')}：{proposal.review_note}
+                </p>
               )}
-            </div>
+            </Notice>
           )}
 
           {/* Swipeable draft container */}
@@ -487,7 +445,7 @@ function TriageDetailWorkspace({
             onPointerMove={handleSwipePointerMove}
             onPointerUp={handleSwipePointerEnd}
             onPointerCancel={handleSwipePointerEnd}
-            className="relative space-y-4"
+            className="relative space-y-10"
             style={{
               transform: swipeDx !== 0 ? `translate3d(${swipeDx}px, 0, 0)` : undefined,
               transition: swipeDx === 0 ? 'transform 180ms ease-out' : undefined,
@@ -553,61 +511,51 @@ function TriageDetailWorkspace({
               )
             })}
           </div>
-
-          {/* Sticky Decision Bar */}
-          {isPendingProposal && canReview && (
-            <div
-              data-no-swipe="true"
-              className="sticky bottom-16 z-20 rounded-xl border border-border bg-surface/95 p-4 shadow-lg backdrop-blur lg:bottom-4"
-            >
-              <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
-                <label className="inline-flex min-h-11 cursor-pointer items-center gap-2.5 text-sm text-ink select-none">
-                  <input
-                    type="checkbox"
-                    checked={promoteVerified}
-                    onChange={(e) => onPromoteVerifiedChange(e.target.checked)}
-                    className="h-5 w-5 rounded border-border accent-accent"
-                  />
-                  <span>{t('triage.promoteVerified')}</span>
-                </label>
-
-                <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">
-                  <button
-                    type="button"
-                    disabled={isBusy}
-                    onClick={() => {
-                      setActionError(null)
-                      setRejectOpen(true)
-                    }}
-                    className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-lg border border-bad/40 bg-bad-soft px-4 text-sm font-medium text-bad hover:bg-bad hover:text-white disabled:opacity-45 sm:flex-initial"
-                  >
-                    <XCircle className="h-4 w-4" />
-                    <span>{t('triage.reject')}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={isBusy}
-                    onClick={() => void handleApprove()}
-                    className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-lg bg-ok px-5 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-45 sm:flex-initial"
-                  >
-                    <CheckCircle2 className="h-4 w-4" />
-                    <span>
-                      {approveMutation.isPending ? t('triage.approving') : t('triage.approve')}
-                    </span>
-                    <kbd className="hidden rounded bg-white/20 px-1.5 py-0.5 font-mono text-xs sm:inline">
-                      {t('triage.approveShortcut')}
-                    </kbd>
-                  </button>
-                </div>
-              </div>
-              <p className="mt-2 text-center text-xs text-ink-muted sm:text-left">
-                {t('triage.swipeHint')}
-              </p>
-            </div>
-          )}
         </section>
       </div>
+
+      {isPendingProposal && canReview && (
+        <div
+          data-no-swipe="true"
+          className="pb-safe sticky bottom-0 z-20 -mx-4 border-t border-border bg-surface px-4 pt-3 sm:-mx-6 sm:px-6"
+        >
+          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+            <label className="inline-flex min-h-11 cursor-pointer items-center gap-2.5 text-sm text-ink select-none">
+              <input
+                type="checkbox"
+                checked={promoteVerified}
+                onChange={(e) => onPromoteVerifiedChange(e.target.checked)}
+                className="h-4 w-4 accent-accent"
+              />
+              {t('triage.promoteVerified')}
+            </label>
+
+            <div className="flex gap-2">
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => {
+                  setActionError(null)
+                  setRejectOpen(true)
+                }}
+                className="rf-btn rf-btn-quiet flex-1 text-bad sm:flex-initial"
+              >
+                {t('triage.reject')}
+              </button>
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => void handleApprove()}
+                title={t('triage.swipeHint')}
+                className="rf-btn rf-btn-primary min-w-28 flex-1 sm:flex-initial"
+              >
+                {approveMutation.isPending ? t('triage.approving') : t('triage.approve')}
+              </button>
+            </div>
+          </div>
+          <p className="mt-1 text-xs text-ink-muted">{t('triage.swipeHint')}</p>
+        </div>
+      )}
 
       <RejectModal
         open={rejectOpen}

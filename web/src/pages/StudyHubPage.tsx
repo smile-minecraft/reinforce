@@ -1,14 +1,4 @@
-import {
-  CheckSquare,
-  Clock,
-  FileSpreadsheet,
-  Flame,
-  FolderOpen,
-  Layers,
-  Play,
-  CalendarCheck,
-  Timer,
-} from 'lucide-react'
+import { CalendarCheck, FileSpreadsheet, Flame, Layers, Play, Timer, X } from 'lucide-react'
 import { useMemo, useState, type ComponentType } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ApiError } from '../api/client'
@@ -18,6 +8,8 @@ import { useExamSets } from '../api/hooks/useQuestions'
 import { useCreateSession, useWeaknessReport } from '../api/hooks/useStudySession'
 import { useSubjectGroups } from '../api/hooks/useSubjectGroups'
 import type { CreateSessionRequest, SessionMode } from '../api/types'
+import { Notice } from '../components/Notice'
+import { PageHeader } from '../components/PageHeader'
 import { SubjectGroupTree } from '../components/SubjectGroupTree'
 import { saveSessionConfig } from '../study/sessionConfig'
 import { RightSidebarSlot } from '../workspace/WorkspaceContext'
@@ -33,7 +25,11 @@ const MODES: Array<{ id: SessionMode; icon: ComponentType<{ className?: string }
 ]
 
 const PRACTICAL_PRESETS = [15, 30, 45, 60, 120]
-const PIN_RADII = [0.04, 0.06, 0.08]
+const PIN_RADII = [
+  { value: 0.04, key: 'strict' },
+  { value: 0.06, key: 'normal' },
+  { value: 0.08, key: 'loose' },
+] as const
 
 export function StudyHubPage({ defaultMode }: { defaultMode?: SessionMode }) {
   const { t } = useTranslation()
@@ -47,7 +43,7 @@ export function StudyHubPage({ defaultMode }: { defaultMode?: SessionMode }) {
   const [totalTimeMins, setTotalTimeMins] = useState('')
   const [selectedCardIds, setSelectedCardIds] = useState<string[]>([])
   const [secondsPerQuestion, setSecondsPerQuestion] = useState(30)
-  const [pinRadius, setPinRadius] = useState(0.06)
+  const [pinRadius, setPinRadius] = useState<number>(0.06)
   const [affectsScheduling, setAffectsScheduling] = useState(true)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
@@ -166,7 +162,7 @@ export function StudyHubPage({ defaultMode }: { defaultMode?: SessionMode }) {
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       {/* Right Sidebar: Pick a single nested Subject Group for the exam */}
       <RightSidebarSlot>
-        <div className="rf-pane-scroll flex-1 overflow-y-auto p-3.5">
+        <div className="rf-pane-scroll flex-1 overflow-y-auto p-3">
           <SubjectGroupTree
             groups={subjectGroups}
             availableSubjects={availableSubjects}
@@ -190,342 +186,304 @@ export function StudyHubPage({ defaultMode }: { defaultMode?: SessionMode }) {
         </div>
       </RightSidebarSlot>
 
-      <div className="rf-pane-scroll flex-1 overflow-y-auto px-5 py-6 sm:px-8">
-        <div className="mx-auto max-w-4xl space-y-6">
-          <header className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <h1 className="text-2xl font-semibold tracking-tight text-ink">{t('study.title')}</h1>
-              <p className="mt-1 text-sm text-ink-muted">{t('study.subtitle')}</p>
-            </div>
-
-            {activeGroup && (
-              <div className="inline-flex items-center gap-2 rounded-full border border-accent/40 bg-accent-soft px-3.5 py-1.5 text-xs font-medium text-accent">
-                <FolderOpen className="h-3.5 w-3.5" />
-                <span>{activeGroup.name}</span>
-                {groupSubjects && groupSubjects.length > 0 && (
-                  <span className="opacity-75">({groupSubjects.join(', ')})</span>
-                )}
-              </div>
-            )}
-          </header>
-
-          {/* Mode Selector Grid */}
-          <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
-            {MODES.map(({ id, icon: Icon }) => {
-              const active = mode === id
-              return (
+      <div className="rf-pane-scroll flex-1 overflow-y-auto">
+        <form
+          onSubmit={(event) => {
+            event.preventDefault()
+            void handleStart()
+          }}
+          className="rf-page space-y-6"
+        >
+          <PageHeader
+            title={t('study.title')}
+            description={
+              activeGroup
+                ? t('study.groupScope', { name: activeGroup.name })
+                : t('study.subtitle')
+            }
+            actions={
+              activeGroup && (
                 <button
-                  key={id}
                   type="button"
-                  onClick={() => {
-                    setMode(id)
-                    setErrorMsg(null)
-                  }}
-                  aria-pressed={active}
-                  className={`flex min-h-20 flex-col items-start justify-between rounded-xl border p-3.5 text-left transition-colors ${
-                    active
-                      ? 'border-accent bg-accent-soft text-accent'
-                      : 'border-border bg-canvas/50 text-ink hover:border-accent/50 hover:bg-surface'
-                  }`}
+                  onClick={() => setSelectedGroupId(null)}
+                  aria-label={t('workspace.groups.clearNamed', { name: activeGroup.name })}
+                  aria-pressed
+                  className="rf-chip"
                 >
-                  <Icon className="h-5 w-5" />
-                  <span className="mt-2 text-sm font-semibold leading-snug">
-                    {t(`study.modes.${id}.name`)}
-                  </span>
+                  {activeGroup.name}
+                  <X className="h-3.5 w-3.5" />
                 </button>
               )
-            })}
-          </div>
+            }
+          />
 
-          {/* Mode Configuration Panel */}
-          <section className="space-y-5 rounded-2xl border border-border bg-canvas/40 p-5 sm:p-6">
-            <div>
-              <h2 className="text-lg font-semibold text-ink">{t(`study.modes.${mode}.name`)}</h2>
-              <p className="mt-1 text-sm text-ink-muted">{t(`study.modes.${mode}.desc`)}</p>
-            </div>
-
-            {mode === 'daily_due' && (
-              <div className="grid gap-4 sm:grid-cols-2">
-                <label className="block">
-                  <span className="text-sm font-medium text-ink">
-                    {t('study.options.questionLimit')}
-                  </span>
-                  <input
-                    type="number"
-                    min={1}
-                    max={200}
-                    value={questionLimit}
-                    onChange={(e) => setQuestionLimit(Number(e.target.value))}
-                    className="mt-1.5 h-10 w-full rounded-xl border border-border bg-surface px-3 text-sm text-ink"
-                  />
-                </label>
-                <label className="block">
-                  <span className="text-sm font-medium text-ink">
-                    {t('study.options.newCardLimit')}
-                  </span>
-                  <input
-                    type="number"
-                    min={0}
-                    max={100}
-                    value={newCardLimit}
-                    onChange={(e) => setNewCardLimit(Number(e.target.value))}
-                    className="mt-1.5 h-10 w-full rounded-xl border border-border bg-surface px-3 text-sm text-ink"
-                  />
-                </label>
-              </div>
-            )}
-
-            {mode === 'full_exam' && (
-              <div className="space-y-4">
-                <div className="rounded-xl border border-accent/30 bg-accent-soft px-3.5 py-2.5 text-xs text-accent">
-                  {t('study.runner.deferredBanner')}
-                </div>
-
-                {loadingExams ? (
-                  <div className="text-sm text-ink-muted">{t('common.loading')}</div>
-                ) : filteredExamSets.length === 0 && !activeGroup ? (
-                  <div className="text-sm text-ink-muted">{t('study.options.noExamSets')}</div>
-                ) : (
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <label className="block">
-                      <span className="text-sm font-medium text-ink">
-                        {t('study.options.selectExamSet')}
-                      </span>
-                      <select
-                        value={activeExamSetId}
-                        onChange={(e) => setSelectedExamSetId(e.target.value)}
-                        className="mt-1.5 h-10 w-full rounded-xl border border-border bg-surface px-3 text-sm text-ink"
-                      >
-                        {activeGroup && (
-                          <option value="">
-                            {t('workspace.groups.reviewThisGroup')}：{activeGroup.name}
-                          </option>
-                        )}
-                        {filteredExamSets.map((es) => (
-                          <option key={es.id} value={es.id}>
-                            {es.title}
-                            {es.exam_year ? ` (${es.exam_year})` : ''}
-                            {es.expected_questions ? ` — ${es.expected_questions}Q` : ''}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-
-                    <label className="block">
-                      <span className="flex items-center gap-1.5 text-sm font-medium text-ink">
-                        <Clock className="h-4 w-4 text-ink-muted" />
-                        {t('study.options.totalTimeMins')}
-                      </span>
+          <fieldset>
+            <legend className="sr-only">{t('study.modeLabel')}</legend>
+            <div className="divide-y divide-border border-y border-border">
+              {MODES.map(({ id, icon: Icon }) => {
+                const active = mode === id
+                return (
+                  <div key={id}>
+                    <label className="flex cursor-pointer items-start gap-3 py-4">
                       <input
-                        type="number"
-                        min={1}
-                        max={480}
-                        placeholder={t('study.options.noTimeLimit')}
-                        value={totalTimeMins}
-                        onChange={(e) => setTotalTimeMins(e.target.value)}
-                        className="mt-1.5 h-10 w-full rounded-xl border border-border bg-surface px-3 text-sm text-ink"
+                        type="radio"
+                        name="study-mode"
+                        value={id}
+                        checked={active}
+                        onChange={() => {
+                          setMode(id)
+                          setErrorMsg(null)
+                        }}
+                        className="mt-1 h-4 w-4 shrink-0 accent-accent"
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span
+                          className={`block text-base font-semibold ${active ? 'text-accent' : 'text-ink'}`}
+                        >
+                          {t(`study.modes.${id}.name`)}
+                        </span>
+                        <span className="mt-0.5 block max-w-[60ch] text-sm text-ink-muted">
+                          {t(`study.modes.${id}.desc`)}
+                        </span>
+                      </span>
+                      <Icon
+                        className={`mt-0.5 h-5 w-5 shrink-0 ${active ? 'text-accent' : 'text-ink-muted'}`}
                       />
                     </label>
+                    {active && <div className="pb-5 pl-7 empty:hidden">{renderOptions()}</div>}
                   </div>
-                )}
-              </div>
-            )}
-
-            {mode === 'topic_drill' && (
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-sm font-medium text-ink">
-                    {t('study.options.selectCards')}
-                  </span>
-                  <span className="text-xs font-medium text-accent">
-                    {t('study.options.selectedCardsCount', { count: selectedCardIds.length })}
-                  </span>
-                </div>
-
-                {loadingCards ? (
-                  <div className="text-sm text-ink-muted">{t('common.loading')}</div>
-                ) : filteredCards.length === 0 ? (
-                  <div className="text-sm text-ink-muted">{t('reading.noCards')}</div>
-                ) : (
-                  <div className="grid max-h-64 gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
-                    {filteredCards.map((card) => {
-                      const picked = selectedCardIds.includes(card.id)
-                      return (
-                        <button
-                          key={card.id}
-                          type="button"
-                          onClick={() => toggleCardSelection(card.id)}
-                          aria-pressed={picked}
-                          className={`flex min-h-11 items-center gap-2.5 rounded-xl border px-3 py-2 text-left text-sm transition-colors ${
-                            picked
-                              ? 'border-accent bg-accent-soft text-accent'
-                              : 'border-border bg-surface text-ink hover:bg-subtle'
-                          }`}
-                        >
-                          <CheckSquare
-                            className={`h-4 w-4 shrink-0 ${picked ? 'text-accent' : 'text-ink-muted/50'}`}
-                          />
-                          <span className="min-w-0 flex-1 truncate font-medium">{card.title}</span>
-                        </button>
-                      )
-                    })}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {mode === 'practical_exam' && (
-              <div className="space-y-4">
-                <div>
-                  <div className="flex items-center justify-between">
-                    <label htmlFor="practical-secs" className="text-sm font-medium text-ink">
-                      {t('study.options.secondsPerQuestion')}
-                    </label>
-                    <span className="font-mono text-base font-bold text-accent tabular-nums">
-                      {secondsPerQuestion}s
-                    </span>
-                  </div>
-
-                  <input
-                    id="practical-secs"
-                    type="range"
-                    min={1}
-                    max={300}
-                    value={secondsPerQuestion}
-                    onChange={(e) => setSecondsPerQuestion(Number(e.target.value))}
-                    className="mt-2 h-2 w-full accent-accent"
-                  />
-
-                  <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                    {PRACTICAL_PRESETS.map((preset) => (
-                      <button
-                        key={preset}
-                        type="button"
-                        onClick={() => setSecondsPerQuestion(preset)}
-                        className={`h-9 rounded-full border px-3 font-mono text-xs font-medium ${
-                          secondsPerQuestion === preset
-                            ? 'border-accent bg-accent-soft text-accent'
-                            : 'border-border bg-surface text-ink-muted hover:text-ink'
-                        }`}
-                      >
-                        {preset}s
-                      </button>
-                    ))}
-                    <input
-                      type="number"
-                      min={1}
-                      max={300}
-                      value={secondsPerQuestion}
-                      onChange={(e) => setSecondsPerQuestion(Number(e.target.value))}
-                      aria-label={t('study.options.secondsPerQuestion')}
-                      className="h-9 w-24 rounded-full border border-border bg-surface px-3 font-mono text-xs text-ink"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <span className="text-sm font-medium text-ink">{t('study.options.pinRadius')}</span>
-                  <div className="mt-2 flex flex-wrap gap-2">
-                    {PIN_RADII.map((r) => (
-                      <button
-                        key={r}
-                        type="button"
-                        onClick={() => setPinRadius(r)}
-                        className={`h-9 rounded-full border px-3 font-mono text-xs font-medium ${
-                          pinRadius === r
-                            ? 'border-accent bg-accent-soft text-accent'
-                            : 'border-border bg-surface text-ink-muted hover:text-ink'
-                        }`}
-                      >
-                        ±{Math.round(r * 100)}%
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {mode === 'weakness_drill' && (
-              <div className="space-y-3">
-                <h3 className="text-sm font-semibold text-ink">
-                  {t('study.weaknessPreview.heading')}
-                </h3>
-                {loadingWeakness ? (
-                  <div className="text-sm text-ink-muted">{t('common.loading')}</div>
-                ) : !weakness ||
-                  (weakness.knowledge_cards.length === 0 && weakness.questions.length === 0) ? (
-                  <p className="rounded-xl bg-subtle p-3.5 text-sm text-ink-muted">
-                    {t('study.weaknessPreview.empty')}
-                  </p>
-                ) : (
-                  <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface">
-                    {weakness.knowledge_cards.slice(0, 5).map((entry) => {
-                      const cardTitle =
-                        cards.find((c) => c.id === entry.card_id)?.title ?? entry.card_id.slice(-8)
-                      return (
-                        <li
-                          key={entry.card_id}
-                          className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs"
-                        >
-                          <span className="font-medium text-ink">{cardTitle}</span>
-                          <div className="flex flex-wrap items-center gap-2 font-mono text-ink-muted">
-                            <span className="text-bad">
-                              {t('study.weaknessPreview.errorRate', {
-                                pct: Math.round(entry.error_rate * 100),
-                              })}
-                            </span>
-                            <span className="text-warn">
-                              {t('study.weaknessPreview.hesitantRate', {
-                                pct: Math.round(entry.hesitant_rate * 100),
-                              })}
-                            </span>
-                            <span>
-                              {t('study.weaknessPreview.avgDuration', {
-                                secs: (entry.average_duration_ms / 1000).toFixed(1),
-                              })}
-                            </span>
-                          </div>
-                        </li>
-                      )
-                    })}
-                  </ul>
-                )}
-              </div>
-            )}
-
-            {/* Shared Footer Controls */}
-            <div className="flex flex-wrap items-center justify-between gap-4 border-t border-border pt-4">
-              <label className="inline-flex min-h-10 cursor-pointer items-center gap-2.5 text-sm text-ink">
-                <input
-                  type="checkbox"
-                  checked={affectsScheduling}
-                  onChange={(e) => setAffectsScheduling(e.target.checked)}
-                  className="h-4 w-4 rounded accent-accent"
-                />
-                <span>{t('study.options.affectsScheduling')}</span>
-              </label>
-
-              <button
-                type="button"
-                onClick={() => void handleStart()}
-                disabled={createSession.isPending}
-                className="inline-flex h-11 items-center gap-2 rounded-full bg-accent px-6 text-sm font-semibold text-on-accent hover:bg-accent-hover disabled:opacity-50"
-              >
-                <Play className="h-4 w-4 fill-current" />
-                <span>
-                  {createSession.isPending
-                    ? t('study.options.starting')
-                    : t('study.options.startSession')}
-                </span>
-              </button>
+                )
+              })}
             </div>
+          </fieldset>
 
-            {errorMsg && (
-              <div className="rounded-xl bg-bad-soft px-4 py-3 text-sm text-bad">{errorMsg}</div>
-            )}
-          </section>
-        </div>
+          <label className="flex min-h-11 w-fit cursor-pointer items-start gap-3">
+            <input
+              type="checkbox"
+              checked={affectsScheduling}
+              onChange={(e) => setAffectsScheduling(e.target.checked)}
+              className="mt-1 h-4 w-4 shrink-0 accent-accent"
+            />
+            <span>
+              <span className="block text-sm font-medium text-ink">
+                {t('study.options.affectsScheduling')}
+              </span>
+              <span className="block text-sm text-ink-muted">
+                {t('study.options.affectsSchedulingHint')}
+              </span>
+            </span>
+          </label>
+
+          {errorMsg && <Notice tone="bad">{errorMsg}</Notice>}
+
+          <div>
+            <button
+              type="submit"
+              disabled={createSession.isPending}
+              className="rf-btn rf-btn-primary w-full sm:w-auto sm:min-w-44"
+            >
+              <Play className="h-4 w-4 fill-current" />
+              {createSession.isPending
+                ? t('study.options.starting')
+                : t('study.options.startSession')}
+            </button>
+          </div>
+        </form>
       </div>
     </div>
   )
+
+  function renderOptions() {
+    if (mode === 'daily_due') {
+      return (
+        <div className="grid max-w-md grid-cols-2 gap-4">
+          <label className="flex flex-col gap-1.5">
+            <span className="text-sm text-ink">{t('study.options.questionLimit')}</span>
+            <input
+              type="number"
+              inputMode="numeric"
+              min={1}
+              max={200}
+              value={questionLimit}
+              onChange={(e) => setQuestionLimit(Number(e.target.value))}
+              className="rf-field tabular-nums"
+            />
+          </label>
+          <label className="flex flex-col gap-1.5">
+            <span className="text-sm text-ink">{t('study.options.newCardLimit')}</span>
+            <input
+              type="number"
+              inputMode="numeric"
+              min={0}
+              max={100}
+              value={newCardLimit}
+              onChange={(e) => setNewCardLimit(Number(e.target.value))}
+              className="rf-field tabular-nums"
+            />
+          </label>
+        </div>
+      )
+    }
+
+    if (mode === 'full_exam') {
+      if (loadingExams) return <p className="text-sm text-ink-muted">{t('common.loading')}</p>
+      if (filteredExamSets.length === 0 && !activeGroup) {
+        return <p className="text-sm text-ink-muted">{t('study.options.noExamSets')}</p>
+      }
+      return (
+        <div className="grid gap-4 sm:grid-cols-2">
+          <label className="flex flex-col gap-1.5">
+            <span className="text-sm text-ink">{t('study.options.selectExamSet')}</span>
+            <select
+              value={activeExamSetId}
+              onChange={(e) => setSelectedExamSetId(e.target.value)}
+              className="rf-field"
+            >
+              {activeGroup && (
+                <option value="">
+                  {t('workspace.groups.reviewThisGroup')}：{activeGroup.name}
+                </option>
+              )}
+              {filteredExamSets.map((es) => (
+                <option key={es.id} value={es.id}>
+                  {es.title}
+                  {es.exam_year ? ` (${es.exam_year})` : ''}
+                  {es.expected_questions
+                    ? ` ${t('study.options.examQuestionCount', { count: es.expected_questions })}`
+                    : ''}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="flex flex-col gap-1.5">
+            <span className="text-sm text-ink">{t('study.options.totalTimeMins')}</span>
+            <input
+              type="number"
+              inputMode="numeric"
+              min={1}
+              max={480}
+              placeholder={t('study.options.noTimeLimit')}
+              value={totalTimeMins}
+              onChange={(e) => setTotalTimeMins(e.target.value)}
+              className="rf-field tabular-nums"
+            />
+          </label>
+        </div>
+      )
+    }
+
+    if (mode === 'topic_drill') {
+      if (loadingCards) return <p className="text-sm text-ink-muted">{t('common.loading')}</p>
+      if (filteredCards.length === 0) {
+        return <p className="text-sm text-ink-muted">{t('reading.noCards')}</p>
+      }
+      return (
+        <fieldset>
+          <legend className="flex w-full items-baseline justify-between gap-3 text-sm text-ink">
+            <span>{t('study.options.selectCards')}</span>
+            <span className="text-ink-muted tabular-nums">
+              {t('study.options.selectedCardsCount', { count: selectedCardIds.length })}
+            </span>
+          </legend>
+          <div className="rf-pane-scroll mt-2 max-h-72 overflow-y-auto rounded-xl border border-border">
+            {filteredCards.map((card) => (
+              <label
+                key={card.id}
+                className="flex min-h-11 cursor-pointer items-center gap-3 px-3.5 py-2 text-sm text-ink hover:bg-canvas"
+              >
+                <input
+                  type="checkbox"
+                  checked={selectedCardIds.includes(card.id)}
+                  onChange={() => toggleCardSelection(card.id)}
+                  className="h-4 w-4 shrink-0 accent-accent"
+                />
+                <span className="min-w-0">{card.title}</span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      )
+    }
+
+    if (mode === 'practical_exam') {
+      return (
+        <div className="space-y-5">
+          <div>
+            <div className="flex items-baseline justify-between gap-3">
+              <label htmlFor="practical-secs" className="text-sm text-ink">
+                {t('study.options.secondsPerQuestion')}
+              </label>
+              <span className="text-base font-semibold text-ink tabular-nums">
+                {t('study.options.seconds', { count: secondsPerQuestion })}
+              </span>
+            </div>
+            <input
+              id="practical-secs"
+              type="range"
+              min={1}
+              max={300}
+              value={secondsPerQuestion}
+              onChange={(e) => setSecondsPerQuestion(Number(e.target.value))}
+              className="rf-range"
+            />
+            <div className="flex flex-wrap gap-1.5">
+              {PRACTICAL_PRESETS.map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  aria-pressed={secondsPerQuestion === preset}
+                  onClick={() => setSecondsPerQuestion(preset)}
+                  className="rf-chip tabular-nums"
+                >
+                  {t('study.options.seconds', { count: preset })}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div role="group" aria-label={t('study.options.pinRadius')}>
+            <div className="text-sm text-ink">{t('study.options.pinRadius')}</div>
+            <div className="rf-segments mt-2">
+              {PIN_RADII.map(({ value, key }) => (
+                <button
+                  key={value}
+                  type="button"
+                  aria-pressed={pinRadius === value}
+                  onClick={() => setPinRadius(value)}
+                >
+                  {t(`study.options.pinRadiusLevel.${key}`)}
+                </button>
+              ))}
+            </div>
+            <p className="mt-1.5 text-sm text-ink-muted">
+              {t('study.options.pinRadiusHint', { pct: Math.round(pinRadius * 100) })}
+            </p>
+          </div>
+        </div>
+      )
+    }
+
+    if (loadingWeakness) return <p className="text-sm text-ink-muted">{t('common.loading')}</p>
+    if (!weakness || (weakness.knowledge_cards.length === 0 && weakness.questions.length === 0)) {
+      return <p className="text-sm text-ink-muted">{t('study.weaknessPreview.empty')}</p>
+    }
+    if (weakness.knowledge_cards.length === 0) return null
+    return (
+      <div>
+        <div className="text-sm text-ink">{t('study.weaknessPreview.heading')}</div>
+        <ul className="mt-1.5 space-y-1 text-sm">
+          {weakness.knowledge_cards.slice(0, 5).map((entry) => (
+            <li key={entry.card_id} className="flex items-baseline justify-between gap-4">
+              <span className="min-w-0 text-ink">
+                {cards.find((c) => c.id === entry.card_id)?.title ?? t('reading.missingTitle')}
+              </span>
+              <span className="shrink-0 text-ink-muted tabular-nums">
+                {t('study.weaknessPreview.errorRate', { pct: Math.round(entry.error_rate * 100) })}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    )
+  }
 }

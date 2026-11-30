@@ -1,12 +1,4 @@
-import {
-  Check,
-  CheckCircle2,
-  Eye,
-  EyeOff,
-  FileOutput,
-  FileText,
-  RotateCcw,
-} from 'lucide-react'
+import { FileOutput } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useParams } from 'react-router'
@@ -18,7 +10,8 @@ import { useCreateSession } from '../api/hooks/useStudySession'
 import type { KnowledgeCard, OutlineNode } from '../api/types'
 import { MarkdownBlock } from '../blocks/MarkdownBlock'
 import { AnchorDrawer } from '../components/AnchorDrawer'
-import { KnowledgeCardView } from '../components/KnowledgeCardView'
+import { CheckMark, KnowledgeCardView } from '../components/KnowledgeCardView'
+import { ListSkeleton, Notice } from '../components/Notice'
 import { saveSessionConfig } from '../study/sessionConfig'
 import { RightSidebarSlot } from '../workspace/WorkspaceContext'
 import { useWorkspace } from '../workspace/workspaceContextValue'
@@ -283,74 +276,55 @@ function NotePageContent({ id }: { id: string | undefined }) {
   if (error || !note) {
     return (
       <div className="p-6">
-        <div className="rounded-xl bg-bad-soft p-4 text-sm text-bad">
+        <Notice tone="bad">
           {error instanceof Error ? error.message : t('common.errorGeneric')}
-        </div>
+        </Notice>
       </div>
     )
   }
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      {/* Right Sidebar: Document Outline with Circular Knowledge-Point Checkboxes (Sketch 2) */}
       <RightSidebarSlot>
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          <div className="shrink-0 border-b border-border px-3.5 py-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-ink">
-                <FileText className="h-3.5 w-3.5 text-accent" />
-                <span>{t('workspace.sidebar.documentList')}</span>
-              </div>
-              <span className="rounded-full bg-subtle px-2 py-0.5 font-mono text-xs font-medium text-ink-muted">
-                {checkedCount}/{totalCount}
+          <div className="shrink-0 space-y-2 px-5 pt-4 pb-2">
+            <div className="flex items-baseline justify-between gap-2">
+              <h2 className="text-sm font-semibold text-ink">
+                {t('workspace.sidebar.documentList')}
+              </h2>
+              <span className="text-sm text-ink-muted tabular-nums">
+                {t('workspace.sidebar.checkedProgress', { done: checkedCount, total: totalCount })}
               </span>
             </div>
-
-            {totalCount > 0 && (
-              <div className="mt-2.5 flex items-center gap-1.5">
+            {checkedCount > 0 && (
+              <div className="-mx-3 flex flex-wrap">
                 <button
                   type="button"
+                  aria-pressed={showChecked}
                   onClick={() => setShowChecked((v) => !v)}
-                  className={`inline-flex h-7 flex-1 items-center justify-center gap-1 rounded-lg border px-2 text-xs font-medium transition-colors ${
-                    showChecked
-                      ? 'border-accent bg-accent-soft text-accent'
-                      : 'border-border bg-surface text-ink-muted hover:text-ink'
-                  }`}
+                  className="rf-btn rf-btn-ghost"
                 >
-                  {showChecked ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
-                  <span className="truncate">
-                    {showChecked
-                      ? t('workspace.sidebar.hideChecked')
-                      : t('workspace.sidebar.showChecked')}
-                  </span>
+                  {showChecked
+                    ? t('workspace.sidebar.hideChecked')
+                    : t('workspace.sidebar.showChecked')}
                 </button>
-
-                {checkedCount > 0 && (
-                  <button
-                    type="button"
-                    onClick={resetChecked}
-                    title={t('workspace.sidebar.resetChecked')}
-                    className="inline-flex h-7 items-center justify-center gap-1 rounded-lg border border-border bg-surface px-2 text-xs font-medium text-ink-muted hover:border-accent hover:text-accent"
-                  >
-                    <RotateCcw className="h-3 w-3" />
-                    <span>{t('workspace.sidebar.resetChecked')}</span>
-                  </button>
-                )}
+                <button type="button" onClick={resetChecked} className="rf-btn rf-btn-ghost">
+                  {t('workspace.sidebar.resetChecked')}
+                </button>
               </div>
             )}
           </div>
 
-          <div className="rf-pane-scroll flex-1 space-y-3 overflow-y-auto p-3">
+          <nav
+            className="rf-pane-scroll flex-1 space-y-4 overflow-y-auto px-3 pb-6"
+            aria-label={t('workspace.sidebar.documentList')}
+          >
             {chapters.map((chapter) => (
-              <div key={chapter.id} className="space-y-1">
-                <div
-                  style={{ paddingLeft: `${chapter.depth * 10}px` }}
-                  className="px-1.5 text-xs font-semibold tracking-tight text-ink-muted"
-                >
+              <div key={chapter.id} style={{ paddingLeft: `${chapter.depth * 12}px` }}>
+                <div className="px-2 py-1 text-xs font-semibold text-ink-muted">
                   {chapter.heading}
                 </div>
-
-                <ul className="space-y-0.5">
+                <ul>
                   {chapter.cards.map((entry, idx) => {
                     const card = cardMap.get(entry.cardId)?.card
                     const isChecked = checkedKeys.has(entry.key)
@@ -359,39 +333,26 @@ function NotePageContent({ id }: { id: string | undefined }) {
                     return (
                       <li
                         key={entry.key}
-                        style={{ paddingLeft: `${chapter.depth * 10 + 4}px` }}
-                        className="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 transition-colors hover:bg-subtle"
+                        className="flex items-center rounded-lg transition-colors hover:bg-subtle"
                       >
                         <button
                           type="button"
                           onClick={() => scrollToCard(entry.key, entry.cardId)}
-                          className={`flex min-w-0 flex-1 items-center gap-2 text-left text-xs transition-opacity ${
-                            isChecked
-                              ? 'text-ink-muted line-through opacity-55'
-                              : 'font-medium text-ink'
+                          className={`min-h-10 min-w-0 flex-1 px-2 py-1.5 text-left text-sm ${
+                            isChecked ? 'text-ink-muted line-through' : 'text-ink'
                           }`}
                         >
-                          <span
-                            className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                              isChecked ? 'bg-accent/50' : 'border border-ink-muted/60 bg-transparent'
-                            }`}
-                          />
-                          <span className="truncate">{label}</span>
+                          {label}
                         </button>
-
                         <button
                           type="button"
                           role="checkbox"
                           aria-checked={isChecked}
-                          aria-label={label}
+                          aria-label={t('workspace.sidebar.markDone', { title: label })}
                           onClick={() => toggleChecked(entry.key)}
-                          className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-all duration-200 ${
-                            isChecked
-                              ? 'scale-105 border-accent bg-accent text-on-accent'
-                              : 'border-ink-muted/50 bg-surface text-transparent hover:border-accent'
-                          }`}
+                          className="group flex h-10 w-10 shrink-0 items-center justify-center rounded-lg"
                         >
-                          <Check className="h-3 w-3 stroke-[2.5]" />
+                          <CheckMark checked={isChecked} />
                         </button>
                       </li>
                     )
@@ -399,79 +360,58 @@ function NotePageContent({ id }: { id: string | undefined }) {
                 </ul>
               </div>
             ))}
-          </div>
+          </nav>
         </div>
       </RightSidebarSlot>
 
-      {/* Center Frame Top Title + Tags Header (Sketch 2) */}
-      <header className="shrink-0 border-b border-border bg-surface px-5 py-4 sm:px-8">
-        <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-3">
-          <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-            <h1 className="text-xl font-bold tracking-tight text-ink sm:text-2xl">{note.title}</h1>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {allTags.map((tag) => (
-                <span
-                  key={tag}
-                  className="inline-flex items-center rounded-full border border-border bg-canvas px-3 py-0.5 text-xs font-medium text-ink-muted"
-                >
-                  {tag}
-                </span>
-              ))}
+      <div className="rf-pane-scroll flex-1 overflow-y-auto">
+        <div className="rf-page">
+          <header className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+            <div className="min-w-0 flex-1">
+              <h1 className="text-2xl font-semibold tracking-tight text-ink">{note.title}</h1>
+              <p className="mt-1 text-sm text-ink-muted">
+                {allTags.join(t('common.listSeparator'))}
+              </p>
             </div>
-          </div>
+            <button
+              type="button"
+              onClick={() =>
+                openTab({
+                  id: 'export',
+                  kind: 'export',
+                  path: '/export',
+                  title: t('workspace.tabs.export'),
+                })
+              }
+              className="rf-btn rf-btn-quiet rf-btn-sm"
+            >
+              <FileOutput className="h-4 w-4" />
+              {t('nav.exportShort')}
+            </button>
+          </header>
 
-          <button
-            type="button"
-            onClick={() =>
-              openTab({
-                id: 'export',
-                kind: 'export',
-                path: '/export',
-                title: t('workspace.tabs.export'),
-              })
-            }
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-canvas px-2.5 text-xs font-medium text-ink-muted hover:border-accent hover:text-accent"
-          >
-            <FileOutput className="h-3.5 w-3.5" />
-            <span>{t('nav.exportShort')}</span>
-          </button>
-        </div>
-      </header>
-
-      {/* Center Frame Scrollable Linear Note Content */}
-      <div className="rf-pane-scroll flex-1 overflow-y-auto px-5 py-6 sm:px-8">
-        <div className="mx-auto max-w-3xl space-y-6">
           {reviewError && (
-            <div className="rounded-xl border border-warn/40 bg-warn-soft px-4 py-3 text-xs font-medium text-warn">
-              {reviewError}
+            <div className="mt-6">
+              <Notice tone="warn">{reviewError}</Notice>
             </div>
           )}
 
           {allDismissed && (
-            <section className="rounded-2xl border border-accent/30 bg-accent-soft/50 p-8 text-center">
-              <CheckCircle2 className="mx-auto h-9 w-9 text-accent" />
-              <h2 className="mt-3 text-base font-semibold text-ink">
+            <section className="mt-8 rounded-xl bg-accent-soft p-6">
+              <h2 className="text-base font-semibold text-ink">
                 {t('workspace.sidebar.allCheckedTitle')}
               </h2>
-              <p className="mt-1 text-xs text-ink-muted">
-                {t('workspace.sidebar.allCheckedDesc')}
-              </p>
-              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-                <button
-                  type="button"
-                  onClick={resetChecked}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-accent px-4 text-xs font-medium text-on-accent hover:bg-accent-hover"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  <span>{t('workspace.sidebar.resetChecked')}</span>
+              <p className="mt-1 text-sm text-ink">{t('workspace.sidebar.allCheckedDesc')}</p>
+              <div className="mt-4 flex flex-wrap gap-2">
+                <button type="button" onClick={resetChecked} className="rf-btn rf-btn-primary">
+                  {t('workspace.sidebar.resetChecked')}
                 </button>
                 <button
                   type="button"
                   onClick={() => setShowChecked(true)}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface px-4 text-xs font-medium text-ink hover:bg-subtle"
+                  className="rf-btn rf-btn-quiet"
                 >
-                  <Eye className="h-3.5 w-3.5" />
-                  <span>{t('workspace.sidebar.showChecked')}</span>
+                  {t('workspace.sidebar.showChecked')}
                 </button>
               </div>
             </section>
@@ -481,8 +421,11 @@ function NotePageContent({ id }: { id: string | undefined }) {
             const visibleCards = chapter.cards.filter(
               (entry) => showChecked || !checkedKeys.has(entry.key),
             )
-            const chapterHidden =
-              isChapterCollapsed(chapter.cards.length, visibleCards.length, showChecked)
+            const chapterHidden = isChapterCollapsed(
+              chapter.cards.length,
+              visibleCards.length,
+              showChecked,
+            )
 
             return (
               <section
@@ -492,50 +435,44 @@ function NotePageContent({ id }: { id: string | undefined }) {
                 data-collapsed={chapterHidden}
               >
                 <div className="rf-collapse-inner">
-                  <div className="mb-2 border-b border-border pb-2">
+                  <div className={chapter.depth === 0 ? 'pt-12' : 'pt-8'}>
                     {chapter.depth === 0 ? (
-                      <h2 className="text-base font-semibold tracking-tight text-accent">
+                      <h2 className="text-xl font-semibold tracking-tight text-ink">
                         {chapter.heading}
                       </h2>
                     ) : (
-                      <h3 className="text-sm font-semibold tracking-tight text-ink">
-                        {chapter.heading}
-                      </h3>
+                      <h3 className="text-lg font-semibold text-ink">{chapter.heading}</h3>
                     )}
                     {chapter.introMarkdown && (
-                      <div className="mt-1.5">
-                        <MarkdownBlock text={chapter.introMarkdown} className="text-sm text-ink-muted" />
+                      <div className="mt-1.5 max-w-[65ch]">
+                        <MarkdownBlock text={chapter.introMarkdown} />
                       </div>
                     )}
                   </div>
 
-                  <div>
-                    {chapter.cards.map((entry) => {
-                      const isChecked = checkedKeys.has(entry.key)
-                      const isCollapsed = isCardCollapsed(isChecked, showChecked)
-                      const queryEntry = cardMap.get(entry.cardId)
+                  {chapter.cards.map((entry) => {
+                    const isChecked = checkedKeys.has(entry.key)
+                    const isCollapsed = isCardCollapsed(isChecked, showChecked)
+                    const queryEntry = cardMap.get(entry.cardId)
 
-                      return (
-                        <div
-                          key={entry.key}
-                          id={`note-entry-${entry.key}`}
-                          className="rf-collapse-item scroll-mt-4"
-                          data-collapsed={isCollapsed}
-                          inert={isCollapsed}
-                        >
-                          <div className="rf-collapse-inner">
+                    return (
+                      <div
+                        key={entry.key}
+                        id={`note-entry-${entry.key}`}
+                        className="rf-collapse-item scroll-mt-4"
+                        data-collapsed={isCollapsed}
+                        inert={isCollapsed}
+                      >
+                        <div className="rf-collapse-inner">
+                          <div className="pt-8">
                             {!queryEntry || queryEntry.loading ? (
-                              <div className="border-b border-border py-5 text-xs text-ink-muted">
-                                {t('common.loading')}
-                              </div>
+                              <ListSkeleton rows={1} label={t('common.loading')} />
                             ) : queryEntry.error || !queryEntry.card ? (
-                              <div className="my-3 rounded-xl border border-bad/40 bg-bad-soft p-4 text-xs text-bad">
-                                {t('reading.missingCard')}
-                              </div>
+                              <Notice tone="bad">{t('reading.missingCard')}</Notice>
                             ) : (
                               <KnowledgeCardView
                                 card={queryEntry.card}
-                                variant="linear"
+                                level={chapter.depth === 0 ? 3 : 4}
                                 checked={isChecked}
                                 onToggleChecked={() => toggleChecked(entry.key)}
                                 onOpenAnchor={setActiveAnchorId}
@@ -546,9 +483,9 @@ function NotePageContent({ id }: { id: string | undefined }) {
                             )}
                           </div>
                         </div>
-                      )
-                    })}
-                  </div>
+                      </div>
+                    )
+                  })}
                 </div>
               </section>
             )

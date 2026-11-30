@@ -1,16 +1,20 @@
-import { Flame, Layers, Play, Shuffle } from 'lucide-react'
+import { Play } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { Link } from 'react-router'
 import { ApiError } from '../api/client'
 import { useKnowledgeCards } from '../api/hooks/useKnowledgeCards'
+import { useQuestionTitles } from '../api/hooks/useQuestions'
 import { useCreateSession, useWeaknessReport } from '../api/hooks/useStudySession'
+import { EmptyState, ListSkeleton, Notice } from '../components/Notice'
+import { PageHeader } from '../components/PageHeader'
 import { saveSessionConfig } from '../study/sessionConfig'
 import { useWorkspace } from '../workspace/workspaceContextValue'
 
 export function AnalyticsPage() {
   const { t } = useTranslation()
   const { openTab } = useWorkspace()
-  const { data: report, isLoading, error } = useWeaknessReport(20)
+  const { data: report, isLoading, error, refetch } = useWeaknessReport(20)
   const { data: cards = [] } = useKnowledgeCards()
   const createSession = useCreateSession()
   const [launchError, setLaunchError] = useState<string | null>(null)
@@ -39,166 +43,204 @@ export function AnalyticsPage() {
     }
   }
 
+  const questionIds = report
+    ? [
+        ...new Set([
+          ...report.questions.map((entry) => entry.question_id),
+          ...report.confusable_pairs.map((pair) => pair.question_id),
+        ]),
+      ]
+    : []
+  const questionTitles = useQuestionTitles(questionIds)
+  const questionLabel = (id: string) => questionTitles.get(id) ?? t('reading.missingTitle')
+
   return (
-    <div className="rf-pane-scroll flex-1 overflow-y-auto px-5 py-6 sm:px-8">
-      <div className="mx-auto max-w-4xl space-y-6">
-        <header className="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-semibold tracking-tight text-ink">
-              <span>{t('workspace.analytics.title')}</span>
-            </h1>
-            <p className="mt-1 text-sm text-ink-muted">{t('workspace.analytics.subtitle')}</p>
-          </div>
+    <div className="rf-pane-scroll flex-1 overflow-y-auto">
+      <div className="rf-page space-y-10">
+        <PageHeader
+          title={t('workspace.analytics.title')}
+          description={t('workspace.analytics.subtitle')}
+          actions={
+            <button
+              type="button"
+              onClick={() => void launchWeaknessDrill()}
+              disabled={createSession.isPending}
+              className="rf-btn rf-btn-primary"
+            >
+              <Play className="h-4 w-4 fill-current" />
+              {t('workspace.analytics.startWeaknessTab')}
+            </button>
+          }
+        />
 
-          <button
-            type="button"
-            onClick={() => void launchWeaknessDrill()}
-            disabled={createSession.isPending}
-            className="inline-flex h-10 items-center gap-2 rounded-full bg-accent px-5 text-xs font-semibold text-on-accent hover:bg-accent-hover disabled:opacity-50"
-          >
-            <Play className="h-3.5 w-3.5 fill-current" />
-            <span>{t('workspace.analytics.startWeaknessTab')}</span>
-          </button>
-        </header>
-
-        {launchError && (
-          <div className="rounded-xl border border-warn/40 bg-warn-soft px-4 py-3 text-xs font-medium text-warn">
-            {launchError}
-          </div>
-        )}
+        {launchError && <Notice tone="warn">{launchError}</Notice>}
 
         {isLoading ? (
-          <div className="py-12 text-center text-sm text-ink-muted">{t('common.loading')}</div>
+          <ListSkeleton label={t('common.loading')} />
         ) : error ? (
-          <div className="rounded-xl bg-bad-soft p-4 text-sm text-bad">
+          <Notice
+            tone="bad"
+            action={
+              <button type="button" onClick={() => void refetch()} className="rf-btn rf-btn-quiet">
+                {t('common.retry')}
+              </button>
+            }
+          >
             {error instanceof Error ? error.message : t('common.errorGeneric')}
-          </div>
+          </Notice>
         ) : !report ||
           (report.knowledge_cards.length === 0 &&
             report.questions.length === 0 &&
             report.confusable_pairs.length === 0) ? (
-          <div className="rounded-2xl border border-border bg-canvas/50 p-10 text-center text-sm text-ink-muted">
+          <EmptyState
+            action={
+              <Link to="/study" className="rf-btn rf-btn-quiet">
+                {t('workspace.analytics.goStudy')}
+              </Link>
+            }
+          >
             {t('study.weaknessPreview.empty')}
-          </div>
+          </EmptyState>
         ) : (
-          <div className="space-y-6">
-            {/* Weak Knowledge Cards */}
-            <section className="space-y-3">
-              <h2 className="flex items-center gap-2 text-sm font-semibold text-ink">
-                <Layers className="h-4 w-4 text-accent" />
-                <span>{t('workspace.analytics.weakCards')}</span>
-              </h2>
-              <ul className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-canvas/40">
-                {report.knowledge_cards.map((entry) => {
-                  const card = cards.find((c) => c.id === entry.card_id)
-                  const title = card?.title ?? entry.card_id.slice(-8)
-                  return (
-                    <li
-                      key={entry.card_id}
-                      className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs"
-                    >
-                      <button
-                        type="button"
-                        onClick={() =>
-                          openTab({
-                            id: `card:${entry.card_id}`,
-                            kind: 'card',
-                            path: `/cards/${encodeURIComponent(entry.card_id)}`,
-                            title,
-                          })
-                        }
-                        className="font-semibold text-ink hover:text-accent"
-                      >
-                        {title}
-                      </button>
-                      <div className="flex flex-wrap items-center gap-3 font-mono text-ink-muted">
-                        <span>{t('study.weaknessPreview.attempts', { count: entry.attempts })}</span>
-                        <span className="text-bad">
-                          {t('study.weaknessPreview.errorRate', {
-                            pct: Math.round(entry.error_rate * 100),
-                          })}
-                        </span>
-                        <span className="text-warn">
-                          {t('study.weaknessPreview.hesitantRate', {
-                            pct: Math.round(entry.hesitant_rate * 100),
-                          })}
-                        </span>
-                        <span>
-                          {t('study.weaknessPreview.avgDuration', {
-                            secs: (entry.average_duration_ms / 1000).toFixed(1),
-                          })}
-                        </span>
-                      </div>
-                    </li>
-                  )
+          <>
+            {report.knowledge_cards.length > 0 && (
+              <WeakTable
+                title={t('workspace.analytics.weakCards')}
+                nameLabel={t('workspace.analytics.columns.card')}
+                rows={report.knowledge_cards.map((entry) => {
+                  const title =
+                    cards.find((c) => c.id === entry.card_id)?.title ?? t('reading.missingTitle')
+                  return {
+                    id: entry.card_id,
+                    title,
+                    onOpen: () =>
+                      openTab({
+                        id: `card:${entry.card_id}`,
+                        kind: 'card',
+                        path: `/cards/${encodeURIComponent(entry.card_id)}`,
+                        title,
+                      }),
+                    attempts: entry.attempts,
+                    errorRate: entry.error_rate,
+                    hesitantRate: entry.hesitant_rate,
+                    durationMs: entry.average_duration_ms,
+                  }
                 })}
-              </ul>
-            </section>
-
-            {/* Weak Questions */}
-            {report.questions.length > 0 && (
-              <section className="space-y-3">
-                <h2 className="flex items-center gap-2 text-sm font-semibold text-ink">
-                  <Flame className="h-4 w-4 text-warn" />
-                  <span>{t('workspace.analytics.weakQuestions')}</span>
-                </h2>
-                <ul className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-canvas/40">
-                  {report.questions.map((entry) => (
-                    <li
-                      key={entry.question_id}
-                      className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs"
-                    >
-                      <span className="font-mono text-ink">Q-{entry.question_id.slice(-8)}</span>
-                      <div className="flex flex-wrap items-center gap-3 font-mono text-ink-muted">
-                        <span>{t('study.weaknessPreview.attempts', { count: entry.attempts })}</span>
-                        <span className="text-bad">
-                          {t('study.weaknessPreview.errorRate', {
-                            pct: Math.round(entry.error_rate * 100),
-                          })}
-                        </span>
-                        <span>
-                          {t('study.weaknessPreview.avgDuration', {
-                            secs: (entry.average_duration_ms / 1000).toFixed(1),
-                          })}
-                        </span>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              </section>
+              />
             )}
 
-            {/* Confusable Option Pairs */}
+            {report.questions.length > 0 && (
+              <WeakTable
+                title={t('workspace.analytics.weakQuestions')}
+                nameLabel={t('workspace.analytics.columns.question')}
+                rows={report.questions.map((entry) => ({
+                  id: entry.question_id,
+                  title: questionLabel(entry.question_id),
+                  attempts: entry.attempts,
+                  errorRate: entry.error_rate,
+                  durationMs: entry.average_duration_ms,
+                }))}
+              />
+            )}
+
             {report.confusable_pairs.length > 0 && (
-              <section className="space-y-3">
-                <h2 className="flex items-center gap-2 text-sm font-semibold text-ink">
-                  <Shuffle className="h-4 w-4 text-accent" />
-                  <span>{t('workspace.analytics.confusablePairs')}</span>
+              <section>
+                <h2 className="mb-2 text-base font-semibold text-ink">
+                  {t('workspace.analytics.confusablePairs')}
                 </h2>
-                <ul className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-canvas/40">
+                <ul className="rf-list">
                   {report.confusable_pairs.map((pair, idx) => (
-                    <li
-                      key={`${pair.question_id}-${idx}`}
-                      className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs"
-                    >
-                      <span className="font-mono text-ink-muted">
-                        Q-{pair.question_id.slice(-8)}
-                      </span>
-                      <span className="font-medium text-ink">
+                    <li key={`${pair.question_id}-${idx}`} className="py-3">
+                      <p className="line-clamp-2 text-ink">{questionLabel(pair.question_id)}</p>
+                      <p className="mt-0.5 text-sm text-ink-muted tabular-nums">
                         {t('workspace.analytics.wrongVsCorrect', {
                           wrong: pair.wrong_option,
                           correct: pair.correct_option,
                           count: pair.count,
                         })}
-                      </span>
+                      </p>
                     </li>
                   ))}
                 </ul>
               </section>
             )}
-          </div>
+          </>
         )}
       </div>
     </div>
+  )
+}
+
+interface WeakRow {
+  id: string
+  title: string
+  onOpen?: () => void
+  attempts: number
+  errorRate: number
+  hesitantRate?: number
+  durationMs: number
+}
+
+function WeakTable({ title, nameLabel, rows }: { title: string; nameLabel: string; rows: WeakRow[] }) {
+  const { t } = useTranslation()
+  const withHesitant = rows.some((row) => row.hesitantRate !== undefined)
+  const pct = (value: number) => `${Math.round(value * 100)}%`
+  const num = 'py-3 pl-3 text-right whitespace-nowrap tabular-nums'
+  return (
+    <section>
+      <h2 className="mb-2 text-base font-semibold text-ink">{title}</h2>
+      <table className="w-full table-fixed text-sm">
+        <thead className="text-ink-muted">
+          <tr className="border-b border-border">
+            <th scope="col" className="py-2 text-left font-medium">
+              {nameLabel}
+            </th>
+            <th scope="col" className="hidden py-2 w-20 pl-3 text-right font-medium sm:w-28 sm:table-cell">
+              {t('workspace.analytics.columns.attempts')}
+            </th>
+            <th scope="col" className="py-2 w-20 pl-3 text-right font-medium sm:w-28">
+              {t('workspace.analytics.columns.errorRate')}
+            </th>
+            {withHesitant && (
+              <th scope="col" className="py-2 w-20 pl-3 text-right font-medium sm:w-28">
+                {t('workspace.analytics.columns.hesitantRate')}
+              </th>
+            )}
+            <th scope="col" className="hidden py-2 w-20 pl-3 text-right font-medium sm:w-28 sm:table-cell">
+              {t('workspace.analytics.columns.duration')}
+            </th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-border">
+          {rows.map((row) => (
+            <tr key={row.id}>
+              <th scope="row" className="py-1 text-left font-normal">
+                {row.onOpen ? (
+                  <button
+                    type="button"
+                    onClick={row.onOpen}
+                    className="min-h-11 py-1 text-left font-medium text-ink underline decoration-border underline-offset-4 hover:text-accent hover:decoration-accent"
+                  >
+                    {row.title}
+                  </button>
+                ) : (
+                  <span className="line-clamp-2 py-2 text-ink">{row.title}</span>
+                )}
+              </th>
+              <td className={`${num} hidden text-ink-muted sm:table-cell`}>{row.attempts}</td>
+              <td className={`${num} font-semibold text-ink`}>{pct(row.errorRate)}</td>
+              {withHesitant && (
+                <td className={`${num} text-ink`}>
+                  {row.hesitantRate === undefined ? '' : pct(row.hesitantRate)}
+                </td>
+              )}
+              <td className={`${num} hidden text-ink-muted sm:table-cell`}>
+                {t('study.options.seconds', { count: Number((row.durationMs / 1000).toFixed(1)) })}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
   )
 }

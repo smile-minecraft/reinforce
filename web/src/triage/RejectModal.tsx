@@ -62,7 +62,7 @@ function RejectModalContent({
         aria-label={t('common.close')}
         disabled={isPending}
         onClick={onClose}
-        className="fixed inset-0 bg-black/50 backdrop-blur-[1px]"
+        className="fixed inset-0 rf-scrim"
       />
 
       <div className="relative z-10 w-full max-w-lg rounded-t-2xl border border-border bg-surface p-5 shadow-2xl sm:rounded-2xl">
@@ -91,7 +91,7 @@ function RejectModalContent({
               key={chip}
               type="button"
               onClick={() => appendChip(chip)}
-              className="min-h-9 rounded-lg border border-border bg-subtle/60 px-2.5 py-1 text-left text-xs text-ink-muted hover:border-accent hover:text-ink"
+              className="rf-chip py-1 text-left whitespace-normal"
             >
               + {chip}
             </button>
@@ -99,7 +99,7 @@ function RejectModalContent({
         </div>
 
         <div className="mt-3">
-          <label htmlFor="reject-review-note" className="block text-xs font-medium text-ink">
+          <label htmlFor="reject-review-note" className="block text-sm font-medium text-ink">
             {t('triage.rejectNoteLabel')}
           </label>
           <textarea
@@ -112,7 +112,7 @@ function RejectModalContent({
             className="mt-1.5 w-full rounded-lg border border-border bg-canvas p-3 text-sm text-ink placeholder:text-ink-muted"
           />
           {touched && !note.trim() && (
-            <p className="mt-1 text-xs text-bad">{t('triage.rejectNoteRequired')}</p>
+            <p className="mt-1 text-sm text-bad">{t('triage.rejectNoteRequired')}</p>
           )}
         </div>
 
@@ -127,7 +127,7 @@ function RejectModalContent({
             type="button"
             disabled={isPending}
             onClick={onClose}
-            className="min-h-11 rounded-lg border border-border bg-canvas px-4 text-sm font-medium text-ink hover:bg-subtle"
+            className="rf-btn rf-btn-quiet"
           >
             {t('common.cancel')}
           </button>
@@ -135,7 +135,7 @@ function RejectModalContent({
             type="button"
             disabled={isPending || !note.trim()}
             onClick={handleSubmit}
-            className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-bad px-4 text-sm font-medium text-white hover:opacity-90 disabled:opacity-45"
+            className="rf-btn rf-btn-danger"
           >
             <XCircle className="h-4 w-4" />
             <span>{isPending ? t('triage.rejecting') : t('triage.confirmReject')}</span>

@@ -10,12 +10,11 @@ import {
   Layers,
   PanelLeft,
   PanelRight,
-  Plus,
   Settings,
   User,
   X,
 } from 'lucide-react'
-import { useRef, useState, type ComponentType, type PointerEvent as ReactPointerEvent } from 'react'
+import { useEffect, useRef, useState, type ComponentType, type PointerEvent as ReactPointerEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, Outlet, useLocation } from 'react-router'
 import { isMockMode } from '../api/client'
@@ -100,6 +99,25 @@ export function AppShell() {
 
   const [draggingSide, setDraggingSide] = useState<'left' | 'right' | null>(null)
   const dragStartRef = useRef<{ x: number; initialWidth: number }>({ x: 0, initialWidth: 224 })
+
+  const activeTabRef = useRef<HTMLLIElement | null>(null)
+  useEffect(() => {
+    activeTabRef.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [activeTabId, tabs.length, hasCustomRightSidebar])
+
+  const showRight = rightOpen && hasCustomRightSidebar
+  const drawerOpen = mobileLeftOpen || mobileRightOpen
+
+  useEffect(() => {
+    if (!drawerOpen) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      setMobileLeftOpen(false)
+      setMobileRightOpen(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [drawerOpen, setMobileLeftOpen, setMobileRightOpen])
 
   const needsSignIn = authStatus?.auth_mode === 'invite' && !authStatus.authenticated
 
@@ -214,7 +232,7 @@ export function AppShell() {
           openTab({ id: item.id, kind: item.kind, path: item.path, title: item.label })
           onNavigate?.()
         }}
-        className={`flex min-h-10 w-full items-center gap-2.5 rounded-lg px-3 text-left text-sm transition-colors ${
+        className={`flex min-h-11 w-full items-center gap-2.5 rounded-lg px-3 text-left text-sm lg:min-h-10 transition-colors ${
           active
             ? 'bg-accent-soft font-semibold text-accent'
             : 'font-medium text-ink-muted hover:bg-subtle hover:text-ink'
@@ -256,7 +274,7 @@ export function AppShell() {
       <header className="flex h-13 shrink-0 items-stretch border-b border-border bg-surface">
         {/* Left Brand Cell */}
         <div
-          className="flex shrink-0 items-center justify-between gap-2 border-r border-border px-3 transition-[width] duration-150"
+          className="flex shrink-0 items-center justify-between gap-2 border-r border-border px-1 lg:px-3"
           style={leftOpen ? { width: undefined } : undefined}
         >
           <div
@@ -280,9 +298,9 @@ export function AppShell() {
               onClick={() => setLeftOpen((v) => !v)}
               aria-label={t('workspace.sidebar.toggleLeft')}
               title={t('workspace.sidebar.toggleLeft')}
-              className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors ${
+              className={`rf-icon-btn ${
                 leftOpen
-                  ? 'text-ink-muted hover:bg-subtle hover:text-ink'
+                  ? ''
                   : 'bg-accent-soft text-accent'
               }`}
             >
@@ -295,87 +313,75 @@ export function AppShell() {
             type="button"
             onClick={() => setMobileLeftOpen(true)}
             aria-label={t('workspace.sidebar.toggleLeft')}
-            className="flex h-9 w-9 items-center justify-center rounded-lg text-ink-muted hover:bg-subtle hover:text-ink lg:hidden"
+            className="rf-icon-btn lg:hidden"
           >
-            <PanelLeft className="h-4 w-4" />
+            <PanelLeft className="h-5 w-5" />
           </button>
         </div>
 
-        {/* Center Multi-Tab Strip */}
-        <div
-          className="rf-pane-scroll flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto px-2.5 py-1.5"
-          role="tablist"
-          aria-label="Workspace tabs"
+        {/* Open tabs */}
+        <ul
+          className="rf-pane-scroll flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto px-2"
+          aria-label={t('workspace.tabs.label')}
         >
           {tabs.map((tab) => {
             const Icon = tabIcon(tab.kind)
             const active = tab.id === activeTabId
             return (
-              <div
+              <li
                 key={tab.id}
-                role="tab"
-                aria-selected={active}
-                className={`group flex h-9 max-w-[210px] shrink-0 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium transition-colors ${
+                ref={active ? activeTabRef : undefined}
+                className={`flex h-10 max-w-[220px] shrink-0 items-center rounded-lg text-sm transition-colors ${
                   active
-                    ? 'border-accent/50 bg-accent-soft text-accent shadow-2xs'
-                    : 'border-border bg-canvas/70 text-ink-muted hover:border-border hover:bg-subtle hover:text-ink'
+                    ? 'bg-accent-soft font-semibold text-accent'
+                    : 'text-ink-muted hover:bg-subtle hover:text-ink'
                 }`}
               >
                 <button
                   type="button"
+                  aria-current={active ? 'page' : undefined}
                   onClick={() => activateTab(tab.id)}
-                  className="flex min-w-0 flex-1 items-center gap-1.5 truncate py-1 text-left"
+                  className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-lg pl-3 text-left"
                 >
-                  <Icon className="h-3.5 w-3.5 shrink-0" />
+                  <Icon className="h-4 w-4 shrink-0" />
                   <span className="truncate">{tab.title}</span>
                 </button>
                 <button
                   type="button"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    closeTab(tab.id)
-                  }}
+                  onClick={() => closeTab(tab.id)}
                   aria-label={`${t('workspace.tabs.closeTab')}: ${tab.title}`}
-                  className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-ink-muted/70 hover:bg-surface hover:text-ink"
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg hover:text-ink lg:w-8"
                 >
-                  <X className="h-3 w-3" />
+                  <X className="h-3.5 w-3.5" />
                 </button>
-              </div>
+              </li>
             )
           })}
-
-          <button
-            type="button"
-            onClick={() =>
-              openTab({ id: 'home', kind: 'home', path: '/', title: t('workspace.tabs.home') })
-            }
-            aria-label={t('workspace.tabs.newTab')}
-            title={t('workspace.tabs.newTab')}
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-dashed border-border text-ink-muted hover:border-accent hover:text-accent"
-          >
-            <Plus className="h-3.5 w-3.5" />
-          </button>
-        </div>
+        </ul>
 
         {/* Right User Profile Cell */}
-        <div className="flex shrink-0 items-center justify-between gap-2 border-l border-border px-3">
+        <div
+          className={`shrink-0 items-center justify-between gap-2 border-l border-border px-1 lg:flex lg:px-3 ${
+            hasCustomRightSidebar ? 'flex' : 'hidden'
+          }`}
+        >
           <div
             className="hidden items-center justify-between gap-2 lg:flex"
-            style={{ width: rightOpen ? `${rightWidth - 24}px` : 'auto' }}
+            style={{ width: showRight ? `${rightWidth - 24}px` : 'auto' }}
           >
-            <button
+            {hasCustomRightSidebar && <button
               type="button"
               onClick={() => setRightOpen((v) => !v)}
               aria-label={t('workspace.sidebar.toggleRight')}
               title={t('workspace.sidebar.toggleRight')}
-              className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors ${
+              className={`rf-icon-btn ${
                 rightOpen
-                  ? 'text-ink-muted hover:bg-subtle hover:text-ink'
+                  ? ''
                   : 'bg-accent-soft text-accent'
               }`}
             >
               <PanelRight className="h-4 w-4" />
-            </button>
+            </button>}
 
             <button
               type="button"
@@ -387,7 +393,7 @@ export function AppShell() {
                   title: t('workspace.tabs.settings'),
                 })
               }
-              className="flex min-w-0 items-center gap-2 rounded-lg px-1.5 py-1 hover:bg-subtle"
+              className="ml-auto flex min-h-9 min-w-0 items-center gap-2 rounded-lg px-1.5 hover:bg-subtle"
             >
               <span className="truncate text-sm font-medium text-ink">{displayName}</span>
               <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-border bg-canvas text-ink-muted">
@@ -397,25 +403,27 @@ export function AppShell() {
           </div>
 
           {/* Mobile right drawer trigger */}
-          <button
-            type="button"
-            onClick={() => setMobileRightOpen(true)}
-            aria-label={t('workspace.sidebar.toggleRight')}
-            className="flex h-9 w-9 items-center justify-center rounded-lg text-ink-muted hover:bg-subtle hover:text-ink lg:hidden"
-          >
-            <PanelRight className="h-4 w-4" />
-          </button>
+          {hasCustomRightSidebar && (
+            <button
+              type="button"
+              onClick={() => setMobileRightOpen(true)}
+              aria-label={t('workspace.sidebar.toggleRight')}
+              className="rf-icon-btn lg:hidden"
+            >
+              <PanelRight className="h-5 w-5" />
+            </button>
+          )}
         </div>
       </header>
 
       {/* Invite Auth Notice Banner */}
       {needsSignIn && location.pathname !== '/login' && (
-        <div className="shrink-0 border-b border-border bg-accent-soft px-4 py-2 text-xs text-ink">
+        <div className="shrink-0 border-b border-border bg-accent-soft px-4 py-2 text-sm text-ink">
           <div className="flex items-center justify-between gap-3">
             <span>{t('auth.subtitleInvite')}</span>
             <Link
               to="/login"
-              className="inline-flex h-8 shrink-0 items-center rounded-lg bg-accent px-3 text-xs font-medium text-on-accent hover:bg-accent-hover"
+              className="rf-btn rf-btn-primary"
             >
               {t('nav.signIn')}
             </Link>
@@ -453,8 +461,8 @@ export function AppShell() {
           <Outlet />
         </main>
 
-        {/* Desktop Right Collapsible & Resizable Context Sidebar */}
-        {rightOpen && (
+        {/* Page context, only on pages that have some */}
+        {showRight && (
           <>
             <div
               role="separator"
@@ -473,34 +481,8 @@ export function AppShell() {
             >
               <div
                 ref={setRightPortalNode}
-                className={
-                  hasCustomRightSidebar ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : 'hidden'
-                }
+                className="flex min-h-0 flex-1 flex-col overflow-hidden"
               />
-              {!hasCustomRightSidebar && (
-                <div className="flex flex-1 flex-col p-4 text-xs text-ink-muted">
-                  <div className="font-semibold text-ink">
-                    {t('workspace.sidebar.quickOverview')}
-                  </div>
-                  <p className="mt-2 leading-relaxed">{t('app.tagline')}</p>
-                  <div className="mt-4 space-y-1.5 border-t border-border pt-3">
-                    {tabs.map((tab) => (
-                      <button
-                        key={tab.id}
-                        type="button"
-                        onClick={() => activateTab(tab.id)}
-                        className={`block w-full truncate rounded-md px-2 py-1.5 text-left transition-colors ${
-                          tab.id === activeTabId
-                            ? 'bg-accent-soft font-medium text-accent'
-                            : 'hover:bg-subtle hover:text-ink'
-                        }`}
-                      >
-                        {tab.title}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
             </aside>
           </>
         )}
@@ -509,20 +491,23 @@ export function AppShell() {
       {/* Mobile Left Drawer */}
       {mobileLeftOpen && (
         <div className="fixed inset-0 z-50 flex lg:hidden">
-          <div
-            className="fixed inset-0 bg-black/40 backdrop-blur-[1px]"
-            onClick={() => setMobileLeftOpen(false)}
-          />
-          <aside className="relative z-10 flex h-full w-64 max-w-[82vw] flex-col border-r border-border bg-surface shadow-xl">
-            <div className="flex h-13 items-center justify-between border-b border-border px-4">
+          <div className="rf-scrim fixed inset-0" onClick={() => setMobileLeftOpen(false)} />
+          <aside
+            role="dialog"
+            aria-modal="true"
+            aria-label={t('nav.label')}
+            className="rf-drawer-left relative z-10 flex h-full w-72 max-w-[82vw] flex-col bg-surface shadow-xl"
+          >
+            <div className="flex h-13 items-center justify-between pr-1 pl-5">
               <span className="text-base font-bold tracking-tight text-ink">{t('app.name')}</span>
               <button
                 type="button"
+                autoFocus
                 onClick={() => setMobileLeftOpen(false)}
                 aria-label={t('common.close')}
-                className="flex h-9 w-9 items-center justify-center rounded-lg text-ink-muted hover:bg-subtle"
+                className="rf-icon-btn"
               >
-                <X className="h-4 w-4" />
+                <X className="h-5 w-5" />
               </button>
             </div>
             {renderLeftNav(() => setMobileLeftOpen(false))}
@@ -531,57 +516,30 @@ export function AppShell() {
       )}
 
       {/* Mobile Right Drawer */}
-      {mobileRightOpen && (
+      {mobileRightOpen && hasCustomRightSidebar && (
         <div className="fixed inset-0 z-50 flex justify-end lg:hidden">
-          <div
-            className="fixed inset-0 bg-black/40 backdrop-blur-[1px]"
-            onClick={() => setMobileRightOpen(false)}
-          />
-          <aside className="relative z-10 flex h-full w-80 max-w-[88vw] flex-col border-l border-border bg-surface shadow-xl">
-            <div className="flex h-13 items-center justify-between border-b border-border px-4">
-              <span className="text-sm font-semibold text-ink">{displayName}</span>
+          <div className="rf-scrim fixed inset-0" onClick={() => setMobileRightOpen(false)} />
+          <aside
+            role="dialog"
+            aria-modal="true"
+            aria-label={t('workspace.sidebar.context')}
+            className="rf-drawer-right relative z-10 flex h-full w-80 max-w-[88vw] flex-col bg-surface shadow-xl"
+          >
+            <div className="flex h-13 items-center justify-end pr-1">
               <button
                 type="button"
+                autoFocus
                 onClick={() => setMobileRightOpen(false)}
                 aria-label={t('common.close')}
-                className="flex h-9 w-9 items-center justify-center rounded-lg text-ink-muted hover:bg-subtle"
+                className="rf-icon-btn"
               >
-                <X className="h-4 w-4" />
+                <X className="h-5 w-5" />
               </button>
             </div>
             <div
               ref={setMobileRightPortalNode}
-              className={
-                hasCustomRightSidebar ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : 'hidden'
-              }
+              className="flex min-h-0 flex-1 flex-col overflow-hidden"
             />
-            {!hasCustomRightSidebar && (
-              <div className="flex flex-1 flex-col p-4 text-xs text-ink-muted">
-                <div className="font-semibold text-ink">
-                  {t('workspace.sidebar.quickOverview')}
-                </div>
-                <p className="mt-2 leading-relaxed">{t('app.tagline')}</p>
-                <div className="mt-4 space-y-1.5 border-t border-border pt-3">
-                  {tabs.map((tab) => (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => {
-                        activateTab(tab.id)
-                        setMobileRightOpen(false)
-                      }}
-                      className={`block w-full truncate rounded-md px-2 py-1.5 text-left transition-colors ${
-                        tab.id === activeTabId
-                          ? 'bg-accent-soft font-medium text-accent'
-                          : 'hover:bg-subtle hover:text-ink'
-                      }`}
-                    >
-                      {tab.title}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
           </aside>
         </div>
       )}

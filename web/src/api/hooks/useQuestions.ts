@@ -1,4 +1,5 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQueries, useQuery } from '@tanstack/react-query'
+import { plainText } from '../../blocks/plainText'
 import { api } from '../client'
 
 export const questionKeys = {
@@ -48,4 +49,20 @@ export function useSearch(query: string, limit = 30) {
     queryFn: () => api.search(trimmed, limit),
     enabled: trimmed.length > 0,
   })
+}
+
+/** Plain-text stems for a list of questions, so reports can name them. */
+export function useQuestionTitles(ids: string[]): Map<string, string> {
+  const results = useQueries({
+    queries: ids.map((id) => ({
+      queryKey: questionKeys.detail(id),
+      queryFn: () => api.getQuestion(id),
+    })),
+  })
+  const titles = new Map<string, string>()
+  results.forEach((result, index) => {
+    const text = result.data ? plainText(result.data.stem_blocks) : ''
+    if (text) titles.set(ids[index], text)
+  })
+  return titles
 }
