@@ -473,18 +473,22 @@ function applyRevisionData(
   return merged as unknown as ReviseableEntity
 }
 
-function countAppliedFields(
-  existing: ReviseableEntity,
-  data: Record<string, unknown>,
-): number {
-  const base = existing as unknown as Record<string, unknown>
-  return Object.entries(data).filter(
-    ([key, value]) =>
-      key !== 'id' &&
-      key !== 'created_at' &&
-      key !== 'anchor_ids' &&
-      JSON.stringify(value) !== JSON.stringify(base[key]),
-  ).length
+function hasUpdatedAt(kind: ReviseEntityKind): boolean {
+  return kind === 'knowledge_card' || kind === 'question_card' || kind === 'note'
+}
+
+function expectedUpdatedAtError(
+  kind: ReviseEntityKind,
+  expected: string | null | undefined,
+): { status: number; body: unknown } | null {
+  if (hasUpdatedAt(kind)) {
+    return typeof expected === 'string'
+      ? null
+      : errorBody('invalid_request', 'expected_updated_at is required for this entity kind', 400)
+  }
+  return expected === undefined || expected === null
+    ? null
+    : errorBody('invalid_request', 'expected_updated_at is not supported for this entity kind', 400)
 }
 
 function validateRevisedEntity(
@@ -571,31 +575,31 @@ function handleMockReviseEntity(
   id: string,
   init?: RequestInit,
 ): { status: number; body: unknown } {
-  const role = mockRequestRole(init)
   const body = JSON.parse(String(init?.body ?? '{}')) as ReviseEntityRequest
-  const publish = body.publish_now === true
+  const expected = body.expected_updated_at
+  const expectedError = expectedUpdatedAtError(kind, expected)
+  if (expectedError) return expectedError
 
-  if (publish && !canPublishRevision(role)) {
-    return errorBody('forbidden', 'review permission is required to publish a revision', 403)
-  }
-  if (!publish && !canSubmitRevision(role)) {
-    return errorBody('forbidden', 'contributor permission is required to submit a revision', 403)
+  const data = body.data
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    return errorBody('invalid_request', 'data must be an object', 400)
   }
 
   const existing = findMockEntity(kind, id)
   if (!existing) return errorBody('not_found', `${kind} not found`, 404)
 
   const base = existing as unknown as Record<string, unknown>
-  if (
-    typeof body.expected_updated_at === 'string' &&
-    body.expected_updated_at !== base.updated_at
-  ) {
+  if (hasUpdatedAt(kind) && expected !== base.updated_at) {
     return errorBody('conflict', 'expected_updated_at does not match entity', 409)
   }
 
-  const data = body.data
-  if (!data || typeof data !== 'object' || Array.isArray(data)) {
-    return errorBody('invalid_request', 'data must be an object', 400)
+  const role = mockRequestRole(init)
+  const publish = body.publish_now === true
+  if (publish && !canPublishRevision(role)) {
+    return errorBody('forbidden', 'review permission is required to publish a revision', 403)
+  }
+  if (!publish && !canSubmitRevision(role)) {
+    return errorBody('forbidden', 'contributor permission is required to submit a revision', 403)
   }
 
   const next = applyRevisionData(existing, data)
@@ -613,7 +617,7 @@ function handleMockReviseEntity(
     }
   }
 
-  const applied = countAppliedFields(existing, data)
+  const applied = publish ? 1 : 0
   const now = new Date().toISOString()
   if ('updated_at' in base) (next as unknown as Record<string, unknown>).updated_at = now
   if (publish) storeMockEntity(kind, next)

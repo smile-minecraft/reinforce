@@ -51,7 +51,12 @@ export function useReviseEntity() {
     mutationFn: ({ kind, id, body }: ReviseEntityVariables) =>
       api.reviseEntity(kind, id, body),
     onSuccess: (response, variables) => {
-      queryClient.setQueryData(entityKeys.detail(variables.kind, response.entity.id), response.entity)
+      const detailKey = entityKeys.detail(variables.kind, response.entity.id)
+      if (response.published === true) {
+        queryClient.setQueryData(detailKey, response.entity)
+      } else {
+        void queryClient.invalidateQueries({ queryKey: detailKey })
+      }
       void queryClient.invalidateQueries({ queryKey: entityKeys.all(variables.kind) })
       void queryClient.invalidateQueries({ queryKey: proposalKeys.all })
     },
