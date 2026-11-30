@@ -132,7 +132,9 @@ fn engine_install(name: &str, yes: bool) -> Outcome {
         Ok(outcomes) => outcomes,
         Err(error) => return error_outcome("engine install", error),
     };
-    let verification = engine.verify(&root);
+    let mut verification = engine.verify(&root);
+    verification.problems.extend(engine.health(&root));
+    verification.ready = verification.problems.is_empty();
     let mut human = details;
     for outcome in &outcomes {
         human.push(format!("  {}: {}", outcome.label, outcome.detail));
@@ -180,7 +182,9 @@ fn engine_verify(name: &str) -> Outcome {
         Ok(root) => root,
         Err(error) => return error_outcome("engine verify", error),
     };
-    let probe = engine.verify(&root);
+    let mut probe = engine.verify(&root);
+    probe.problems.extend(engine.health(&root));
+    probe.ready = probe.problems.is_empty();
     let mut human = Vec::new();
     if probe.ready {
         human.push(format!(

@@ -186,6 +186,13 @@ impl Engine for Mineru {
         environment_probe(root, true)
     }
 
+    fn health(&self, root: &Root) -> Vec<String> {
+        if !self.probe(root).ready {
+            return Vec::new();
+        }
+        import_check(root).err().into_iter().collect()
+    }
+
     fn inputs_sha256(&self, root: &Root) -> Result<String> {
         let record = engine::read_model_record(&models_dir(root))?.ok_or_else(|| {
             Error::Environment(
@@ -437,15 +444,14 @@ fn environment_probe(root: &Root, full: bool) -> Probe {
                         "model files are checked by size here; `engine verify` and every parse re-hash them"
                             .to_owned(),
                     );
+                    probe.notes.push(
+                        "parse tier: basic (in-process layout and OCR models); the VLM tiers are not offered"
+                            .to_owned(),
+                    );
                 }
             }
         }
         Err(error) => probe.problems.push(error.to_string()),
-    }
-    if full && probe.problems.is_empty() {
-        if let Err(problem) = import_check(root) {
-            probe.problems.push(problem);
-        }
     }
     probe.ready = probe.problems.is_empty();
     if !probe.ready {

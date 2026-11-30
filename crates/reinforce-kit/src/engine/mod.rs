@@ -214,9 +214,16 @@ pub trait Engine {
     /// Checks that the engine is present and verified. Never downloads.
     fn probe(&self, root: &Root) -> Probe;
     /// A full verification: `probe` plus every hash a parse relies on. This is
-    /// what `engine verify` and the parse pre-check use.
+    /// what the parse pre-check uses.
     fn verify(&self, root: &Root) -> Probe {
         self.probe(root)
+    }
+    /// Extra checks that the engine can actually start: imports, loaders and
+    /// other health checks that cost real time. `engine verify` and the install
+    /// flow include them; a parse does not need to repeat them for every run.
+    fn health(&self, root: &Root) -> Vec<String> {
+        let _ = root;
+        Vec::new()
     }
     /// Digest of everything outside the source that shapes the output: engine
     /// version, lock, model files and converter rules. Part of the cache key.
