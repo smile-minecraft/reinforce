@@ -239,9 +239,9 @@ pub fn crop_box(
 fn rotate_back(image: DynamicImage, rotation: Rotation) -> DynamicImage {
     match rotation {
         Rotation::Deg0 => image,
-        Rotation::Deg90 => DynamicImage::ImageRgba8(image::imageops::rotate270(&image.to_rgba8())),
+        Rotation::Deg90 => DynamicImage::ImageRgba8(image::imageops::rotate90(&image.to_rgba8())),
         Rotation::Deg180 => DynamicImage::ImageRgba8(image::imageops::rotate180(&image.to_rgba8())),
-        Rotation::Deg270 => DynamicImage::ImageRgba8(image::imageops::rotate90(&image.to_rgba8())),
+        Rotation::Deg270 => DynamicImage::ImageRgba8(image::imageops::rotate270(&image.to_rgba8())),
     }
 }
 
@@ -340,7 +340,8 @@ fn draw_digit(canvas: &mut RgbaImage, digit: u32, x: u32, y: u32, scale: u32) {
         [0b111, 0b101, 0b111, 0b101, 0b111],
         [0b111, 0b101, 0b111, 0b001, 0b111],
     ];
-    let glyph = GLYPHS[(digit % 10) as usize];
+    debug_assert!(digit < 10);
+    let glyph = GLYPHS[digit as usize];
     for (row, bits) in glyph.iter().enumerate() {
         for column in 0..3 {
             if bits & (1 << (2 - column)) == 0 {
@@ -356,6 +357,43 @@ fn draw_digit(canvas: &mut RgbaImage, digit: u32, x: u32, y: u32, scale: u32) {
                 }
             }
         }
+    }
+}
+
+fn decimal_digits(mut value: u32) -> Vec<u32> {
+    if value == 0 {
+        return vec![0];
+    }
+    let mut digits = Vec::new();
+    while value > 0 {
+        digits.push(value % 10);
+        value /= 10;
+    }
+    digits.reverse();
+    digits
+}
+
+fn decimal_digit_count(mut value: u32) -> usize {
+    let mut count = 1;
+    while value >= 10 {
+        value /= 10;
+        count += 1;
+    }
+    count
+}
+
+fn number_width(number: u32, scale: u32) -> u32 {
+    let count = decimal_digit_count(number) as u32;
+    count
+        .saturating_mul(3 * scale)
+        .saturating_add(count.saturating_sub(1).saturating_mul(scale))
+}
+
+fn draw_number(canvas: &mut RgbaImage, number: u32, x: u32, y: u32, scale: u32) {
+    let mut cursor = x;
+    for digit in decimal_digits(number) {
+        draw_digit(canvas, digit, cursor, y, scale);
+        cursor += 4 * scale;
     }
 }
 
@@ -382,12 +420,25 @@ pub fn sheet(
                 .to_owned(),
         ));
     }
+    let label_width = cell_width - 2 * padding;
     let rows = inputs.len().div_ceil(columns);
     let width = u32::try_from(columns).unwrap_or(u32::MAX) * cell_width;
     let height = u32::try_from(rows).unwrap_or(u32::MAX) * cell_height;
     let mut canvas = RgbaImage::from_pixel(width, height, Rgba([245, 245, 245, 255]));
     let mut cells = Vec::with_capacity(inputs.len());
     for (index, input) in inputs.iter().enumerate() {
+        let index_u32 = u32::try_from(index)
+            .map_err(|_| Error::Usage("sheet has too many inputs to label".to_owned()))?;
+        let label_scale = if number_width(index_u32, 2) <= label_width {
+            2
+        } else {
+            1
+        };
+        if number_width(index_u32, label_scale) > label_width {
+            return Err(Error::Usage(format!(
+                "--cell-width {cell_width} cannot fit the label for crop {index}"
+            )));
+        }
         let reader = image::ImageReader::open(input)
             .map_err(|error| Error::io(input.display(), error))?
             .with_guessed_format()
@@ -396,7 +447,7 @@ pub fn sheet(
             .decode()
             .map_err(|error| Error::io(input.display(), error))?;
         let (source_width, source_height) = decoded.dimensions();
-        let scale = (f64::from(cell_width - 2 * padding) / f64::from(source_width))
+        let scale = (f64::from(label_width) / f64::from(source_width))
             .min(f64::from(usable_height) / f64::from(source_height));
         let target_width = (f64::from(source_width) * scale).round().max(1.0) as u32;
         let target_height = (f64::from(source_height) * scale).round().max(1.0) as u32;
@@ -405,7 +456,7 @@ pub fn sheet(
         let row = index / columns;
         let x = u32::try_from(column).expect("column fits usize") * cell_width + padding;
         let y = u32::try_from(row).expect("row fits usize") * cell_height + padding;
-        draw_digit(&mut canvas, u32::try_from(index).unwrap_or(0), x, y, 2);
+        draw_number(&mut canvas, index_u32, x, y, label_scale);
         let image_y = y + LABEL_HEIGHT;
         for dy in 0..target_height {
             for dx in 0..target_width {
