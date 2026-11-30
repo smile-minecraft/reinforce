@@ -255,6 +255,8 @@ impl Sandbox {
         // mounts; the macOS profile is built from the write paths alone.
         #[cfg(not(target_os = "linux"))]
         let _ = root;
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        let _ = write_paths;
         match &self.plan {
             Plan::None => (program.to_path_buf(), args.to_vec()),
             #[cfg(target_os = "macos")]
@@ -507,17 +509,7 @@ impl ProbePaths {
             .join("tmp")
             .join(format!("sandbox-probe-{}-{nanos}", std::process::id()));
         fs::create_dir_all(&directory).map_err(|error| Error::io(directory.display(), error))?;
-        let outside_directory = std::env::temp_dir();
-        if outside_directory.starts_with(&root.path) {
-            return Err(Error::Environment(format!(
-                "the system temporary directory {} is inside the root; the sandbox probe cannot prove that writes outside the root are denied",
-                outside_directory.display()
-            )));
-        }
-        let outside = outside_directory.join(format!(
-            ".reinforce-kit-sandbox-probe-{}-{nanos}",
-            std::process::id()
-        ));
+        let outside = outside_probe_path(root, nanos)?;
         let sibling = root.path.join(format!(
             ".reinforce-kit-sandbox-sibling-{}-{nanos}",
             std::process::id()
@@ -540,6 +532,46 @@ impl Drop for ProbePaths {
         let _ = fs::remove_file(&self.outside);
         let _ = fs::remove_file(&self.sibling);
     }
+}
+
+/// A path that is writable without the sandbox and read-only inside it. Linux
+/// replaces `/tmp` with a writable tmpfs, so a temporary directory there would
+/// prove nothing.
+fn outside_probe_path(root: &Root, nanos: u128) -> Result<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(parent) = root.path.parent() {
+        candidates.push(parent.to_path_buf());
+    }
+    candidates.push(std::env::temp_dir());
+    #[cfg(unix)]
+    candidates.push(PathBuf::from("/var/tmp"));
+    for directory in candidates {
+        if directory.starts_with(&root.path) {
+            continue;
+        }
+        #[cfg(target_os = "linux")]
+        if ["/tmp", "/run", "/var/run", "/var/tmp"]
+            .iter()
+            .any(|shadowed| directory.starts_with(shadowed))
+        {
+            continue;
+        }
+        let probe = directory.join(format!(
+            ".reinforce-kit-outside-probe-{}-{nanos}",
+            std::process::id()
+        ));
+        match fs::write(&probe, b"probe") {
+            Ok(()) => {
+                let _ = fs::remove_file(&probe);
+                return Ok(probe);
+            }
+            Err(_) => continue,
+        }
+    }
+    Err(Error::Environment(
+        "cannot find a writable directory outside the root; the sandbox probe cannot prove that writes outside the root are denied"
+            .to_owned(),
+    ))
 }
 
 /// Memory of a successful probe, keyed by root, sandbox, system and profile
@@ -691,7 +723,7 @@ mod tests {
         let run = PathBuf::from("/tmp/root/tmp/run-1");
         let (program, args) = sandbox.command(
             &root,
-            &[run.clone()],
+            std::slice::from_ref(&run),
             Path::new("/bin/sh"),
             &["-c".to_owned(), "true".to_owned()],
         );

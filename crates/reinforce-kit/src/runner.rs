@@ -401,6 +401,10 @@ impl ChildTree {
     /// Kills everything that is still part of the child tree and reaps the
     /// leader. Safe to call after the leader already exited.
     fn terminate(&mut self, remembered: &BTreeSet<u32>) {
+        // Only the Unix branch kills remembered descendants; Windows terminates
+        // the whole Job Object instead.
+        #[cfg(not(unix))]
+        let _ = remembered;
         #[cfg(unix)]
         {
             // The child leads its own process group (see `process_group(0)`),
