@@ -100,7 +100,8 @@ impl Root {
                 path.display()
             )));
         }
-        let canonical = fs::canonicalize(path).map_err(|error| Error::io(path.display(), error))?;
+        let canonical =
+            platform::canonicalize(path).map_err(|error| Error::io(path.display(), error))?;
         let manifest_path = canonical.join(ROOT_FILE);
         if !manifest_path.is_file() {
             return Err(Error::Environment(format!(
@@ -147,50 +148,108 @@ impl Root {
     }
 
     /// Creates a new root at `path`. The target must be new or empty and must
-    /// not already be a root. Switching away from another active root needs
-    /// `replace`; the old root's content is never touched.
+    /// not already be a root, and only the last path component may be missing:
+    /// the toolkit never creates parent directories, because an unmounted
+    /// external drive must not silently turn into a new tree on the internal
+    /// disk. Switching away from another active root needs `replace`, which is
+    /// checked before anything is created; the old root's content is never
+    /// touched.
     pub fn init(path: &Path, replace: bool) -> Result<InitOutcome> {
         let existing = Config::load()?;
 
-        let mut created_target = false;
-        match fs::metadata(path) {
+        let absolute = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            std::env::current_dir()
+                .map_err(|error| Error::io(".", error))?
+                .join(path)
+        };
+
+        let (target, missing) = match fs::metadata(&absolute) {
             Ok(metadata) => {
                 if !metadata.is_dir() {
                     return Err(Error::Environment(format!(
                         "{} exists and is not a directory; choose a new or empty directory",
-                        path.display()
+                        absolute.display()
                     )));
                 }
-                if path.join(ROOT_FILE).is_file() {
+                if absolute.join(ROOT_FILE).is_file() {
                     return Err(Error::Environment(format!(
                         "{} is already a reinforce-kit root; run `reinforce-kit root use {}` to make it active",
-                        path.display(),
-                        path.display()
+                        absolute.display(),
+                        absolute.display()
                     )));
                 }
-                let mut entries =
-                    fs::read_dir(path).map_err(|error| Error::io(path.display(), error))?;
+                let mut entries = fs::read_dir(&absolute)
+                    .map_err(|error| Error::io(absolute.display(), error))?;
                 if entries.next().is_some() {
                     return Err(Error::Environment(format!(
                         "{} is not empty; choose a new or empty directory",
-                        path.display()
+                        absolute.display()
                     )));
                 }
+                let canonical = platform::canonicalize(&absolute)
+                    .map_err(|error| Error::io(absolute.display(), error))?;
+                (canonical, false)
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                fs::create_dir_all(path).map_err(|error| Error::io(path.display(), error))?;
-                created_target = true;
+                let name = absolute.file_name().ok_or_else(|| {
+                    Error::Environment(format!(
+                        "{} does not name a new directory",
+                        absolute.display()
+                    ))
+                })?;
+                let parent = absolute.parent().ok_or_else(|| {
+                    Error::Environment(format!(
+                        "{} has no parent directory to create it in",
+                        absolute.display()
+                    ))
+                })?;
+                let parent_metadata = match fs::metadata(parent) {
+                    Ok(metadata) => metadata,
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                        return Err(Error::Environment(format!(
+                            "cannot create {}: its parent directory {} does not exist. If the parent lives on an external drive, connect the drive first, then retry",
+                            absolute.display(),
+                            parent.display()
+                        )));
+                    }
+                    Err(error) => return Err(Error::io(parent.display(), error)),
+                };
+                if !parent_metadata.is_dir() {
+                    return Err(Error::Environment(format!(
+                        "cannot create {}: {} is not a directory",
+                        absolute.display(),
+                        parent.display()
+                    )));
+                }
+                let canonical_parent = platform::canonicalize(parent)
+                    .map_err(|error| Error::io(parent.display(), error))?;
+                (canonical_parent.join(name), true)
             }
-            Err(error) => return Err(Error::io(path.display(), error)),
-        }
-        let canonical = fs::canonicalize(path).map_err(|error| Error::io(path.display(), error))?;
+            Err(error) => {
+                // A non-directory component in the path also means the parent
+                // cannot host the new directory; give the same explanation.
+                if let Some(parent) = absolute.parent() {
+                    if fs::metadata(parent).is_ok_and(|metadata| !metadata.is_dir()) {
+                        return Err(Error::Environment(format!(
+                            "cannot create {}: {} is not a directory",
+                            absolute.display(),
+                            parent.display()
+                        )));
+                    }
+                }
+                return Err(Error::io(absolute.display(), error));
+            }
+        };
+
+        // The settings file stores UTF-8, so check that the path round-trips
+        // before creating a single entry.
+        config::store_root(&target)?;
 
         let replaced = match &existing {
-            Some(config) if config.root != canonical => {
+            Some(config) if config.root != target => {
                 if !replace {
-                    if created_target {
-                        let _ = fs::remove_dir(&canonical);
-                    }
                     return Err(Error::Environment(format!(
                         "another root is active at {}; pass --replace to switch the active root (the old root is left untouched)",
                         config.root.display()
@@ -201,11 +260,30 @@ impl Root {
             _ => false,
         };
 
+        let created_target = if missing {
+            fs::create_dir(&target).map_err(|error| Error::io(target.display(), error))?;
+            true
+        } else {
+            false
+        };
+
+        let mut created_dirs: Vec<PathBuf> = Vec::new();
+        let mut manifest_written = false;
         let created = (|| -> Result<()> {
             for name in SECTIONS {
-                let directory = canonical.join(name);
-                fs::create_dir_all(&directory)
-                    .map_err(|error| Error::io(directory.display(), error))?;
+                let directory = target.join(name);
+                match fs::create_dir(&directory) {
+                    Ok(()) => created_dirs.push(directory),
+                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                        if !directory.is_dir() {
+                            return Err(Error::Environment(format!(
+                                "{} exists and is not a directory; the root layout cannot be created",
+                                directory.display()
+                            )));
+                        }
+                    }
+                    Err(error) => return Err(Error::io(directory.display(), error)),
+                }
             }
             let manifest = RootFile {
                 format: ROOT_FORMAT,
@@ -215,23 +293,30 @@ impl Root {
             let text = toml::to_string_pretty(&manifest).map_err(|error| {
                 Error::Environment(format!("cannot serialize root manifest: {error}"))
             })?;
-            let manifest_path = canonical.join(ROOT_FILE);
+            let manifest_path = target.join(ROOT_FILE);
             fs::write(&manifest_path, text)
                 .map_err(|error| Error::io(manifest_path.display(), error))?;
+            manifest_written = true;
             Ok(())
         })();
         if let Err(error) = created {
-            rollback(&canonical, created_target);
+            rollback(&target, &created_dirs, manifest_written, created_target);
             return Err(error);
         }
 
-        let root = Root::open_at(&canonical, None)?;
+        let root = match Root::open_at(&target, None) {
+            Ok(root) => root,
+            Err(error) => {
+                rollback(&target, &created_dirs, manifest_written, created_target);
+                return Err(error);
+            }
+        };
         let config = Config {
             root: root.path.clone(),
             root_id: root.root_id,
         };
         if let Err(error) = config.save() {
-            rollback(&canonical, created_target);
+            rollback(&target, &created_dirs, manifest_written, created_target);
             return Err(error);
         }
         Ok(InitOutcome { root, replaced })
@@ -285,14 +370,18 @@ impl Root {
     }
 }
 
-fn rollback(path: &Path, created_target: bool) {
-    let _ = fs::remove_file(path.join(ROOT_FILE));
+/// Removes only what this `init` call created: the manifest it wrote and the
+/// section directories that are still empty. It never uses a recursive delete,
+/// so anything a concurrent writer put there is left alone.
+fn rollback(target: &Path, created_dirs: &[PathBuf], manifest_written: bool, created_target: bool) {
+    if manifest_written {
+        let _ = fs::remove_file(target.join(ROOT_FILE));
+    }
+    for directory in created_dirs.iter().rev() {
+        let _ = fs::remove_dir(directory);
+    }
     if created_target {
-        let _ = fs::remove_dir_all(path);
-    } else {
-        for name in SECTIONS {
-            let _ = fs::remove_dir(path.join(name));
-        }
+        let _ = fs::remove_dir(target);
     }
 }
 

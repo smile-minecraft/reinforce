@@ -78,8 +78,8 @@ pub fn plan(root: &Root) -> Result<GcPlan> {
                 section.display()
             )));
         }
-        let canonical =
-            fs::canonicalize(&section).map_err(|error| Error::io(section.display(), error))?;
+        let canonical = platform::canonicalize(&section)
+            .map_err(|error| Error::io(section.display(), error))?;
         if !canonical.starts_with(&root.path) {
             return Err(Error::Environment(format!(
                 "{} resolves outside the root {}; refusing to empty it",
@@ -177,7 +177,8 @@ fn guard_inside(root: &Root, path: &Path) -> Result<()> {
             path.display()
         ))
     })?;
-    let canonical = fs::canonicalize(parent).map_err(|error| Error::io(parent.display(), error))?;
+    let canonical =
+        platform::canonicalize(parent).map_err(|error| Error::io(parent.display(), error))?;
     if !canonical.starts_with(&root.path) {
         return Err(Error::Environment(format!(
             "refusing to delete {}: {} resolves outside the root {}",

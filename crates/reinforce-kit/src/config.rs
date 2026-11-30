@@ -93,12 +93,18 @@ impl Config {
 
     pub fn save(&self) -> Result<()> {
         let path = config_path()?;
+        let root = self.root.to_str().ok_or_else(|| {
+            Error::Environment(format!(
+                "root path {} is not valid UTF-8; the settings file stores paths as UTF-8",
+                self.root.display()
+            ))
+        })?;
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|error| Error::io(parent.display(), error))?;
         }
         let text = toml::to_string_pretty(&ConfigFile {
             format: CONFIG_FORMAT,
-            root: self.root.display().to_string(),
+            root: root.to_owned(),
             root_id: self.root_id.to_string(),
         })
         .map_err(|error| {
@@ -106,6 +112,21 @@ impl Config {
         })?;
         write_atomic(&path, text.as_bytes())
     }
+}
+
+/// Rejects a root path that the settings file could not reproduce exactly.
+///
+/// The settings file is TOML and stores the path as UTF-8, so a non-UTF-8 path
+/// would be rewritten by `display()` and point somewhere else on the next run.
+/// `root init` and `root use` call this before creating or storing anything.
+pub fn store_root(path: &Path) -> Result<()> {
+    if path.to_str().is_none() {
+        return Err(Error::Environment(format!(
+            "root path {} is not valid UTF-8; the settings file stores paths as UTF-8 and could not reopen it",
+            path.display()
+        )));
+    }
+    Ok(())
 }
 
 pub fn parse_root_id(value: &str, source: &Path) -> Result<Uuid> {

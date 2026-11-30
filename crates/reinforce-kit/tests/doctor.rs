@@ -38,6 +38,32 @@ fn doctor_from_facts(directory: &Path, facts: &Value) -> Value {
     stdout_json(&output)
 }
 
+/// A root whose filesystem was probed. `engines_usable` decides whether the
+/// root can host engines at all.
+fn root_facts(path: &str, available: u64, engines_usable: bool) -> Value {
+    let mut filesystem = json!({
+        "symlink": "supported",
+        "hardlink": "supported",
+        "exec_permission": "supported",
+        "case_sensitive": true,
+        "engines_usable": engines_usable,
+        "runtimes_usable": engines_usable,
+        "note": null
+    });
+    if !engines_usable {
+        filesystem["note"] = json!(
+            "engines/ and runtimes/ cannot live on this filesystem: symbolic links are not supported. models/, workspaces/ and cache/ still work."
+        );
+    }
+    json!({
+        "path": path,
+        "root_id": "019b76da-a800-7236-9870-03d5e6dcb9e2",
+        "available_bytes": available,
+        "problem": null,
+        "filesystem": filesystem
+    })
+}
+
 fn candidate<'a>(json: &'a Value, engine: &str) -> &'a Value {
     json["candidates"]
         .as_array()
@@ -58,9 +84,8 @@ fn reasons(json: &Value, engine: &str) -> String {
 }
 
 fn assert_candidate_order(json: &Value) {
-    let engines: Vec<&str> = json["candidates"]
-        .as_array()
-        .expect("candidates")
+    let candidates = json["candidates"].as_array().expect("candidates");
+    let engines: Vec<&str> = candidates
         .iter()
         .map(|candidate| candidate["engine"].as_str().expect("engine"))
         .collect();
@@ -76,10 +101,25 @@ fn assert_candidate_order(json: &Value) {
         ],
         "candidate order is fixed"
     );
-    assert_eq!(candidate(json, "docling")["tier"], "unavailable");
-    assert_eq!(candidate(json, "marker")["tier"], "unavailable");
-    assert_eq!(candidate(json, "paddleocr-vl")["tier"], "unavailable");
-    assert_eq!(candidate(json, "glm-ocr")["tier"], "unavailable");
+    for engine in ["text-layer", "docling", "marker", "paddleocr-vl", "glm-ocr"] {
+        assert_eq!(
+            candidate(json, engine)["tier"],
+            "possible",
+            "{engine} is listed as possible, not unavailable because it is unimplemented"
+        );
+    }
+    assert!(
+        candidates
+            .iter()
+            .all(|candidate| candidate["implemented"] == false),
+        "this build has no parse or install command yet: {json}"
+    );
+    assert!(
+        candidates
+            .iter()
+            .all(|candidate| !candidate["reasons"].as_array().expect("reasons").is_empty()),
+        "every candidate explains its tier: {json}"
+    );
 }
 
 #[test]
@@ -93,11 +133,7 @@ fn apple_silicon_with_enough_memory_recommends_mineru() {
         "cpu_cores": 14,
         "memory_bytes": 64u64 * GIB,
         "gpu": { "vendor": "apple", "name": null, "metal": true },
-        "root": {
-            "path": "/Volumes/Study",
-            "root_id": "019b76da-a800-7236-9870-03d5e6dcb9e2",
-            "available_bytes": 500u64 * GIB
-        }
+        "root": root_facts("/Volumes/Study", 500 * GIB, true)
     });
     let json = doctor_from_facts(directory.path(), &facts);
     assert_candidate_order(&json);
@@ -116,12 +152,11 @@ fn a_small_machine_without_a_gpu_keeps_mineru_possible() {
         "os": "linux",
         "arch": "x86_64",
         "memory_bytes": 8u64 * GIB,
-        "root": { "path": "/mnt/study", "available_bytes": 4u64 * GIB }
+        "root": root_facts("/mnt/study", 4 * GIB, true)
     });
     let json = doctor_from_facts(directory.path(), &facts);
     assert_candidate_order(&json);
     assert_eq!(candidate(&json, "mineru")["tier"], "possible");
-    assert_eq!(candidate(&json, "text-layer")["tier"], "recommended");
     let text = reasons(&json, "mineru");
     assert!(text.contains("RAM"), "memory reason missing: {text}");
     assert!(text.contains("free space"), "disk reason missing: {text}");
@@ -140,7 +175,7 @@ fn an_nvidia_gpu_with_enough_resources_recommends_mineru() {
             "name": "NVIDIA GeForce RTX 4090",
             "metal": null
         },
-        "root": { "path": "/mnt/study", "available_bytes": 1000u64 * GIB }
+        "root": root_facts("/mnt/study", 1000 * GIB, true)
     });
     let json = doctor_from_facts(directory.path(), &facts);
     assert_eq!(candidate(&json, "mineru")["tier"], "recommended");
@@ -165,12 +200,104 @@ fn unknown_values_never_become_recommendations() {
     let json = doctor_from_facts(directory.path(), &facts);
     assert_candidate_order(&json);
     assert_eq!(candidate(&json, "mineru")["tier"], "possible");
-    assert_eq!(candidate(&json, "text-layer")["tier"], "recommended");
+    assert_eq!(candidate(&json, "text-layer")["tier"], "possible");
     let text = reasons(&json, "mineru");
     assert!(text.contains("memory size could not be detected"), "{text}");
     assert!(text.contains("no root directory is configured"), "{text}");
     assert_eq!(json["facts"]["memory_bytes"], Value::Null);
     assert_eq!(json["facts"]["root"], Value::Null);
+}
+
+#[test]
+fn a_filesystem_that_cannot_host_engines_makes_mineru_unavailable() {
+    let directory = tempdir("doctor-filesystem");
+    let facts = json!({
+        "os": "linux",
+        "arch": "x86_64",
+        "memory_bytes": 64u64 * GIB,
+        "root": root_facts("/mnt/exfat", 500 * GIB, false)
+    });
+    let json = doctor_from_facts(directory.path(), &facts);
+    let mineru = candidate(&json, "mineru");
+    assert_eq!(
+        mineru["tier"], "unavailable",
+        "a filesystem that cannot host engines blocks MinerU: {json}"
+    );
+    let text = reasons(&json, "mineru");
+    assert!(text.contains("cannot live on this filesystem"), "{text}");
+    // The unimplemented engines stay possible; the tier is about the machine.
+    assert_eq!(candidate(&json, "docling")["tier"], "possible");
+}
+
+#[test]
+fn an_unusable_or_unknown_root_keeps_mineru_possible_with_reasons() {
+    let directory = tempdir("doctor-root-state");
+    let facts = json!({
+        "os": "linux",
+        "arch": "x86_64",
+        "memory_bytes": 64u64 * GIB,
+        "root": {
+            "path": "/absent",
+            "available_bytes": null,
+            "problem": "root directory /absent is not available: No such file or directory",
+            "filesystem": null
+        }
+    });
+    let json = doctor_from_facts(directory.path(), &facts);
+    let mineru = candidate(&json, "mineru");
+    assert_eq!(mineru["tier"], "possible");
+    let text = reasons(&json, "mineru");
+    assert!(text.contains("not usable"), "{text}");
+    assert!(text.contains("filesystem capabilities"), "{text}");
+
+    // A root with readable facts but no filesystem report is still possible.
+    let directory = tempdir("doctor-filesystem-unknown");
+    let facts = json!({
+        "os": "linux",
+        "arch": "x86_64",
+        "memory_bytes": 64u64 * GIB,
+        "root": { "path": "/mnt/study", "available_bytes": 500u64 * GIB }
+    });
+    let json = doctor_from_facts(directory.path(), &facts);
+    assert_eq!(candidate(&json, "mineru")["tier"], "possible");
+    assert!(
+        reasons(&json, "mineru").contains("filesystem capabilities"),
+        "{json}"
+    );
+}
+
+#[test]
+fn human_output_marks_every_candidate_as_not_implemented() {
+    let directory = tempdir("doctor-human");
+    let config = directory.path().join("config.toml");
+    let facts = json!({
+        "os": "linux",
+        "arch": "x86_64",
+        "memory_bytes": 64u64 * GIB,
+        "root": root_facts("/mnt/study", 500 * GIB, true)
+    });
+    let file = write_facts(directory.path(), &facts);
+    let output = run_kit(
+        &config,
+        directory.path(),
+        &["doctor", "--facts", file.to_str().expect("facts path")],
+    );
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let stderr = String::from_utf8(output.stderr).expect("UTF-8");
+    assert!(stderr.contains("candidates:"), "{stderr}");
+    for line in stderr.lines().filter(|line| {
+        line.starts_with("  text-layer")
+            || line.starts_with("  mineru")
+            || line.starts_with("  docling")
+            || line.starts_with("  marker")
+            || line.starts_with("  paddleocr-vl")
+            || line.starts_with("  glm-ocr")
+    }) {
+        assert!(
+            line.contains("(not implemented yet)"),
+            "every candidate carries the marker: {line}"
+        );
+    }
 }
 
 #[test]
@@ -184,7 +311,7 @@ fn the_same_facts_produce_byte_identical_output() {
         "cpu_cores": 16,
         "memory_bytes": 64u64 * GIB,
         "gpu": { "vendor": null, "name": null, "metal": null },
-        "root": { "path": "D:\\\\library", "available_bytes": 900u64 * GIB }
+        "root": root_facts("D:\\library", 900 * GIB, true)
     });
     let file = write_facts(directory.path(), &facts);
     let config = directory.path().join("config.toml");
@@ -301,7 +428,7 @@ fn detection_reports_the_active_root_and_free_space() {
     let facts_root = &json["facts"]["root"];
     assert_eq!(
         facts_root["path"],
-        fs::canonicalize(&root)
+        reinforce_kit::platform::canonicalize(&root)
             .expect("canonical root")
             .display()
             .to_string()
@@ -309,6 +436,10 @@ fn detection_reports_the_active_root_and_free_space() {
     assert!(facts_root["available_bytes"].as_u64().expect("free space") > 0);
     assert_eq!(facts_root["problem"], Value::Null);
     assert_eq!(facts_root["root_id"].as_str().expect("root id").len(), 36);
+    assert!(
+        facts_root["filesystem"]["engines_usable"].is_boolean(),
+        "the decision input carries the measured filesystem: {json}"
+    );
     assert!(json["facts"]["memory_bytes"].as_u64().expect("memory") > 0);
     assert!(!json["facts"]["cpu"].as_str().expect("cpu").is_empty());
     assert!(json["facts"]["cpu_cores"].as_u64().expect("cores") >= 1);

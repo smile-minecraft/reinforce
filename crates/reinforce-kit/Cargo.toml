@@ -18,6 +18,9 @@ path = "src/lib.rs"
 
 [dependencies]
 clap.workspace = true
+# Strips the Windows `\\?\` prefix from canonical paths when the plain form is
+# still valid, so stored paths stay usable by other programs.
+dunce = "1"
 fs4 = "1.1"
 image = { version = "0.25", default-features = false, features = [
     "bmp",

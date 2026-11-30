@@ -61,6 +61,17 @@ fn absolute_env(name: &str) -> Option<PathBuf> {
     path.is_absolute().then_some(path)
 }
 
+/// Canonicalizes a path for storage, JSON output and containment checks.
+///
+/// On Windows, `std::fs::canonicalize` returns a verbatim `\\?\` path, which
+/// would leak into the settings file, JSON and any later child process
+/// arguments. `dunce` keeps the plain form whenever it stays valid. Every
+/// canonical path in the root code goes through this function so all
+/// containment comparisons share one normalization.
+pub fn canonicalize(path: &Path) -> io::Result<PathBuf> {
+    dunce::canonicalize(path)
+}
+
 /// True for a symbolic link on Unix and for any Windows reparse point, which
 /// covers both symlinks and junctions. Measurements, directory walks and
 /// deletions must never follow these.

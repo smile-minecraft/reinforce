@@ -32,9 +32,11 @@ pub const ENGINES: [&str; 6] = [
     "glm-ocr",
 ];
 
-/// Conservative planning thresholds, not vendor minimums. They are deliberately
-/// roomy: MinerU's own guidance and the measured installation (about 1.3 GB of
-/// environment plus 2 GB of models) still leave working space for parsing.
+/// Conservative planning thresholds for the MinerU recommendation. They are not
+/// vendor-published minimums: they cover the installation measured for the
+/// design note (about 1.3 GB of environment plus 2 GB of models) with working
+/// space. The requirements of the other engines are not verified, so no numbers
+/// are given for them.
 pub const MINERU_MEMORY_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 pub const MINERU_DISK_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 
@@ -103,43 +105,42 @@ pub enum Tier {
 #[serde(deny_unknown_fields)]
 pub struct Candidate {
     pub engine: String,
+    /// False for every engine in this build: there are no parse or install
+    /// commands yet. A tier describes the machine, not what this build can run.
+    pub implemented: bool,
     pub tier: Tier,
     pub reasons: Vec<String>,
 }
 
 /// Pure decision function: same facts in, same candidates out. It never touches
-/// the machine.
+/// the machine. A tier only says whether this machine could run the engine;
+/// `implemented` says whether this build has it at all.
 pub fn decide(facts: &Facts) -> Vec<Candidate> {
     let mineru = mineru_candidate(facts);
-    let mut candidates = vec![text_layer_candidate(&mineru), mineru];
+    let mut candidates = vec![text_layer_candidate(), mineru];
     for engine in &ENGINES[2..] {
         candidates.push(Candidate {
             engine: (*engine).to_owned(),
-            tier: Tier::Unavailable,
-            reasons: vec!["not implemented in this build of reinforce-kit yet".to_owned()],
+            implemented: false,
+            tier: Tier::Possible,
+            reasons: vec![
+                "parsing is not implemented in this build of reinforce-kit yet".to_owned(),
+                "hardware requirements not verified".to_owned(),
+            ],
         });
     }
     candidates
 }
 
-fn text_layer_candidate(mineru: &Candidate) -> Candidate {
-    if mineru.tier == Tier::Recommended {
-        Candidate {
-            engine: "text-layer".to_owned(),
-            tier: Tier::Possible,
-            reasons: vec![
-                "built into reinforce-kit; reads PDFs that already carry a text layer".to_owned(),
-            ],
-        }
-    } else {
-        Candidate {
-            engine: "text-layer".to_owned(),
-            tier: Tier::Recommended,
-            reasons: vec![
-                "built into reinforce-kit and always available; the fallback while MinerU is not the default on this machine"
-                    .to_owned(),
-            ],
-        }
+fn text_layer_candidate() -> Candidate {
+    Candidate {
+        engine: "text-layer".to_owned(),
+        implemented: false,
+        tier: Tier::Possible,
+        reasons: vec![
+            "parsing is not implemented in this build of reinforce-kit yet".to_owned(),
+            "would only read an existing PDF text layer".to_owned(),
+        ],
     }
 }
 
@@ -147,6 +148,7 @@ fn mineru_candidate(facts: &Facts) -> Candidate {
     if facts.arch != "x86_64" && facts.arch != "aarch64" {
         return Candidate {
             engine: "mineru".to_owned(),
+            implemented: false,
             tier: Tier::Unavailable,
             reasons: vec![format!(
                 "MinerU needs a 64-bit x86 or ARM platform; this is `{}`",
@@ -155,37 +157,72 @@ fn mineru_candidate(facts: &Facts) -> Candidate {
         };
     }
     let mut reasons = Vec::new();
-    match facts.memory_bytes {
-        Some(bytes) if bytes >= MINERU_MEMORY_BYTES => {}
-        Some(bytes) => reasons.push(format!(
-            "about {} GiB of RAM is the conservative requirement; this machine has {} GiB",
-            MINERU_MEMORY_BYTES / GIB,
-            bytes / GIB
-        )),
-        None => reasons.push(format!(
-            "memory size could not be detected; the {} GiB requirement is unconfirmed",
-            MINERU_MEMORY_BYTES / GIB
-        )),
-    }
-    let available = facts.root.as_ref().and_then(|root| root.available_bytes);
-    match available {
-        Some(bytes) if bytes >= MINERU_DISK_BYTES => {}
-        Some(bytes) => reasons.push(format!(
-            "about {} GiB of free space is the conservative requirement; the root has {} GiB",
-            MINERU_DISK_BYTES / GIB,
-            bytes / GIB
-        )),
-        None if facts.root.is_none() => {
-            reasons.push("no root directory is configured, so free space is unknown".to_owned());
+    let mut blocked = false;
+    match &facts.root {
+        None => reasons.push(
+            "no root directory is configured, so free space and filesystem capabilities are unknown"
+                .to_owned(),
+        ),
+        Some(root) => {
+            if let Some(problem) = &root.problem {
+                reasons.push(format!("the configured root is not usable: {problem}"));
+            }
+            match &root.filesystem {
+                None => reasons.push(
+                    "filesystem capabilities of the root are unknown; it may not be able to host engines"
+                        .to_owned(),
+                ),
+                Some(filesystem) if !filesystem.engines_usable => {
+                    blocked = true;
+                    reasons.push(filesystem.note.clone().unwrap_or_else(|| {
+                        "engines and runtimes cannot live on the root filesystem".to_owned()
+                    }));
+                }
+                Some(_) => {}
+            }
         }
-        None => reasons.push("free space of the root could not be read".to_owned()),
+    }
+    if !blocked {
+        match facts.memory_bytes {
+            Some(bytes) if bytes >= MINERU_MEMORY_BYTES => {}
+            Some(bytes) => reasons.push(format!(
+                "about {} GiB of RAM is the conservative requirement; this machine has {} GiB",
+                MINERU_MEMORY_BYTES / GIB,
+                bytes / GIB
+            )),
+            None => reasons.push(format!(
+                "memory size could not be detected; the {} GiB requirement is unconfirmed",
+                MINERU_MEMORY_BYTES / GIB
+            )),
+        }
+        match facts.root.as_ref().and_then(|root| root.available_bytes) {
+            Some(bytes) if bytes >= MINERU_DISK_BYTES => {}
+            Some(bytes) => reasons.push(format!(
+                "about {} GiB of free space is the conservative requirement; the root has {} GiB",
+                MINERU_DISK_BYTES / GIB,
+                bytes / GIB
+            )),
+            None if facts.root.is_some() => {
+                reasons.push("free space of the root could not be read".to_owned());
+            }
+            None => {}
+        }
+    }
+    if blocked {
+        return Candidate {
+            engine: "mineru".to_owned(),
+            implemented: false,
+            tier: Tier::Unavailable,
+            reasons,
+        };
     }
     if reasons.is_empty() {
         Candidate {
             engine: "mineru".to_owned(),
+            implemented: false,
             tier: Tier::Recommended,
             reasons: vec![
-                "default engine for scanned and complex PDFs".to_owned(),
+                "MinerU would be the default engine for scanned and complex PDFs".to_owned(),
                 format!(
                     "memory and free disk space meet the conservative {} GiB RAM and {} GiB disk thresholds",
                     MINERU_MEMORY_BYTES / GIB,
@@ -196,6 +233,7 @@ fn mineru_candidate(facts: &Facts) -> Candidate {
     } else {
         Candidate {
             engine: "mineru".to_owned(),
+            implemented: false,
             tier: Tier::Possible,
             reasons,
         }
@@ -310,6 +348,29 @@ pub fn read_facts(path: &Path) -> Result<Facts> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::root::Capability;
+
+    fn usable_filesystem() -> FilesystemReport {
+        FilesystemReport {
+            symlink: Capability::Supported,
+            hardlink: Capability::Supported,
+            exec_permission: Capability::Supported,
+            case_sensitive: Some(true),
+            engines_usable: true,
+            runtimes_usable: true,
+            note: None,
+        }
+    }
+
+    fn root_facts(available: u64, filesystem: Option<FilesystemReport>) -> RootFacts {
+        RootFacts {
+            path: "/library".to_owned(),
+            root_id: None,
+            available_bytes: Some(available),
+            problem: None,
+            filesystem,
+        }
+    }
 
     fn facts(os: &str, arch: &str, memory: Option<u64>, available: Option<u64>) -> Facts {
         Facts {
@@ -320,13 +381,7 @@ mod tests {
             cpu_cores: None,
             memory_bytes: memory,
             gpu: Gpu::default(),
-            root: available.map(|bytes| RootFacts {
-                path: "/library".to_owned(),
-                root_id: None,
-                available_bytes: Some(bytes),
-                problem: None,
-                filesystem: None,
-            }),
+            root: available.map(|bytes| root_facts(bytes, Some(usable_filesystem()))),
         }
     }
 
@@ -338,7 +393,7 @@ mod tests {
     }
 
     #[test]
-    fn candidate_order_is_fixed() {
+    fn candidate_order_is_fixed_and_nothing_is_implemented() {
         let candidates = decide(&facts("linux", "x86_64", None, None));
         let engines: Vec<&str> = candidates
             .iter()
@@ -350,6 +405,13 @@ mod tests {
                 .iter()
                 .all(|candidate| !candidate.reasons.is_empty())
         );
+        assert!(
+            candidates.iter().all(|candidate| !candidate.implemented),
+            "this build has no parse or install command yet"
+        );
+        for engine in &ENGINES[2..] {
+            assert_eq!(by_engine(&candidates, engine).tier, Tier::Possible);
+        }
     }
 
     #[test]
@@ -357,7 +419,7 @@ mod tests {
         let candidates = decide(&facts("linux", "x86_64", Some(32 * GIB), Some(100 * GIB)));
         assert_eq!(by_engine(&candidates, "mineru").tier, Tier::Recommended);
         assert_eq!(by_engine(&candidates, "text-layer").tier, Tier::Possible);
-        assert_eq!(by_engine(&candidates, "docling").tier, Tier::Unavailable);
+        assert_eq!(by_engine(&candidates, "docling").tier, Tier::Possible);
     }
 
     #[test]
@@ -377,7 +439,7 @@ mod tests {
                 .iter()
                 .any(|reason| reason.contains("no root directory is configured"))
         );
-        assert_eq!(by_engine(&candidates, "text-layer").tier, Tier::Recommended);
+        assert_eq!(by_engine(&candidates, "text-layer").tier, Tier::Possible);
     }
 
     #[test]
@@ -398,6 +460,66 @@ mod tests {
     fn non_64_bit_platform_is_unavailable() {
         let candidates = decide(&facts("linux", "x86", Some(64 * GIB), Some(64 * GIB)));
         assert_eq!(by_engine(&candidates, "mineru").tier, Tier::Unavailable);
-        assert_eq!(by_engine(&candidates, "text-layer").tier, Tier::Recommended);
+        assert_eq!(by_engine(&candidates, "text-layer").tier, Tier::Possible);
+    }
+
+    #[test]
+    fn a_filesystem_that_cannot_host_engines_makes_mineru_unavailable() {
+        let mut filesystem = usable_filesystem();
+        filesystem.symlink = Capability::Unsupported;
+        filesystem.engines_usable = false;
+        filesystem.runtimes_usable = false;
+        filesystem.note = Some(
+            "engines/ and runtimes/ cannot live on this filesystem: symbolic links are not supported"
+                .to_owned(),
+        );
+        let mut input = facts("linux", "x86_64", Some(64 * GIB), Some(100 * GIB));
+        input.root = Some(root_facts(100 * GIB, Some(filesystem)));
+        let candidates = decide(&input);
+        let mineru = by_engine(&candidates, "mineru");
+        assert_eq!(mineru.tier, Tier::Unavailable);
+        assert!(
+            mineru
+                .reasons
+                .iter()
+                .any(|reason| reason.contains("cannot live on this filesystem")),
+            "{:?}",
+            mineru.reasons
+        );
+        assert_eq!(by_engine(&candidates, "docling").tier, Tier::Possible);
+    }
+
+    #[test]
+    fn a_root_problem_keeps_mineru_possible_with_a_reason() {
+        let mut input = facts("linux", "x86_64", Some(64 * GIB), None);
+        input.root = Some(RootFacts {
+            path: "/absent".to_owned(),
+            root_id: None,
+            available_bytes: None,
+            problem: Some("root directory /absent is not available".to_owned()),
+            filesystem: None,
+        });
+        let mineru = by_engine(&decide(&input), "mineru").clone();
+        assert_eq!(mineru.tier, Tier::Possible);
+        assert!(
+            mineru
+                .reasons
+                .iter()
+                .any(|reason| reason.contains("not usable"))
+        );
+    }
+
+    #[test]
+    fn an_unknown_filesystem_keeps_mineru_possible_with_a_reason() {
+        let mut input = facts("linux", "x86_64", Some(64 * GIB), None);
+        input.root = Some(root_facts(100 * GIB, None));
+        let mineru = by_engine(&decide(&input), "mineru").clone();
+        assert_eq!(mineru.tier, Tier::Possible);
+        assert!(
+            mineru
+                .reasons
+                .iter()
+                .any(|reason| reason.contains("filesystem capabilities"))
+        );
     }
 }

@@ -11,7 +11,7 @@ use clap::{Parser, Subcommand};
 use serde_json::{Map, Value, json};
 
 use crate::check;
-use crate::config::Config;
+use crate::config::{self, Config};
 use crate::doctor;
 use crate::error::Error;
 use crate::gc;
@@ -293,6 +293,7 @@ fn root_init(path: &Path, replace: bool) -> Outcome {
 
 fn root_use(path: &Path) -> Outcome {
     let switched = Root::open_at(path, None).and_then(|root| {
+        config::store_root(&root.path)?;
         let config = Config {
             root: root.path.clone(),
             root_id: root.root_id,
@@ -500,7 +501,12 @@ fn doctor_lines(facts: &doctor::Facts, candidates: &[doctor::Candidate]) -> Vec<
             doctor::Tier::Possible => "possible",
             doctor::Tier::Unavailable => "unavailable",
         };
-        lines.push(format!("  {:<12} {tier}", candidate.engine));
+        let implemented = if candidate.implemented {
+            ""
+        } else {
+            " (not implemented yet)"
+        };
+        lines.push(format!("  {:<12} {tier}{implemented}", candidate.engine));
         for reason in &candidate.reasons {
             lines.push(format!("    - {reason}"));
         }

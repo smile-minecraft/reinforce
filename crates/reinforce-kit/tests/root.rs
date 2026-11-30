@@ -19,7 +19,7 @@ fn setup(prefix: &str) -> (tempfile::TempDir, PathBuf, PathBuf) {
 }
 
 fn canonical(path: &Path) -> String {
-    fs::canonicalize(path)
+    reinforce_kit::platform::canonicalize(path)
         .expect("canonical path")
         .display()
         .to_string()
@@ -88,6 +88,190 @@ fn init_creates_the_layout_and_becomes_active() {
     assert!(
         status["available_bytes"].as_u64().expect("free space") > 0,
         "free space must be reported: {status}"
+    );
+}
+
+#[test]
+fn init_refuses_a_missing_parent_without_creating_anything() {
+    let (directory, config, _root) = setup("root-init-parent");
+    let missing_parent = directory.path().join("not mounted");
+    let target = missing_parent.join("child");
+    let before = tree_snapshot(directory.path());
+
+    let (json, code) = run_json(
+        &config,
+        directory.path(),
+        &["root", "init", path_str(&target), "--json"],
+    );
+    assert_eq!(code, Some(3), "a missing parent is refused: {json}");
+    let text = error_text(&json);
+    assert!(text.contains("does not exist"), "{text}");
+    assert!(text.contains("connect the drive"), "{text}");
+    assert!(
+        !missing_parent.exists(),
+        "init must not create the parent tree"
+    );
+    assert_eq!(tree_snapshot(directory.path()), before);
+    assert!(!config.exists(), "a refused init writes no settings");
+
+    // A parent that exists but is not a directory is refused too.
+    let file = directory.path().join("plain-file");
+    fs::write(&file, b"x").expect("write file");
+    let before = tree_snapshot(directory.path());
+    let (json, code) = run_json(
+        &config,
+        directory.path(),
+        &["root", "init", path_str(&file.join("child")), "--json"],
+    );
+    assert_eq!(code, Some(3));
+    assert!(error_text(&json).contains("not a directory"), "{json}");
+    assert_eq!(tree_snapshot(directory.path()), before);
+}
+
+#[test]
+fn a_second_root_is_refused_before_anything_is_created() {
+    let (directory, config, first) = setup("root-replace-early");
+    let first_json = init_root(&config, directory.path(), &first);
+    let parent = directory.path().join("parent");
+    fs::create_dir(&parent).expect("create parent");
+    let target = parent.join("child");
+    let before = tree_snapshot(directory.path());
+    let settings_before = fs::read(&config).expect("read config");
+
+    let (json, code) = run_json(
+        &config,
+        directory.path(),
+        &["root", "init", path_str(&target), "--json"],
+    );
+    assert_eq!(code, Some(3), "a second root needs --replace: {json}");
+    assert!(error_text(&json).contains("--replace"), "{json}");
+    assert!(!target.exists(), "no empty target may be left behind");
+    assert_eq!(tree_snapshot(directory.path()), before);
+    assert_eq!(fs::read(&config).expect("config"), settings_before);
+    let (status, _) = run_json(&config, directory.path(), &["root", "status", "--json"]);
+    assert_eq!(status["root_id"], first_json["root_id"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failed_init_rolls_back_its_manifest_and_directories() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (directory, _default_config, target) = setup("root-rollback");
+    // An unwritable settings directory makes the final config write fail after
+    // the root tree exists, which must roll back only what init created.
+    let config_directory = directory.path().join("readonly");
+    fs::create_dir(&config_directory).expect("create config dir");
+    let config = config_directory.join("config.toml");
+    fs::set_permissions(&config_directory, fs::Permissions::from_mode(0o555))
+        .expect("make config dir read-only");
+    let before = tree_snapshot(directory.path());
+
+    let output = run_kit(
+        &config,
+        directory.path(),
+        &["root", "init", path_str(&target), "--json"],
+    );
+    fs::set_permissions(&config_directory, fs::Permissions::from_mode(0o755))
+        .expect("restore config dir");
+    assert_eq!(output.status.code(), Some(3), "init fails: {output:?}");
+    assert!(!target.exists(), "the created root must be rolled back");
+    assert_eq!(tree_snapshot(directory.path()), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn non_utf8_root_paths_are_rejected() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let (directory, config, _root) = setup("root-non-utf8");
+    let bad = directory.path().join(OsStr::from_bytes(b"bad-\xff-root"));
+    let before = tree_snapshot(directory.path());
+    let output = kit()
+        .env("REINFORCE_KIT_CONFIG", &config)
+        .current_dir(directory.path())
+        .arg("root")
+        .arg("init")
+        .arg(&bad)
+        .arg("--json")
+        .output()
+        .expect("run root init");
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    let json = stdout_json(&output);
+    assert!(
+        error_text(&json).contains("not valid UTF-8"),
+        "the path must be rejected explicitly: {json}"
+    );
+    assert!(!bad.exists(), "nothing is created");
+    assert_eq!(tree_snapshot(directory.path()), before);
+    assert!(!config.exists());
+}
+
+// APFS rejects non-UTF-8 file names, so a root can only be moved to such a
+// name on the other Unix filesystems.
+#[cfg(all(unix, not(target_os = "macos")))]
+#[test]
+fn a_non_utf8_existing_root_cannot_be_activated() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let (directory, config, root) = setup("root-non-utf8-use");
+    init_root(&config, directory.path(), &root);
+    let moved = directory.path().join(OsStr::from_bytes(b"moved-\xff-root"));
+    fs::rename(&root, &moved).expect("rename root");
+    let output = kit()
+        .env("REINFORCE_KIT_CONFIG", &config)
+        .current_dir(directory.path())
+        .arg("root")
+        .arg("use")
+        .arg(&moved)
+        .arg("--json")
+        .output()
+        .expect("run root use");
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    let json = stdout_json(&output);
+    assert!(error_text(&json).contains("not valid UTF-8"), "{json}");
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_paths_stay_plain() {
+    let (directory, config, root) = setup("root-plain");
+    let json = init_root(&config, directory.path(), &root);
+    let from_init = json["root"].as_str().expect("root");
+    assert!(
+        !from_init.starts_with(r"\\?\"),
+        "the JSON root must not use a verbatim prefix: {from_init}"
+    );
+
+    let settings = fs::read_to_string(&config).expect("config");
+    let parsed: toml::Value = toml::from_str(&settings).expect("config toml");
+    let stored = parsed["root"].as_str().expect("stored root");
+    assert!(
+        !stored.starts_with(r"\\?\"),
+        "the settings file must not use a verbatim prefix: {stored}"
+    );
+    assert_eq!(stored, from_init);
+
+    let output = run_kit(&config, directory.path(), &["root", "status", "--json"]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let status = stdout_json(&output);
+    assert_eq!(status["root"], json["root"]);
+    assert!(
+        !status["root"].as_str().expect("root").starts_with(r"\\?\"),
+        "status must not leak a verbatim prefix: {status}"
+    );
+
+    let output = run_kit(&config, directory.path(), &["doctor", "--json"]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let doctor = stdout_json(&output);
+    assert!(
+        !doctor["facts"]["root"]["path"]
+            .as_str()
+            .expect("root path")
+            .starts_with(r"\\?\"),
+        "doctor must not leak a verbatim prefix: {doctor}"
     );
 }
 

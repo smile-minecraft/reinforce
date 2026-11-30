@@ -95,10 +95,15 @@ cargo run -p reinforce-kit -- doctor --facts facts.json             # decisions 
 
 The root remembers a `root_id` in `reinforce-root.toml`, and the small settings
 file (`<platform config dir>/reinforce-kit/config.toml`, overridable with
-`REINFORCE_KIT_CONFIG`) records the active path and id. A missing drive, a
+`REINFORCE_KIT_CONFIG`) records the active path and id. `root init` creates only
+the final directory: its parent must already exist, so an unmounted external
+drive is never silently recreated on the internal disk. A missing drive, a
 malformed manifest or a different root mounted at the same path fails with exit
 code 3 and never creates directories; `root init` switches only with
-`--replace`, and the previous root is left untouched.
+`--replace`, is checked before anything is created, and the previous root is
+left untouched. Stored paths are UTF-8 (non-UTF-8 roots are rejected) and are
+canonicalized without the Windows `\\?\` prefix, so the settings file, JSON and
+later child process arguments all carry the same plain path.
 
 `root status` measures every section without following symbolic links or Windows
 junctions, reports free space, and probes the filesystem with temporary entries
@@ -119,9 +124,18 @@ only when `nvidia-smi` answers within a short deadline. It installs nothing and
 opens no connection. Detection and decision are separate: the decision is a pure
 function of a JSON facts structure, so `doctor --facts` reproduces candidates
 elsewhere. Values that cannot be detected stay `null` and can only lower an
-engine's tier. MinerU is the recommended default when memory and free space meet
-the conservative thresholds in `crates/reinforce-kit/src/doctor.rs`; the
-`text-layer` engine is always available.
+engine's tier. A root that is unavailable or whose filesystem cannot host
+engines is reported and reflected in the candidates; unknown capabilities lower
+MinerU to `possible` instead of guessing.
+
+Every candidate carries `implemented`, which is `false` for all engines in this
+build: there are no parse or install commands yet, and the human output marks
+them `(not implemented yet)`. A tier therefore only says whether the machine
+fits an engine. MinerU is recommended when memory and free space meet the
+conservative thresholds in `crates/reinforce-kit/src/doctor.rs` (a planning
+estimate for the measured installation, not a vendor minimum); engines without
+verified requirements are listed as `possible` with a `requirements not
+verified` reason.
 
 ## Development
 
