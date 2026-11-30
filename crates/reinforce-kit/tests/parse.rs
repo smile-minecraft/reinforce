@@ -1150,6 +1150,102 @@ fn the_marker_engine_converts_figures_and_honours_ocr_mode() {
 }
 
 #[test]
+fn a_single_page_chunk_past_the_first_page_parses_with_marker() {
+    // `--chunk-pages 1` splits a two-page source into 1-1 and 2-2. Marker counts
+    // pages from zero, so it answers the second chunk with `/page/1/`, and the
+    // engine must map that back to page 2 instead of expecting page 1 again.
+    let fixture = fixture(
+        "parse-marker-chunks",
+        "exam.pdf",
+        &[Some("scanned"), Some("scanned")],
+    );
+    install_fake_marker(&fixture.root);
+    let source = fixture.workspace.join("sources").join("exam.pdf");
+    let sandbox = Sandbox::detect(&fixture.root);
+    let parameters = Marker.default_parameters();
+    let record = engine::read_model_record(&marker::models_dir(&fixture.root))
+        .expect("record read")
+        .expect("record");
+    let job = ParseJob {
+        root: &fixture.root,
+        source: &source,
+        parameters: &parameters,
+        sandbox: &sandbox,
+        inputs_sha256: &record.inputs_sha256,
+    };
+    let first = Marker
+        .parse(&job, PageRange::new(1, 1).expect("range"))
+        .expect("the first chunk parses");
+    assert_eq!(first.pages.len(), 1);
+    assert_eq!(first.pages[0].page, 1);
+    assert!(
+        first.pages[0].blocks[0]
+            .text
+            .as_deref()
+            .expect("text")
+            .contains("第 1 頁題幹"),
+        "{:?}",
+        first.pages[0].blocks
+    );
+    let second = Marker
+        .parse(&job, PageRange::new(2, 2).expect("range"))
+        .expect("the second chunk parses");
+    assert_eq!(second.pages.len(), 1);
+    assert_eq!(second.pages[0].page, 2);
+    assert!(
+        second.pages[0].blocks[0]
+            .text
+            .as_deref()
+            .expect("text")
+            .contains("第 2 頁題幹"),
+        "{:?}",
+        second.pages[0].blocks
+    );
+    // The stand-in draws figures on odd pages only, so the second chunk carries
+    // no image and cannot inherit the first chunk's picture names.
+    assert!(second.images.is_empty(), "{:?}", second.images);
+}
+
+#[test]
+fn a_single_page_chunk_past_the_first_page_parses_with_docling() {
+    let fixture = fixture(
+        "parse-docling-chunks",
+        "exam.pdf",
+        &[Some("scanned"), Some("scanned")],
+    );
+    install_fake_docling(&fixture.root);
+    let source = fixture.workspace.join("sources").join("exam.pdf");
+    let sandbox = Sandbox::detect(&fixture.root);
+    let parameters = Docling.default_parameters();
+    let record = engine::read_model_record(&docling::artifacts_dir(&fixture.root))
+        .expect("record read")
+        .expect("record");
+    let job = ParseJob {
+        root: &fixture.root,
+        source: &source,
+        parameters: &parameters,
+        sandbox: &sandbox,
+        inputs_sha256: &record.inputs_sha256,
+    };
+    let second = Docling
+        .parse(&job, PageRange::new(2, 2).expect("range"))
+        .expect("the second chunk parses");
+    assert_eq!(second.pages.len(), 1);
+    assert_eq!(second.pages[0].page, 2);
+    assert_eq!(second.pages[0].width, Some(595.2));
+    assert!(
+        second.pages[0].blocks[0]
+            .text
+            .as_deref()
+            .expect("text")
+            .contains("第 2 頁題幹"),
+        "{:?}",
+        second.pages[0].blocks
+    );
+    assert!(second.images.is_empty(), "{:?}", second.images);
+}
+
+#[test]
 fn the_cli_verifies_an_engines_files_before_it_parses() {
     let fixture = fixture("parse-verify", "exam.pdf", &[Some("scanned")]);
     install_fake_docling(&fixture.root);

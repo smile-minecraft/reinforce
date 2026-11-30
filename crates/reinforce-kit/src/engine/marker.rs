@@ -265,6 +265,14 @@ pub const MODEL_BYTES: u64 = model_bytes() + FONT_BYTES;
 pub const MODEL_REVISION: &str =
     "indra-ocr@a04fa100e778192aa54d040a983983c6d3ee4ce5,font@GoNotoCurrent-Regular";
 
+/// Intel Macs have no `onnxruntime` (or `cryptography`) wheel, so no Marker lock
+/// resolves there. `doctor` marks Marker unavailable on macOS x86_64 for the same
+/// reason, and both the install plan and the probe refuse it through this list.
+pub const WHEEL_GAPS: &[engine::MissingWheel] = &[engine::MissingWheel {
+    target: ("macos", "x86_64"),
+    reason: "onnxruntime and cryptography publish no macOS x86_64 wheel, and Marker cannot run without them",
+}];
+
 pub const DESCRIPTOR: Descriptor = Descriptor {
     name: "marker",
     version: "2.2.1",
@@ -316,7 +324,7 @@ impl Engine for Marker {
     }
 
     fn install_plan(&self, _root: &Root) -> Result<InstallPlan> {
-        engine::require_desktop_target(DESCRIPTOR.name)?;
+        engine::require_wheel_target(DESCRIPTOR.name, WHEEL_GAPS)?;
         let packages = crate::python::count_lock(LOCK.as_bytes())?;
         let mut steps = vec![
             InstallStep::Tool { name: "uv" },
@@ -495,7 +503,7 @@ fn environment_probe(root: &Root, full: bool) -> Probe {
         problems: Vec::new(),
         notes: Vec::new(),
     };
-    if let Err(error) = engine::require_desktop_target(DESCRIPTOR.name) {
+    if let Err(error) = engine::require_wheel_target(DESCRIPTOR.name, WHEEL_GAPS) {
         return Probe::missing(error.to_string());
     }
     let environment = engine::environment_dir(root, DESCRIPTOR.name);
@@ -793,6 +801,17 @@ pub fn convert_report(
     report: &Path,
     range: PageRange,
 ) -> Result<(Vec<Page>, Vec<ImageFile>, Vec<Warning>)> {
+    convert_report_with_budget(report, range, MAX_CHUNK_IMAGE_BYTES)
+}
+
+/// [`convert_report`] with the chunk's image budget passed in, so a test can
+/// drive the cross-page accounting with a few decoded bytes instead of
+/// gigabytes of images.
+fn convert_report_with_budget(
+    report: &Path,
+    range: PageRange,
+    image_budget: u64,
+) -> Result<(Vec<Page>, Vec<ImageFile>, Vec<Warning>)> {
     let value = convert::read_json(report, MAX_REPORT_BYTES, "Marker")?;
     let pages = value
         .get("children")
@@ -800,11 +819,14 @@ pub fn convert_report(
         .ok_or_else(|| Error::Environment("Marker returned no `children` array".to_owned()))?;
     let mut warnings = Vec::new();
     // The report must cover exactly the requested range: a different page set
-    // would be cached under the wrong range key.
+    // would be cached under the wrong range key. Marker keys pages by their
+    // zero-based index in the whole document, so the first page of a chunk is
+    // `range.first`, not page one: `--chunk-pages 1` asks for 2-2 on the second
+    // chunk and Marker answers with `/page/1/`.
     let mut numbers = Vec::with_capacity(pages.len());
     for (position, page) in pages.iter().enumerate() {
         let number = page_number(page)?;
-        let expected = position as u32 + 1;
+        let expected = range.first + position as u32;
         if number != expected {
             return Err(Error::Environment(format!(
                 "Marker returned page {number} where page {expected} was expected; the report is out of order"
@@ -832,11 +854,21 @@ pub fn convert_report(
     }
     let mut converted: BTreeMap<u32, Page> = BTreeMap::new();
     let mut images = Vec::new();
+    // The image budget belongs to the whole chunk: every page adds to this total
+    // through `account_image_bytes`, so a multi-page range cannot stay under the
+    // limit page by page and exceed it together.
     let mut image_bytes = 0u64;
     for (position, page) in pages.iter().enumerate() {
         let number = numbers[position];
         let (width, height) = page_size(page)?;
-        let mut walker = PageWalker::new(number, (width, height), &mut warnings);
+        let mut walker = PageWalker::new(
+            number,
+            (width, height),
+            range,
+            image_budget,
+            &mut image_bytes,
+            &mut warnings,
+        );
         // The page node itself is the container; only its children are content.
         for child in page
             .get("children")
@@ -848,7 +880,6 @@ pub fn convert_report(
         }
         let blocks = std::mem::take(&mut walker.blocks);
         images.extend(walker.images);
-        image_bytes = image_bytes.saturating_add(walker.image_bytes);
         // Marker reported the page but found nothing on it: only another engine
         // can do better, so the page is marked as needing OCR.
         let needs_ocr = blocks.is_empty();
@@ -922,27 +953,56 @@ fn page_size(page: &Value) -> Result<(f64, f64)> {
     Ok((width, height))
 }
 
+/// Adds one decoded image to the chunk's total and refuses the chunk once it
+/// exceeds `budget`. The limit is per chunk, not per page, so a multi-page range
+/// cannot multiply it.
+fn account_image_bytes(total: &mut u64, bytes: u64, budget: u64, range: PageRange) -> Result<()> {
+    *total = total.saturating_add(bytes);
+    if *total > budget {
+        return Err(Error::Environment(format!(
+            "Marker's images for pages {} exceed the {budget}-byte chunk limit",
+            range.label()
+        )));
+    }
+    Ok(())
+}
+
 /// One page being converted: the blocks and images collected so far, plus the
 /// counters that name them.
 struct PageWalker<'a> {
     page: u32,
     size: (f64, f64),
+    /// The chunk being converted; the image budget and its messages name it.
+    range: PageRange,
+    /// The chunk's image budget, applied to the running total shared by every
+    /// page in the range.
+    image_budget: u64,
     blocks: Vec<Block>,
     images: Vec<ImageFile>,
-    image_bytes: u64,
+    /// The chunk's decoded image total, shared by every page in the range.
+    image_bytes: &'a mut u64,
     block_index: usize,
     image_index: usize,
     warnings: &'a mut Vec<Warning>,
 }
 
 impl PageWalker<'_> {
-    fn new(page: u32, size: (f64, f64), warnings: &mut Vec<Warning>) -> PageWalker<'_> {
+    fn new<'a>(
+        page: u32,
+        size: (f64, f64),
+        range: PageRange,
+        image_budget: u64,
+        image_bytes: &'a mut u64,
+        warnings: &'a mut Vec<Warning>,
+    ) -> PageWalker<'a> {
         PageWalker {
             page,
             size,
+            range,
+            image_budget,
             blocks: Vec::new(),
             images: Vec::new(),
-            image_bytes: 0,
+            image_bytes,
             block_index: 0,
             image_index: 0,
             warnings,
@@ -1069,13 +1129,12 @@ impl PageWalker<'_> {
                     self.page
                 )));
             }
-            self.image_bytes = self.image_bytes.saturating_add(bytes.len() as u64);
-            if self.image_bytes > MAX_CHUNK_IMAGE_BYTES {
-                return Err(Error::Environment(format!(
-                    "Marker's images for page {} exceed the {MAX_CHUNK_IMAGE_BYTES}-byte chunk limit",
-                    self.page
-                )));
-            }
+            account_image_bytes(
+                self.image_bytes,
+                bytes.len() as u64,
+                self.image_budget,
+                self.range,
+            )?;
             let name = document::image_file_name(self.page, self.image_index, "jpg")?;
             self.image_index += 1;
             referenced.push(format!("{}/{}", document::IMAGE_DIR, name));
@@ -1288,6 +1347,29 @@ mod tests {
         path
     }
 
+    /// A report of exactly these pages, keyed the way Marker keys them: by their
+    /// zero-based index in the whole document.
+    fn pages_report(pages: &[u32]) -> Value {
+        let children: Vec<Value> = pages
+            .iter()
+            .map(|page| {
+                serde_json::json!({
+                    "id": format!("/page/{}/Page/{}", page - 1, page + 10),
+                    "block_type": "Page",
+                    "bbox": [0.0, 0.0, 600.0, 800.0],
+                    "html": "",
+                    "children": [{
+                        "id": format!("/page/{}/Text/1", page - 1),
+                        "block_type": "Text",
+                        "bbox": [60.0, 140.0, 540.0, 160.0],
+                        "html": format!("<p>第 {page} 頁</p>")
+                    }]
+                })
+            })
+            .collect();
+        serde_json::json!({"block_type": "Document", "children": children})
+    }
+
     #[test]
     fn the_report_is_converted_without_inventing_fields() {
         let directory = tempfile::tempdir().expect("temp dir");
@@ -1336,9 +1418,120 @@ mod tests {
         let error = convert_report(&report, PageRange::new(1, 1).expect("range"))
             .expect_err("page 2 must be refused");
         assert!(error.to_string().contains("outside range 1"), "{error}");
+        let report = write_report(directory.path(), &pages_report(&[2]));
         let error = convert_report(&report, PageRange::new(2, 3).expect("range"))
             .expect_err("page 3 was never reported");
         assert!(error.to_string().contains("no page 3"), "{error}");
+    }
+
+    #[test]
+    fn a_chunk_that_starts_past_the_first_page_is_converted() {
+        // `--chunk-pages 1` on a two-page source asks for 1-1 and then 2-2. The
+        // second chunk's report starts at `/page/1/`, which is original page 2,
+        // so the order check must start at `range.first` and not at page one.
+        let directory = tempfile::tempdir().expect("temp dir");
+        let report = write_report(directory.path(), &pages_report(&[2]));
+        let (pages, images, warnings) =
+            convert_report(&report, PageRange::new(2, 2).expect("range")).expect("converted");
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(images.is_empty());
+        assert_eq!(pages.len(), 1);
+        assert_eq!(pages[0].page, 2);
+        assert_eq!(pages[0].blocks[0].text.as_deref(), Some("第 2 頁"));
+        // A later chunk reports pages 41-80, again with nothing at position one.
+        let report = write_report(directory.path(), &pages_report(&[41, 42]));
+        let (pages, _, _) = convert_report(&report, PageRange::new(41, 42).expect("range"))
+            .expect("the second forty-page chunk converts");
+        assert_eq!(
+            pages.iter().map(|page| page.page).collect::<Vec<u32>>(),
+            vec![41, 42]
+        );
+    }
+
+    #[test]
+    fn a_report_that_starts_on_the_wrong_page_is_refused() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let report = write_report(directory.path(), &pages_report(&[1]));
+        let error = convert_report(&report, PageRange::new(2, 2).expect("range"))
+            .expect_err("page 1 is not the requested chunk");
+        assert!(
+            error
+                .to_string()
+                .contains("page 1 where page 2 was expected"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn the_image_budget_belongs_to_the_whole_chunk() {
+        // Each stand-in image decodes to three bytes. A four-byte budget fits one
+        // page and is exceeded by the second, which only happens if the total is
+        // carried across pages instead of restarted on every page.
+        let directory = tempfile::tempdir().expect("temp dir");
+        let mut value = pages_report(&[1, 2]);
+        for page in 0..2 {
+            value["children"][page]["children"]
+                .as_array_mut()
+                .expect("blocks")
+                .push(serde_json::json!({
+                    "id": format!("/page/{page}/Figure/1"),
+                    "block_type": "Figure",
+                    "bbox": [60.0, 420.0, 540.0, 600.0],
+                    "html": "",
+                    "images": {"figure": "UE5H"}
+                }));
+        }
+        let report = write_report(directory.path(), &value);
+        let error = convert_report_with_budget(&report, PageRange::new(1, 2).expect("range"), 4)
+            .expect_err("two three-byte images do not fit a four-byte chunk budget");
+        let message = error.to_string();
+        assert!(
+            message.contains("exceed the 4-byte chunk limit"),
+            "{message}"
+        );
+        assert!(
+            message.contains("pages 1-2"),
+            "the failure names the chunk, not one page: {message}"
+        );
+        // Four bytes is exactly enough for one page, so the first page alone is
+        // accepted under the same budget.
+        let single_directory = tempfile::tempdir().expect("temp dir");
+        let single = write_report(single_directory.path(), &pages_report(&[1]));
+        convert_report_with_budget(&single, PageRange::new(1, 1).expect("range"), 3)
+            .expect("one three-byte image fits exactly");
+        // The real budget still admits the whole two-page report.
+        convert_report(&report, PageRange::new(1, 2).expect("range"))
+            .expect("two tiny images are far below the real chunk limit");
+    }
+
+    #[test]
+    fn an_intel_mac_is_refused_before_anything_is_downloaded() {
+        // The doctor reports macOS x86_64 as unavailable; the declaration the
+        // install plan and the probe share must refuse exactly that target and
+        // name the wheels Marker is missing, never torch.
+        let error = engine::wheel_gate(DESCRIPTOR.name, "macos", "x86_64", WHEEL_GAPS)
+            .expect_err("no Marker wheel exists for Intel Macs");
+        let message = error.to_string();
+        assert!(
+            message.contains("onnxruntime and cryptography"),
+            "{message}"
+        );
+        assert!(!message.contains("torch"), "{message}");
+        assert!(
+            message.contains(
+                "Supported platforms: macOS (arm64), Linux (x86_64, aarch64) and Windows (x86_64)"
+            ),
+            "{message}"
+        );
+        for (os, arch) in [
+            ("macos", "aarch64"),
+            ("linux", "x86_64"),
+            ("linux", "aarch64"),
+            ("windows", "x86_64"),
+        ] {
+            engine::wheel_gate(DESCRIPTOR.name, os, arch, WHEEL_GAPS)
+                .unwrap_or_else(|error| panic!("{os} {arch} must be admitted: {error}"));
+        }
     }
 
     #[test]

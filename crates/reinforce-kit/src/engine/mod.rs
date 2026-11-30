@@ -673,45 +673,104 @@ pub fn environment_dir(root: &Root, name: &str) -> PathBuf {
     root.path.join("engines").join(name)
 }
 
-/// The platform gate every non-built-in engine must pass. The models and the
-/// universal lock cover these targets only; anything else is refused instead of
-/// attempting a build that cannot succeed.
-pub fn require_desktop_target(engine: &str) -> Result<()> {
-    let supported = matches!(
-        (std::env::consts::OS, std::env::consts::ARCH),
-        ("macos", "aarch64")
-            | ("macos", "x86_64")
-            | ("linux", "x86_64")
-            | ("linux", "aarch64")
-            | ("windows", "x86_64")
-    );
-    if supported {
-        Ok(())
-    } else {
-        Err(Error::Environment(format!(
-            "no pinned {engine} build exists for {} {}; supported platforms: macOS (arm64, x86_64), Linux (x86_64, aarch64) and Windows (x86_64). Nothing was installed",
-            std::env::consts::OS,
-            std::env::consts::ARCH
-        )))
-    }
+/// Every target the pinned locks resolve for, written the way `std::env::consts`
+/// spells it. Anywhere else is refused before an install starts.
+const DESKTOP_TARGETS: &[(&str, &str)] = &[
+    ("macos", "aarch64"),
+    ("macos", "x86_64"),
+    ("linux", "x86_64"),
+    ("linux", "aarch64"),
+    ("windows", "x86_64"),
+];
+
+/// One target a pinned lock cannot resolve for, and the wheel it lacks there.
+///
+/// An engine that declares a gap refuses that target in both its install plan
+/// and its probe, so the doctor's verdict for that machine and the installer's
+/// behaviour come from the same rule.
+#[derive(Debug, Clone, Copy)]
+pub struct MissingWheel {
+    /// `(os, arch)` as `std::env::consts` spells them.
+    pub target: (&'static str, &'static str),
+    /// Why no environment can be built there, in the user's terms.
+    pub reason: &'static str,
+}
+
+/// `torch` 2.15.0 (Docling 2.154.0) and 2.14.1 (MinerU 4.0.10) publish no macOS
+/// x86_64 wheel, so an Intel Mac cannot build those environments at all.
+pub const TORCH_WHEEL_GAP: MissingWheel = MissingWheel {
+    target: ("macos", "x86_64"),
+    reason: "torch publishes no macOS x86_64 wheel, and the environment cannot be built without it",
+};
+
+/// The platform gate every non-built-in engine must pass: `gaps` names the
+/// targets the engine's pinned wheels leave uncovered, and an empty list admits
+/// every target in [`DESKTOP_TARGETS`]. Anything outside that list is refused
+/// instead of attempting a build that cannot succeed.
+pub fn require_wheel_target(engine: &str, gaps: &[MissingWheel]) -> Result<()> {
+    wheel_gate(engine, std::env::consts::OS, std::env::consts::ARCH, gaps)
 }
 
 /// The platform gate for the engines whose environment needs `torch`.
-///
-/// torch 2.15.0 (Docling 2.154.0) and torch 2.14.1 (MinerU 4.0.10) publish no
-/// macOS x86_64 wheel, so an Intel Mac cannot build these environments at all.
-/// Refusing here keeps that a clear message instead of a resolver failure in the
-/// middle of an install.
 pub fn require_torch_target(engine: &str) -> Result<()> {
-    if matches!(
-        (std::env::consts::OS, std::env::consts::ARCH),
-        ("macos", "x86_64")
-    ) {
+    require_wheel_target(engine, &[TORCH_WHEEL_GAP])
+}
+
+/// [`require_wheel_target`] with the target passed in, so the rule can be
+/// checked from a host that is not the target it describes.
+pub(crate) fn wheel_gate(engine: &str, os: &str, arch: &str, gaps: &[MissingWheel]) -> Result<()> {
+    if let Some(gap) = gaps.iter().find(|gap| gap.target == (os, arch)) {
         return Err(Error::Environment(format!(
-            "no pinned {engine} build exists for macOS x86_64: torch publishes no wheel for Intel Macs, which every {engine} environment needs. Supported platforms: macOS (arm64), Linux (x86_64, aarch64) and Windows (x86_64). Nothing was installed"
+            "no pinned {engine} build exists for {os} {arch}: {reason}. Supported platforms: {supported}. Nothing was installed",
+            reason = gap.reason,
+            supported = supported_targets(gaps)
         )));
     }
-    require_desktop_target(engine)
+    if DESKTOP_TARGETS.contains(&(os, arch)) {
+        return Ok(());
+    }
+    Err(Error::Environment(format!(
+        "no pinned {engine} build exists for {os} {arch}; supported platforms: {supported}. Nothing was installed",
+        supported = supported_targets(gaps)
+    )))
+}
+
+/// The supported targets as prose, leaving out the gaps: `macOS (arm64), Linux
+/// (x86_64, aarch64) and Windows (x86_64)`.
+fn supported_targets(gaps: &[MissingWheel]) -> String {
+    let mut grouped: Vec<(&str, Vec<&str>)> = Vec::new();
+    for &(os, arch) in DESKTOP_TARGETS {
+        if gaps.iter().any(|gap| gap.target == (os, arch)) {
+            continue;
+        }
+        // Only the macOS prose says "arm64"; Linux keeps the target's own name.
+        let arch = if os == "macos" && arch == "aarch64" {
+            "arm64"
+        } else {
+            arch
+        };
+        match grouped.iter_mut().find(|group| group.0 == os) {
+            Some(group) => group.1.push(arch),
+            None => grouped.push((os, vec![arch])),
+        }
+    }
+    let names: Vec<String> = grouped
+        .into_iter()
+        .map(|(os, arches)| {
+            let os = match os {
+                "macos" => "macOS",
+                "linux" => "Linux",
+                "windows" => "Windows",
+                other => other,
+            };
+            format!("{os} ({})", arches.join(", "))
+        })
+        .collect();
+    match names.split_last() {
+        None => "no target".to_owned(),
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+    }
 }
 
 /// The canonical digest of a parameter map, used in cache keys and recorded in
@@ -784,6 +843,49 @@ mod tests {
     }
 
     #[test]
+    fn a_wheel_gap_refuses_only_the_target_it_names() {
+        // Intel Macs have no torch wheel, which is why Docling and MinerU refuse
+        // that target; Marker's gap names its own wheels instead.
+        let error = wheel_gate("docling", "macos", "x86_64", &[TORCH_WHEEL_GAP])
+            .expect_err("torch publishes no macOS x86_64 wheel");
+        let message = error.to_string();
+        assert!(
+            message.contains("no pinned docling build exists for macos x86_64: torch publishes no macOS x86_64 wheel"),
+            "{message}"
+        );
+        assert!(
+            message.contains(
+                "Supported platforms: macOS (arm64), Linux (x86_64, aarch64) and Windows (x86_64)"
+            ),
+            "{message}"
+        );
+        assert!(message.contains("Nothing was installed"), "{message}");
+
+        // The gap is a single target: every other desktop target still passes.
+        for &(os, arch) in DESKTOP_TARGETS {
+            let expected = (os, arch) != ("macos", "x86_64");
+            assert_eq!(
+                wheel_gate("docling", os, arch, &[TORCH_WHEEL_GAP]).is_ok(),
+                expected,
+                "{os} {arch}"
+            );
+        }
+
+        // A target outside the list is refused for every engine, and the message
+        // still names what is supported instead of only what is not.
+        let error = wheel_gate("marker", "freebsd", "x86_64", &[]).expect_err("unsupported");
+        let message = error.to_string();
+        assert!(
+            message.contains("no pinned marker build exists for freebsd x86_64;"),
+            "{message}"
+        );
+        assert!(
+            message.contains("Windows (x86_64)"),
+            "an engine without gaps still lists macOS x86_64: {message}"
+        );
+    }
+
+    #[test]
     fn remote_options_and_urls_are_refused() {
         for bad in [
             vec!["parse".to_owned(), "--remote".to_owned()],
@@ -805,6 +907,20 @@ mod tests {
                 "zip".to_owned()
             ])
             .is_ok()
+        );
+    }
+
+    #[test]
+    fn the_desktop_targets_are_listed_once() {
+        // The message derives its supported list from the gate's own table, so a
+        // target can never be admitted and omitted from the prose at once.
+        assert_eq!(
+            supported_targets(&[]),
+            "macOS (arm64, x86_64), Linux (x86_64, aarch64) and Windows (x86_64)"
+        );
+        assert_eq!(
+            supported_targets(&[TORCH_WHEEL_GAP]),
+            "macOS (arm64), Linux (x86_64, aarch64) and Windows (x86_64)"
         );
     }
 

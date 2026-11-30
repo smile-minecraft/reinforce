@@ -112,13 +112,15 @@ fn run() -> Result<(), (u8, String)> {
             ));
             continue;
         }
-        let mut nested = String::from(
-            "{\"id\":\"/page/0/Text/9\",\"block_type\":\"Text\",\"bbox\":[60.0,120.0,540.0,140.0],\"html\":\"<p>靜脈注射藥物外滲時，最優先的處置為何？</p>\"}",
+        let mut nested = format!(
+            "{{\"id\":\"/page/{}/Text/9\",\"block_type\":\"Text\",\"bbox\":[60.0,120.0,540.0,140.0],\"html\":\"<p>靜脈注射藥物外滲時，最優先的處置為何？</p>\"}}",
+            page - 1
         );
         if deep {
             for level in 0..12 {
                 nested = format!(
-                    "{{\"id\":\"/page/0/Group/{level}\",\"block_type\":\"Group\",\"bbox\":[60.0,120.0,540.0,600.0],\"html\":\"\",\"children\":[{nested}]}}"
+                    "{{\"id\":\"/page/{}/Group/{level}\",\"block_type\":\"Group\",\"bbox\":[60.0,120.0,540.0,600.0],\"html\":\"\",\"children\":[{nested}]}}",
+                    page - 1
                 );
             }
         }

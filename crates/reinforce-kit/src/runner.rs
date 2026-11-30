@@ -159,11 +159,6 @@ pub fn environment(
     if spec.offline {
         set("UV_OFFLINE", PathBuf::from("1"));
     }
-    // An engine's own variables come last: they describe where that engine
-    // reads its models and must not be overridable by anything above.
-    for (name, value) in &spec.extra_env {
-        env.insert(OsString::from(name), OsString::from(value));
-    }
     #[cfg(windows)]
     {
         set("APPDATA", home.join("AppData").join("Roaming"));
@@ -186,6 +181,13 @@ pub fn environment(
         if let Some(value) = std::env::var_os("PATHEXT") {
             env.insert(OsString::from("PATHEXT"), value);
         }
+    }
+    // An engine's own variables come last: they describe where that engine
+    // reads its models and must not be overridable by anything above. They are
+    // inserted after the `set` closure above is done with `env`, so the closure
+    // cannot hold a second mutable borrow of it.
+    for (name, value) in &spec.extra_env {
+        env.insert(OsString::from(name), OsString::from(value));
     }
     env.insert(OsString::from("PATH"), OsString::from(path_value(root)));
     env
