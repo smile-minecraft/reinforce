@@ -642,3 +642,213 @@ pub async fn import_owner(bundle: &Path, db: &Path, blobs: &Path) {
         .await
         .expect("owner import succeeds");
 }
+
+/// A tiny HTTP server for the pinned-download tests. It only listens on
+/// loopback and only answers the routes it was given, so the test suite never
+/// touches the network.
+pub struct TestServer {
+    pub url: String,
+    pub hits: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    shutdown: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+pub struct TestResponse {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
+impl TestResponse {
+    pub fn ok(body: Vec<u8>) -> Self {
+        Self {
+            status: 200,
+            headers: Vec::new(),
+            body,
+        }
+    }
+
+    pub fn redirect(location: &str) -> Self {
+        Self {
+            status: 302,
+            headers: vec![("Location".to_owned(), location.to_owned())],
+            body: Vec::new(),
+        }
+    }
+}
+
+impl TestServer {
+    pub fn start(routes: Vec<(String, TestResponse)>) -> Self {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+        listener
+            .set_nonblocking(true)
+            .expect("non-blocking listener");
+        let address = listener.local_addr().expect("local address");
+        let hits = Arc::new(AtomicUsize::new(0));
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let thread_hits = Arc::clone(&hits);
+        let thread_shutdown = Arc::clone(&shutdown);
+        let handle = std::thread::spawn(move || {
+            while !thread_shutdown.load(Ordering::SeqCst) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        // On macOS an accepted socket inherits the listener's
+                        // non-blocking flag, and a single read may see only
+                        // part of the request header. Read until the blank line.
+                        let _ = stream.set_nonblocking(false);
+                        let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+                        let mut request = Vec::new();
+                        let mut buffer = [0u8; 1024];
+                        while request.len() < 8192 {
+                            match stream.read(&mut buffer) {
+                                Ok(0) => break,
+                                Ok(read) => {
+                                    request.extend_from_slice(&buffer[..read]);
+                                    if request.windows(4).any(|window| window == b"\r\n\r\n") {
+                                        break;
+                                    }
+                                }
+                                Err(_) => break,
+                            }
+                        }
+                        let text = String::from_utf8_lossy(&request);
+                        let path = text
+                            .lines()
+                            .next()
+                            .and_then(|line| line.split_whitespace().nth(1))
+                            .unwrap_or("/")
+                            .to_owned();
+                        thread_hits.fetch_add(1, Ordering::SeqCst);
+                        let response = routes
+                            .iter()
+                            .find(|(route, _)| *route == path)
+                            .map(|(_, response)| response);
+                        let _ = match response {
+                            Some(response) => {
+                                let mut head = format!(
+                                    "HTTP/1.1 {} Test\r\nContent-Length: {}\r\nConnection: close\r\n",
+                                    response.status,
+                                    response.body.len()
+                                );
+                                for (name, value) in &response.headers {
+                                    head.push_str(&format!("{name}: {value}\r\n"));
+                                }
+                                head.push_str("\r\n");
+                                stream
+                                    .write_all(head.as_bytes())
+                                    .and_then(|()| stream.write_all(&response.body))
+                            }
+                            None => stream.write_all(
+                                b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                            ),
+                        };
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+        Self {
+            url: format!("http://{address}"),
+            hits,
+            shutdown,
+            handle: Some(handle),
+        }
+    }
+}
+
+impl Drop for TestServer {
+    fn drop(&mut self) {
+        self.shutdown
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+/// A root opened directly through the library, for tests that do not need the
+/// CLI. The directory is created through `root init` so every manifest and
+/// setting matches production.
+pub fn library_root(config: &Path, current: &Path, root: &Path) -> reinforce_kit::root::Root {
+    init_root(config, current, root);
+    reinforce_kit::root::Root::open_at(root, None).expect("open the new root")
+}
+
+/// Builds a `.tar.gz` with one directory containing the given files.
+pub fn tar_gz(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    let mut builder = tar::Builder::new(encoder);
+    for (name, bytes) in files {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(bytes.len() as u64);
+        header.set_entry_type(tar::EntryType::Regular);
+        header.set_mode(0o755);
+        header.set_cksum();
+        builder
+            .append_data(&mut header, name, std::io::Cursor::new(*bytes))
+            .expect("append entry");
+    }
+    builder
+        .into_inner()
+        .expect("finish tar")
+        .finish()
+        .expect("finish gzip")
+}
+
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    let digest = hasher.finalize();
+    let mut text = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        text.push_str(&format!("{byte:02x}"));
+    }
+    text
+}
+
+/// Builds a `.zip` with the given files at the archive root.
+pub fn zip(files: &[(&str, &[u8])]) -> Vec<u8> {
+    use std::io::Write;
+    let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default();
+    for (name, bytes) in files {
+        writer.start_file(*name, options).expect("start entry");
+        writer.write_all(bytes).expect("write entry");
+    }
+    writer.finish().expect("finish zip").into_inner()
+}
+
+/// Rewrites a fake installation's record so it claims this platform's pinned
+/// archive. The file hashes stay those of the fake binary; the strict record
+/// check only compares the archive identity, which production installs take
+/// from the manifest.
+pub fn align_install_record(root: &reinforce_kit::root::Root, tool: &reinforce_kit::tool::Tool) {
+    let source = reinforce_kit::tool::platform_source(tool).expect("a pinned platform source");
+    let path = reinforce_kit::tool::pinned_directory(root, tool).join("install.toml");
+    let text = fs::read_to_string(&path).expect("read the install record");
+    let mut value: toml::Value = toml::from_str(&text).expect("parse the install record");
+    let table = value.as_table_mut().expect("record table");
+    table.insert(
+        "target".to_owned(),
+        toml::Value::String(source.target.to_owned()),
+    );
+    table.insert(
+        "archive_sha256".to_owned(),
+        toml::Value::String(source.sha256.to_owned()),
+    );
+    table.insert(
+        "archive_bytes".to_owned(),
+        toml::Value::Integer(source.size as i64),
+    );
+    fs::write(&path, toml::to_string(&value).expect("serialize record"))
+        .expect("write the install record");
+}

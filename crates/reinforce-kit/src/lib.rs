@@ -12,6 +12,7 @@
 //! engines, caches and workspaces on one drive), cleans its disposable parts
 //! and reports which parsing engines the local machine could run.
 
+pub mod archive;
 pub mod assets;
 pub mod bundle;
 pub mod check;
@@ -20,13 +21,20 @@ pub mod compile;
 pub mod config;
 pub mod doctor;
 pub mod error;
+pub mod fetch;
 pub mod gc;
 pub mod id;
+pub mod lock;
 pub mod manifest;
 pub mod platform;
+pub mod python;
+pub mod relocate;
 pub mod report;
 pub mod root;
+pub mod runner;
+pub mod sandbox;
 pub mod schema;
+pub mod tool;
 pub mod workspace;
 
 pub use error::{Error, Result};
