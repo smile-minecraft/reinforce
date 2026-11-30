@@ -21,6 +21,7 @@ and human review before it is published.
 | `crates/reinforce-ffi` | Synchronous UniFFI bindings for offline Swift and Kotlin clients |
 | `crates/reinforce-export` | Embedded Typst PDF engine and lossless Markdown export |
 | `crates/reinforce-plugin-protocol` | Versioned JSON messages shared with out-of-process plugins |
+| `crates/reinforce-kit` | Offline workspace CLI: `init`, `check` and `build` standard bundles |
 | `crates/reinforce-server` | HTTP/WS API, embedded WebApp, MCP server and the `reinforce` CLI |
 | `plugins/` | Protocol documentation and the official MinerU, TikZ and ACP workers |
 | `web/` | Touch-first WebApp (React, TypeScript, Vite, Tailwind CSS, i18n) |
@@ -37,6 +38,43 @@ Agent Client Protocol and turns the cards it proposes into a proposal batch.
 All three are standalone stdio binaries that speak the protocol in
 `plugins/README.md`; see each crate's README for tool requirements and manifest
 arguments. Plugin output always arrives as a pending proposal for human review.
+
+### Offline authoring toolkit
+
+`reinforce-kit` turns a workspace directory into a standard bundle without a
+running server. It only depends on `reinforce-core`, and every entity key gets a
+deterministic UUIDv7 id derived from the workspace namespace, so re-importing the
+same workspace updates rows instead of creating duplicates.
+
+```sh
+cargo run -p reinforce-kit -- init my-workspace --subject physiology
+# add TOML files under content/<kind>/ and files under assets/, then:
+cargo run -p reinforce-kit -- check my-workspace
+cargo run -p reinforce-kit -- build my-workspace --out my-bundle
+cargo run -p reinforce-server -- import my-bundle --db ./reinforce.db --blobs ./blobs --mode owner
+```
+
+A minimal card; resources use `file = "assets/fig-01.png"` and are referenced as
+`$resource/fig-01`:
+
+```toml
+title = "Membrane transport"
+topics = ["transport"]
+status = "draft"
+
+[[blocks]]
+type = "markdown"
+text = "Diffusion moves solutes down their concentration gradient."
+
+[[blocks]]
+type = "image"
+resource_id = "$resource/fig-01"
+alt = "Membrane cross-section"
+```
+
+`check` runs the same core validation as the server and reports every problem
+with its file and field. `build` writes `bundle.jsonl` plus content-addressed
+`assets/` and refuses to write into a non-empty or in-workspace directory.
 
 ## Development
 

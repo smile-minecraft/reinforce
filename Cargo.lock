@@ -5958,6 +5958,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "reinforce-kit"
+version = "0.2.0"
+dependencies = [
+ "clap",
+ "image",
+ "reinforce-core",
+ "reinforce-server",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "toml 0.8.23",
+ "unicode-normalization",
+ "uuid",
+]
+
+[[package]]
 name = "reinforce-plugin-acp"
 version = "0.2.0"
 dependencies = [

@@ -1,0 +1,45 @@
+[package]
+name = "reinforce-kit"
+description = "Offline authoring toolkit for Reinforce workspaces: init, check and build bundles."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "reinforce-kit"
+path = "src/main.rs"
+
+[lib]
+name = "reinforce_kit"
+path = "src/lib.rs"
+
+[dependencies]
+clap.workspace = true
+image = { version = "0.25", default-features = false, features = [
+    "bmp",
+    "gif",
+    "jpeg",
+    "png",
+    "tiff",
+    "webp",
+] }
+reinforce-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+time.workspace = true
+toml = "0.8"
+unicode-normalization = "0.1"
+uuid.workspace = true
+
+[dev-dependencies]
+reinforce-server = { path = "../reinforce-server" }
+tempfile = "3"
+tokio.workspace = true
+
+[lints]
+workspace = true
