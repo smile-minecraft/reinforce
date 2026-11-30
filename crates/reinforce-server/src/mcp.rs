@@ -16,7 +16,8 @@ use reinforce_core::content::collect_outline_card_ids;
 use reinforce_core::db::search::{self, SearchHit};
 use reinforce_core::primitives::{CardStatus, ProposalStatus, ResourceKind};
 use reinforce_core::proposal::{
-    BatchOperation, OperationKind, SubmitOutcome, batch_from_proposal, submit_batch_for_user,
+    AgentTokenIdentity, BatchOperation, OperationKind, batch_from_proposal,
+    submit_batch_with_optional_publish,
 };
 use reinforce_core::validation::Actor;
 use reinforce_core::weakness::build_report;
@@ -158,6 +159,7 @@ pub struct ProposalGetParams {
 #[derive(Debug, Clone)]
 struct McpAuth {
     agent_name: String,
+    token_id: Option<String>,
     policy: AccessPolicy,
 }
 
@@ -179,6 +181,7 @@ impl McpServer {
             .cloned()
             .unwrap_or_else(|| McpAuth {
                 agent_name: self.agent_name.clone(),
+                token_id: None,
                 policy: AccessPolicy::owner(self.state.owner_id.clone()),
             })
     }
@@ -687,6 +690,11 @@ impl McpServer {
     ) -> Result<CallToolResult, ErrorData> {
         let auth = self.auth_from_extensions(&extensions);
         let policy = auth.policy;
+        if !policy.can_use_study() {
+            return Err(mcp_error(ApiError::forbidden(
+                "agent token lacks study permission",
+            )));
+        }
         let target_user = match params.user_id {
             Some(value) => UserId::from_str(&value).map_err(|error| {
                 ErrorData::invalid_params(format!("invalid user_id: {error}"), None)
@@ -755,7 +763,7 @@ impl McpServer {
     }
 
     #[tool(
-        description = "Submit an atomic batch as an agent proposal; validation errors are returned as a structured report."
+        description = "Submit an atomic batch as an agent proposal; validation errors are returned as a structured report. Authorized tokens may publish directly when review is disabled."
     )]
     pub async fn proposal_submit_batch(
         &self,
@@ -765,8 +773,12 @@ impl McpServer {
         let auth = self.auth_from_extensions(&extensions);
         let operations = batch_lines_to_operations(params.operations)?;
         let actor = Self::actor_from_auth(&auth);
-        let policy = auth.policy;
+        let policy = auth.policy.clone();
         let user_id = policy.user_id.clone();
+        let token = auth.token_id.map(|token_id| AgentTokenIdentity {
+            token_id,
+            name: auth.agent_name.clone(),
+        });
         let outcome = self
             .state
             .with_db(move |database| {
@@ -775,18 +787,28 @@ impl McpServer {
                         "agent token lacks propose permission for one or more target subjects or referenced resources",
                     ));
                 }
-                Ok(submit_batch_for_user(
+                Ok(submit_batch_with_optional_publish(
                     database.connection_mut(),
                     actor,
                     Some(user_id),
                     operations,
+                    Some(&policy),
+                    token.as_ref(),
                 )?)
             })
             .await
             .map_err(mcp_error)?;
         match outcome {
-            SubmitOutcome::Accepted { proposal } => success(json!({ "proposal": proposal })),
-            SubmitOutcome::Rejected { errors } => tool_error(json!({
+            reinforce_core::AutoSubmitOutcome::Accepted {
+                proposal,
+                published,
+                applied,
+            } => success(json!({
+                "proposal": proposal,
+                "published": published,
+                "applied": applied,
+            })),
+            reinforce_core::AutoSubmitOutcome::Rejected { errors } => tool_error(json!({
                 "error": "validation_failed",
                 "errors": errors.errors,
             })),
@@ -860,7 +882,7 @@ impl McpServer {
 #[tool_handler(
     router = Self::tool_router(),
     name = "reinforce",
-    instructions = "Reinforce is an AI-authored, human-reviewed study platform. Use read tools first (subject_group_list, note_list, exam_set_list, resource_list, card_search) and fetch full entities with note_get, card_get, question_get, resource_read_page, card_get_graph or study_weakness_report before drafting changes. All writes must go through proposal_submit_batch as ordered operations (op: resource | anchor | knowledge_card | note | exam_set | question_group | question_card | edge) containing complete entity snapshots. Use unique $alias strings in temp_ref and reference them across operations in the same batch; permanent UUIDv7 ids are assigned on commit. Proposals are always staged as pending with verification=unchecked for human review—agents cannot approve or reject proposals. If a proposal is rejected, inspect feedback via proposal_list(status='rejected') and proposal_get, then submit a revised batch."
+    instructions = "Reinforce is an AI-authored, human-reviewed study platform. Use read tools first (subject_group_list, note_list, exam_set_list, resource_list, card_search) and fetch full entities with note_get, card_get, question_get, resource_read_page, card_get_graph or study_weakness_report before drafting changes. All writes must go through proposal_submit_batch as ordered operations (op: resource | anchor | knowledge_card | note | exam_set | question_group | question_card | edge) containing complete entity snapshots. Use unique $alias strings in temp_ref and reference them across operations in the same batch; permanent UUIDv7 ids are assigned on commit. Your token carries an explicit capability set (read, propose, upload, publish, study, review) intersected with your live account role and subject grants; study_weakness_report requires study, submission requires propose and referencing an existing resource requires preview access to it. Proposals normally stay pending with verification=unchecked for human review; agents cannot approve or reject proposals through these tools. A token explicitly granted publish by the owner may publish directly when review_required is false on subjects where its holder is a reviewer; the response then reports published=true and the number of applied operations, and the stored cards stay unchecked. Any batch that cannot be fully graded - an unscoped entity, an unresolvable edge endpoint, an overwrite of an existing resource, or a subject outside the token's subject group - stays pending. If a proposal is rejected, inspect feedback via proposal_list(status='rejected') and proposal_get, then submit a revised batch."
 )]
 impl ServerHandler for McpServer {}
 
@@ -947,6 +969,7 @@ async fn require_agent_token(
         Ok(Some((summary, policy))) => {
             request.extensions_mut().insert(McpAuth {
                 agent_name: summary.name,
+                token_id: Some(summary.id),
                 policy,
             });
             next.run(request).await

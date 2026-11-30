@@ -26,6 +26,10 @@ pub fn app(state: AppState) -> Router {
         .merge(mcp::http_router(state.clone()))
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
+            crate::auth::agent_token_gate,
+        ))
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
             guard::check_origin,
         ))
         .with_state(state)

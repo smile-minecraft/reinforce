@@ -895,7 +895,7 @@ mod tests {
         let proposal = match submit_batch(database.connection_mut(), Actor::Owner, operations)
             .expect("submit")
         {
-            SubmitOutcome::Accepted { proposal } => proposal,
+            SubmitOutcome::Accepted { proposal } => *proposal,
             SubmitOutcome::Rejected { errors } => return Err(format!("{errors:?}")),
         };
         match approve_batch(

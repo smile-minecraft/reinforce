@@ -14,6 +14,7 @@ mod content;
 mod export;
 mod plugins;
 mod proposals;
+mod settings;
 mod study;
 mod sync;
 
@@ -25,6 +26,7 @@ pub fn router() -> Router<AppState> {
         .merge(export::router())
         .merge(plugins::router())
         .merge(proposals::router())
+        .merge(settings::router())
         .merge(study::router())
         .merge(sync::router())
         .fallback(api_not_found);

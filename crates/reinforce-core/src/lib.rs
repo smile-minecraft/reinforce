@@ -28,9 +28,11 @@ pub use primitives::{
     SubjectGroupId, UserId, Verification,
 };
 pub use proposal::{
-    ApprovalOptions, ApprovalOutcome, BatchOperation, BatchPayload, OperationKind, SubmitOutcome,
-    approve_batch, batch_from_proposal, reject_batch, rejected_batches, submit_batch,
-    submit_batch_for_user,
+    AgentReviewDecision, AgentReviewOutcome, AgentReviewParams, AgentTokenIdentity,
+    ApprovalOptions, ApprovalOutcome, AutoSubmitOutcome, BatchOperation, BatchPayload,
+    OperationKind, PublishProposalOutcome, SubmitOutcome, approve_batch, batch_from_proposal,
+    publish_pending_proposal_for_user, reject_batch, rejected_batches, review_proposal_as_agent,
+    submit_batch, submit_batch_for_user, submit_batch_with_optional_publish,
 };
 pub use timestamp::Timestamp;
 pub use validation::{
@@ -46,6 +48,7 @@ pub use db::content as content_store;
 pub use db::plugins as plugin_store;
 pub use db::quiz as quiz_store;
 pub use db::search;
+pub use db::settings as settings_store;
 pub use db::study as study_store;
 pub use db::subject_groups as subject_groups_store;
 pub use db::subject_groups::SubjectGroup;

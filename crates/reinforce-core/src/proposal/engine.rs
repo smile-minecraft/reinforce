@@ -10,8 +10,13 @@ use super::batch::{self, BatchPayload};
 
 #[derive(Debug, Clone)]
 pub enum SubmitOutcome {
-    Accepted { proposal: Proposal },
-    Rejected { errors: ValidationReport },
+    /// Boxed: a `Proposal` dwarfs the rejection variant.
+    Accepted {
+        proposal: Box<Proposal>,
+    },
+    Rejected {
+        errors: ValidationReport,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -32,7 +37,7 @@ pub enum ApprovalOutcome {
     },
 }
 
-fn next_sync_cursor(connection: &Connection) -> Result<i64> {
+pub(crate) fn next_sync_cursor(connection: &Connection) -> Result<i64> {
     let cursor: i64 = connection.query_row(
         "SELECT COALESCE(MAX(sync_cursor), 0) + 1 FROM proposals",
         [],
@@ -41,7 +46,7 @@ fn next_sync_cursor(connection: &Connection) -> Result<i64> {
     Ok(cursor)
 }
 
-fn apply_snapshot(connection: &Connection, snapshot: &Snapshot) -> Result<usize> {
+pub(crate) fn apply_snapshot(connection: &Connection, snapshot: &Snapshot) -> Result<usize> {
     let mut applied = 0;
     for entry in &snapshot.resources {
         store::upsert_resource(connection, &entry.value)?;
@@ -125,15 +130,22 @@ pub fn submit_batch_for_user(
         payload: serde_json::to_value(&prepared.payload)?,
         submitted_by: batch::submitted_by(&actor),
         submitted_by_user_id,
+        submitted_by_token_id: None,
         status: ProposalStatus::Pending,
         review_note: None,
+        reviewed_by_user_id: None,
+        reviewed_by_token_id: None,
+        reviewed_by_name: None,
+        reviewed_at: None,
         created_at: now,
         updated_at: now,
         sync_cursor: next_sync_cursor(&transaction)?,
     };
     store::insert_proposal(&transaction, &proposal)?;
     transaction.commit()?;
-    Ok(SubmitOutcome::Accepted { proposal })
+    Ok(SubmitOutcome::Accepted {
+        proposal: Box::new(proposal),
+    })
 }
 
 /// Applies the stored snapshot with full replacement semantics. Every entity
@@ -174,9 +186,12 @@ pub fn approve_batch(
         return Ok(ApprovalOutcome::Rejected { proposal, errors });
     }
 
+    let now = Timestamp::now();
     let mut approved = proposal;
     approved.status = ProposalStatus::Approved;
-    approved.updated_at = Timestamp::now();
+    approved.updated_at = now;
+    approved.reviewed_by_name = Some(options.reviewer.as_str().to_owned());
+    approved.reviewed_at = Some(now);
     let applied = apply_snapshot(&transaction, &snapshot)?;
     store::update_proposal(&transaction, &approved)?;
     transaction.commit()?;

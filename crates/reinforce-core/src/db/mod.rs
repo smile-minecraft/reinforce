@@ -12,6 +12,7 @@ pub mod plugins;
 pub mod quiz;
 pub mod schema;
 pub mod search;
+pub mod settings;
 pub mod study;
 pub mod subject_groups;
 pub mod sync;
@@ -58,7 +59,11 @@ impl Database {
             upgrade_pre_v5_tables(&transaction)?;
         }
         transaction.execute_batch(schema::SCHEMA)?;
-        if version > 0 && version < 5 {
+        if table_has_column(&transaction, "agent_tokens", "scope")? {
+            upgrade_agent_tokens_to_v6(&transaction)?;
+        }
+        upgrade_proposals_to_v6(&transaction)?;
+        if version > 0 && version < 6 {
             auth::migrate_legacy_agent_tokens_setting(&transaction)?;
         }
         transaction.pragma_update(None, "user_version", i64::from(schema::SCHEMA_VERSION))?;
@@ -143,6 +148,60 @@ fn upgrade_pre_v5_tables(transaction: &Transaction<'_>) -> Result<()> {
         )?;
     }
 
+    Ok(())
+}
+
+/// Adds nullable review provenance columns to databases created before v6.
+/// Token ids intentionally have no foreign key: revoking a token must keep the
+/// historical proposal readable.
+fn upgrade_proposals_to_v6(transaction: &Transaction<'_>) -> Result<()> {
+    for (column, definition) in [
+        ("submitted_by_token_id", "TEXT"),
+        ("reviewed_by_user_id", "TEXT REFERENCES users(id)"),
+        ("reviewed_by_token_id", "TEXT"),
+        ("reviewed_by_name", "TEXT"),
+        ("reviewed_at", "TEXT"),
+    ] {
+        if !table_has_column(transaction, "proposals", column)? {
+            transaction.execute(
+                &format!("ALTER TABLE proposals ADD COLUMN {column} {definition}"),
+                [],
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// Rebuilds the v5 token table so every old scope maps to an explicit set.
+/// Legacy `read_only` tokens keep study access; `propose` tokens keep the
+/// previous upload ability. Neither gains publish or plugin execution.
+fn upgrade_agent_tokens_to_v6(transaction: &Transaction<'_>) -> Result<()> {
+    transaction.execute_batch(
+        "CREATE TABLE agent_tokens_v6 (
+             id TEXT PRIMARY KEY,
+             user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+             name TEXT NOT NULL,
+             token_hash TEXT NOT NULL UNIQUE,
+             permissions_json TEXT NOT NULL,
+             subject_group_id TEXT REFERENCES subject_groups(id) ON DELETE CASCADE,
+             created_at TEXT NOT NULL,
+             last_used_at TEXT
+         );
+         CREATE INDEX agent_tokens_v6_user ON agent_tokens_v6 (user_id);
+         INSERT INTO agent_tokens_v6 (
+             id, user_id, name, token_hash, permissions_json,
+             subject_group_id, created_at, last_used_at
+         )
+         SELECT id, user_id, name, token_hash,
+                CASE scope
+                    WHEN 'read_only' THEN '[\"read\",\"study\"]'
+                    ELSE '[\"read\",\"propose\",\"upload\",\"study\"]'
+                END,
+                subject_group_id, created_at, last_used_at
+         FROM agent_tokens;
+         DROP TABLE agent_tokens;
+         ALTER TABLE agent_tokens_v6 RENAME TO agent_tokens;",
+    )?;
     Ok(())
 }
 
@@ -349,7 +408,7 @@ mod tests {
         .unwrap();
 
         database.migrate().unwrap();
-        assert_eq!(database.schema_version().unwrap(), 5);
+        assert_eq!(database.schema_version().unwrap(), 6);
 
         // New roles can now be inserted into credentials.
         let reviewer = auth::create_user(database.connection(), "rev", now).unwrap();
@@ -382,5 +441,124 @@ mod tests {
                 .any(|token| token.id == "tok-named" && token.name == "claude")
         );
         assert!(tokens.iter().any(|token| token.name == "mcp-http"));
+    }
+
+    #[test]
+    fn version_five_tokens_and_proposals_upgrade_to_v6() {
+        let mut database = Database::open_in_memory().unwrap();
+        let now: crate::Timestamp = "2026-01-01T00:00:00.000000Z".parse().unwrap();
+        let owner = auth::create_user(database.connection(), "owner", now).unwrap();
+
+        // Rebuild a genuine v5 layout: tokens still carry a `scope` column and
+        // proposals have no review provenance columns yet.
+        database
+            .connection()
+            .execute_batch(
+                "DROP TABLE agent_tokens;
+                 CREATE TABLE agent_tokens (
+                     id TEXT PRIMARY KEY,
+                     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                     name TEXT NOT NULL,
+                     token_hash TEXT NOT NULL UNIQUE,
+                     scope TEXT NOT NULL CHECK (scope IN ('read_only','propose')),
+                     subject_group_id TEXT REFERENCES subject_groups(id) ON DELETE CASCADE,
+                     created_at TEXT NOT NULL,
+                     last_used_at TEXT
+                 );
+                 CREATE INDEX agent_tokens_user ON agent_tokens (user_id);
+                 DROP TABLE proposals;
+                 CREATE TABLE proposals (
+                     id TEXT PRIMARY KEY,
+                     target_kind TEXT NOT NULL CHECK (target_kind IN (
+                         'resource','knowledge_card','note','exam_set','question_group','question_card','edge'
+                     )),
+                     target_id TEXT NOT NULL,
+                     payload_json TEXT NOT NULL,
+                     submitted_by TEXT NOT NULL,
+                     submitted_by_user_id TEXT REFERENCES users(id),
+                     status TEXT NOT NULL CHECK (status IN ('pending','approved','rejected')),
+                     review_note TEXT,
+                     created_at TEXT NOT NULL,
+                     updated_at TEXT NOT NULL,
+                     sync_cursor INTEGER NOT NULL DEFAULT 0
+                 );
+                 CREATE INDEX proposals_submitted_by_user_id ON proposals (submitted_by_user_id);
+                 PRAGMA user_version = 5;",
+            )
+            .unwrap();
+        for (id, hash, scope) in [
+            ("read-token", "hash-read", "read_only"),
+            ("propose-token", "hash-propose", "propose"),
+        ] {
+            database
+                .connection()
+                .execute(
+                    "INSERT INTO agent_tokens
+                     (id, user_id, name, token_hash, scope, subject_group_id, created_at, last_used_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, NULL, ?6, NULL)",
+                    params![id, owner, id, hash, scope, now],
+                )
+                .unwrap();
+        }
+        let legacy_proposal = crate::ProposalId::generate();
+        database
+            .connection()
+            .execute(
+                "INSERT INTO proposals (
+                     id, target_kind, target_id, payload_json, submitted_by,
+                     submitted_by_user_id, status, review_note, created_at, updated_at, sync_cursor
+                 ) VALUES (?1, 'note', ?2, '{}', 'agent:v5', ?3, 'pending', 'legacy note', ?4, ?4, 7)",
+                params![
+                    legacy_proposal.as_str(),
+                    uuid::Uuid::now_v7().to_string(),
+                    owner,
+                    now
+                ],
+            )
+            .unwrap();
+
+        database.migrate().unwrap();
+        assert_eq!(database.schema_version().unwrap(), 6);
+
+        // Tokens keep their identity and gain an explicit permission set.
+        let tokens = auth::list_all_agent_tokens(database.connection()).unwrap();
+        let read = tokens
+            .iter()
+            .find(|token| token.id == "read-token")
+            .unwrap();
+        let propose = tokens
+            .iter()
+            .find(|token| token.id == "propose-token")
+            .unwrap();
+        use crate::auth::AgentPermission as P;
+        assert_eq!(read.permissions, [P::Read, P::Study].into());
+        assert_eq!(
+            propose.permissions,
+            [P::Read, P::Propose, P::Upload, P::Study].into()
+        );
+        assert!(!read.permissions.contains(&P::Publish));
+        assert!(!propose.permissions.contains(&P::Publish));
+        assert!(!read.permissions.contains(&P::Review));
+        assert!(!propose.permissions.contains(&P::Review));
+        assert!(
+            auth::resolve_agent_token_by_hash(database.connection(), "hash-read")
+                .unwrap()
+                .is_some()
+        );
+
+        // The old proposal survives untouched and the new columns stay null.
+        let proposal = content::get_proposal(database.connection(), &legacy_proposal)
+            .unwrap()
+            .expect("legacy proposal kept");
+        assert_eq!(proposal.review_note.as_deref(), Some("legacy note"));
+        assert_eq!(proposal.sync_cursor, 7);
+        assert!(proposal.submitted_by_token_id.is_none());
+        assert!(proposal.reviewed_by_user_id.is_none());
+        assert!(proposal.reviewed_by_token_id.is_none());
+        assert!(proposal.reviewed_by_name.is_none());
+        assert!(proposal.reviewed_at.is_none());
+
+        // The new upload-provenance table exists and accepts rows.
+        assert!(table_has_column(&database.connection, "resource_uploads", "user_id").unwrap());
     }
 }

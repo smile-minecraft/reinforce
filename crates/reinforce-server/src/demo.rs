@@ -54,7 +54,7 @@ pub async fn seed(state: &AppState) -> ApiResult<()> {
         .with_db(move |database| {
             let proposal = match submit_batch(database.connection_mut(), Actor::Owner, operations)?
             {
-                SubmitOutcome::Accepted { proposal } => proposal,
+                SubmitOutcome::Accepted { proposal } => *proposal,
                 SubmitOutcome::Rejected { errors } => return Err(ApiError::validation(errors)),
             };
             match approve_batch(

@@ -1,19 +1,26 @@
 use argon2::Argon2;
 use argon2::password_hash::phc::PasswordHash;
 use argon2::password_hash::{PasswordHasher, PasswordVerifier};
-use axum::extract::FromRequestParts;
-use axum::http::header::COOKIE;
+use axum::extract::{FromRequestParts, Request, State};
 use axum::http::request::Parts;
+use axum::http::{
+    HeaderMap,
+    header::{AUTHORIZATION, COOKIE},
+};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
 use reinforce_core::access::AccessPolicy;
 use reinforce_core::auth::{
-    AgentTokenRecord, AgentTokenScope, NewAgentToken, Role, SessionAuth,
+    AgentPermission, AgentTokenRecord, AgentTokenScope, NewAgentToken, Role, SessionAuth,
     delete_agent_token_by_hash, delete_agent_token_by_id, insert_agent_token,
     list_agent_tokens_for_user as core_list_user_tokens, list_all_agent_tokens,
     resolve_agent_token_by_hash, session_by_token_hash, touch_agent_token_last_used,
+    update_agent_token,
 };
 use reinforce_core::{ContentHash, SubjectGroupId, Timestamp, UserId};
 use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
+use std::collections::BTreeSet;
 use tokio::task::spawn_blocking;
 use uuid::Uuid;
 
@@ -42,6 +49,26 @@ impl Principal {
 #[derive(Debug, Clone)]
 pub struct OptionalPrincipal(pub Option<Principal>);
 
+/// Marker inserted only by the explicit HTTP bearer-token allowlist. The
+/// regular [`Principal`] extractor reads it; routes without the middleware
+/// keep their cookie-only behavior.
+#[derive(Debug, Clone)]
+pub struct TokenPrincipal(pub Principal, pub reinforce_core::AgentTokenIdentity);
+
+#[derive(Debug, Clone)]
+pub struct MaybeTokenPrincipal(pub Option<TokenPrincipal>);
+
+impl FromRequestParts<AppState> for MaybeTokenPrincipal {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        _state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        Ok(Self(parts.extensions.get::<TokenPrincipal>().cloned()))
+    }
+}
+
 impl FromRequestParts<AppState> for OptionalPrincipal {
     type Rejection = std::convert::Infallible;
 
@@ -60,6 +87,9 @@ impl FromRequestParts<AppState> for Principal {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
+        if let Some(token_principal) = parts.extensions.get::<TokenPrincipal>() {
+            return Ok(token_principal.0.clone());
+        }
         if state.auth_mode == AuthMode::Single {
             let policy = AccessPolicy::owner(state.owner_id.clone());
             return Ok(Self {
@@ -96,6 +126,146 @@ impl FromRequestParts<AppState> for Principal {
     }
 }
 
+fn bearer_from_headers(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get_all(AUTHORIZATION)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .find_map(|value| {
+            let (scheme, token) = value.split_once(' ')?;
+            if scheme.eq_ignore_ascii_case("bearer") && !token.trim().is_empty() {
+                Some(token.trim().to_owned())
+            } else {
+                None
+            }
+        })
+}
+
+/// Single gate for every `Authorization: Bearer` request. A path that is not
+/// listed in [`bearer_requirement`] is refused outright, so adding a route can
+/// never widen token access by accident, and an allowlisted route still needs
+/// the matching token capability.
+pub async fn agent_token_gate(
+    State(state): State<AppState>,
+    mut request: Request,
+    next: Next,
+) -> Response {
+    // Single mode has no tokens: the loopback caller is already the owner, and
+    // a leftover header from an invite-mode client config must not lock it out.
+    if state.auth_mode != AuthMode::Invite {
+        return next.run(request).await;
+    }
+    let Some(token) = bearer_from_headers(request.headers()) else {
+        return next.run(request).await;
+    };
+    let resolved = state
+        .with_db(move |database| resolve_agent_policy(database.connection(), &token))
+        .await;
+    match resolved {
+        Ok(Some((summary, policy))) => {
+            let Some(required) = bearer_requirement(request.method(), request.uri().path()) else {
+                // A token is not a session: outside the allowlist it grants
+                // nothing, and the route's own extractor decides (device sync
+                // rejects any Authorization header, everything else needs a
+                // cookie).
+                return next.run(request).await;
+            };
+            if !required
+                .iter()
+                .any(|permission| policy.has_agent_permission(*permission))
+            {
+                let names: Vec<&str> = required.iter().map(|value| value.as_str()).collect();
+                return ApiError::forbidden(format!(
+                    "agent token lacks the {} permission",
+                    names.join(" or ")
+                ))
+                .into_response();
+            }
+            request.extensions_mut().insert(TokenPrincipal(
+                Principal {
+                    user_id: policy.user_id.clone(),
+                    role: policy.base_role,
+                    mode: state.auth_mode,
+                    policy,
+                },
+                reinforce_core::AgentTokenIdentity {
+                    token_id: summary.id,
+                    name: summary.name,
+                },
+            ));
+            next.run(request).await
+        }
+        Ok(None) => ApiError::unauthorized().into_response(),
+        Err(error) => error.into_response(),
+    }
+}
+
+/// Capabilities that accept a bearer token, keyed by method and path. Anything
+/// missing here is cookie-only.
+fn bearer_requirement(
+    method: &axum::http::Method,
+    path: &str,
+) -> Option<&'static [AgentPermission]> {
+    const READ: &[AgentPermission] = &[AgentPermission::Read];
+    const PROPOSE: &[AgentPermission] = &[AgentPermission::Propose];
+    const UPLOAD: &[AgentPermission] = &[AgentPermission::Upload];
+    // A contributing token follows its own proposals even without the plain
+    // read capability on the content endpoints.
+    const READ_OR_PROPOSE: &[AgentPermission] = &[AgentPermission::Read, AgentPermission::Propose];
+
+    if path == "/mcp" {
+        return Some(READ);
+    }
+    if method == axum::http::Method::POST {
+        return match path {
+            "/api/resources/upload" => Some(UPLOAD),
+            "/api/proposals" => Some(PROPOSE),
+            _ => None,
+        };
+    }
+    if method != axum::http::Method::GET {
+        return None;
+    }
+    let reads = [
+        "/api/notes",
+        "/api/notes/{}",
+        "/api/notes/{}/edges",
+        "/api/knowledge_cards",
+        "/api/knowledge_cards/{}",
+        "/api/knowledge_cards/{}/questions",
+        "/api/questions",
+        "/api/questions/{}",
+        "/api/exam_sets",
+        "/api/exam_sets/{}",
+        "/api/question_groups",
+        "/api/question_groups/{}",
+        "/api/subject_groups",
+        "/api/search",
+        "/api/graph/{}/{}/neighbors",
+        "/api/resources/{}",
+        "/api/resources/{}/blob",
+        "/api/anchors/{}",
+    ];
+    if reads.iter().any(|pattern| path_matches(path, pattern)) {
+        return Some(READ);
+    }
+    let proposals = ["/api/proposals", "/api/proposals/{}"];
+    if proposals.iter().any(|pattern| path_matches(path, pattern)) {
+        return Some(READ_OR_PROPOSE);
+    }
+    None
+}
+
+fn path_matches(path: &str, pattern: &str) -> bool {
+    let actual: Vec<&str> = path.trim_matches('/').split('/').collect();
+    let expected: Vec<&str> = pattern.trim_matches('/').split('/').collect();
+    actual.len() == expected.len()
+        && expected
+            .iter()
+            .zip(actual)
+            .all(|(rule, value)| *rule == "{}" || *rule == value)
+}
+
 pub fn hash_token(value: &str) -> String {
     ContentHash::from_bytes(value.as_bytes())
         .as_str()
@@ -117,6 +287,8 @@ pub struct AgentTokenSummary {
     pub id: String,
     pub user_id: UserId,
     pub name: String,
+    pub permissions: BTreeSet<AgentPermission>,
+    /// Derived legacy value kept so existing clients keep working.
     pub scope: AgentTokenScope,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subject_group_id: Option<SubjectGroupId>,
@@ -127,11 +299,13 @@ pub struct AgentTokenSummary {
 
 impl From<AgentTokenRecord> for AgentTokenSummary {
     fn from(record: AgentTokenRecord) -> Self {
+        let scope = record.scope();
         Self {
             id: record.id,
             user_id: record.user_id,
             name: record.name,
-            scope: record.scope,
+            permissions: record.permissions,
+            scope,
             subject_group_id: record.subject_group_id,
             created_at: record.created_at,
             last_used_at: record.last_used_at,
@@ -145,6 +319,7 @@ pub struct CreatedAgentToken {
     pub user_id: UserId,
     pub name: String,
     pub token: String,
+    pub permissions: BTreeSet<AgentPermission>,
     pub scope: AgentTokenScope,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subject_group_id: Option<SubjectGroupId>,
@@ -196,7 +371,7 @@ pub fn create_agent_token_for_user(
     connection: &Connection,
     user_id: &UserId,
     name: Option<&str>,
-    scope: AgentTokenScope,
+    permissions: BTreeSet<AgentPermission>,
     subject_group_id: Option<&SubjectGroupId>,
 ) -> ApiResult<CreatedAgentToken> {
     let name = validate_agent_token_name(name)?;
@@ -211,17 +386,19 @@ pub fn create_agent_token_for_user(
             user_id,
             name: &name,
             token_hash: &token_hash,
-            scope,
+            permissions,
             subject_group_id,
             created_at,
         },
     )?;
+    let scope = record.scope();
     Ok(CreatedAgentToken {
         id: record.id,
         user_id: record.user_id,
         name: record.name,
         token,
-        scope: record.scope,
+        permissions: record.permissions,
+        scope,
         subject_group_id: record.subject_group_id,
         created_at: record.created_at,
     })
@@ -233,7 +410,13 @@ pub fn create_named_agent_token(
     name: Option<&str>,
 ) -> ApiResult<CreatedAgentToken> {
     let owner_id = default_owner_user_id(connection)?;
-    create_agent_token_for_user(connection, &owner_id, name, AgentTokenScope::Propose, None)
+    create_agent_token_for_user(
+        connection,
+        &owner_id,
+        name,
+        AgentPermission::default_set(),
+        None,
+    )
 }
 
 /// Creates an owner API token for remote MCP clients. Only its hash is stored.
@@ -314,14 +497,30 @@ pub fn resolve_agent_policy(
     let Some(policy) = AccessPolicy::resolve(
         connection,
         &record.user_id,
-        Some(record.scope),
+        Some(record.permissions.clone()),
         record.subject_group_id.as_ref(),
     )?
     else {
         return Ok(None);
     };
+    let policy = policy.with_token_id(&record.id);
     let _ = touch_agent_token_last_used(connection, &record.id, Timestamp::now());
     Ok(Some((AgentTokenSummary::from(record), policy)))
+}
+
+pub fn agent_token_identity(summary: &AgentTokenSummary) -> reinforce_core::AgentTokenIdentity {
+    reinforce_core::AgentTokenIdentity {
+        token_id: summary.id.clone(),
+        name: summary.name.clone(),
+    }
+}
+
+pub fn update_agent_token_record(
+    connection: &mut rusqlite::Connection,
+    id: &str,
+    update: reinforce_core::auth::AgentTokenUpdate<'_>,
+) -> ApiResult<Option<AgentTokenRecord>> {
+    Ok(update_agent_token(connection, id, update)?)
 }
 
 pub fn verify_agent_token(connection: &Connection, token: &str) -> ApiResult<bool> {
