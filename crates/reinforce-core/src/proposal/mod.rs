@@ -4,6 +4,7 @@ pub mod engine;
 pub mod media;
 pub mod publish;
 pub mod review;
+pub mod revise;
 
 pub use batch::{
     BATCH_FORMAT, BatchOperation, BatchPayload, OperationKind, Preparation, PreparedBatch,
@@ -24,4 +25,8 @@ pub use publish::{
 };
 pub use review::{
     AgentReviewDecision, AgentReviewOutcome, AgentReviewParams, review_proposal_as_agent,
+};
+pub use revise::{
+    ExpectedUpdatedAtIssue, PublishedEntityKind, PublishedEntityRef, ReviseEntityOptions,
+    ReviseEntityOutcome, revise_published_entity,
 };

@@ -9,6 +9,7 @@ mod mcp_support;
 mod proposal;
 mod publish_review;
 mod quiz;
+mod revise;
 mod storage;
 mod study_sync;
 mod subject_groups;
