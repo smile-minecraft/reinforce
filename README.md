@@ -61,6 +61,68 @@ alt = "Membrane cross-section"
 with its file and field. `build` writes `bundle.jsonl` plus content-addressed
 `assets/` and refuses to write into a non-empty or in-workspace directory.
 
+### Pushing a workspace
+
+`push` sends a checked workspace to a running server as proposals; `status`
+prints the same comparison without uploading or submitting anything, and
+`pull-status` reports the review state and rejection notes of every proposal
+this workspace submitted.
+
+```sh
+cargo run -p reinforce-kit -- login  --server https://reinforce.example   # token from stdin
+cargo run -p reinforce-kit -- status --server https://reinforce.example --json
+cargo run -p reinforce-kit -- push   --server https://reinforce.example --json
+cargo run -p reinforce-kit -- pull-status --json
+```
+
+The token is read from `REINFORCE_TOKEN` first and from the native credential
+store second (macOS Keychain, Windows Credential Manager, Linux kernel keyring).
+`login` reads the token from standard input only and refuses a terminal, so it is
+never an argument, a file, a log line or part of `.kit`; on a platform without a
+backend the command reports it instead of writing the token somewhere else.
+`logout` removes the stored entry. `--server` is remembered in `.kit`, so later
+commands can omit it. Plain HTTP is accepted only on a loopback host, redirects
+are never followed and environment proxies are ignored, so the bearer token
+cannot travel to another origin.
+
+The first push compares every entity three ways: the current local file, the
+content `.kit` recorded as last synced, and what the server holds now.
+
+- Only the local side changed: the entity is sent.
+- Only the server side changed: it is listed as skipped and never overwritten.
+- Both changed, or the server differs with no baseline (for example after
+  deleting `.kit`): exit code 4 and nothing is sent in that run.
+- Identical content on both sides: nothing is sent; an identical pending
+  proposal is not resubmitted.
+
+A run uploads missing images first (the server deduplicates by SHA-256), then
+groups the changed entities into proposals of at most 256 KiB. Entities that
+reference each other travel in one request because the server resolves
+references inside a batch or against already published rows; a group that would
+exceed the limit, or a single entity that large, is reported by name instead of
+being split into proposals that cannot validate. A proposal must carry at least
+one subject-bearing entity, so a change set with only resources or edges waits
+for the next subject-bearing change and says so. A batch that references an
+entity whose proposal is still pending, or one that was rejected and has not
+been edited since, is reported as waiting with the blocking proposal ids instead
+of sending a request the server would reject.
+
+Every step is recorded in `.kit/state.json` before and after the request, under a
+lock and keyed by server origin, so an interrupted push converges: a blob that
+already reached the server is not duplicated, and a proposal that was submitted
+but whose response was lost is adopted from the server's own copy (only when it
+was submitted by this workspace's token, or, for the very first run, when it is
+newer than the recorded intent and has identical content). Deleting `.kit` only
+loses the baseline: identical remote content is treated as synced, different
+remote content is a conflict, and edges are reported as skipped because the
+server exposes no endpoint that returns an edge's type and endpoints.
+
+A token that carries the `publish` permission and belongs to a holder with
+reviewer rights on every subject in the batch publishes immediately instead of
+waiting for review, provided review is disabled in the server settings and every
+entity in the batch resolves to a subject. Without a token the command fails with
+exit code 3; conflicts exit 4; check failures exit 1; usage errors exit 2.
+
 `reinforce-kit` also keeps every generated artifact inside one *root* directory,
 which may sit on a large or external drive. The root layout is:
 

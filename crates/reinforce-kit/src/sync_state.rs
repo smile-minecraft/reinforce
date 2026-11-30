@@ -97,6 +97,10 @@ pub struct ServerState {
     /// sha256 to resource id, for blobs that were uploaded.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub uploads: BTreeMap<String, String>,
+    /// Id of the agent token that submitted the proposals recorded here, so a
+    /// proposal from another token is never mistaken for an interrupted one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_id: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub proposals: BTreeMap<String, ProposalRecord>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]

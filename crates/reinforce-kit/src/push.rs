@@ -353,9 +353,9 @@ pub fn sync(
     report.proposals = collect_active(&server);
     report.status = match (mode, report.conflicts.is_empty()) {
         (_, false) => "conflict".to_owned(),
-        (Mode::Push, true) if !report.batches.is_empty() || report.uploaded > 0 => {
-            "done".to_owned()
-        }
+        (Mode::Push, true) if !report.batches.is_empty() => "done".to_owned(),
+        (Mode::Push, true) if !report.changes.is_empty() => "skipped".to_owned(),
+        (Mode::Push, true) if report.uploaded > 0 => "done".to_owned(),
         (Mode::Push, true) if !report.waiting.is_empty() => "waiting".to_owned(),
         (Mode::Push, true) => "up-to-date".to_owned(),
         (Mode::Status, true) if !report.changes.is_empty() => "changes".to_owned(),
@@ -790,8 +790,12 @@ fn plan(
         }
 
         if local.kind == Kind::Edge {
-            // The server has no edge read endpoint; an edge upsert is
-            // idempotent, so edges are compared against the baseline only.
+            // `GET /api/graph/{kind}/{id}/neighbors` returns only reachable
+            // endpoints and their depth, never the edge's own type or both
+            // endpoints, so an edge cannot be read back. An edge upsert is
+            // idempotent, so edges are compared against the recorded baseline
+            // only; without one they are reported as skipped (the server
+            // rejects a proposal that carries no subject).
             let verdict = match entity_state.and_then(|state| state.base.as_ref()) {
                 Some(base) if base == &local_hash => Verdict::Unchanged,
                 Some(_) => Verdict::Update,
@@ -1532,10 +1536,15 @@ fn build_batches(
         }
         let bytes = encoded_len(&operations);
         if bytes > limit {
+            if operations.len() == 1 {
+                return Err(Error::Environment(format!(
+                    "{} encodes to {bytes} bytes, above the {limit}-byte proposal limit; shorten the entity before pushing",
+                    entities.join(", ")
+                )));
+            }
             return Err(Error::Environment(format!(
-                "{} needs {} bytes in one proposal but the limit is {limit}; this group cannot be split because its entities reference each other",
-                entities.join(", "),
-                bytes
+                "{} need {bytes} bytes in one proposal but the limit is {limit}; these entities reference each other, so they cannot be split across proposals",
+                entities.join(", ")
             )));
         }
         batches.push(Batch {
@@ -1764,15 +1773,14 @@ fn submit(
         })
         .collect();
 
-    debug_log(&format!(
-        "SUBMIT hash={hash} intents={:?}",
-        server.intents.keys().collect::<Vec<_>>()
-    ));
     if let Some(recorded) = server.intents.get(&hash).cloned() {
-        match find_submitted(client, &recorded)? {
+        match find_submitted(client, server, &recorded)? {
             Some(proposal) => {
                 let id = proposal.id.as_str().to_owned();
                 let status = proposal.status.as_str().to_owned();
+                if let Some(token_id) = proposal.submitted_by_token_id.clone() {
+                    server.token_id = Some(token_id);
+                }
                 record_resource_ids(server, &proposal, &batch.entities);
                 record_proposal(server, &id, &status, &hash, &hashes, batch);
                 server.intents.remove(&hash);
@@ -1808,6 +1816,9 @@ fn submit(
     let proposal: Proposal = client.post_json("/api/proposals", &body)?;
     let id = proposal.id.as_str().to_owned();
     let status = proposal.status.as_str().to_owned();
+    if let Some(token_id) = proposal.submitted_by_token_id.clone() {
+        server.token_id = Some(token_id);
+    }
     record_resource_ids(server, &proposal, &batch.entities);
     record_proposal(server, &id, &status, &hash, &hashes, batch);
     server.intents.remove(&hash);
@@ -1859,27 +1870,38 @@ fn record_proposal(
 }
 
 /// Looks for a proposal the interrupted run already submitted.
-fn find_submitted(client: &Client, intent: &Intent) -> Result<Option<Proposal>> {
+fn find_submitted(
+    client: &Client,
+    server: &ServerState,
+    intent: &Intent,
+) -> Result<Option<Proposal>> {
     let intended: Vec<BatchOperation> =
         serde_json::from_value(intent.operations.clone()).map_err(|error| {
             Error::Environment(format!("the recorded intent is unreadable: {error}"))
         })?;
+    // The list endpoint has no "mine only" filter. When this workspace already
+    // recorded its token id, only that token counts as ours; otherwise the
+    // submission must at least be newer than the recorded intent.
+    let submitted_at = intent.created_at.parse::<Timestamp>().ok();
     for status in ["pending", "approved", "rejected"] {
         let proposals: Vec<Proposal> =
             client.get_list(&format!("/api/proposals?status={status}"))?;
         for proposal in proposals {
+            match server.token_id.as_deref() {
+                Some(token) if proposal.submitted_by_token_id.as_deref() != Some(token) => continue,
+                None => {
+                    if let Some(submitted_at) = submitted_at
+                        && proposal.created_at < submitted_at
+                    {
+                        continue;
+                    }
+                }
+                _ => {}
+            }
             let Ok(payload) = reinforce_core::proposal::batch_from_proposal(&proposal) else {
-                debug_log(&format!("LIST {} does not parse", proposal.id));
                 continue;
             };
-            let matched = payload_matches(&payload, &intended);
-            debug_log(&format!(
-                "LIST {} stored={} intended={} matched={matched}",
-                proposal.id,
-                payload.operations.len(),
-                intended.len()
-            ));
-            if matched {
+            if payload_matches(&payload, &intended) {
                 return Ok(Some(proposal));
             }
         }
@@ -1894,31 +1916,20 @@ fn payload_matches(payload: &BatchPayload, intended: &[BatchOperation]) -> bool 
     if payload.operations.len() != intended.len() {
         return false;
     }
-    let mut all = true;
-    for (index, (stored, intended)) in payload.operations.iter().zip(intended).enumerate() {
-        let left = canonical_local(kind_of(intended.kind()), intended.data());
-        let right = canonical_local(kind_of(stored.op), &stored.data);
-        let matched = stored.op == intended.kind()
-            && match (&left, &right) {
-                (Ok(left), Ok(right)) => values_align(left, right),
-                _ => false,
-            };
-        if !matched {
-            all = false;
-            debug_log(&format!(
-                "OP {index} {} matched=false\n left={}\n right={}",
-                stored.op.as_str(),
-                left.as_ref()
-                    .map(|value| serde_json::to_string(value).unwrap_or_default())
-                    .unwrap_or_else(|error| format!("ERR {error}")),
-                right
-                    .as_ref()
-                    .map(|value| serde_json::to_string(value).unwrap_or_default())
-                    .unwrap_or_else(|error| format!("ERR {error}"))
-            ));
-        }
-    }
-    all
+    payload
+        .operations
+        .iter()
+        .zip(intended)
+        .all(|(stored, intended)| {
+            stored.op == intended.kind()
+                && match (
+                    canonical_local(kind_of(stored.op), &stored.data),
+                    canonical_local(kind_of(intended.kind()), intended.data()),
+                ) {
+                    (Ok(stored), Ok(intended)) => values_align(&intended, &stored),
+                    _ => false,
+                }
+        })
 }
 
 /// Compares two canonical operations where an intended `$r_<sha>` alias may be
@@ -1984,24 +1995,6 @@ fn upload_fields(asset: &ResourceAsset, items: &[PlanItem]) -> UploadFields {
         export_policy: text("export_policy"),
     }
 }
-
-#[cfg(debug_assertions)]
-fn debug_log(message: &str) {
-    use std::io::Write;
-    let Ok(path) = std::env::var("KIT_DEBUG_ALIGN") else {
-        return;
-    };
-    if let Ok(mut file) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-    {
-        let _ = writeln!(file, "{message}");
-    }
-}
-
-#[cfg(not(debug_assertions))]
-fn debug_log(_message: &str) {}
 
 fn hash_json(value: &Value) -> String {
     hash_bytes(&serde_json::to_vec(value).unwrap_or_default())

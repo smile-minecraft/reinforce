@@ -223,14 +223,11 @@ impl Harness {
         cookie.expect("member cookie")
     }
 
-    async fn create_token(&self, cookie: &str) -> String {
+    async fn create_token_with(&self, cookie: &str, permissions: &[&str]) -> String {
         let (status, body, _) = http(
             "POST",
             &format!("{}/api/auth/agent-tokens", self.origin),
-            Some(json!({
-                "name": "kit-bot",
-                "permissions": ["read", "propose", "upload"]
-            })),
+            Some(json!({ "name": "kit-bot", "permissions": permissions })),
             Some(cookie),
             None,
         )
@@ -239,8 +236,45 @@ impl Harness {
         body["token"].as_str().expect("token").to_owned()
     }
 
+    async fn create_token(&self, cookie: &str) -> String {
+        self.create_token_with(cookie, &["read", "propose", "upload"])
+            .await
+    }
+
     async fn member_token(&self) -> String {
         self.create_token(&self.member_cookie.clone()).await
+    }
+
+    async fn settings(&self) -> Value {
+        let (status, body, _) = http(
+            "GET",
+            &format!("{}/api/settings", self.origin),
+            None,
+            Some(&self.owner_cookie),
+            None,
+        )
+        .await;
+        assert_eq!(status, 200, "settings: {body}");
+        body
+    }
+
+    async fn proposal_total(&self) -> usize {
+        self.proposals("pending").await.len()
+            + self.proposals("approved").await.len()
+            + self.proposals("rejected").await.len()
+    }
+
+    /// The operations recorded in the single pending intent, if any.
+    fn pending_intent_operations(workspace: &Path) -> Vec<Value> {
+        let text = fs::read_to_string(workspace.join(".kit/state.json")).expect("state file");
+        let state: Value = serde_json::from_str(&text).expect("state json");
+        let mut operations = Vec::new();
+        for server in state["servers"].as_object().expect("servers").values() {
+            for intent in server["intents"].as_object().expect("intents").values() {
+                operations.extend(intent["operations"].as_array().cloned().unwrap_or_default());
+            }
+        }
+        operations
     }
 
     fn kit(&self, workspace: &Path, args: &[&str]) -> Output {
@@ -762,23 +796,38 @@ async fn interrupted_uploads_and_proposals_converge_without_duplicates() {
         Some(3),
         "proposal interruption: {failed:?}"
     );
-    let pending_after_failure = server.proposals("pending").await.len();
-    assert_eq!(
-        pending_after_failure, 1,
-        "the first batch reached the server"
-    );
+    let reached = server.proposals("pending").await;
+    assert_eq!(reached.len(), 1, "the first batch reached the server");
+    let reached_id = reached[0]["id"].as_str().expect("id").to_owned();
+    assert_eq!(server.proposal_total().await, 1);
     let retried = server.push(&workspace);
     assert_eq!(retried.status.code(), Some(0), "retry: {retried:?}");
     let json = push_json(&retried);
-    assert_eq!(
-        server.proposals("pending").await.len(),
-        pending_after_failure + 1,
-        "the adopted batch is not duplicated and only the next batch is sent: {json}"
+    assert!(
+        proposal_ids(&json).contains(&reached_id),
+        "the interrupted batch is adopted, not resubmitted: {json}"
     );
     assert_eq!(
-        json["batches"].as_array().map(Vec::len),
-        Some(1),
-        "only the remaining batch is submitted: {json}"
+        server.proposal_total().await,
+        2,
+        "one adopted and one new proposal, never a duplicate: {json}"
+    );
+
+    // A third run writes nothing and the state is stable.
+    let third = server.push(&workspace);
+    assert_eq!(third.status.code(), Some(0), "third push: {third:?}");
+    let third = push_json(&third);
+    assert!(third["batches"].as_array().is_none_or(Vec::is_empty));
+    assert_eq!(third["uploaded"], 0);
+    assert_eq!(server.proposal_total().await, 2, "no further proposals");
+    let status = server.status(&workspace);
+    assert_eq!(status.status.code(), Some(0), "status: {status:?}");
+    assert_eq!(push_json(&status)["status"], "up-to-date");
+    assert!(
+        push_json(&status)["pending"]
+            .as_array()
+            .is_some_and(|pending| pending.len() == 2),
+        "both proposals stay recorded: {status:?}"
     );
 
     // 3. Nothing reached the server at all: the same batch is submitted once.
@@ -794,14 +843,24 @@ async fn interrupted_uploads_and_proposals_converge_without_duplicates() {
     assert_eq!(server.proposals("pending").await.len(), 0);
     let retried = server.push(&workspace);
     assert_eq!(retried.status.code(), Some(0), "retry: {retried:?}");
+    let sent = push_json(&retried)["batches"]
+        .as_array()
+        .map(Vec::len)
+        .unwrap_or(0);
+    assert!(sent > 0);
     assert_eq!(
-        push_json(&retried)["batches"]
-            .as_array()
-            .map(Vec::len)
-            .unwrap_or(0),
-        server.proposals("pending").await.len(),
+        server.proposal_total().await,
+        sent,
         "every intended batch is sent exactly once"
     );
+    let third = server.push(&workspace);
+    assert_eq!(third.status.code(), Some(0), "third push: {third:?}");
+    assert!(
+        push_json(&third)["batches"]
+            .as_array()
+            .is_none_or(Vec::is_empty)
+    );
+    assert_eq!(server.proposal_total().await, sent, "no new proposal");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -878,7 +937,17 @@ async fn a_rejection_keeps_its_reason_and_unchanged_content_is_not_resent() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_direct_publish_token_publishes_without_review() {
-    let server = Harness::start(false).await;
+    let mut server = Harness::start(false).await;
+    // Direct publishing needs all four: review disabled, the token explicitly
+    // allowed to publish, reviewer rights on every subject, and a batch whose
+    // subjects are all resolvable. The owner holds reviewer rights everywhere.
+    assert_eq!(server.settings().await["review_required"], false);
+    server.token = server
+        .create_token_with(
+            &server.owner_cookie.clone(),
+            &["read", "propose", "upload", "publish"],
+        )
+        .await;
     let directory = tempdir("push-direct");
     let workspace = fixture(&directory);
     let output = server.push(&workspace);
@@ -1018,6 +1087,112 @@ caption = "Figure 1"
         blocks[0]["resource_id"].as_str().is_some(),
         "the image reference resolved: {card}"
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_interrupted_batch_is_not_adopted_from_another_token() {
+    let server = Harness::start(true).await;
+    let directory = tempdir("push-foreign");
+    let workspace = fixture(&directory);
+    let first = server.push(&workspace);
+    assert_eq!(first.status.code(), Some(0), "first push: {first:?}");
+    for id in proposal_ids(&push_json(&first)) {
+        server.approve(&id).await;
+    }
+    let baseline = server.proposal_total().await;
+    let state = fs::read_to_string(workspace.join(".kit/state.json")).expect("state");
+    assert!(
+        state.contains("token_id"),
+        "the submitting token id is recorded: {state}"
+    );
+
+    // Interrupt before the server applies the batch, then have another token
+    // submit exactly the recorded operations.
+    edit(
+        &workspace.join("content/cards/basics.toml"),
+        "\"Membrane basics\"",
+        "\"Edited while interrupted\"",
+    );
+    server
+        .fault
+        .0
+        .store(FAULT_PROPOSAL_BEFORE_APPLY, Ordering::SeqCst);
+    let failed = server.push(&workspace);
+    assert_eq!(failed.status.code(), Some(3), "interrupted: {failed:?}");
+    let operations = Harness::pending_intent_operations(&workspace);
+    assert!(!operations.is_empty(), "the intent was recorded");
+    let foreign_token = server.member_token().await;
+    let (status, foreign, _) = http(
+        "POST",
+        &format!("{}/api/proposals", server.origin),
+        Some(json!({ "operations": operations })),
+        None,
+        Some(&foreign_token),
+    )
+    .await;
+    assert_eq!(status, 200, "foreign proposal: {foreign}");
+    let foreign_id = foreign["id"].as_str().expect("id").to_owned();
+    assert_eq!(server.proposal_total().await, baseline + 1);
+
+    let retried = server.push(&workspace);
+    assert_eq!(retried.status.code(), Some(0), "retry: {retried:?}");
+    let submitted = proposal_ids(&push_json(&retried));
+    assert!(
+        !submitted.contains(&foreign_id),
+        "another token's proposal is never adopted: {submitted:?}"
+    );
+    assert_eq!(
+        server.proposal_total().await,
+        baseline + 2,
+        "the interrupted batch is submitted by this token instead"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn edges_rely_on_the_baseline_and_are_never_silently_reported_as_synced() {
+    let server = Harness::start(true).await;
+    let directory = tempdir("push-edges");
+    let workspace = fixture(&directory);
+    let first = server.push(&workspace);
+    assert_eq!(first.status.code(), Some(0), "first push: {first:?}");
+    for id in proposal_ids(&push_json(&first)) {
+        server.approve(&id).await;
+    }
+    let synced = server.proposal_total().await;
+
+    // The .kit baseline makes every edge unchanged: a rerun must neither send
+    // nor report an edge change.
+    let steady = server.push(&workspace);
+    assert_eq!(steady.status.code(), Some(0), "steady push: {steady:?}");
+    let json = push_json(&steady);
+    assert!(json["batches"].as_array().is_none_or(Vec::is_empty));
+    assert!(
+        json["changes"]
+            .as_array()
+            .is_none_or(|changes| changes.iter().all(|change| !change["entity"]
+                .as_str()
+                .unwrap_or_default()
+                .starts_with("edge/"))),
+        "no edge operation is resent: {json}"
+    );
+    assert_eq!(server.proposal_total().await, synced);
+
+    // Without .kit the server cannot be read for edges, so they must be
+    // reported as skipped rather than as already synced.
+    fs::remove_dir_all(workspace.join(".kit")).expect("delete .kit");
+    let resync = server.push(&workspace);
+    assert_eq!(resync.status.code(), Some(0), "resync: {resync:?}");
+    let json = push_json(&resync);
+    assert_eq!(json["status"], "skipped", "not reported as synced: {json}");
+    let notes = json["notes"].to_string();
+    for edge in ["edge/figures-confusable", "edge/q1-tests-basics"] {
+        assert!(notes.contains(edge), "the skipped edge is named: {json}");
+    }
+    assert!(
+        json["conflicts"].as_array().is_none_or(Vec::is_empty),
+        "a lost baseline is not a conflict: {json}"
+    );
+    assert_eq!(server.proposal_total().await, synced);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
