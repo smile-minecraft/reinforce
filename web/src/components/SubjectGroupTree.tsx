@@ -1,14 +1,12 @@
 import {
   ChevronDown,
   ChevronRight,
-  Folder,
-  FolderOpen,
   FolderPlus,
+  MoreHorizontal,
   Pencil,
   Play,
   Plus,
   Trash2,
-  X,
 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -24,6 +22,7 @@ import {
   isDescendantOrSelf,
   type SubjectGroupNode,
 } from '../workspace/workspaceLogic'
+import { Notice } from './Notice'
 
 interface SubjectGroupTreeProps {
   groups: SubjectGroup[]
@@ -61,6 +60,7 @@ export function SubjectGroupTree({
   const [editor, setEditor] = useState<EditorState | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
+  const [menuId, setMenuId] = useState<string | null>(null)
 
   const tree = useMemo(() => buildSubjectGroupTree(groups), [groups])
   const flatNodes = useMemo(() => flattenSubjectGroupTree(tree), [tree])
@@ -76,6 +76,7 @@ export function SubjectGroupTree({
 
   function openCreate(parentId: string | null) {
     setFormError(null)
+    setMenuId(null)
     setEditor({
       mode: 'create',
       parentId,
@@ -86,6 +87,7 @@ export function SubjectGroupTree({
 
   function openEdit(group: SubjectGroup) {
     setFormError(null)
+    setMenuId(null)
     setEditor({
       mode: 'edit',
       groupId: group.id,
@@ -145,6 +147,8 @@ export function SubjectGroupTree({
     setActionError(null)
     try {
       await deleteGroup.mutateAsync(group.id)
+      setMenuId(null)
+      setEditor(null)
       if (selectedGroupId && isDescendantOrSelf(groups, selectedGroupId, group.id)) {
         onSelectGroup(null)
       }
@@ -157,264 +161,235 @@ export function SubjectGroupTree({
     const isCollapsed = collapsedIds.has(node.group.id)
     const isSelected = selectedGroupId === node.group.id
     const hasChildren = node.children.length > 0
+    const name = node.group.name
 
     return (
       <div key={node.group.id}>
         <div
-          style={{ paddingLeft: `${node.depth * 14 + 6}px` }}
-          className={`group flex items-center gap-1 rounded-lg pr-1.5 transition-colors ${
-            compact ? 'min-h-8 py-1' : 'min-h-9 py-1.5'
-          } ${
-            isSelected
-              ? 'bg-accent-soft text-accent'
-              : 'text-ink hover:bg-subtle'
+          style={{ paddingLeft: `${node.depth * 14}px` }}
+          className={`flex items-center rounded-lg transition-colors ${
+            isSelected ? 'bg-accent-soft text-accent' : 'text-ink hover:bg-subtle'
           }`}
         >
-          <button
-            type="button"
-            onClick={() => hasChildren && toggleCollapse(node.group.id)}
-            className={`flex h-5 w-5 shrink-0 items-center justify-center rounded ${
-              hasChildren ? 'text-ink-muted hover:text-ink' : 'opacity-0 pointer-events-none'
-            }`}
-            aria-label={isCollapsed ? 'Expand' : 'Collapse'}
-          >
-            {isCollapsed ? (
-              <ChevronRight className="h-3.5 w-3.5" />
-            ) : (
-              <ChevronDown className="h-3.5 w-3.5" />
-            )}
-          </button>
+          {hasChildren ? (
+            <button
+              type="button"
+              onClick={() => toggleCollapse(node.group.id)}
+              aria-expanded={!isCollapsed}
+              aria-label={t('workspace.groups.toggle', { name })}
+              className="rf-icon-btn"
+            >
+              {isCollapsed ? (
+                <ChevronRight className="h-4 w-4" />
+              ) : (
+                <ChevronDown className="h-4 w-4" />
+              )}
+            </button>
+          ) : (
+            <span className="w-2.5 shrink-0" />
+          )}
 
           <button
             type="button"
+            aria-pressed={isSelected}
             onClick={() => onSelectGroup(node.group.id)}
-            className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+            className={`flex min-w-0 flex-1 items-center gap-2 text-left text-sm ${
+              compact ? 'min-h-8' : 'min-h-10'
+            } ${isSelected ? 'font-semibold' : ''}`}
           >
-            {isSelected || (!isCollapsed && hasChildren) ? (
-              <FolderOpen className="h-3.5 w-3.5 shrink-0 text-accent" />
-            ) : (
-              <Folder className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
-            )}
-            <span className="truncate text-xs font-medium">{node.group.name}</span>
-            <span className="ml-auto shrink-0 rounded bg-surface/80 px-1.5 py-0.5 font-mono text-xs text-ink-muted">
-              {node.resolvedSubjects.length}
-            </span>
+            <span className="truncate">{name}</span>
           </button>
 
           {onReviewGroup && node.resolvedSubjects.length > 0 && (
             <button
               type="button"
-              onClick={(e) => {
-                e.stopPropagation()
-                onReviewGroup(node.group, node.resolvedSubjects)
-              }}
+              onClick={() => onReviewGroup(node.group, node.resolvedSubjects)}
+              aria-label={t('workspace.groups.reviewNamed', { name })}
               title={t('workspace.groups.reviewThisGroup')}
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-accent opacity-80 hover:bg-surface hover:opacity-100"
+              className="rf-icon-btn"
             >
-              <Play className="h-3 w-3 fill-current" />
+              <Play className="h-3.5 w-3.5 fill-current" />
             </button>
           )}
 
           {editable && (
-            <div className="hidden shrink-0 items-center gap-0.5 group-hover:flex group-focus-within:flex">
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  openCreate(node.group.id)
-                }}
-                title={t('workspace.groups.createChild')}
-                className="flex h-6 w-6 items-center justify-center rounded text-ink-muted hover:bg-surface hover:text-ink"
-              >
-                <FolderPlus className="h-3 w-3" />
-              </button>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  openEdit(node.group)
-                }}
-                title={t('workspace.groups.edit')}
-                className="flex h-6 w-6 items-center justify-center rounded text-ink-muted hover:bg-surface hover:text-ink"
-              >
-                <Pencil className="h-3 w-3" />
-              </button>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  void handleDelete(node.group)
-                }}
-                title={t('workspace.groups.delete')}
-                className="flex h-6 w-6 items-center justify-center rounded text-ink-muted hover:bg-bad-soft hover:text-bad"
-              >
-                <Trash2 className="h-3 w-3" />
-              </button>
-            </div>
+            <button
+              type="button"
+              aria-expanded={menuId === node.group.id}
+              aria-label={t('workspace.groups.actionsNamed', { name })}
+              onClick={() => setMenuId((id) => (id === node.group.id ? null : node.group.id))}
+              className="rf-icon-btn"
+            >
+              <MoreHorizontal className="h-4 w-4" />
+            </button>
           )}
         </div>
 
-        {!isCollapsed && hasChildren && (
-          <div className="mt-0.5 space-y-0.5">{node.children.map(renderNode)}</div>
+        {menuId === node.group.id && (
+          <div className="my-1 flex flex-wrap gap-1 pl-2.5">
+            <button
+              type="button"
+              onClick={() => openCreate(node.group.id)}
+              className="rf-btn rf-btn-ghost"
+            >
+              <FolderPlus className="h-4 w-4" />
+              {t('workspace.groups.createChild')}
+            </button>
+            <button
+              type="button"
+              onClick={() => openEdit(node.group)}
+              className="rf-btn rf-btn-ghost"
+            >
+              <Pencil className="h-4 w-4" />
+              {t('workspace.groups.edit')}
+            </button>
+            <button
+              type="button"
+              disabled={deleteGroup.isPending}
+              onClick={() => void handleDelete(node.group)}
+              className="rf-btn rf-btn-ghost text-bad"
+            >
+              <Trash2 className="h-4 w-4" />
+              {t('workspace.groups.delete')}
+            </button>
+          </div>
         )}
+
+        {!isCollapsed && hasChildren && <div>{node.children.map(renderNode)}</div>}
       </div>
     )
   }
 
   return (
-    <div className="flex flex-col gap-2">
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-semibold text-ink">{t('workspace.groups.title')}</span>
+    <div className="flex flex-col gap-1">
+      <div className="mb-1 flex items-center justify-between gap-2 pl-2.5">
+        <h2 className="text-sm font-semibold text-ink">{t('workspace.groups.title')}</h2>
         {editable && (
           <button
             type="button"
             onClick={() => openCreate(null)}
-            className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-surface px-2 text-xs font-medium text-ink hover:border-accent hover:text-accent"
+            aria-label={t('workspace.groups.createRoot')}
+            title={t('workspace.groups.createRoot')}
+            className="rf-icon-btn"
           >
-            <Plus className="h-3 w-3" />
-            <span>{t('workspace.groups.createRoot')}</span>
+            <Plus className="h-4 w-4" />
           </button>
         )}
       </div>
 
-      {actionError && (
-        <div className="rounded-lg bg-bad-soft px-2.5 py-2 text-xs text-bad">{actionError}</div>
-      )}
+      {actionError && <Notice tone="bad">{actionError}</Notice>}
 
-      {/* All subjects root pill */}
       <button
         type="button"
+        aria-pressed={selectedGroupId === null}
         onClick={() => onSelectGroup(null)}
-        className={`flex min-h-8 items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs font-medium transition-colors ${
+        className={`flex min-h-10 items-center rounded-lg px-2.5 text-left text-sm transition-colors ${
           selectedGroupId === null
-            ? 'bg-accent-soft text-accent'
-            : 'text-ink-muted hover:bg-subtle hover:text-ink'
+            ? 'bg-accent-soft font-semibold text-accent'
+            : 'text-ink hover:bg-subtle'
         }`}
       >
-        <span>{t('workspace.groups.allGroups')}</span>
-        <span className="font-mono text-xs">{availableSubjects.length}</span>
+        {t('workspace.groups.allGroups')}
       </button>
 
-      {/* Tree items */}
       {tree.length === 0 ? (
-        <p className="rounded-lg border border-dashed border-border px-2.5 py-3 text-xs leading-relaxed text-ink-muted">
-          {t('workspace.groups.empty')}
-        </p>
+        <p className="px-2.5 py-2 text-sm text-ink-muted">{t('workspace.groups.empty')}</p>
       ) : (
-        <div className="space-y-0.5">{tree.map(renderNode)}</div>
+        <div>{tree.map(renderNode)}</div>
       )}
 
-      {/* Inline Create / Edit Form */}
       {editor && (
-        <div className="mt-1 space-y-2.5 rounded-xl border border-accent/40 bg-surface p-3 shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-ink">
-              {editor.mode === 'create'
-                ? editor.parentId
-                  ? t('workspace.groups.createChild')
-                  : t('workspace.groups.createRoot')
-                : t('workspace.groups.edit')}
-            </span>
-            <button
-              type="button"
-              onClick={() => setEditor(null)}
-              className="flex h-6 w-6 items-center justify-center rounded text-ink-muted hover:bg-subtle"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
+        <form
+          onSubmit={(event) => {
+            event.preventDefault()
+            void handleSaveEditor()
+          }}
+          className="mt-3 space-y-4 border-t border-border px-2.5 pt-4"
+        >
+          <h3 className="text-sm font-semibold text-ink">
+            {editor.mode === 'create'
+              ? editor.parentId
+                ? t('workspace.groups.createChild')
+                : t('workspace.groups.createRoot')
+              : t('workspace.groups.edit')}
+          </h3>
 
-          <label className="block">
-            <span className="text-xs font-medium text-ink-muted">
-              {t('workspace.groups.nameLabel')}
-            </span>
+          <label className="flex flex-col gap-1.5">
+            <span className="text-sm text-ink">{t('workspace.groups.nameLabel')}</span>
             <input
+              autoFocus
               type="text"
               value={editor.name}
+              aria-invalid={Boolean(formError) && !editor.name.trim()}
               onChange={(e) => setEditor({ ...editor, name: e.target.value })}
               placeholder={t('workspace.groups.namePlaceholder')}
-              className="mt-1 h-9 w-full rounded-lg border border-border bg-canvas px-2.5 text-xs text-ink"
+              className="rf-field"
             />
           </label>
 
-          <label className="block">
-            <span className="text-xs font-medium text-ink-muted">
-              {t('workspace.groups.parentLabel')}
-            </span>
+          <label className="flex flex-col gap-1.5">
+            <span className="text-sm text-ink">{t('workspace.groups.parentLabel')}</span>
             <select
               value={editor.parentId ?? ''}
-              onChange={(e) =>
-                setEditor({ ...editor, parentId: e.target.value || null })
-              }
-              className="mt-1 h-9 w-full rounded-lg border border-border bg-canvas px-2 text-xs text-ink"
+              onChange={(e) => setEditor({ ...editor, parentId: e.target.value || null })}
+              className="rf-field"
             >
               <option value="">{t('workspace.groups.parentNone')}</option>
               {flatNodes
                 .filter((n) =>
-                  editor.groupId
-                    ? !isDescendantOrSelf(groups, n.group.id, editor.groupId)
-                    : true,
+                  editor.groupId ? !isDescendantOrSelf(groups, n.group.id, editor.groupId) : true,
                 )
                 .map((n) => (
                   <option key={n.group.id} value={n.group.id}>
-                    {'— '.repeat(n.depth)}
+                    {'\u3000'.repeat(n.depth)}
                     {n.group.name}
                   </option>
                 ))}
             </select>
           </label>
 
-          <div>
-            <span className="text-xs font-medium text-ink-muted">
-              {t('workspace.groups.subjectsLabel')}
-            </span>
+          <fieldset>
+            <legend className="text-sm text-ink">{t('workspace.groups.subjectsLabel')}</legend>
             {availableSubjects.length === 0 ? (
-              <p className="mt-1 text-xs text-ink-muted">
+              <p className="mt-1.5 text-sm text-ink-muted">
                 {t('workspace.groups.noSubjectsAvailable')}
               </p>
             ) : (
               <div className="mt-1.5 flex flex-wrap gap-1.5">
-                {availableSubjects.map((subject) => {
-                  const active = editor.subjects.includes(subject)
-                  return (
-                    <button
-                      key={subject}
-                      type="button"
-                      onClick={() => toggleEditorSubject(subject)}
-                      className={`rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
-                        active
-                          ? 'border-accent bg-accent-soft text-accent'
-                          : 'border-border bg-canvas text-ink-muted hover:text-ink'
-                      }`}
-                    >
-                      {subject}
-                    </button>
-                  )
-                })}
+                {availableSubjects.map((subject) => (
+                  <button
+                    key={subject}
+                    type="button"
+                    aria-pressed={editor.subjects.includes(subject)}
+                    onClick={() => toggleEditorSubject(subject)}
+                    className="rf-chip"
+                  >
+                    {subject}
+                  </button>
+                ))}
               </div>
             )}
-          </div>
+          </fieldset>
 
-          {formError && <p className="text-xs text-bad">{formError}</p>}
+          {formError && (
+            <p role="alert" className="text-sm text-bad">
+              {formError}
+            </p>
+          )}
 
-          <div className="flex items-center justify-end gap-1.5 pt-1">
+          <div className="flex flex-wrap gap-2">
             <button
-              type="button"
-              onClick={() => setEditor(null)}
-              className="h-8 rounded-lg border border-border px-2.5 text-xs text-ink-muted hover:bg-subtle"
-            >
-              {t('common.cancel')}
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleSaveEditor()}
+              type="submit"
               disabled={createGroup.isPending || updateGroup.isPending}
-              className="h-8 rounded-lg bg-accent px-3 text-xs font-medium text-on-accent hover:bg-accent-hover disabled:opacity-50"
+              className="rf-btn rf-btn-primary"
             >
               {t('workspace.groups.save')}
             </button>
+            <button type="button" onClick={() => setEditor(null)} className="rf-btn rf-btn-quiet">
+              {t('common.cancel')}
+            </button>
           </div>
-        </div>
+        </form>
       )}
     </div>
   )

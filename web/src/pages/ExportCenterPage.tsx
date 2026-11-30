@@ -1,18 +1,4 @@
-import {
-  AlertTriangle,
-  BookOpen,
-  CheckCircle2,
-  Download,
-  ExternalLink,
-  FileArchive,
-  FileOutput,
-  FileText,
-  Flame,
-  FolderOpen,
-  Loader2,
-  PenTool,
-  MapPin,
-} from 'lucide-react'
+import { Download } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ApiError } from '../api/client'
@@ -20,6 +6,7 @@ import { useExportContent } from '../api/hooks/useExport'
 import { useKnowledgeCards } from '../api/hooks/useKnowledgeCards'
 import { useNotes } from '../api/hooks/useNotes'
 import { useWeaknessReport } from '../api/hooks/useStudySession'
+import { Notice } from '../components/Notice'
 import { PageHeader } from '../components/PageHeader'
 import type { ExportFormat, ExportPreset, ExportRequest, ExportScope } from '../api/types'
 
@@ -185,114 +172,102 @@ export function ExportCenterPage() {
   }
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6 px-4 py-5 sm:px-6 lg:py-8">
+    <div className="mx-auto max-w-6xl px-5 pt-8 pb-16 sm:px-8">
       <PageHeader title={t('export.title')} description={t('export.subtitle')} />
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] lg:items-start">
-        {/* Left: Configuration form */}
-        <section className="space-y-5 rounded-xl border border-border bg-surface p-4 sm:p-5">
-          {/* 1. Scope */}
-          <div className="space-y-3">
-            <h2 className="text-sm font-semibold text-ink">{t('export.scopeHeading')}</h2>
-
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+      <div className="mt-8 grid grid-cols-1 gap-10 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] xl:items-start">
+        <form
+          onSubmit={(event) => {
+            event.preventDefault()
+            void handleExport()
+          }}
+          className="space-y-8"
+        >
+          <fieldset className="space-y-3">
+            <legend className="text-base font-semibold text-ink">{t('export.scopeHeading')}</legend>
+            <div className="space-y-2">
               {(
                 [
-                  { kind: 'note', icon: BookOpen, title: t('export.scopeNote'), desc: t('export.scopeNoteDesc') },
-                  { kind: 'subject', icon: FolderOpen, title: t('export.scopeSubject'), desc: t('export.scopeSubjectDesc') },
-                  { kind: 'weakness', icon: Flame, title: t('export.scopeWeakness'), desc: t('export.scopeWeaknessDesc') },
+                  { kind: 'note', title: t('export.scopeNote'), desc: t('export.scopeNoteDesc') },
+                  {
+                    kind: 'subject',
+                    title: t('export.scopeSubject'),
+                    desc: t('export.scopeSubjectDesc'),
+                  },
+                  {
+                    kind: 'weakness',
+                    title: t('export.scopeWeakness'),
+                    desc: t('export.scopeWeaknessDesc'),
+                  },
                 ] as const
-              ).map(({ kind, icon: Icon, title, desc }) => {
-                const active = scopeKind === kind
-                return (
-                  <button
-                    key={kind}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => setScopeKind(kind)}
-                    className={`flex min-h-14 flex-col items-start rounded-xl border p-3 text-left transition-colors ${
-                      active
-                        ? 'border-accent bg-accent-soft text-accent'
-                        : 'border-border bg-canvas text-ink hover:bg-subtle'
-                    }`}
-                  >
-                    <div className="flex items-center gap-1.5 text-xs font-semibold">
-                      <Icon className="h-4 w-4 shrink-0" />
-                      <span>{title}</span>
-                    </div>
-                    <span className="mt-1 text-xs leading-snug text-ink-muted">{desc}</span>
-                  </button>
-                )
-              })}
+              ).map(({ kind, title, desc }) => (
+                <label key={kind} className="rf-choice">
+                  <input
+                    type="radio"
+                    name="export-scope"
+                    checked={scopeKind === kind}
+                    onChange={() => setScopeKind(kind)}
+                  />
+                  <span className="min-w-0">
+                    <span className="block text-sm font-semibold text-ink">{title}</span>
+                    <span className="block text-sm text-ink-muted">{desc}</span>
+                  </span>
+                </label>
+              ))}
             </div>
 
-            {/* Scope details */}
             {scopeKind === 'note' && (
-              <div>
-                <label htmlFor="export-note-select" className="block text-xs font-medium text-ink">
-                  {t('export.selectNote')}
-                </label>
+              <label className="flex flex-col gap-1.5">
+                <span className="text-sm text-ink">{t('export.selectNote')}</span>
                 {loadingNotes ? (
-                  <div className="mt-1.5 text-xs text-ink-muted">{t('common.loading')}</div>
+                  <span className="block text-sm text-ink-muted">{t('common.loading')}</span>
                 ) : notes.length === 0 ? (
-                  <div className="mt-1.5 rounded-lg bg-subtle px-3 py-2 text-xs text-ink-muted">
-                    {t('export.noNotes')}
-                  </div>
+                  <span className="block text-sm text-ink-muted">{t('export.noNotes')}</span>
                 ) : (
                   <select
-                    id="export-note-select"
                     value={effectiveNoteId}
                     onChange={(e) => setSelectedNoteId(e.target.value)}
-                    className="mt-1.5 min-h-11 w-full rounded-lg border border-border bg-canvas px-3 text-sm text-ink"
+                    className="rf-field"
                   >
                     {notes.map((n) => (
                       <option key={n.id} value={n.id}>
-                        [{n.subject}] {n.title}
+                        {n.title} ({n.subject})
                       </option>
                     ))}
                   </select>
                 )}
-              </div>
+              </label>
             )}
 
             {scopeKind === 'subject' && (
-              <div>
-                <label className="block text-xs font-medium text-ink">
-                  {t('export.selectSubject')}
-                </label>
+              <label className="flex flex-col gap-1.5">
+                <span className="text-sm text-ink">{t('export.selectSubject')}</span>
                 {subjects.length === 0 ? (
-                  <div className="mt-1.5 rounded-lg bg-subtle px-3 py-2 text-xs text-ink-muted">
-                    {t('export.noSubjects')}
-                  </div>
+                  <span className="block text-sm text-ink-muted">{t('export.noSubjects')}</span>
                 ) : (
-                  <div className="mt-1.5 flex flex-wrap gap-2">
+                  <select
+                    value={effectiveSubject}
+                    onChange={(e) => setSelectedSubject(e.target.value)}
+                    className="rf-field"
+                  >
                     {subjects.map((subj) => (
-                      <button
-                        key={subj}
-                        type="button"
-                        onClick={() => setSelectedSubject(subj)}
-                        className={`min-h-11 rounded-lg border px-3.5 text-xs font-medium transition-colors ${
-                          effectiveSubject === subj
-                            ? 'border-accent bg-accent-soft text-accent'
-                            : 'border-border bg-canvas text-ink-muted hover:text-ink'
-                        }`}
-                      >
+                      <option key={subj} value={subj}>
                         {subj}
-                      </button>
+                      </option>
                     ))}
-                  </div>
+                  </select>
                 )}
-              </div>
+              </label>
             )}
 
             {scopeKind === 'weakness' && (
-              <div className="space-y-2 rounded-lg border border-border bg-subtle/40 p-3.5">
-                <div className="flex items-center justify-between text-xs">
-                  <label htmlFor="export-weakness-range" className="font-medium text-ink">
+              <div>
+                <div className="flex items-baseline justify-between gap-3 text-sm">
+                  <label htmlFor="export-weakness-range" className="text-ink">
                     {t('export.weaknessThreshold')}
                   </label>
-                  <span className="rounded bg-accent-soft px-2 py-0.5 font-mono font-semibold text-accent">
-                    {Math.round(threshold * 100)}% ({threshold.toFixed(2)})
+                  <span className="font-semibold text-ink tabular-nums">
+                    {Math.round(threshold * 100)}%
                   </span>
                 </div>
                 <input
@@ -303,9 +278,9 @@ export function ExportCenterPage() {
                   step={0.05}
                   value={threshold}
                   onChange={(e) => setThreshold(Number(e.target.value))}
-                  className="h-9 w-full cursor-pointer accent-accent"
+                  className="rf-range"
                 />
-                <p className="text-xs text-ink-muted">
+                <p className="text-sm text-ink-muted tabular-nums">
                   {t('export.weaknessMatchSummary', {
                     cards: weaknessStats.cards,
                     questions: weaknessStats.questions,
@@ -313,211 +288,147 @@ export function ExportCenterPage() {
                 </p>
               </div>
             )}
-          </div>
+          </fieldset>
 
-          <div className="border-t border-border" />
-
-          {/* 2. Format & Preset */}
-          <div className="space-y-3">
-            <h2 className="text-sm font-semibold text-ink">{t('export.formatHeading')}</h2>
-
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <button
-                type="button"
-                aria-pressed={format === 'pdf'}
-                onClick={() => setFormat('pdf')}
-                className={`flex min-h-14 flex-col items-start rounded-xl border p-3 text-left transition-colors ${
-                  format === 'pdf'
-                    ? 'border-accent bg-accent-soft text-accent'
-                    : 'border-border bg-canvas text-ink hover:bg-subtle'
-                }`}
-              >
-                <div className="flex items-center gap-1.5 text-sm font-semibold">
-                  <FileText className="h-4 w-4 shrink-0" />
-                  <span>{t('export.formatPdf')}</span>
-                </div>
-                <span className="mt-1 text-xs text-ink-muted">{t('export.formatPdfDesc')}</span>
-              </button>
-
-              <button
-                type="button"
-                aria-pressed={format === 'markdown'}
-                onClick={() => setFormat('markdown')}
-                className={`flex min-h-14 flex-col items-start rounded-xl border p-3 text-left transition-colors ${
-                  format === 'markdown'
-                    ? 'border-accent bg-accent-soft text-accent'
-                    : 'border-border bg-canvas text-ink hover:bg-subtle'
-                }`}
-              >
-                <div className="flex items-center gap-1.5 text-sm font-semibold">
-                  <FileArchive className="h-4 w-4 shrink-0" />
-                  <span>{t('export.formatMarkdown')}</span>
-                </div>
-                <span className="mt-1 text-xs text-ink-muted">{t('export.formatMarkdownDesc')}</span>
-              </button>
+          <fieldset className="space-y-3">
+            <legend className="text-base font-semibold text-ink">
+              {t('export.formatHeading')}
+            </legend>
+            <div className="rf-segments flex w-full">
+              {(['pdf', 'markdown'] as const).map((option) => (
+                <button
+                  key={option}
+                  type="button"
+                  aria-pressed={format === option}
+                  onClick={() => setFormat(option)}
+                  className="flex-1 justify-center"
+                >
+                  {t(option === 'pdf' ? 'export.formatPdf' : 'export.formatMarkdown')}
+                </button>
+              ))}
             </div>
+            <p className="text-sm text-ink-muted">
+              {t(format === 'pdf' ? 'export.formatPdfDesc' : 'export.formatMarkdownDesc')}
+            </p>
 
             {format === 'pdf' && (
-              <div className="space-y-2 pt-1">
-                <div className="text-xs font-medium text-ink">{t('export.presetHeading')}</div>
-                <div className="space-y-2">
-                  {PRESETS.map((p) => {
-                    const active = preset === p
-                    const Icon = p === 'goodnotes' ? PenTool : p === 'worksheet' ? MapPin : FileText
-                    return (
-                      <button
-                        key={p}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() => setPreset(p)}
-                        className={`flex w-full items-start gap-3 rounded-xl border p-3 text-left transition-colors ${
-                          active
-                            ? 'border-accent bg-accent-soft'
-                            : 'border-border bg-canvas hover:bg-subtle'
-                        }`}
-                      >
-                        <Icon
-                          className={`mt-0.5 h-4 w-4 shrink-0 ${active ? 'text-accent' : 'text-ink-muted'}`}
-                        />
-                        <div className="min-w-0">
-                          <div className={`text-sm font-semibold ${active ? 'text-accent' : 'text-ink'}`}>
-                            {t(`export.presets.${p}.name`)}
-                          </div>
-                          <div className="mt-0.5 text-xs text-ink-muted">
-                            {t(`export.presets.${p}.desc`)}
-                          </div>
-                        </div>
-                      </button>
-                    )
-                  })}
-                </div>
+              <div
+                role="radiogroup"
+                aria-label={t('export.presetHeading')}
+                className="space-y-2 pt-2"
+              >
+                {PRESETS.map((p) => (
+                  <label key={p} className="rf-choice">
+                    <input
+                      type="radio"
+                      name="export-preset"
+                      checked={preset === p}
+                      onChange={() => setPreset(p)}
+                    />
+                    <span className="min-w-0">
+                      <span className="block text-sm font-semibold text-ink">
+                        {t(`export.presets.${p}.name`)}
+                      </span>
+                      <span className="block text-sm text-ink-muted">
+                        {t(`export.presets.${p}.desc`)}
+                      </span>
+                    </span>
+                  </label>
+                ))}
               </div>
             )}
-          </div>
+          </fieldset>
 
-          {/* Optional web_base_url */}
-          <div className="space-y-1.5">
-            <label htmlFor="export-web-base-url" className="block text-xs font-medium text-ink">
-              {t('export.deepLinkHeading')}
-            </label>
+          <label className="flex flex-col gap-1.5">
+            <span className="text-sm text-ink">{t('export.deepLinkHeading')}</span>
             <input
-              id="export-web-base-url"
               type="url"
               value={webBaseUrl}
               onChange={(e) => setWebBaseUrl(e.target.value)}
               placeholder={t('export.deepLinkPlaceholder')}
-              className="min-h-11 w-full rounded-lg border border-border bg-canvas px-3 text-xs text-ink placeholder:text-ink-muted"
+              className="rf-field"
             />
-            <p className="text-xs text-ink-muted">{t('export.deepLinkHint')}</p>
-          </div>
+            <span className="block text-sm text-ink-muted">{t('export.deepLinkHint')}</span>
+          </label>
 
-          {errorState && (
-            <div
-              role="alert"
-              className={`flex items-start gap-2 rounded-xl border px-3.5 py-3 text-xs ${
-                errorState.kind === 'warn'
-                  ? 'border-warn/40 bg-warn-soft text-warn'
-                  : 'border-bad/40 bg-bad-soft text-bad'
-              }`}
-            >
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-              <span>{errorState.message}</span>
-            </div>
-          )}
+          {errorState && <Notice tone={errorState.kind}>{errorState.message}</Notice>}
 
           <button
-            type="button"
+            type="submit"
             disabled={!canSubmit}
-            onClick={() => void handleExport()}
-            className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-accent px-5 text-sm font-semibold text-on-accent hover:bg-accent-hover disabled:opacity-45"
+            className={`rf-btn w-full ${artifact ? 'rf-btn-quiet' : 'rf-btn-primary'}`}
           >
-            {exportMutation.isPending ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" />
-                <span>{t('export.generating')}</span>
-              </>
-            ) : format === 'pdf' ? (
-              <>
-                <FileText className="h-4 w-4" />
-                <span>{t('export.generatePdf')}</span>
-              </>
-            ) : (
-              <>
-                <Download className="h-4 w-4" />
-                <span>{t('export.downloadMarkdown')}</span>
-              </>
-            )}
+            {exportMutation.isPending
+              ? t('export.generating')
+              : format === 'pdf'
+                ? t('export.generatePdf')
+                : t('export.downloadMarkdown')}
           </button>
-        </section>
+        </form>
 
-        {/* Right: Live PDF Preview / Download Ready Pane */}
-        <section className="flex flex-col rounded-xl border border-border bg-surface">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
-            <h2 className="text-sm font-semibold text-ink">{t('export.previewHeading')}</h2>
-
+        <section aria-live="polite" aria-busy={exportMutation.isPending}>
+          <div className="mb-3 flex min-h-11 flex-wrap items-center justify-between gap-2">
+            <h2 className="text-base font-semibold text-ink">{t('export.previewHeading')}</h2>
             {artifact?.format === 'pdf' && (
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap gap-2">
                 <a
                   href={artifact.url}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-border bg-canvas px-3 text-xs font-medium text-ink hover:bg-subtle"
+                  className="rf-btn rf-btn-quiet rf-btn-sm"
                 >
-                  <ExternalLink className="h-3.5 w-3.5" />
-                  <span>{t('export.openPdfTab')}</span>
+                  {t('export.openPdfTab')}
                 </a>
                 <button
                   type="button"
                   onClick={() => triggerDownload(artifact.url, artifact.filename)}
-                  className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-accent px-3 text-xs font-medium text-on-accent hover:bg-accent-hover"
+                  className="rf-btn rf-btn-primary"
                 >
-                  <Download className="h-3.5 w-3.5" />
-                  <span>{t('export.downloadPdf')}</span>
+                  <Download className="h-4 w-4" />
+                  {t('export.downloadPdf')}
                 </button>
               </div>
             )}
           </div>
 
-          <div className="p-4">
-            {!artifact ? (
-              <div className="flex min-h-[45dvh] flex-col items-center justify-center rounded-xl border border-dashed border-border bg-subtle/30 p-8 text-center text-sm text-ink-muted">
-                <FileOutput className="mb-2 h-8 w-8 opacity-40" />
-                <p className="max-w-xs">{t('export.previewEmpty')}</p>
-              </div>
-            ) : artifact.format === 'pdf' ? (
-              <div className="space-y-2">
-                <div className="flex items-center justify-between text-xs text-ink-muted">
-                  <span className="truncate font-mono">{artifact.filename}</span>
-                  <span>{formatBytes(artifact.sizeBytes)}</span>
-                </div>
-                <div className="overflow-hidden rounded-xl border border-border bg-subtle">
-                  <iframe
-                    src={artifact.url}
-                    title={artifact.filename}
-                    className="h-[65dvh] w-full"
-                  />
-                </div>
-              </div>
-            ) : (
-              <div className="flex min-h-[30dvh] flex-col items-center justify-center gap-4 rounded-xl border border-ok/40 bg-ok-soft/50 p-8 text-center">
-                <CheckCircle2 className="h-10 w-10 text-ok" />
-                <div className="text-sm font-medium text-ink">
-                  {t('export.markdownReady', {
-                    filename: artifact.filename,
-                    size: formatBytes(artifact.sizeBytes),
-                  })}
-                </div>
+          {!artifact ? (
+            <div className="flex min-h-40 items-center justify-center rounded-xl bg-canvas p-8 text-center text-sm text-ink-muted xl:min-h-[60dvh]">
+              <p className="max-w-xs">
+                {exportMutation.isPending ? t('export.generating') : t('export.previewEmpty')}
+              </p>
+            </div>
+          ) : artifact.format === 'pdf' ? (
+            <div className="space-y-2">
+              <iframe
+                src={artifact.url}
+                title={artifact.filename}
+                className="h-[70dvh] w-full rounded-xl border border-border bg-subtle"
+              />
+              <p className="flex justify-between gap-3 text-sm text-ink-muted">
+                <span className="truncate">{artifact.filename}</span>
+                <span className="shrink-0 tabular-nums">{formatBytes(artifact.sizeBytes)}</span>
+              </p>
+            </div>
+          ) : (
+            <Notice
+              tone="ok"
+              action={
                 <button
                   type="button"
                   onClick={() => triggerDownload(artifact.url, artifact.filename)}
-                  className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-accent px-4 text-sm font-medium text-on-accent hover:bg-accent-hover"
+                  className="rf-btn rf-btn-quiet"
                 >
                   <Download className="h-4 w-4" />
-                  <span>{t('export.downloadAgain')}</span>
+                  {t('export.downloadAgain')}
                 </button>
-              </div>
-            )}
-          </div>
+              }
+            >
+              {t('export.markdownReady', {
+                filename: artifact.filename,
+                size: formatBytes(artifact.sizeBytes),
+              })}
+            </Notice>
+          )}
         </section>
       </div>
     </div>

@@ -42,8 +42,8 @@ export function SettingsPage() {
 
         {/* Display Name */}
         <section className="space-y-3 py-6">
-          <h2 className="flex items-center gap-2 text-base font-semibold text-ink">
-            <span>{t('workspace.settings.displayName')}</span>
+          <h2 className="text-base font-semibold text-ink">
+            <label htmlFor="settings-display-name">{t('workspace.settings.displayName')}</label>
           </h2>
           <div className="flex gap-2">
             <input
@@ -51,7 +51,7 @@ export function SettingsPage() {
               value={nameInput}
               onChange={(e) => setNameInput(e.target.value)}
               placeholder={t('workspace.settings.displayNamePlaceholder')}
-              aria-label={t('workspace.settings.displayName')}
+              id="settings-display-name"
               className="rf-field max-w-sm"
             />
             <button
@@ -112,7 +112,7 @@ export function SettingsPage() {
           <div className="flex items-center justify-between">
             <h2 className="text-base font-semibold text-ink">{t('workspace.settings.account')}</h2>
             {meta?.version && (
-              <span className="rounded-full bg-subtle px-2.5 py-0.5 font-mono text-xs text-ink-muted">
+              <span className="text-sm text-ink-muted">
                 Reinforce v{meta.version}
               </span>
             )}
@@ -123,7 +123,7 @@ export function SettingsPage() {
               <button
                 type="button"
                 onClick={() => logout.mutate()}
-                className="inline-flex h-10 items-center gap-2 rounded-xl border border-border bg-surface px-4 text-xs font-medium text-ink hover:bg-subtle"
+                className="rf-btn rf-btn-quiet"
               >
                 <LogOut className="h-3.5 w-3.5" />
                 <span>{t('nav.signOut')}</span>
@@ -131,7 +131,7 @@ export function SettingsPage() {
             ) : (
               <Link
                 to="/login"
-                className="inline-flex h-10 items-center gap-2 rounded-xl bg-accent px-4 text-xs font-medium text-on-accent hover:bg-accent-hover"
+                className="rf-btn rf-btn-primary"
               >
                 <LogIn className="h-3.5 w-3.5" />
                 <span>{t('nav.signIn')}</span>

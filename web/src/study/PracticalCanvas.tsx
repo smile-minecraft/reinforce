@@ -242,7 +242,7 @@ export function PracticalCanvas({
         </span>
       </div>
 
-      {/* Zoomable Stage: 55svh portrait, 65svh landscape */}
+      {/* Zoomable Stage: 46svh portrait, 52svh landscape, so the prompt stays in view */}
       <div
         ref={stageRef}
         onPointerDown={handlePointerDown}
@@ -250,7 +250,7 @@ export function PracticalCanvas({
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerCancel}
         style={{ touchAction: scale > 1 ? 'none' : 'pan-y', containerType: 'size' }}
-        className={`relative flex h-[55svh] landscape:h-[65svh] w-full items-center justify-center overflow-hidden bg-subtle/40 select-none ${
+        className={`relative flex h-[46svh] landscape:h-[52svh] w-full items-center justify-center overflow-hidden bg-subtle/40 select-none ${
           mode === 'locate' ? 'cursor-crosshair' : scale > 1 ? 'cursor-grab active:cursor-grabbing' : ''
         }`}
       >
@@ -323,7 +323,7 @@ export function PracticalCanvas({
                   <div
                     className={`flex h-7 w-7 items-center justify-center rounded-full border-2 font-mono text-xs font-bold shadow ${
                       revealPins
-                        ? 'border-white bg-ok text-white ring-2 ring-ok/40'
+                        ? 'border-white bg-ok text-surface ring-2 ring-ok/40'
                         : 'border-white bg-accent text-on-accent ring-2 ring-accent/40'
                     }`}
                   >
@@ -347,7 +347,7 @@ export function PracticalCanvas({
                 }}
                 className="pointer-events-none absolute z-20 -translate-x-1/2 -translate-y-1/2"
               >
-                <span className="flex h-8 w-8 items-center justify-center rounded-full border-2 border-white bg-warn font-mono text-xs font-bold text-white shadow-md ring-2 ring-warn/50">
+                <span className="flex h-8 w-8 items-center justify-center rounded-full border-2 border-white bg-warn text-xs font-bold text-surface shadow-md ring-2 ring-warn/50">
                   {click.no}
                 </span>
               </div>

@@ -3,19 +3,23 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Circle,
+  CircleDot,
   Clock,
   FileSearch,
-  Flag,
   Info,
-  ListChecks,
   Pause,
   Play,
-  RotateCcw,
-  Scale,
-  Send,
   XCircle,
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react'
 import { useTranslation } from 'react-i18next'
 import { useLocation, useParams } from 'react-router'
 import { api, ApiError } from '../api/client'
@@ -39,6 +43,7 @@ import type {
 } from '../api/types'
 import { BlockRenderer } from '../blocks/BlockRenderer'
 import { AnchorDrawer } from '../components/AnchorDrawer'
+import { Notice } from '../components/Notice'
 import { OptionLinkedCards } from '../study/OptionLinkedCards'
 import { answerPinNos, nextPinNo, placePin, stemMedia } from '../study/pinLogic'
 import { PracticalCanvas } from '../study/PracticalCanvas'
@@ -55,6 +60,14 @@ import {
   type ConfidenceLevel5,
   type QuestionUnit,
 } from '../workspace/workspaceLogic'
+
+/** Shape as well as color, so the state reads without color. */
+const UNIT_STATES = {
+  open: { icon: Circle, className: 'text-control' },
+  answered: { icon: CircleDot, className: 'text-accent' },
+  correct: { icon: CheckCircle2, className: 'text-ok' },
+  wrong: { icon: XCircle, className: 'text-bad' },
+} as const
 
 function formatTimer(secs: number): string {
   const clamped = Math.max(0, Math.ceil(secs))
@@ -142,6 +155,7 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
   const [actionError, setActionError] = useState<string | null>(null)
   const [statusToast, setStatusToast] = useState<string | null>(null)
   const [activeAnchorId, setActiveAnchorId] = useState<string | null>(null)
+  const [confirmingFinish, setConfirmingFinish] = useState(false)
   const [finishResult, setFinishResult] = useState<FinishSessionResponse | null>(null)
 
   const autoPausedByVisibilityRef = useRef(false)
@@ -288,6 +302,7 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
       if (targetUnitIndex < 0 || targetUnitIndex >= units.length) return
       const targetUnit = units[targetUnitIndex]
       setActiveUnitIdx(targetUnitIndex)
+      setConfirmingFinish(false)
       setActionError(null)
       setMobileRightOpen(false)
       scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
@@ -323,6 +338,7 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
     }
     if (legacyReviewing) {
       setLegacyReviewing(null)
+      setConfirmingFinish(false)
       setActionError(null)
       scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
       if (perQuestionLimitSecs !== null) {
@@ -340,6 +356,7 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
   ])
 
   const handleFinish = useCallback(async () => {
+    setConfirmingFinish(false)
     setActionError(null)
     try {
       const result = await finishMutation.mutateAsync()
@@ -348,6 +365,12 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
       setActionError(err instanceof ApiError ? err.message : t('common.errorGeneric'))
     }
   }, [finishMutation, t])
+
+  const unansweredCount = Math.max(0, totalQuestionCount - answeredCount)
+  function requestFinish() {
+    if (unansweredCount > 0) setConfirmingFinish(true)
+    else void handleFinish()
+  }
 
   const runServerTick = useCallback(async () => {
     if (!sessionId || tickInFlightRef.current || finishResult) return
@@ -635,15 +658,15 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
   if (sessionError || !snapshot) {
     return (
       <div className="p-6">
-        <div className="rounded-xl bg-bad-soft p-5 text-sm text-bad">
+        <Notice tone="bad">
           {sessionError instanceof Error ? sessionError.message : t('common.errorGeneric')}
-        </div>
+        </Notice>
         <button
           type="button"
           onClick={() =>
             openTab({ id: 'study', kind: 'study', path: '/study', title: t('workspace.tabs.study') })
           }
-          className="mt-4 inline-flex h-10 items-center rounded-xl border border-border bg-surface px-4 text-sm font-medium text-ink"
+          className="rf-btn rf-btn-quiet mt-4"
         >
           {t('study.runner.summary.backToStudy')}
         </button>
@@ -682,13 +705,21 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
     }
   }
 
-  const unitTags = currentUnit
-    ? Array.from(new Set(currentUnit.items.flatMap((i) => i.question.topics)))
-    : []
-
   const timerWarning =
     (perQuestionLimitSecs !== null && !currentUnitFullyGraded && questionRemainingSecs <= 5) ||
     (totalExamLimitSecs !== null && totalRemainingSecs <= 60)
+
+  const unitDone =
+    Boolean(currentUnit) &&
+    !isFullExam &&
+    (legacyReviewing !== null || currentUnitFullyGraded)
+
+  function submitOnEnter(event: ReactKeyboardEvent<HTMLInputElement>) {
+    // An input method uses Enter to pick a candidate.
+    if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
+    event.preventDefault()
+    if (submittableItems.length > 0 && !submitMutation.isPending) void handleSubmitCurrentUnit()
+  }
 
   const hasPrevUnit = isFullListMode && clampedUnitIdx > 0
   const hasNextUnit = isFullListMode
@@ -701,37 +732,31 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-surface">
-      {/* Right Sidebar: Grouped Question List (Sketch 1: 分組題目列表) */}
       <RightSidebarSlot>
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          <div className="shrink-0 border-b border-border px-3.5 py-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-ink">
-                <ListChecks className="h-3.5 w-3.5 text-accent" />
-                <span>{t('workspace.sidebar.questionList')}</span>
-              </div>
-              <span className="rounded-full bg-subtle px-2 py-0.5 font-mono text-xs font-medium text-ink-muted">
-                {t('workspace.sidebar.answeredCount', {
-                  answered: answeredCount,
-                  total: totalQuestionCount,
-                })}
-              </span>
-            </div>
+          <div className="flex shrink-0 items-baseline justify-between gap-2 px-5 pt-4 pb-2">
+            <h2 className="text-sm font-semibold text-ink">{t('workspace.sidebar.questionList')}</h2>
+            <span className="text-sm text-ink-muted tabular-nums">
+              {t('workspace.sidebar.answeredCount', {
+                answered: answeredCount,
+                total: totalQuestionCount,
+              })}
+            </span>
           </div>
 
-          <div className="rf-pane-scroll flex-1 space-y-3 overflow-y-auto p-3">
+          <nav
+            className="rf-pane-scroll flex-1 space-y-5 overflow-y-auto px-3 pb-6"
+            aria-label={t('workspace.sidebar.questionList')}
+          >
             {sidebarBuckets.map((subjectBucket) => (
-              <div key={subjectBucket.subject} className="space-y-1.5">
-                <div className="px-1 text-xs font-semibold text-ink">{subjectBucket.subject}</div>
-
+              <div key={subjectBucket.subject}>
+                <div className="px-2 pb-1 text-sm font-semibold text-ink">
+                  {subjectBucket.subject}
+                </div>
                 {subjectBucket.exams.map((examBucket) => (
-                  <div key={examBucket.key} className="space-y-1 pl-2">
-                    <div className="flex items-center gap-1.5 px-1 text-xs font-medium text-ink-muted">
-                      <span className="h-1.5 w-1.5 rounded-full border border-ink-muted/60" />
-                      <span className="truncate">{examBucket.label}</span>
-                    </div>
-
-                    <ul className="space-y-0.5 pl-3">
+                  <div key={examBucket.key} className="pb-2">
+                    <div className="px-2 py-1 text-xs text-ink-muted">{examBucket.label}</div>
+                    <ul>
                       {examBucket.units.map((unit) => {
                         const isActive = unit.unitIndex === clampedUnitIdx
                         const nums = unit.items.map(
@@ -754,36 +779,41 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
                         )
                         const allCorrect =
                           allAnswered &&
-                          unitFeedbacks.every((fb) => fb.grading && (fb.grading.is_correct || fb.grading.voided))
-
-                        let dotClass = 'border border-ink-muted/60 bg-transparent'
-                        if (allCorrect) dotClass = 'bg-ok'
-                        else if (anyWrong) dotClass = 'bg-bad'
-                        else if (unitFeedbacks.length > 0) dotClass = 'bg-accent'
+                          unitFeedbacks.every(
+                            (fb) => fb.grading && (fb.grading.is_correct || fb.grading.voided),
+                          )
+                        const state: keyof typeof UNIT_STATES = allCorrect
+                          ? 'correct'
+                          : anyWrong
+                            ? 'wrong'
+                            : unitFeedbacks.length > 0
+                              ? 'answered'
+                              : 'open'
+                        const { icon: StateIcon, className: stateClass } = UNIT_STATES[state]
 
                         return (
                           <li key={unit.unitId}>
                             <button
                               type="button"
-                              onClick={() => void navigateToUnit(unit.unitIndex)}
-                              className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
+                              aria-current={isActive ? 'step' : undefined}
+                              onClick={() => {
+                                setMobileRightOpen(false)
+                                void navigateToUnit(unit.unitIndex)
+                              }}
+                              className={`flex min-h-10 w-full items-center gap-2.5 rounded-lg px-2 text-left text-sm transition-colors ${
                                 isActive
                                   ? 'bg-accent-soft font-semibold text-accent'
-                                  : 'text-ink-muted hover:bg-subtle hover:text-ink'
+                                  : 'text-ink hover:bg-subtle'
                               }`}
                             >
-                              <span className="flex min-w-0 items-center gap-2">
-                                <span className={`h-2 w-2 shrink-0 rounded-full ${dotClass}`} />
-                                <span className="truncate">{label}</span>
+                              <StateIcon
+                                className={`h-4 w-4 shrink-0 ${stateClass}`}
+                                aria-hidden="true"
+                              />
+                              <span className="min-w-0 flex-1 truncate">{label}</span>
+                              <span className="sr-only">
+                                {t(`study.runner.unitState.${state}`)}
                               </span>
-
-                              {unit.items.length > 1 && (
-                                <span className="shrink-0 rounded-full bg-surface px-1.5 py-0.5 text-xs font-medium text-ink-muted">
-                                  {t('workspace.sidebar.questionGroupBadge', {
-                                    count: unit.items.length,
-                                  })}
-                                </span>
-                              )}
                             </button>
                           </li>
                         )
@@ -793,75 +823,54 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
                 ))}
               </div>
             ))}
-          </div>
+          </nav>
         </div>
       </RightSidebarSlot>
 
-      {/* Center Frame Top Meta Header: Breadcrumb + #Tags + Controls (Sketch 1) */}
-      <header className="shrink-0 border-b border-border bg-surface px-5 py-3 sm:px-8">
-        <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-2.5">
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <span className="text-sm font-semibold tracking-tight text-ink">
+      <header className="shrink-0 border-b border-border bg-surface px-5 py-2 sm:px-8">
+        <div className="mx-auto flex max-w-3xl items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="truncate text-sm font-semibold text-ink">
               {breadcrumbParts.join(' / ')}
-            </span>
-
-            {unitTags.map((tag) => (
-              <span
-                key={tag}
-                className="inline-flex items-center rounded-full border border-border bg-canvas px-2.5 py-0.5 text-xs font-medium text-ink-muted"
-              >
-                # {tag}
-              </span>
-            ))}
+            </h1>
+            <p className="text-xs text-ink-muted tabular-nums">
+              {t('workspace.sidebar.answeredCount', {
+                answered: answeredCount,
+                total: totalQuestionCount,
+              })}
+            </p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5">
             {perQuestionLimitSecs !== null && (
-              <div
-                className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-3 font-mono text-xs font-bold tabular-nums ${
-                  timerWarning
-                    ? 'border-bad bg-bad-soft text-bad'
-                    : 'border-border bg-canvas text-ink'
-                }`}
-              >
-                <Clock className="h-3.5 w-3.5" />
-                <span>{formatTimer(questionRemainingSecs)}</span>
-              </div>
+              <Countdown secs={questionRemainingSecs} warning={timerWarning} />
             )}
-
             {totalExamLimitSecs !== null && (
-              <div
-                className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-3 font-mono text-xs font-bold tabular-nums ${
-                  timerWarning
-                    ? 'border-bad bg-bad-soft text-bad'
-                    : 'border-border bg-canvas text-ink'
-                }`}
-              >
-                <Clock className="h-3.5 w-3.5" />
-                <span>{formatTimer(totalRemainingSecs)}</span>
-              </div>
+              <Countdown secs={totalRemainingSecs} warning={timerWarning} />
             )}
-
             {(sessionState?.status === 'in_progress' || isPaused) && (
               <button
                 type="button"
-                onClick={() => (isPaused ? resumeMutation.mutate() : pauseMutation.mutate())}
+                onClick={() => {
+                  setConfirmingFinish(false)
+                  if (isPaused) resumeMutation.mutate()
+                  else pauseMutation.mutate()
+                }}
                 disabled={pauseMutation.isPending || resumeMutation.isPending}
-                className="inline-flex h-8 items-center gap-1 rounded-full border border-border bg-canvas px-3 text-xs font-medium text-ink hover:bg-subtle"
+                aria-label={isPaused ? t('study.runner.resume') : t('study.runner.pause')}
+                title={isPaused ? t('study.runner.resume') : t('study.runner.pause')}
+                className="rf-icon-btn"
               >
-                {isPaused ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
-                <span>{isPaused ? t('study.runner.resume') : t('study.runner.pause')}</span>
+                {isPaused ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
               </button>
             )}
-
             <button
               type="button"
-              onClick={() => void handleFinish()}
+              onClick={requestFinish}
               disabled={finishMutation.isPending}
-              className="inline-flex h-8 items-center gap-1.5 rounded-full border border-accent/40 bg-accent-soft px-3 text-xs font-semibold text-accent hover:bg-accent hover:text-on-accent disabled:opacity-50"
+              className="rf-btn rf-btn-quiet rf-btn-sm"
             >
-              <Flag className="h-3.5 w-3.5" />
-              <span>{t('study.runner.finish')}</span>
+              {t('study.runner.finish')}
             </button>
           </div>
         </div>
@@ -870,91 +879,61 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
       {/* Scrollable Middle Question Stage (Whole QuestionGroup in One View!) */}
       <div ref={scrollContainerRef} className="rf-pane-scroll flex-1 overflow-y-auto px-5 py-6 sm:px-8">
         <div className="mx-auto max-w-3xl space-y-6">
-          {isFullExam && (
-            <div className="rounded-xl border border-accent/30 bg-accent-soft/70 px-3.5 py-2 text-xs text-accent">
-              {t('study.runner.deferredBanner')}
-            </div>
-          )}
+          {isFullExam && <Notice tone="info">{t('study.runner.deferredBanner')}</Notice>}
 
           {visibilityPausedNotice && (
-            <div className="flex items-center justify-between gap-2 rounded-xl border border-warn/40 bg-warn-soft px-3.5 py-2 text-xs text-warn">
-              <span>{t('study.runner.pausedVisibility')}</span>
-              <button
-                type="button"
-                onClick={() => setVisibilityPausedNotice(false)}
-                className="font-semibold underline"
-              >
-                {t('common.close')}
-              </button>
-            </div>
+            <Notice
+              tone="warn"
+              action={
+                <button
+                  type="button"
+                  onClick={() => setVisibilityPausedNotice(false)}
+                  className="rf-btn rf-btn-quiet"
+                >
+                  {t('common.close')}
+                </button>
+              }
+            >
+              {t('study.runner.pausedVisibility')}
+            </Notice>
           )}
 
-          {statusToast && (
-            <div className="rounded-xl bg-ok-soft px-3.5 py-2 text-xs font-medium text-ok">
-              {statusToast}
-            </div>
-          )}
-
-          {actionError && (
-            <div className="rounded-xl bg-bad-soft px-4 py-3 text-sm text-bad">{actionError}</div>
-          )}
+          {statusToast && <Notice tone="ok">{statusToast}</Notice>}
+          {actionError && <Notice tone="bad">{actionError}</Notice>}
 
           {isPaused ? (
-            <section className="rounded-2xl border border-border bg-canvas/50 p-8 text-center">
-              <Pause className="mx-auto h-10 w-10 text-accent" />
-              <h2 className="mt-3 text-lg font-semibold text-ink">{t('study.runner.pausedTitle')}</h2>
-              <p className="mt-1 text-sm text-ink-muted">{t('study.runner.pausedManual')}</p>
-              <button
-                type="button"
-                onClick={() => resumeMutation.mutate()}
-                className="mt-5 inline-flex h-11 items-center gap-2 rounded-full bg-accent px-6 text-sm font-semibold text-on-accent hover:bg-accent-hover"
-              >
-                <Play className="h-4 w-4 fill-current" />
-                <span>{t('study.runner.resume')}</span>
-              </button>
-            </section>
+            <SessionGate
+              title={t('study.runner.pausedTitle')}
+              description={t('study.runner.pausedManual')}
+              action={t('study.runner.resume')}
+              disabled={resumeMutation.isPending}
+              onAction={() => resumeMutation.mutate()}
+            />
           ) : isExpired ? (
-            <section className="rounded-2xl border border-warn/40 bg-canvas/50 p-8 text-center">
-              <AlertTriangle className="mx-auto h-10 w-10 text-warn" />
-              <h2 className="mt-3 text-lg font-semibold text-ink">{t('study.runner.expiredTitle')}</h2>
-              <p className="mt-1 text-sm text-ink-muted">{t('study.runner.expiredDesc')}</p>
-              <button
-                type="button"
-                onClick={() => void handleFinish()}
-                disabled={finishMutation.isPending}
-                className="mt-5 inline-flex h-11 items-center gap-2 rounded-full bg-accent px-6 text-sm font-semibold text-on-accent hover:bg-accent-hover"
-              >
-                <Flag className="h-4 w-4" />
-                <span>{t('study.runner.finish')}</span>
-              </button>
-            </section>
+            <SessionGate
+              title={t('study.runner.expiredTitle')}
+              description={t('study.runner.expiredDesc')}
+              action={t('study.runner.finish')}
+              disabled={finishMutation.isPending}
+              onAction={() => void handleFinish()}
+            />
           ) : !legacyReviewing && isSubmitted ? (
-            <section className="rounded-2xl border border-accent/30 bg-canvas/50 p-8 text-center">
-              <CheckCircle2 className="mx-auto h-10 w-10 text-ok" />
-              <h2 className="mt-3 text-lg font-semibold text-ink">{t('study.runner.recorded')}</h2>
-              <button
-                type="button"
-                onClick={() => void handleFinish()}
-                disabled={finishMutation.isPending}
-                className="mt-5 inline-flex h-11 items-center gap-2 rounded-full bg-accent px-6 text-sm font-semibold text-on-accent hover:bg-accent-hover"
-              >
-                <Flag className="h-4 w-4" />
-                <span>{t('study.runner.finish')}</span>
-              </button>
-            </section>
+            <SessionGate
+              title={t('study.runner.recorded')}
+              action={t('study.runner.finish')}
+              disabled={finishMutation.isPending}
+              onAction={() => void handleFinish()}
+            />
           ) : currentUnit ? (
-            <div className="space-y-6">
-              {/* Shared QuestionGroup Vignette (shown above ALL child questions of this group) */}
+            <div className="space-y-8">
               {currentUnit.group && (
-                <section className="rounded-2xl border border-accent/30 bg-canvas/80 p-5">
-                  <div className="mb-2 flex items-center gap-2 text-xs font-semibold text-accent">
-                    <span>
-                      {currentUnit.group.title ??
-                        t('workspace.sidebar.questionGroupBadge', {
-                          count: currentUnit.items.length,
-                        })}
-                    </span>
-                  </div>
+                <section className="rounded-xl bg-canvas p-5">
+                  <h2 className="mb-2 text-sm font-semibold text-ink">
+                    {currentUnit.group.title ??
+                      t('workspace.sidebar.questionGroupBadge', {
+                        count: currentUnit.items.length,
+                      })}
+                  </h2>
                   <div className="space-y-3">
                     {currentUnit.group.shared_stem_blocks.map((block, bIdx) => (
                       <BlockRenderer
@@ -998,36 +977,39 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
                 return (
                   <article
                     key={`${activeQ.id}-${sessionIndex}`}
-                    className={`space-y-4 ${
-                      currentUnit.items.length > 1
-                        ? 'rounded-2xl border border-border bg-canvas/30 p-5'
-                        : ''
-                    }`}
+                    className="space-y-5 border-border [article+&]:border-t [article+&]:pt-8"
                   >
-                    {/* Question Header badges */}
-                    <div className="flex flex-wrap items-center gap-2 text-xs">
-                      {currentUnit.items.length > 1 && (
-                        <span className="rounded-full bg-accent-soft px-2.5 py-0.5 font-semibold text-accent">
-                          {t('workspace.sidebar.questionNumber', {
-                            no: activeQ.question_no ?? sessionIndex + 1,
-                          })}
-                        </span>
-                      )}
-                      <span className="rounded-full bg-subtle px-2.5 py-0.5 font-medium text-ink-muted">
+                    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                      <h2 className="text-base font-semibold text-ink">
+                        {t('workspace.sidebar.questionNumber', {
+                          no: activeQ.question_no ?? sessionIndex + 1,
+                        })}
+                      </h2>
+                      <span className="text-sm text-ink-muted">
                         {t(`study.runner.questionTypes.${activeQ.question_type}`)}
                       </span>
                       {activeQ.grading_mode === 'any_accepted' && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-warn-soft px-2.5 py-0.5 font-medium text-warn">
-                          <Scale className="h-3 w-3" />
+                        <span className="text-sm font-medium text-warn">
                           {t('study.runner.grading.anyAccepted')}
                         </span>
                       )}
                       {activeQ.grading_mode === 'voided' && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-subtle px-2.5 py-0.5 font-medium text-ink-muted">
-                          <Info className="h-3 w-3" />
+                        <span className="text-sm text-ink-muted">
                           {t('study.runner.grading.voided')}
                         </span>
                       )}
+                    </div>
+
+                    {/* Stem Blocks */}
+                    <div className="space-y-3 text-base leading-relaxed text-ink">
+                      {nonCanvasBlocks.map((block, bIdx) => (
+                        <BlockRenderer
+                          key={`${activeQ.id}-stem-${bIdx}`}
+                          block={block}
+                          hidePinTerms={!fb?.grading}
+                          hidePins={activeQ.question_type === 'pin_locate' && !fb?.grading}
+                        />
+                      ))}
                     </div>
 
                     {/* Practical / Image Canvas */}
@@ -1063,23 +1045,14 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
                       />
                     )}
 
-                    {/* Stem Blocks */}
-                    <div className="space-y-3 text-base leading-relaxed text-ink">
-                      {nonCanvasBlocks.map((block, bIdx) => (
-                        <BlockRenderer
-                          key={`${activeQ.id}-stem-${bIdx}`}
-                          block={block}
-                          hidePinTerms={!fb?.grading}
-                          hidePins={activeQ.question_type === 'pin_locate' && !fb?.grading}
-                        />
-                      ))}
-                    </div>
-
-                    {/* Pill-shaped Choice Options (Sketch 1: rounded full/2xl wide pills A/B/C/D) */}
                     {activeQ.options.length > 0 &&
                       (activeQ.question_type === 'single_choice' ||
                         activeQ.question_type === 'multiple_choice') && (
-                        <div className="space-y-3 pt-1">
+                        <div
+                          role="group"
+                          aria-label={t(`study.runner.questionTypes.${activeQ.question_type}`)}
+                          className="space-y-2"
+                        >
                           {activeQ.options.map((opt) => {
                             const isSelected = draft.selectedKeys.includes(opt.key)
                             const hasGrading = Boolean(fb?.grading)
@@ -1091,24 +1064,40 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
                               acceptedKeys.size > 0 &&
                               !acceptedKeys.has(opt.key)
 
-                            let pillClass =
-                              'border-border bg-surface hover:border-accent/60 hover:bg-canvas/70'
-                            if (hasGrading) {
-                              if (isCorrectOpt) pillClass = 'border-ok bg-ok-soft/70'
-                              else if (isWrongSelected) pillClass = 'border-bad bg-bad-soft/70'
-                              else pillClass = 'border-border bg-surface opacity-80'
+                            let boxClass = 'border-border bg-surface'
+                            let keyClass = 'border-control text-ink-muted'
+                            if (isCorrectOpt) {
+                              boxClass = 'border-ok bg-ok-soft'
+                              keyClass = 'border-ok bg-ok text-surface'
+                            } else if (isWrongSelected) {
+                              boxClass = 'border-bad bg-bad-soft'
+                              keyClass = 'border-bad bg-bad text-surface'
                             } else if (isSelected) {
-                              pillClass = 'border-accent bg-accent-soft/80 shadow-2xs'
+                              boxClass = 'border-accent bg-accent-soft'
+                              keyClass = 'border-accent bg-accent text-on-accent'
+                            } else if (!hasGrading) {
+                              boxClass = 'border-border bg-surface hover:border-control hover:bg-canvas'
                             }
+
+                            const verdict = isCorrectOpt
+                              ? t(
+                                  isSelected
+                                    ? 'study.runner.grading.yourCorrect'
+                                    : 'study.runner.grading.correctOption',
+                                )
+                              : hasGrading && isSelected
+                                ? t('study.runner.grading.yourOption')
+                                : null
 
                             return (
                               <div
                                 key={opt.key}
-                                className={`rounded-3xl border px-5 py-3.5 transition-all ${pillClass}`}
+                                className={`rounded-xl border transition-colors ${boxClass}`}
                               >
                                 <button
                                   type="button"
                                   disabled={locked}
+                                  aria-pressed={isSelected}
                                   onClick={() => {
                                     updateDraft(sessionIndex, (prev) => {
                                       if (activeQ.question_type === 'single_choice') {
@@ -1123,40 +1112,41 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
                                       }
                                     })
                                   }}
-                                  className="flex w-full items-start gap-3 text-left disabled:cursor-default"
+                                  className="flex min-h-13 w-full items-start gap-3 rounded-xl px-4 py-3 text-left disabled:cursor-default"
                                 >
                                   <span
-                                    className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border font-mono text-xs font-bold ${
-                                      isCorrectOpt
-                                        ? 'border-ok bg-ok text-white'
-                                        : isWrongSelected
-                                          ? 'border-bad bg-bad text-white'
-                                          : isSelected
-                                            ? 'border-accent bg-accent text-on-accent'
-                                            : 'border-border bg-canvas text-ink-muted'
-                                    }`}
+                                    className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border text-sm font-semibold ${keyClass}`}
                                   >
                                     {opt.key}
                                   </span>
-                                  <span className="flex-1 text-sm font-medium leading-relaxed text-ink sm:text-[15px]">
+                                  <span className="min-w-0 flex-1 pt-0.5 text-base leading-relaxed text-ink">
                                     {opt.content}
                                   </span>
+                                  {verdict && (
+                                    <span
+                                      className={`shrink-0 pt-1 text-sm font-medium ${isCorrectOpt ? 'text-ok' : isWrongSelected ? 'text-bad' : 'text-ink-muted'}`}
+                                    >
+                                      {verdict}
+                                    </span>
+                                  )}
                                 </button>
 
-                                {hasGrading && opt.explanation && (
-                                  <p className="mt-2 pl-10 text-xs leading-relaxed text-ink-muted">
-                                    {opt.explanation}
-                                  </p>
-                                )}
-
-                                {hasGrading && opt.linked_card_ids.length > 0 && (
-                                  <div className="mt-2 pl-10">
-                                    <OptionLinkedCards
-                                      cardIds={opt.linked_card_ids}
-                                      onOpenAnchor={setActiveAnchorId}
-                                    />
-                                  </div>
-                                )}
+                                {hasGrading &&
+                                  (opt.explanation || opt.linked_card_ids.length > 0) && (
+                                    <div className="px-4 pb-3 pl-14">
+                                      {opt.explanation && (
+                                        <p className="text-sm leading-relaxed text-ink">
+                                          {opt.explanation}
+                                        </p>
+                                      )}
+                                      {opt.linked_card_ids.length > 0 && (
+                                        <OptionLinkedCards
+                                          cardIds={opt.linked_card_ids}
+                                          onOpenAnchor={setActiveAnchorId}
+                                        />
+                                      )}
+                                    </div>
+                                  )}
                               </div>
                             )
                           })}
@@ -1165,7 +1155,7 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
 
                     {/* Pin Locate Status Bar */}
                     {activeQ.question_type === 'pin_locate' && !locked && (
-                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-border bg-canvas px-4 py-3 text-xs text-ink">
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-canvas px-4 py-3 text-sm text-ink">
                         <span>
                           {draft.pinClicks.length >= requiredPinNos.length
                             ? t('study.runner.pinLocateAllPlaced')
@@ -1185,7 +1175,7 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
                                     selectedPinNo: no,
                                   }))
                                 }
-                                className={`flex h-10 min-w-10 items-center justify-center rounded-full border px-2 font-mono text-xs font-semibold ${
+                                className={`flex h-11 min-w-11 items-center justify-center rounded-lg border px-2 text-sm font-semibold tabular-nums ${
                                   nextUnplacedPinNo === no
                                     ? 'border-accent bg-accent-soft text-accent'
                                     : draft.pinClicks.some((c) => c.no === no)
@@ -1208,10 +1198,9 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
                                 selectedPinNo: null,
                               }))
                             }
-                            className="inline-flex h-8 items-center gap-1 rounded-full border border-border bg-surface px-3 text-xs font-medium text-ink hover:bg-subtle"
+                            className="rf-btn rf-btn-ghost"
                           >
-                            <RotateCcw className="h-3 w-3" />
-                            <span>{t('study.runner.pinClear')}</span>
+                            {t('study.runner.pinClear')}
                           </button>
                         )}
                       </div>
@@ -1220,7 +1209,7 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
                     {activeQ.question_type === 'pin_identify' && requiredPinNos.length > 1 && (
                       <div className="grid gap-3 sm:grid-cols-2">
                         {requiredPinNos.map((no) => (
-                          <label key={no} className="space-y-1.5 text-xs font-medium text-ink-muted">
+                          <label key={no} className="flex flex-col gap-1.5 text-sm text-ink">
                             <span>{t('study.runner.pinIdentifyNo', { no })}</span>
                             <input
                               type="text"
@@ -1232,8 +1221,8 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
                                   pinTerms: { ...prev.pinTerms, [no]: e.target.value },
                                 }))
                               }
-                              placeholder={t('study.runner.typeAnswer')}
-                              className="h-12 w-full rounded-2xl border border-border bg-canvas px-4 text-sm text-ink placeholder:text-ink-muted disabled:opacity-65"
+                              onKeyDown={submitOnEnter}
+                              className="rf-field text-base"
                             />
                           </label>
                         ))}
@@ -1247,12 +1236,12 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
                       activeQ.question_type === 'image_occlusion' ||
                       (activeQ.question_type === 'pin_identify' &&
                         requiredPinNos.length <= 1)) && (
-                      <div className="space-y-1.5">
-                        <label className="block text-xs font-medium text-ink-muted">
+                      <label className="flex flex-col gap-1.5">
+                        <span className="block text-sm text-ink">
                           {activeQ.question_type === 'pin_identify'
                             ? t('study.runner.pinIdentifyPrompt')
-                            : t('study.runner.typeAnswer')}
-                        </label>
+                            : t('study.runner.answerLabel')}
+                        </span>
                         <input
                           type="text"
                           disabled={locked}
@@ -1263,73 +1252,74 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
                               textAnswer: e.target.value,
                             }))
                           }
-                          placeholder={t('study.runner.typeAnswer')}
-                          className="h-12 w-full rounded-2xl border border-border bg-canvas px-4 text-sm text-ink placeholder:text-ink-muted disabled:opacity-65"
+                          onKeyDown={submitOnEnter}
+                          className="rf-field text-base"
                         />
-                      </div>
+                      </label>
                     )}
 
-                    {/* Immediate Grading Feedback Banner */}
                     {fb?.grading && (
                       <div
-                        className={`space-y-3 rounded-2xl border p-4 ${
+                        role="status"
+                        className={`space-y-3 rounded-xl p-5 ${
                           fb.grading.voided
-                            ? 'border-border bg-subtle'
+                            ? 'bg-subtle'
                             : fb.grading.is_correct
-                              ? 'border-ok/40 bg-ok-soft/60'
-                              : 'border-bad/40 bg-bad-soft/60'
+                              ? 'bg-ok-soft'
+                              : 'bg-bad-soft'
                         }`}
                       >
-                        <div className="flex items-center gap-2 text-sm font-semibold">
+                        <div
+                          className={`flex items-center gap-2 text-base font-semibold ${
+                            fb.grading.voided
+                              ? 'text-ink'
+                              : fb.grading.is_correct
+                                ? 'text-ok'
+                                : 'text-bad'
+                          }`}
+                        >
                           {fb.grading.voided ? (
-                            <Info className="h-4 w-4 text-ink-muted" />
+                            <Info className="h-5 w-5" />
                           ) : fb.grading.is_correct ? (
-                            <CheckCircle2 className="h-4 w-4 text-ok" />
+                            <CheckCircle2 className="h-5 w-5" />
                           ) : (
-                            <XCircle className="h-4 w-4 text-bad" />
+                            <XCircle className="h-5 w-5" />
                           )}
-                          <span
-                            className={
-                              fb.grading.voided
-                                ? 'text-ink'
-                                : fb.grading.is_correct
-                                  ? 'text-ok'
-                                  : 'text-bad'
-                            }
-                          >
-                            {fb.timedOut
-                              ? t('study.runner.grading.timedOut')
-                              : fb.grading.voided
-                                ? t('study.runner.grading.voided')
-                                : fb.grading.is_correct
-                                  ? t('study.runner.grading.correct')
-                                  : t('study.runner.grading.incorrect')}
-                          </span>
+                          {fb.timedOut
+                            ? t('study.runner.grading.timedOut')
+                            : fb.grading.voided
+                              ? t('study.runner.grading.voided')
+                              : fb.grading.is_correct
+                                ? t('study.runner.grading.correct')
+                                : t('study.runner.grading.incorrect')}
                         </div>
 
-                        {activeQ.answer && activeQ.answer.length > 0 && (
-                          <div className="text-xs text-ink">
-                            <span className="font-semibold">
-                              {t('study.runner.grading.officialAnswer')}:{' '}
-                            </span>
-                            {activeQ.answer.join(', ')}
-                          </div>
-                        )}
-
-                        {activeQ.answer_basis && (
-                          <div className="text-xs text-ink-muted">
-                            <span className="font-semibold text-ink">
-                              {t('study.runner.grading.answerBasis')}:{' '}
-                            </span>
-                            {activeQ.answer_basis}
-                          </div>
-                        )}
+                        <dl className="grid empty:hidden grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-sm">
+                          {activeQ.answer && activeQ.answer.length > 0 && (
+                            <>
+                              <dt className="text-ink-muted">
+                                {t('study.runner.grading.officialAnswer')}
+                              </dt>
+                              <dd className="font-medium text-ink">
+                                {activeQ.answer.join(t('common.listSeparator'))}
+                              </dd>
+                            </>
+                          )}
+                          {activeQ.answer_basis && (
+                            <>
+                              <dt className="text-ink-muted">
+                                {t('study.runner.grading.answerBasis')}
+                              </dt>
+                              <dd className="text-ink">{activeQ.answer_basis}</dd>
+                            </>
+                          )}
+                        </dl>
 
                         {activeQ.explanation_blocks && activeQ.explanation_blocks.length > 0 && (
-                          <div className="space-y-2 border-t border-border/60 pt-2.5">
-                            <div className="text-xs font-semibold text-ink-muted">
+                          <div className="space-y-3">
+                            <h3 className="text-sm font-semibold text-ink">
                               {t('study.runner.grading.explanation')}
-                            </div>
+                            </h3>
                             {activeQ.explanation_blocks.map((block, eIdx) => (
                               <BlockRenderer key={eIdx} block={block} />
                             ))}
@@ -1337,18 +1327,18 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
                         )}
 
                         {activeQ.anchor_ids.length > 0 && (
-                          <div className="flex flex-wrap gap-1.5 pt-1">
+                          <div className="flex flex-wrap gap-2">
                             {activeQ.anchor_ids.map((aid, aIdx) => (
                               <button
                                 key={aid}
                                 type="button"
                                 onClick={() => setActiveAnchorId(aid)}
-                                className="inline-flex h-8 items-center gap-1.5 rounded-full border border-border bg-surface px-3 text-xs font-medium text-accent hover:border-accent"
+                                className="rf-btn rf-btn-quiet rf-btn-sm"
                               >
-                                <FileSearch className="h-3.5 w-3.5" />
-                                <span>
-                                  {t('reading.sourceAnchor')} #{aIdx + 1}
-                                </span>
+                                <FileSearch className="h-4 w-4" />
+                                {activeQ.anchor_ids.length > 1
+                                  ? t('reading.sourceAnchorNo', { no: aIdx + 1 })
+                                  : t('reading.sourceAnchor')}
                               </button>
                             ))}
                           </div>
@@ -1363,87 +1353,167 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
         </div>
       </div>
 
-      {/* FIXED Bottom Navigation & 5-Level Confidence Bar (Sketch 1 + User explicit rule) */}
-      <footer className="pb-safe shrink-0 border-t border-border bg-surface px-4 py-3 sm:px-6">
-        <div className="mx-auto flex max-w-3xl flex-col gap-2.5">
-          {/* Five tactile confidence pills from Sketch 1: 確定 / 還可以 / 猶豫中 / 不熟 / 亂猜 */}
-          <div
-            className="flex flex-wrap items-center justify-center gap-2"
-            role="radiogroup"
-            aria-label={t('study.runner.confidence')}
-          >
-            {CONFIDENCE_LEVELS_5.map((level) => {
-              const active = confidence5 === level
-              return (
+      <footer className="pb-safe shrink-0 border-t border-border bg-surface px-4 pt-3 sm:px-6">
+        <div className="mx-auto max-w-3xl space-y-3">
+          {confirmingFinish ? (
+            <div
+              role="alertdialog"
+              aria-label={t('study.runner.finish')}
+              className="flex flex-wrap items-center justify-between gap-3"
+            >
+              <p className="text-sm text-ink">
+                {t('study.runner.finishUnanswered', { count: unansweredCount })}
+              </p>
+              <div className="flex flex-wrap gap-2">
                 <button
-                  key={level}
                   type="button"
-                  role="radio"
-                  aria-checked={active}
-                  onClick={() => setConfidence5(level)}
-                  className={`h-9 min-w-[68px] rounded-full border px-4 text-xs font-medium transition-all ${
-                    active
-                      ? 'border-accent bg-accent-soft font-semibold text-accent shadow-2xs'
-                      : 'border-border bg-canvas/70 text-ink-muted hover:border-accent/50 hover:text-ink'
-                  }`}
+                  autoFocus
+                  onClick={() => setConfirmingFinish(false)}
+                  className="rf-btn rf-btn-quiet"
                 >
-                  {t(`workspace.confidence5.${level}`)}
+                  {t('study.runner.keepAnswering')}
                 </button>
-              )
-            })}
-          </div>
+                <button
+                  type="button"
+                  disabled={finishMutation.isPending}
+                  onClick={() => void handleFinish()}
+                  className="rf-btn rf-btn-primary"
+                >
+                  {t('study.runner.finish')}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              {!unitDone && (
+                <div
+                  className="rf-segments flex w-full"
+                  role="group"
+                  aria-label={t('study.runner.confidence')}
+                >
+                  {CONFIDENCE_LEVELS_5.map((level) => (
+                    <button
+                      key={level}
+                      type="button"
+                      aria-pressed={confidence5 === level}
+                      onClick={() => setConfidence5(level)}
+                      className="flex-1 justify-center px-1"
+                    >
+                      {t(`workspace.confidence5.${level}`)}
+                    </button>
+                  ))}
+                </div>
+              )}
 
-          {/* Prev / Submit / Next row */}
-          <div className="flex items-center justify-between gap-2">
-            <button
-              type="button"
-              disabled={!hasPrevUnit}
-              onClick={() => void navigateToUnit(clampedUnitIdx - 1)}
-              className="inline-flex h-10 items-center gap-1 rounded-full border border-border bg-canvas px-4 text-xs font-medium text-ink transition-colors hover:bg-subtle disabled:opacity-40"
-            >
-              <ChevronLeft className="h-4 w-4" />
-              <span>{t('workspace.sidebar.prevQuestion')}</span>
-            </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={!hasPrevUnit}
+                  onClick={() => void navigateToUnit(clampedUnitIdx - 1)}
+                  aria-label={t('workspace.sidebar.prevQuestion')}
+                  title={t('workspace.sidebar.prevQuestion')}
+                  className="rf-icon-btn"
+                >
+                  <ChevronLeft className="h-5 w-5" />
+                </button>
 
-            <button
-              type="button"
-              disabled={submittableItems.length === 0 || submitMutation.isPending}
-              onClick={() => void handleSubmitCurrentUnit()}
-              className="inline-flex h-10 flex-1 max-w-xs items-center justify-center gap-1.5 rounded-full bg-accent px-5 text-xs font-semibold text-on-accent transition-colors hover:bg-accent-hover disabled:opacity-40"
-            >
-              <Send className="h-3.5 w-3.5" />
-              <span>
-                {currentUnit && currentUnit.items.length > 1
-                  ? t('workspace.sidebar.submitGroup')
-                  : t('study.runner.submitAnswer')}
-              </span>
-            </button>
+                {unitDone ? (
+                  hasNextUnit ? (
+                    <button
+                      type="button"
+                      onClick={() => void handleNextUnit()}
+                      className="rf-btn rf-btn-primary flex-1"
+                    >
+                      {t('workspace.sidebar.nextQuestion')}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={finishMutation.isPending}
+                      onClick={requestFinish}
+                      className="rf-btn rf-btn-primary flex-1"
+                    >
+                      {t('study.runner.finish')}
+                    </button>
+                  )
+                ) : (
+                  <button
+                    type="button"
+                    disabled={submittableItems.length === 0 || submitMutation.isPending}
+                    onClick={() => void handleSubmitCurrentUnit()}
+                    className="rf-btn rf-btn-primary flex-1"
+                  >
+                    {currentUnit && currentUnit.items.length > 1
+                      ? t('workspace.sidebar.submitGroup')
+                      : t('study.runner.submitAnswer')}
+                  </button>
+                )}
 
-            {hasNextUnit ? (
-              <button
-                type="button"
-                onClick={() => void handleNextUnit()}
-                className="inline-flex h-10 items-center gap-1 rounded-full border border-border bg-canvas px-4 text-xs font-medium text-ink transition-colors hover:bg-subtle"
-              >
-                <span>{t('workspace.sidebar.nextQuestion')}</span>
-                <ChevronRight className="h-4 w-4" />
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => void handleFinish()}
-                disabled={finishMutation.isPending}
-                className="inline-flex h-10 items-center gap-1.5 rounded-full border border-accent bg-accent-soft px-4 text-xs font-semibold text-accent hover:bg-accent hover:text-on-accent disabled:opacity-50"
-              >
-                <Flag className="h-3.5 w-3.5" />
-                <span>{t('study.runner.finish')}</span>
-              </button>
-            )}
-          </div>
+                <button
+                  type="button"
+                  disabled={!hasNextUnit}
+                  onClick={() => void handleNextUnit()}
+                  aria-label={t('workspace.sidebar.nextQuestion')}
+                  title={t('workspace.sidebar.nextQuestion')}
+                  className="rf-icon-btn"
+                >
+                  <ChevronRight className="h-5 w-5" />
+                </button>
+              </div>
+            </>
+          )}
         </div>
       </footer>
 
       <AnchorDrawer anchorId={activeAnchorId} onClose={() => setActiveAnchorId(null)} />
     </div>
+  )
+}
+
+function Countdown({ secs, warning }: { secs: number; warning: boolean }) {
+  return (
+    <span
+      role="timer"
+      className={`inline-flex items-center gap-1.5 px-1.5 text-base font-semibold tabular-nums ${
+        warning ? 'text-bad' : 'text-ink'
+      }`}
+    >
+      {warning ? (
+        <AlertTriangle className="h-4 w-4" aria-hidden="true" />
+      ) : (
+        <Clock className="h-4 w-4" aria-hidden="true" />
+      )}
+      {formatTimer(secs)}
+    </span>
+  )
+}
+
+/** Stands in for the question while the session cannot be answered. */
+function SessionGate({
+  title,
+  description,
+  action,
+  disabled,
+  onAction,
+}: {
+  title: string
+  description?: string
+  action: string
+  disabled: boolean
+  onAction: () => void
+}) {
+  return (
+    <section className="rounded-xl bg-canvas p-6">
+      <h2 className="text-lg font-semibold text-ink">{title}</h2>
+      {description && <p className="mt-1 max-w-[60ch] text-sm text-ink-muted">{description}</p>}
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={onAction}
+        className="rf-btn rf-btn-primary mt-4"
+      >
+        {action}
+      </button>
+    </section>
   )
 }

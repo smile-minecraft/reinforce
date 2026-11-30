@@ -83,42 +83,31 @@ export function AnchorSourceViewer({
         </div>
       )}
 
-      {/* Anchor metadata pills */}
-      <div className="flex flex-wrap items-center gap-2 text-xs">
-        {anchor.pdf_page !== null && (
-          <span className="rounded-md bg-accent-soft px-2.5 py-1 font-medium text-accent">
-            {t('anchor.pdfPage', { page: anchor.pdf_page })}
-          </span>
-        )}
-        {anchor.printed_page !== null && (
-          <span className="rounded-md bg-subtle px-2.5 py-1 font-medium text-ink-muted">
-            {t('anchor.printedPage', { page: anchor.printed_page })}
-          </span>
-        )}
-        {anchor.legend_pdf_page !== null && (
-          <span className="rounded-md bg-subtle px-2.5 py-1 font-medium text-ink-muted">
-            {t('anchor.legendPage', { page: anchor.legend_pdf_page })}
-          </span>
-        )}
-        {anchor.media_span && (
-          <span className="rounded-md bg-subtle px-2.5 py-1 font-mono text-ink-muted">
-            {t('anchor.mediaSpan', {
+      <p className="text-sm text-ink-muted empty:hidden">
+        {[
+          anchor.pdf_page !== null && t('anchor.pdfPage', { page: anchor.pdf_page }),
+          anchor.printed_page !== null && t('anchor.printedPage', { page: anchor.printed_page }),
+          anchor.legend_pdf_page !== null &&
+            t('anchor.legendPage', { page: anchor.legend_pdf_page }),
+          anchor.media_span &&
+            t('anchor.mediaSpan', {
               start: formatMs(anchor.media_span.start_ms),
               end: formatMs(anchor.media_span.end_ms),
-            })}
-          </span>
-        )}
-        {resource.sensitivity === 'restricted' && (
-          <span className="inline-flex items-center gap-1 rounded-md bg-warn-soft px-2.5 py-1 font-medium text-warn">
-            <ShieldAlert className="h-3.5 w-3.5" />
-            {t('anchor.restrictedNotice', { policy: resource.export_policy })}
-          </span>
-        )}
-      </div>
+            }),
+        ]
+          .filter(Boolean)
+          .join(t('common.listSeparator'))}
+      </p>
+      {resource.sensitivity === 'restricted' && (
+        <p className="flex items-center gap-1.5 text-sm font-medium text-warn">
+          <ShieldAlert className="h-4 w-4" />
+          {t('anchor.restrictedNotice', { policy: resource.export_policy })}
+        </p>
+      )}
 
       {/* Resource Viewer */}
       {resource.kind === 'image' && (
-        <div className="relative overflow-hidden rounded-xl border border-border bg-subtle/30">
+        <div className="relative overflow-hidden rounded-xl bg-subtle">
           <img src={blobUrl} alt={resource.title} className="block h-auto w-full" />
           {anchor.rect && (
             <div
@@ -148,7 +137,7 @@ export function AnchorSourceViewer({
             href={pdfUrl}
             target="_blank"
             rel="noreferrer"
-            className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-border bg-canvas px-4 text-sm font-medium text-accent hover:bg-subtle"
+            className="rf-btn rf-btn-quiet"
           >
             <ExternalLink className="h-4 w-4" />
             <span>{t('anchor.openPdfTab')}</span>
@@ -164,7 +153,7 @@ export function AnchorSourceViewer({
 
       {/* Attribution & License */}
       {(resource.license || resource.attribution_notice || resource.attribution_url) && (
-        <div className="space-y-1 rounded-lg border border-border bg-subtle/50 p-3 text-xs text-ink-muted">
+        <div className="space-y-0.5 text-sm text-ink-muted">
           {resource.license && (
             <div>
               <span className="font-medium text-ink">{t('anchor.license')}: </span>

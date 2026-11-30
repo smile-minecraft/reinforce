@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronUp, Layers } from 'lucide-react'
+import { ChevronDown, ChevronUp } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useKnowledgeCardsByIds } from '../api/hooks/useKnowledgeCards'
@@ -15,11 +15,11 @@ function LoadedCardsList({
   const queries = useKnowledgeCardsByIds(cardIds)
 
   return (
-    <div className="mt-2.5 space-y-2.5">
+    <div className="mt-3 space-y-6 border-t border-border pt-4">
       {queries.map((q, idx) => {
         if (q.isLoading) {
           return (
-            <div key={cardIds[idx]} className="rounded-lg bg-subtle p-3 text-xs text-ink-muted">
+            <div key={cardIds[idx]} className="py-2 text-sm text-ink-muted">
               {t('common.loading')}
             </div>
           )
@@ -29,7 +29,8 @@ function LoadedCardsList({
           <KnowledgeCardView
             key={q.data.id}
             card={q.data}
-            compact
+            level={4}
+            size="small"
             showCardLink
             onOpenAnchor={onOpenAnchor}
           />
@@ -60,15 +61,14 @@ export function OptionLinkedCards({
           setExpanded((v) => !v)
         }}
         aria-expanded={expanded}
-        className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-border bg-canvas px-3 text-xs font-medium text-accent hover:bg-accent-soft"
+        className="rf-btn rf-btn-ghost -ml-3"
       >
-        <Layers className="h-3.5 w-3.5" />
         <span>
           {expanded
             ? t('study.runner.grading.hideLinkedCards')
             : t('study.runner.grading.linkedCards', { count: cardIds.length })}
         </span>
-        {expanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+        {expanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
       </button>
 
       {expanded && <LoadedCardsList cardIds={cardIds} onOpenAnchor={onOpenAnchor} />}

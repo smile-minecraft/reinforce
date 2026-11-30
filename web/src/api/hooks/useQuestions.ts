@@ -1,5 +1,7 @@
-import { useQuery } from '@tanstack/react-query'
-import { api } from '../client'
+import { useQueries, useQuery } from '@tanstack/react-query'
+import { plainText } from '../../blocks/plainText'
+import { api, ApiError } from '../client'
+import type { QuestionType } from '../types'
 
 export const questionKeys = {
   list: (params?: { subject?: string; status?: string; limit?: number }) =>
@@ -48,4 +50,33 @@ export function useSearch(query: string, limit = 30) {
     queryFn: () => api.search(trimmed, limit),
     enabled: trimmed.length > 0,
   })
+}
+
+export type QuestionTitle =
+  | { state: 'loading' }
+  | { state: 'missing' }
+  | { state: 'ready'; text: string; type: QuestionType }
+
+/** Names questions in a report. A question may be gone or hidden from the reader. */
+export function useQuestionTitles(ids: string[]): Map<string, QuestionTitle> {
+  const results = useQueries({
+    queries: ids.map((id) => ({
+      queryKey: questionKeys.detail(id),
+      queryFn: () => api.getQuestion(id),
+      retry: (count: number, error: Error) =>
+        !(error instanceof ApiError && (error.status === 403 || error.status === 404)) && count < 1,
+    })),
+  })
+  return new Map(
+    ids.map((id, index): [string, QuestionTitle] => {
+      const { data, isError } = results[index]
+      if (data) {
+        return [
+          id,
+          { state: 'ready', text: plainText(data.stem_blocks), type: data.question_type },
+        ]
+      }
+      return [id, { state: isError ? 'missing' : 'loading' }]
+    }),
+  )
 }

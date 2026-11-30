@@ -10,6 +10,7 @@ pub mod hash;
 pub mod primitives;
 pub mod proposal;
 pub mod quiz;
+pub mod schema_doc;
 pub mod study;
 pub mod timestamp;
 pub mod validation;
@@ -27,10 +28,12 @@ pub use primitives::{
 };
 pub use proposal::{
     AgentReviewDecision, AgentReviewOutcome, AgentReviewParams, AgentTokenIdentity,
-    ApprovalOptions, ApprovalOutcome, AutoSubmitOutcome, BatchOperation, BatchPayload,
-    OperationKind, PublishProposalOutcome, SubmitOutcome, approve_batch, batch_from_proposal,
+    ApprovalOptions, ApprovalOutcome, AutoSubmitOutcome, BatchCheck, BatchOperation, BatchPayload,
+    EditOptions, OperationKind, PublishProposalOutcome, ReviseOutcome, SubmitOptions,
+    SubmitOutcome, WithdrawOutcome, approve_batch, batch_from_proposal, check_batch,
     publish_pending_proposal_for_user, reject_batch, rejected_batches, review_proposal_as_agent,
-    submit_batch, submit_batch_for_user, submit_batch_with_optional_publish,
+    revise_pending_proposal, submit_batch, submit_batch_for_user,
+    submit_batch_with_optional_publish, submit_batch_with_options, withdraw_pending_proposal,
 };
 pub use timestamp::Timestamp;
 pub use validation::{
@@ -51,6 +54,7 @@ pub use db::subject_groups as subject_groups_store;
 pub use db::subject_groups::SubjectGroup;
 pub use db::sync as sync_store;
 pub use db::sync::{MergeOutcome, SyncState};
+pub use db::uploads as upload_store;
 pub use quiz::{QuizSession, SessionState};
 pub use study::{AttemptLog, CardScheduling, User, UserCardMeta};
 pub use weakness::WeaknessReport;
