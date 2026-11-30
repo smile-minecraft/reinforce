@@ -130,7 +130,6 @@ async fn env() -> Env {
         fonts: directory.0.join("fonts"),
         auth: AuthMode::Invite,
         demo: false,
-        plugins: None,
     };
     let state = AppState::open(&config).await.expect("open state");
     let app = reinforce_server::app(state.clone());

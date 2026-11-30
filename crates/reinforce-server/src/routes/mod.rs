@@ -12,7 +12,6 @@ use crate::state::AppState;
 mod auth;
 mod content;
 mod export;
-mod plugins;
 mod proposals;
 mod settings;
 mod study;
@@ -25,7 +24,6 @@ pub fn router() -> Router<AppState> {
         .merge(auth::router())
         .merge(content::router())
         .merge(export::router())
-        .merge(plugins::router())
         .merge(proposals::router())
         .merge(settings::router())
         .merge(study::router())

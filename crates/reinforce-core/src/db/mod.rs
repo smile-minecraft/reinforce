@@ -8,7 +8,6 @@ pub mod access;
 pub mod auth;
 pub mod catalog;
 pub mod content;
-pub mod plugins;
 pub mod quiz;
 pub mod schema;
 pub mod search;
@@ -66,6 +65,9 @@ impl Database {
         upgrade_proposals_to_v6(&transaction)?;
         if version > 0 && version < 6 {
             auth::migrate_legacy_agent_tokens_setting(&transaction)?;
+        }
+        if version < 7 {
+            retire_plugin_queue(&transaction)?;
         }
         transaction.pragma_update(None, "user_version", i64::from(schema::SCHEMA_VERSION))?;
         transaction.commit()?;
@@ -175,7 +177,7 @@ fn upgrade_proposals_to_v6(transaction: &Transaction<'_>) -> Result<()> {
 
 /// Rebuilds the v5 token table so every old scope maps to an explicit set.
 /// Legacy `read_only` tokens keep study access; `propose` tokens keep the
-/// previous upload ability. Neither gains publish or plugin execution.
+/// previous upload ability. Neither gains publish or review.
 fn upgrade_agent_tokens_to_v6(transaction: &Transaction<'_>) -> Result<()> {
     transaction.execute_batch(
         "CREATE TABLE agent_tokens_v6 (
@@ -202,6 +204,21 @@ fn upgrade_agent_tokens_to_v6(transaction: &Transaction<'_>) -> Result<()> {
          FROM agent_tokens;
          DROP TABLE agent_tokens;
          ALTER TABLE agent_tokens_v6 RENAME TO agent_tokens;",
+    )?;
+    Ok(())
+}
+
+/// Retires the out-of-process plugin work queue (schema v7).
+///
+/// The queue and its indexes are gone in v7. `IF EXISTS` keeps the step safe for
+/// stores that never had the table (fresh installs and v2 stores that predate
+/// it), and the caller already wraps every step in one transaction, so a
+/// failure leaves the database at its previous version for a later retry.
+fn retire_plugin_queue(transaction: &Transaction<'_>) -> Result<()> {
+    transaction.execute_batch(
+        "DROP INDEX IF EXISTS plugin_jobs_queue;
+         DROP INDEX IF EXISTS plugin_jobs_plugin;
+         DROP TABLE IF EXISTS plugin_jobs;",
     )?;
     Ok(())
 }
@@ -249,56 +266,69 @@ mod tests {
             "sync_state",
             "sync_attempt_uploads",
             "sync_meta_uploads",
-            "plugin_jobs",
         ] {
             assert!(names.contains(&table.to_owned()), "missing table {table}");
         }
+        // v7 dropped the retired plugin queue for new stores as well.
+        assert!(!names.contains(&"plugin_jobs".to_owned()));
     }
 
     #[test]
     fn version_two_database_upgrades_to_current() {
         let mut database = Database::open_in_memory().unwrap();
-        // A v2 store predates the plugin queue: same schema minus that table,
-        // with the marker rolled back the way an older binary left it.
+        // A v2 store predates nested subject groups, tokens and the retired
+        // plugin queue: the same schema minus those tables, with the marker
+        // rolled back the way an older binary left it.
         database
             .connection()
-            .execute_batch("DROP TABLE plugin_jobs; PRAGMA user_version = 2;")
+            .execute_batch(
+                "DROP TABLE IF EXISTS plugin_jobs;
+                 DROP TABLE agent_tokens;
+                 DROP TABLE user_scope_grants;
+                 DROP TABLE subject_group_subjects;
+                 DROP TABLE subject_groups;
+                 PRAGMA user_version = 2;",
+            )
             .unwrap();
         assert_eq!(database.schema_version().unwrap(), 2);
 
         database.migrate().unwrap();
         assert_eq!(database.schema_version().unwrap(), schema::SCHEMA_VERSION);
 
-        let tables: Vec<String> = database
+        let names: Vec<String> = database
             .connection()
-            .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+            .prepare("SELECT name FROM sqlite_master ORDER BY name")
             .unwrap()
             .query_map([], |row| row.get(0))
             .unwrap()
             .map(|name| name.unwrap())
             .collect();
-        assert!(tables.contains(&"plugin_jobs".to_owned()));
-        let indexes: Vec<String> = database
-            .connection()
-            .prepare("SELECT name FROM sqlite_master WHERE type = 'index' ORDER BY name")
-            .unwrap()
-            .query_map([], |row| row.get(0))
-            .unwrap()
-            .map(|name| name.unwrap())
-            .collect();
-        assert!(indexes.contains(&"plugin_jobs_queue".to_owned()));
-        assert!(indexes.contains(&"plugin_jobs_plugin".to_owned()));
+        for table in [
+            "subject_groups",
+            "subject_group_subjects",
+            "user_scope_grants",
+            "agent_tokens",
+        ] {
+            assert!(names.contains(&table.to_owned()), "missing table {table}");
+        }
+        // v7 retires the queue, so the upgraded store must not recreate it.
+        assert!(!names.contains(&"plugin_jobs".to_owned()));
+        assert!(!names.contains(&"plugin_jobs_queue".to_owned()));
+        assert!(!names.contains(&"plugin_jobs_plugin".to_owned()));
 
-        // The upgraded store can immediately hold queue rows.
-        let job = crate::plugin::PluginJob::queued(
-            "fake",
-            "ingest_pdf",
-            serde_json::json!({"resource_id": "r1"}),
-            1,
-        );
-        plugins::insert_job(database.connection(), &job).expect("insert after upgrade");
+        // The upgraded store accepts new content immediately.
+        let now: crate::Timestamp = "2026-01-01T00:00:00.000000Z".parse().unwrap();
+        let group = subject_groups::create_subject_group(
+            database.connection(),
+            None,
+            "自然科",
+            &["physics".to_owned()],
+            0,
+            now,
+        )
+        .expect("create after upgrade");
         assert!(
-            plugins::get_job(database.connection(), &job.id)
+            subject_groups::get_subject_group(database.connection(), &group.id)
                 .expect("read")
                 .is_some()
         );
@@ -409,7 +439,7 @@ mod tests {
         .unwrap();
 
         database.migrate().unwrap();
-        assert_eq!(database.schema_version().unwrap(), 6);
+        assert_eq!(database.schema_version().unwrap(), schema::SCHEMA_VERSION);
 
         // New roles can now be inserted into credentials.
         let reviewer = auth::create_user(database.connection(), "rev", now).unwrap();
@@ -519,7 +549,7 @@ mod tests {
             .unwrap();
 
         database.migrate().unwrap();
-        assert_eq!(database.schema_version().unwrap(), 6);
+        assert_eq!(database.schema_version().unwrap(), schema::SCHEMA_VERSION);
 
         // Tokens keep their identity and gain an explicit permission set.
         let tokens = auth::list_all_agent_tokens(database.connection()).unwrap();
@@ -561,5 +591,311 @@ mod tests {
 
         // The new upload-provenance table exists and accepts rows.
         assert!(table_has_column(&database.connection, "resource_uploads", "user_id").unwrap());
+    }
+
+    /// The exact v6 queue layout an older binary left behind.
+    const V6_PLUGIN_QUEUE: &str = "
+        CREATE TABLE plugin_jobs (
+            id TEXT PRIMARY KEY,
+            plugin TEXT NOT NULL,
+            capability TEXT NOT NULL,
+            input_json TEXT NOT NULL,
+            status TEXT NOT NULL CHECK (status IN (
+                'queued','running','succeeded','failed','cancelled'
+            )),
+            attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+            max_attempts INTEGER NOT NULL CHECK (max_attempts >= 1),
+            cancel_requested INTEGER NOT NULL DEFAULT 0 CHECK (cancel_requested IN (0,1)),
+            progress REAL NOT NULL DEFAULT 0.0 CHECK (progress >= 0.0 AND progress <= 1.0),
+            progress_message TEXT,
+            proposal_id TEXT REFERENCES proposals(id),
+            error_json TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            started_at TEXT,
+            finished_at TEXT
+        );
+        CREATE INDEX plugin_jobs_queue ON plugin_jobs (status, created_at, id);
+        CREATE INDEX plugin_jobs_plugin ON plugin_jobs (plugin, status, created_at);
+    ";
+
+    const DEMO_BATCH: &str = include_str!("../../../../fixtures/demo/bundle.jsonl");
+
+    /// Every row of every table, keyed by table name, in a comparable form.
+    /// Rows come back sorted so the only thing a comparison can report is a
+    /// real content change.
+    fn snapshot_tables(connection: &Connection) -> std::collections::BTreeMap<String, Vec<String>> {
+        let names: Vec<String> = connection
+            .prepare(
+                "SELECT name FROM sqlite_master
+                 WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+            )
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .map(|name| name.unwrap())
+            .collect();
+        let mut snapshot = std::collections::BTreeMap::new();
+        for name in names {
+            let mut statement = connection
+                .prepare(&format!("SELECT * FROM \"{name}\""))
+                .unwrap();
+            let columns = statement.column_count();
+            let mut rows = statement
+                .query_map([], |row| {
+                    let mut values = Vec::with_capacity(columns);
+                    for index in 0..columns {
+                        let value = row.get::<_, rusqlite::types::Value>(index)?;
+                        values.push(format!("{value:?}"));
+                    }
+                    Ok(values.join("|"))
+                })
+                .unwrap()
+                .collect::<std::result::Result<Vec<_>, _>>()
+                .unwrap();
+            rows.sort();
+            snapshot.insert(name, rows);
+        }
+        snapshot
+    }
+
+    /// Fills a database with user data across the store, then rewinds the
+    /// marker and re-creates the v6 queue with rows in several states.
+    fn seed_version_six_store(database: &mut Database, now: crate::Timestamp) -> crate::ProposalId {
+        use crate::proposal::{
+            ApprovalOptions, ApprovalOutcome, BatchOperation, SubmitOutcome, approve_batch,
+            submit_batch,
+        };
+        use crate::validation::Actor;
+
+        let operations = DEMO_BATCH
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .map(|line| serde_json::from_str::<BatchOperation>(line).expect("demo operation"))
+            .collect::<Vec<_>>();
+        let proposal = match submit_batch(database.connection_mut(), Actor::Owner, operations)
+            .expect("submit demo batch")
+        {
+            SubmitOutcome::Accepted { proposal } => *proposal,
+            SubmitOutcome::Rejected { errors } => panic!("demo batch rejected: {errors:?}"),
+        };
+        match approve_batch(
+            database.connection_mut(),
+            &proposal.id,
+            ApprovalOptions {
+                reviewer: Actor::Owner,
+                promote_verified: true,
+            },
+        )
+        .expect("approve demo batch")
+        {
+            ApprovalOutcome::Applied { .. } => {}
+            ApprovalOutcome::Rejected { errors, .. } => {
+                panic!("demo batch not applied: {errors:?}")
+            }
+        }
+
+        let owner = auth::create_user(database.connection(), "owner", now).expect("user");
+        auth::insert_credential(
+            database.connection(),
+            &owner,
+            "owner",
+            "pw-hash",
+            auth::Role::Owner,
+            now,
+        )
+        .expect("credential");
+        auth::insert_session(
+            database.connection(),
+            "session-hash",
+            &owner,
+            now,
+            now.plus_days(7.0),
+        )
+        .expect("session");
+        auth::insert_invite(
+            database.connection(),
+            "invite-hash",
+            &owner,
+            now,
+            now.plus_days(7.0),
+        )
+        .expect("invite");
+        auth::insert_agent_token(
+            database.connection(),
+            &auth::NewAgentToken {
+                id: "token-v6",
+                user_id: &owner,
+                name: "claude",
+                token_hash: "token-hash",
+                permissions: auth::AgentPermission::default_set(),
+                subject_group_id: None,
+                created_at: now,
+            },
+        )
+        .expect("token");
+        auth::set_setting(database.connection(), "store_marker", "v6").expect("setting");
+        database
+            .connection()
+            .execute(
+                "INSERT INTO attempt_logs (
+                     id, user_id, card_id, direction, session_mode, submitted_payload,
+                     is_correct, duration_ms, confidence, error_tags_json, created_at,
+                     sync_cursor, affects_scheduling
+                 ) VALUES ('attempt-v6', ?1, 'card-v6', 'default', 'daily_due', '{}',
+                     1, 1200, 'certain', '[]', ?2, 3, 1)",
+                params![owner, now],
+            )
+            .expect("attempt log");
+        database
+            .connection()
+            .execute(
+                "INSERT INTO sync_state (user_id, remote_user_id, pull_cursor, updated_at)
+                 VALUES (?1, 'remote-v6', 3, ?2)",
+                params![owner, now],
+            )
+            .expect("sync state");
+        database
+            .connection()
+            .execute(
+                "INSERT INTO card_scheduling (
+                     user_id, card_id, direction, stability, difficulty, reps, lapses,
+                     state, last_review_at, due_at, desired_retention, updated_at
+                 ) VALUES (?1, 'card-v6', 'default', 1.5, 4.0, 1, 0,
+                     'review', ?2, ?2, 0.9, ?2)",
+                params![owner, now],
+            )
+            .expect("scheduling");
+        database
+            .connection()
+            .execute(
+                "INSERT INTO user_card_meta (
+                     user_id, card_id, starred, personal_tags_json, personal_note, updated_at
+                 ) VALUES (?1, 'card-v6', 1, '[\"exam\"]', NULL, ?2)",
+                params![owner, now],
+            )
+            .expect("card meta");
+
+        // A genuine v6 store still has the retired queue with live rows.
+        database
+            .connection()
+            .execute_batch(V6_PLUGIN_QUEUE)
+            .expect("v6 queue");
+        for (id, status, attempts, proposal_id) in [
+            ("job-queued", "queued", 0, None),
+            ("job-running", "running", 1, None),
+            ("job-succeeded", "succeeded", 1, Some(proposal.id.clone())),
+            ("job-cancelled", "cancelled", 1, None),
+        ] {
+            database
+                .connection()
+                .execute(
+                    "INSERT INTO plugin_jobs (
+                         id, plugin, capability, input_json, status, attempts, max_attempts,
+                         cancel_requested, progress, progress_message, proposal_id, error_json,
+                         created_at, updated_at, started_at, finished_at
+                     ) VALUES (?1, 'mineru', 'ingest_pdf', '{\"resource_id\":\"r1\"}', ?2, ?3, 2,
+                         0, 0.0, NULL, ?4, NULL, ?5, ?5, ?5, NULL)",
+                    params![id, status, attempts, proposal_id, now],
+                )
+                .expect("queue row");
+        }
+        database
+            .connection()
+            .execute_batch("PRAGMA user_version = 6;")
+            .expect("v6 marker");
+        proposal.id
+    }
+
+    #[test]
+    fn version_six_database_drops_the_plugin_queue_and_keeps_every_row() {
+        let mut database = Database::open_in_memory().unwrap();
+        let now: crate::Timestamp = "2026-01-01T00:00:00.000000Z".parse().unwrap();
+        seed_version_six_store(&mut database, now);
+        assert_eq!(database.schema_version().unwrap(), 6);
+        let before = snapshot_tables(database.connection());
+        for table in [
+            "users",
+            "agent_tokens",
+            "proposals",
+            "resources",
+            "knowledge_cards",
+            "question_cards",
+            "app_settings",
+            "plugin_jobs",
+        ] {
+            assert!(
+                !before.get(table).expect("table exists").is_empty(),
+                "fixture must seed {table}"
+            );
+        }
+        assert_eq!(before["plugin_jobs"].len(), 4);
+
+        database.migrate().unwrap();
+        assert_eq!(database.schema_version().unwrap(), 8);
+
+        let after = snapshot_tables(database.connection());
+        assert!(
+            !after.contains_key("plugin_jobs"),
+            "v7 must drop the retired queue table"
+        );
+        let removed: Vec<&String> = before
+            .keys()
+            .filter(|table| !after.contains_key(*table))
+            .collect();
+        assert_eq!(
+            removed,
+            vec!["plugin_jobs"],
+            "the queue must be the only table removed"
+        );
+        assert_eq!(
+            after.len(),
+            before.len() - 1,
+            "the queue must be the only table removed"
+        );
+        for (table, rows) in &before {
+            if table == "plugin_jobs" {
+                continue;
+            }
+            assert_eq!(
+                after.get(table).map(Vec::as_slice),
+                Some(rows.as_slice()),
+                "table {table} changed while dropping the queue"
+            );
+        }
+
+        let names: Vec<String> = database
+            .connection()
+            .prepare("SELECT name FROM sqlite_master ORDER BY name")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .map(|name| name.unwrap())
+            .collect();
+        assert!(!names.contains(&"plugin_jobs_queue".to_owned()));
+        assert!(!names.contains(&"plugin_jobs_plugin".to_owned()));
+
+        let violations: Vec<String> = database
+            .connection()
+            .prepare("PRAGMA foreign_key_check")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .unwrap();
+        assert!(
+            violations.is_empty(),
+            "foreign key violations: {violations:?}"
+        );
+        let integrity: String = database
+            .connection()
+            .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(integrity, "ok");
+
+        // Running the migration again is a no-op: same rows, same version.
+        database.migrate().unwrap();
+        assert_eq!(database.schema_version().unwrap(), 8);
+        assert_eq!(snapshot_tables(database.connection()), after);
     }
 }

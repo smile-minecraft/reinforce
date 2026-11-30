@@ -9,7 +9,7 @@ services:
       # Remote VPS behind a reverse proxy (Caddy/Nginx/Traefik): prefer "127.0.0.1:2486:2486".
       - "${REINFORCE_PUBLISH_ADDR:-127.0.0.1}:${REINFORCE_PUBLISH_PORT:-2486}:2486"
     volumes:
-      # Persists SQLite database, content-addressed blobs, optional fonts and plugins.json.
+      # Persists the SQLite database, content-addressed blobs and optional fonts.
       - ./data:/data
     environment:
       REINFORCE_HOST: 0.0.0.0
@@ -20,9 +20,6 @@ services:
       # Use "single" for local loopback-only use.
       # For any remote VPS or shared network deployment, set REINFORCE_AUTH=invite.
       REINFORCE_AUTH: ${REINFORCE_AUTH:-single}
-      # Uncomment to enable external plugins defined in ./data/plugins.json
-      # (see plugins.example.json for the manifest format).
-      # REINFORCE_PLUGINS: /data/plugins.json
       # Uncomment to seed demo data on startup (useful for local evaluation).
       # REINFORCE_DEMO: "true"
       RUST_LOG: ${RUST_LOG:-info}

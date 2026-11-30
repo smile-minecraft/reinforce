@@ -636,7 +636,7 @@ fn withdraw_marks_an_owned_pending_proposal_and_hides_strangers() {
 
 #[test]
 fn owner_settings_helpers_stay_untouched_by_the_new_tables() {
-    // Guards the v7 migration: an existing store keeps its review setting and
+    // Guards the v8 migration: an existing store keeps its review setting and
     // the new ticket table appears next to it.
     let database = Database::open_in_memory().expect("open database");
     settings_store::set_review_required(database.connection(), true).expect("set review");
@@ -646,5 +646,5 @@ fn owner_settings_helpers_stay_untouched_by_the_new_tables() {
         .query_row("SELECT COUNT(*) FROM upload_tickets", [], |row| row.get(0))
         .expect("upload_tickets table exists");
     assert_eq!(count, 0);
-    assert_eq!(database.schema_version().expect("version"), 7);
+    assert_eq!(database.schema_version().expect("version"), 8);
 }

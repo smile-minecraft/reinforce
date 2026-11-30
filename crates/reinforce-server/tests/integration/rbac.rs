@@ -41,7 +41,6 @@ async fn invite_app(dir: &TempDir) -> (Router<()>, AppState) {
         fonts: dir.0.join("fonts"),
         auth: AuthMode::Invite,
         demo: false,
-        plugins: None,
     };
     let state = AppState::open(&config).await.expect("open invite state");
     (reinforce_server::app(state.clone()), state)

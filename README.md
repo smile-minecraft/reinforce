@@ -6,11 +6,10 @@ It is built for an **AI-authored, human-reviewed** workflow: agents draft conten
 through the CLI or MCP server, and every draft passes a deterministic validator
 and human review before it is published.
 
-> Status: `0.2.0` — native clients and plugins. On top of the `0.1.0` server,
-> WebApp and CLI, this release adds offline UniFFI bindings, a 2D canvas view
-> for notes, device study sync, a native SwiftUI app for iPhone and iPad, a
-> GPUI desktop reader and quiz runner, an out-of-process plugin queue and the
-> official MinerU, TikZ and ACP plugins. Android is planned for a later release.
+> Status: `0.2.0` — native clients. On top of the `0.1.0` server, WebApp and
+> CLI, this release adds offline UniFFI bindings, a 2D canvas view for notes,
+> device study sync, a native SwiftUI app for iPhone and iPad, and a GPUI
+> desktop reader and quiz runner. Android is planned for a later release.
 
 ## Repository layout
 
@@ -20,24 +19,10 @@ and human review before it is published.
 | `crates/reinforce-desktop` | Native GPUI desktop reader and quiz runner for a local database |
 | `crates/reinforce-ffi` | Synchronous UniFFI bindings for offline Swift and Kotlin clients |
 | `crates/reinforce-export` | Embedded Typst PDF engine and lossless Markdown export |
-| `crates/reinforce-plugin-protocol` | Versioned JSON messages shared with out-of-process plugins |
 | `crates/reinforce-kit` | Offline workspace CLI: workspaces, isolated root, gc and doctor |
 | `crates/reinforce-server` | HTTP/WS API, embedded WebApp, MCP server and the `reinforce` CLI |
-| `plugins/` | Protocol documentation and the official MinerU, TikZ and ACP workers |
 | `web/` | Touch-first WebApp (React, TypeScript, Vite, Tailwind CSS, i18n) |
 | `apps/ios/` | Native offline SwiftUI app for iPhone and iPad using `reinforce-ffi` |
-
-### Official plugins
-
-`plugins/reinforce-plugin-mineru` turns a PDF into a resource, page anchors and
-draft cards through an external MinerU CLI.
-`plugins/reinforce-plugin-tikz` renders TikZ source into an SVG resource and a
-diagram card through LaTeX and dvisvgm.
-`plugins/reinforce-plugin-acp` hands a resource to an external AI agent over the
-Agent Client Protocol and turns the cards it proposes into a proposal batch.
-All three are standalone stdio binaries that speak the protocol in
-`plugins/README.md`; see each crate's README for tool requirements and manifest
-arguments. Plugin output always arrives as a pending proposal for human review.
 
 ### Offline authoring toolkit
 
@@ -345,41 +330,6 @@ or iPad simulator (or choose any available iPhone/iPad destination listed by
 `xcrun simctl list devices available`). Pass `--release` to
 `./scripts/build-ios-ffi.sh` when building optimized release libraries.
 
-### External plugins
-
-Heavy work (PDF layout analysis, agent sessions, TikZ rendering) can run in a
-separate worker process. The owner declares the workers in a manifest file —
-
-```json
-{
-  "plugins": [
-    {
-      "name": "mineru",
-      "capabilities": ["ingest_pdf"],
-      "transport": {"type": "stdio", "command": "/usr/local/bin/reinforce-plugin-mineru"}
-    }
-  ]
-}
-```
-
-— and starts the server with `reinforce serve --plugins ./plugins.json`. Only
-that file decides which programs may run: the HTTP API and the CLI can queue
-work for a declared plugin, read its status and cancel it, and nothing more.
-
-```sh
-reinforce plugin list --plugins ./plugins.json
-reinforce plugin submit --db ./reinforce.db --plugins ./plugins.json \
-  --plugin mineru --capability ingest_pdf --input '{"resource_id":"..."}'
-reinforce plugin status --db ./reinforce.db --job <job-id> --wait 120
-```
-
-Workers speak a versioned newline-delimited JSON protocol over stdio and return
-a proposal batch. The batch is submitted as an agent actor, so everything it
-produces stays `unchecked` and pending until the owner reviews it; a worker can
-never publish content directly. Jobs are durable across restarts, with a
-timeout, an output cap and cancellation per job. The trust boundary, the wire
-format and the queue state machine are documented in [`plugins/README.md`](plugins/README.md).
-
 ### MCP server
 
 `reinforce` ships with a built-in Model Context Protocol (MCP) server over both
@@ -469,9 +419,7 @@ change settings, manage tokens, approve proposals or reach the device sync API.
 
 ## Docker deployment
 
-The repository ships a multi-stage [`Dockerfile`](Dockerfile) and [`docker-compose.yml`](docker-compose.yml) for both local self-hosting and remote VPS deployments. The runtime image builds and embeds the WebApp (`web/dist`), bundles `reinforce` alongside the three official plugin binaries (`reinforce-plugin-mineru`, `reinforce-plugin-tikz`, `reinforce-plugin-acp`) under `/usr/local/bin/`, runs as a non-root `reinforce` user with data stored in `/data`, and checks `GET /api/meta` for container health.
-
-Heavy external toolchains (TeX Live, MinerU Python environments, ACP agent CLIs) are intentionally **not** baked into the base image so the default container stays small. Mount or layer only the tools you actually use.
+The repository ships a multi-stage [`Dockerfile`](Dockerfile) and [`docker-compose.yml`](docker-compose.yml) for both local self-hosting and remote VPS deployments. The runtime image builds and embeds the WebApp (`web/dist`), installs `reinforce` under `/usr/local/bin/`, runs as a non-root `reinforce` user with data stored in `/data`, and checks `GET /api/meta` for container health.
 
 ### Local quick start
 
@@ -512,16 +460,7 @@ All `reinforce serve` flags can be configured through environment variables (exp
 | `REINFORCE_BLOBS` | `--blobs` | `/data/blobs` | Content-addressed media directory |
 | `REINFORCE_FONTS` | `--fonts` | `/data/fonts` | Custom fonts directory for Typst PDF export |
 | `REINFORCE_AUTH` | `--auth` | `single` | `single` (local) or `invite` (VPS / multi-user) |
-| `REINFORCE_PLUGINS` | `--plugins` | unset | Path to the owner-written plugin manifest JSON |
 | `REINFORCE_DEMO` | `--demo` | `false` | Set to `true` to seed the demo library on startup |
-
-### Mounting external plugins in Docker
-
-The three official plugin binaries are already installed in `/usr/local/bin/` inside the image. To enable any of them:
-
-1. Copy [`plugins.example.json`](plugins.example.json) to `./data/plugins.json` and remove the entries you do not use.
-2. Mount or bake the external tool executables referenced in `args` (such as MinerU, LaTeX + `dvisvgm`, or an ACP agent binary) into the container at the configured absolute paths.
-3. Set `REINFORCE_PLUGINS=/data/plugins.json` in `docker-compose.yml` and restart the service.
 
 ## License
 

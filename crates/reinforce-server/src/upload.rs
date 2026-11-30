@@ -538,8 +538,7 @@ mod tests {
             fonts: root.join("fonts"),
             auth: AuthMode::Single,
             demo: false,
-            plugins: None,
-        })
+            })
         .await
         .expect("state");
         let png: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
