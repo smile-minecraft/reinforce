@@ -590,14 +590,14 @@ fn install_fake_mineru(root: &Root) {
         let file = fs::File::create(&path).expect("model file");
         file.set_len(model.size).expect("sparse model file");
     }
-    let files: Vec<ModelFile> = MODELS
-        .iter()
-        .map(|model| ModelFile {
-            path: format!("{MODEL_ROOT}/{}", model.path),
-            sha256: model.sha256.to_owned(),
-            size: model.size,
-        })
-        .collect();
+    let files = mineru::pinned_files();
+    for file in &files {
+        if file.path.ends_with(mineru::MODEL_COMPLETE_MARKER) {
+            let path = directory.join(&file.path);
+            fs::create_dir_all(path.parent().expect("parent")).expect("parent");
+            fs::write(path, b"").expect("marker");
+        }
+    }
     let record = ModelRecord {
         format: MODEL_RECORD_FORMAT,
         engine: "mineru".to_owned(),

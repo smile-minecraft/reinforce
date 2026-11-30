@@ -145,6 +145,39 @@ pub const MODELS: [PinnedModel; 12] = [
     },
 ];
 
+/// MinerU only treats a model *directory* as ready when it carries this marker
+/// file (its own downloader writes one). The pinned files are written without
+/// it, so an install writes it too and the record verifies it.
+pub const MODEL_COMPLETE_MARKER: &str = ".mineru_complete";
+
+/// Directories of the pinned set that MinerU checks for the marker.
+const MODEL_DIRECTORIES: [&str; 2] = ["Layout/PP-DocLayoutV2", "OCR/paddleocr"];
+
+/// Every file an installation records: the pinned files plus the completion
+/// markers MinerU expects in its model directories.
+pub fn pinned_files() -> Vec<ModelFile> {
+    let mut files: Vec<ModelFile> = MODELS
+        .iter()
+        .map(|model| ModelFile {
+            path: format!("{MODEL_ROOT}/{}", model.path),
+            sha256: model.sha256.to_owned(),
+            size: model.size,
+        })
+        .collect();
+    for directory in MODEL_DIRECTORIES {
+        files.push(ModelFile {
+            path: format!("{MODEL_ROOT}/{directory}/{MODEL_COMPLETE_MARKER}"),
+            sha256: empty_sha256(),
+            size: 0,
+        });
+    }
+    files
+}
+
+fn empty_sha256() -> String {
+    engine::hex(&Sha256::digest(b""))
+}
+
 const MODEL_BYTES: u64 = model_bytes();
 
 const fn model_bytes() -> u64 {
@@ -269,14 +302,14 @@ impl Engine for Mineru {
         let directory = models_dir(root);
         fs::create_dir_all(directory.join(".locks"))
             .map_err(|error| Error::io(directory.join(".locks").display(), error))?;
-        let files: Vec<ModelFile> = MODELS
-            .iter()
-            .map(|model| ModelFile {
-                path: format!("{MODEL_ROOT}/{}", model.path),
-                sha256: model.sha256.to_owned(),
-                size: model.size,
-            })
-            .collect();
+        for name in MODEL_DIRECTORIES {
+            let marker = directory
+                .join(MODEL_ROOT)
+                .join(name)
+                .join(MODEL_COMPLETE_MARKER);
+            fs::write(&marker, b"").map_err(|error| Error::io(marker.display(), error))?;
+        }
+        let files = pinned_files();
         let lock_sha256 = engine::hex(&Sha256::digest(LOCK.as_bytes()));
         let record = ModelRecord {
             format: MODEL_RECORD_FORMAT,
@@ -404,7 +437,16 @@ fn environment_probe(root: &Root, full: bool) -> Probe {
         Ok(Some(record)) => {
             let lock_sha256 = engine::hex(&Sha256::digest(LOCK.as_bytes()));
             let expected_inputs = engine::model_inputs_sha256(&record.files, &lock_sha256);
-            if record.engine != DESCRIPTOR.name
+            let mut recorded = record.files.clone();
+            recorded.sort_by(|left, right| left.path.cmp(&right.path));
+            let mut pinned = pinned_files();
+            pinned.sort_by(|left, right| left.path.cmp(&right.path));
+            if recorded != pinned {
+                probe.problems.push(
+                    "the model record does not match the pinned file list; reinstall MinerU"
+                        .to_owned(),
+                );
+            } else if record.engine != DESCRIPTOR.name
                 || record.version != DESCRIPTOR.version
                 || record.revision != MODEL_REVISION
             {

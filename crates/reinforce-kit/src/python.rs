@@ -349,6 +349,10 @@ fn build(root: &Root, request: BuildRequest<'_>, root_lock: &RootLock) -> Result
         uv.clone(),
         vec![
             "venv".to_owned(),
+            // The environment is built in a staging directory and renamed into
+            // place, and `uv` writes console scripts with an absolute shebang
+            // by default. Relocatable scripts keep working after the rename.
+            "--relocatable".to_owned(),
             "--python".to_owned(),
             python.to_owned(),
             staging.display().to_string(),
