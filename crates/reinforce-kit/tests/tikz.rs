@@ -10,6 +10,12 @@
 //! covered by the `real_` tests at the end of the file, which are marked
 //! `ignore` and need `reinforce-kit tikz install --yes` to have run once.
 
+// The pinned engine is a POSIX binary, the offline sandbox leans on `flock`, and
+// the fake engine that stands in for it is a shell script, so every case here is
+// unix-only. Gating the file keeps the Windows build of the crate honest instead
+// of reporting every unix-only import and helper as dead code there.
+#![cfg(unix)]
+
 mod support;
 
 use std::fs;
