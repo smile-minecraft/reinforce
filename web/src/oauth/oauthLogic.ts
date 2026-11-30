@@ -57,7 +57,7 @@ export function buildOAuthAuthorizationRequest({
     decision,
     client_id: context.client.client_id,
     redirect_uri: context.client.redirect_uri,
-    state: context.state,
+    state: context.state ?? null,
     code_challenge: context.code_challenge,
     code_challenge_method: 'S256',
     resource: context.resource ?? null,

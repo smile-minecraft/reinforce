@@ -349,7 +349,7 @@ function CreateClientForm({
     const trimmedName = name.trim()
     if (!trimmedName || uris.length === 0) return
     create.mutate(
-      { name: trimmedName, redirect_uris: uris, confidential },
+      { name: trimmedName, redirect_uris: uris, is_confidential: confidential },
       { onSuccess: onCreated },
     )
   }

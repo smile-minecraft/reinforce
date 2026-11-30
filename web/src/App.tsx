@@ -23,6 +23,9 @@ const SettingsPage = lazy(() =>
 const AgentsPage = lazy(() =>
   import('./pages/AgentsPage').then((m) => ({ default: m.AgentsPage })),
 )
+const AccessManagementPage = lazy(() =>
+  import('./pages/AccessManagementPage').then((m) => ({ default: m.AccessManagementPage })),
+)
 const LoginPage = lazy(() => import('./pages/LoginPage').then((m) => ({ default: m.LoginPage })))
 const OAuthConsentPage = lazy(() =>
   import('./pages/OAuthConsentPage').then((m) => ({ default: m.OAuthConsentPage })),
@@ -101,6 +104,7 @@ export function App() {
                     }
                   />
                   <Route path="manage/agents" element={<AgentsPage />} />
+                  <Route path="manage/access" element={<AccessManagementPage />} />
                   <Route path="settings" element={<SettingsPage />} />
                   <Route
                     path="login"

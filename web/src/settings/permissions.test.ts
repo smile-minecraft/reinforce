@@ -31,6 +31,7 @@ describe('management navigation', () => {
     assert.deepEqual(deriveManageAccess(status, { user_id: 'u', role: 'member' }), {
       review: false,
       agents: false,
+      access: false,
     })
   })
 
@@ -41,6 +42,19 @@ describe('management navigation', () => {
       can_review: true,
       can_manage_tokens: true,
     })
-    assert.deepEqual(access, { review: true, agents: true })
+    assert.deepEqual(access, { review: true, agents: true, access: false })
+  })
+
+  it('keeps access management owner-only even with elevated session capabilities', () => {
+    const owner = deriveManageAccess(
+      { ...status, role: 'owner' },
+      { user_id: 'u', role: 'owner' },
+    )
+    assert.equal(owner.access, true)
+    const single = deriveManageAccess(
+      { ...status, auth_mode: 'single', role: null },
+      undefined,
+    )
+    assert.equal(single.access, false)
   })
 })
