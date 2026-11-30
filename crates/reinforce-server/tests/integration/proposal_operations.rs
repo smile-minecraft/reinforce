@@ -553,3 +553,474 @@ async fn edit_operation_rejects_data_of_another_operation_type() {
     .await;
     assert_eq!(after["payload"]["operations"][0]["data"], original_data);
 }
+
+// ---------------------------------------------------------------------------
+// POST /api/entities/{kind}/{id}/revise
+// ---------------------------------------------------------------------------
+
+/// A published demo card, so the revision tests need no fixture of their own.
+const DEMO_CARD: &str = "01a21714-c98d-716e-9b53-ead7c8ee810f";
+/// The demo question card is `single_choice` with `exact` grading and one key.
+const DEMO_QUESTION: &str = "01a21714-c98d-70f7-90ba-1bced11dd072";
+const DEMO_EXAM_SET: &str = "01a21714-c98d-7931-a48a-6a1d5cd348bd";
+/// The seeded `updated_at` of every demo row.
+const DEMO_UPDATED_AT: &str = "2026-01-01T00:00:00.000000Z";
+
+/// Registers a user who holds `role` globally and returns its session cookie.
+async fn register_with_role(
+    app: &TestApp,
+    owner_cookie: &str,
+    username: &str,
+    password: &str,
+    role: &str,
+) -> String {
+    let invite = expect_json(
+        json_call(
+            app,
+            Method::POST,
+            "/api/auth/invites",
+            Some(json!({ "role": role })),
+            Some(owner_cookie),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let code = invite["code"].as_str().expect("invite code").to_owned();
+    expect_json(
+        json_call(
+            app,
+            Method::POST,
+            "/api/auth/register",
+            Some(json!({
+                "invite_code": code,
+                "username": username,
+                "password": password,
+            })),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let response = json_call(
+        app,
+        Method::POST,
+        "/api/auth/login",
+        Some(json!({ "username": username, "password": password })),
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    session_cookie(&response)
+}
+
+async fn revise(
+    app: &TestApp,
+    kind: &str,
+    id: &str,
+    body: Value,
+    cookie: Option<&str>,
+) -> axum::response::Response {
+    json_call(
+        app,
+        Method::POST,
+        &format!("/api/entities/{kind}/{id}/revise"),
+        Some(body),
+        cookie,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn revise_endpoint_publishes_immediately_for_the_owner() {
+    let (app, state, _dir) = test_state(AuthMode::Invite).await;
+    let owner_cookie = setup_invite_owner(&app, &state).await;
+    let approved_before = expect_json(
+        json_call(
+            &app,
+            Method::GET,
+            "/api/proposals?status=approved",
+            None,
+            Some(&owner_cookie),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let approved_before = approved_before.as_array().expect("proposal list").len();
+
+    let revised = expect_json(
+        revise(
+            &app,
+            "knowledge_card",
+            DEMO_CARD,
+            json!({
+                "expected_updated_at": DEMO_UPDATED_AT,
+                "data": { "title": "Revised by the owner" },
+                "publish_now": true,
+            }),
+            Some(&owner_cookie),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(revised["published"], json!(true));
+    assert_eq!(revised["applied"], json!(1));
+    assert_eq!(revised["proposal"]["status"], "approved");
+    assert_eq!(revised["entity"]["title"], "Revised by the owner");
+
+    let stored = expect_json(
+        json_call(
+            &app,
+            Method::GET,
+            &format!("/api/knowledge_cards/{DEMO_CARD}"),
+            None,
+            Some(&owner_cookie),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(stored["title"], "Revised by the owner");
+    assert!(
+        stored["updated_at"].as_str().expect("updated_at") > DEMO_UPDATED_AT,
+        "publishing advances updated_at, got {}",
+        stored["updated_at"]
+    );
+
+    let approved_after = expect_json(
+        json_call(
+            &app,
+            Method::GET,
+            "/api/proposals?status=approved",
+            None,
+            Some(&owner_cookie),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let approved_after = approved_after.as_array().expect("proposal list");
+    assert_eq!(
+        approved_after.len(),
+        approved_before + 1,
+        "the revision leaves one approved audit row"
+    );
+    assert_eq!(approved_after[0]["submitted_by"], "owner");
+}
+
+#[tokio::test]
+async fn revise_endpoint_stages_by_default_for_a_contributor() {
+    let (app, state, _dir) = test_state(AuthMode::Invite).await;
+    let owner_cookie = setup_invite_owner(&app, &state).await;
+    let contributor = register_with_role(
+        &app,
+        &owner_cookie,
+        "reviser",
+        "revise-contributor-password",
+        "contributor",
+    )
+    .await;
+    let before = expect_json(
+        json_call(
+            &app,
+            Method::GET,
+            &format!("/api/knowledge_cards/{DEMO_CARD}"),
+            None,
+            Some(&contributor),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let original_title = before["title"].clone();
+
+    let revised = expect_json(
+        revise(
+            &app,
+            "knowledge_card",
+            DEMO_CARD,
+            json!({
+                "expected_updated_at": DEMO_UPDATED_AT,
+                "data": { "title": "Staged by a contributor" },
+            }),
+            Some(&contributor),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(revised["published"], json!(false));
+    assert_eq!(revised["applied"], json!(0));
+    assert_eq!(revised["proposal"]["status"], "pending");
+    assert_eq!(revised["entity"]["title"], "Staged by a contributor");
+
+    let after = expect_json(
+        json_call(
+            &app,
+            Method::GET,
+            &format!("/api/knowledge_cards/{DEMO_CARD}"),
+            None,
+            Some(&contributor),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(
+        after["title"], original_title,
+        "a staged revision leaves the live row alone"
+    );
+
+    let pending = expect_json(
+        json_call(
+            &app,
+            Method::GET,
+            "/api/proposals",
+            None,
+            Some(&owner_cookie),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let pending = pending.as_array().expect("proposal list");
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0]["status"], "pending");
+    assert_eq!(pending[0]["target"]["knowledge_card"], DEMO_CARD);
+    assert_eq!(
+        pending[0]["payload"]["operations"].as_array().map(Vec::len),
+        Some(1),
+        "one revision is one operation"
+    );
+}
+
+#[tokio::test]
+async fn revise_endpoint_reports_a_stale_timestamp_as_conflict() {
+    let (app, state, _dir) = test_state(AuthMode::Invite).await;
+    let owner_cookie = setup_invite_owner(&app, &state).await;
+
+    let conflict = expect_json(
+        revise(
+            &app,
+            "knowledge_card",
+            DEMO_CARD,
+            json!({
+                "expected_updated_at": "2020-01-01T00:00:00.000000Z",
+                "data": { "title": "Lost update" },
+                "publish_now": true,
+            }),
+            Some(&owner_cookie),
+        )
+        .await,
+        StatusCode::CONFLICT,
+    )
+    .await;
+    assert_eq!(conflict["error"]["code"], "conflict");
+    assert_eq!(
+        conflict["error"]["details"]["current_updated_at"],
+        DEMO_UPDATED_AT
+    );
+
+    let stored = expect_json(
+        json_call(
+            &app,
+            Method::GET,
+            &format!("/api/knowledge_cards/{DEMO_CARD}"),
+            None,
+            Some(&owner_cookie),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(stored["updated_at"], DEMO_UPDATED_AT);
+    assert_ne!(stored["title"], "Lost update");
+}
+
+#[tokio::test]
+async fn revise_endpoint_requires_contributor_and_reviewer_access() {
+    let (app, state, _dir) = test_state(AuthMode::Invite).await;
+    let owner_cookie = setup_invite_owner(&app, &state).await;
+    let member = register_with_role(
+        &app,
+        &owner_cookie,
+        "reader",
+        "revise-member-password",
+        "member",
+    )
+    .await;
+
+    for publish_now in [false, true] {
+        let forbidden = expect_json(
+            revise(
+                &app,
+                "knowledge_card",
+                DEMO_CARD,
+                json!({
+                    "expected_updated_at": DEMO_UPDATED_AT,
+                    "data": { "title": "Not allowed" },
+                    "publish_now": publish_now,
+                }),
+                Some(&member),
+            )
+            .await,
+            StatusCode::FORBIDDEN,
+        )
+        .await;
+        assert_eq!(forbidden["error"]["code"], "forbidden");
+    }
+
+    let stored = expect_json(
+        json_call(
+            &app,
+            Method::GET,
+            &format!("/api/knowledge_cards/{DEMO_CARD}"),
+            None,
+            Some(&owner_cookie),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_ne!(stored["title"], "Not allowed");
+}
+
+#[tokio::test]
+async fn revise_endpoint_hides_a_missing_entity() {
+    let (app, state, _dir) = test_state(AuthMode::Invite).await;
+    let owner_cookie = setup_invite_owner(&app, &state).await;
+
+    let missing = expect_json(
+        revise(
+            &app,
+            "knowledge_card",
+            &uuid::Uuid::now_v7().to_string(),
+            json!({
+                "expected_updated_at": DEMO_UPDATED_AT,
+                "data": { "title": "Ghost" },
+            }),
+            Some(&owner_cookie),
+        )
+        .await,
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    assert_eq!(missing["error"]["code"], "not_found");
+}
+
+#[tokio::test]
+async fn revise_endpoint_rejects_bad_kinds_ids_and_expected_stamps() {
+    let (app, state, _dir) = test_state(AuthMode::Invite).await;
+    let owner_cookie = setup_invite_owner(&app, &state).await;
+
+    let unsupported = expect_json(
+        revise(
+            &app,
+            "exam_set",
+            DEMO_EXAM_SET,
+            json!({
+                "expected_updated_at": DEMO_UPDATED_AT,
+                "data": { "metadata": { "touched": true } },
+            }),
+            Some(&owner_cookie),
+        )
+        .await,
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    assert_eq!(unsupported["error"]["code"], "invalid_request");
+
+    let unknown_kind = expect_json(
+        revise(
+            &app,
+            "edge",
+            DEMO_EXAM_SET,
+            json!({ "data": {} }),
+            Some(&owner_cookie),
+        )
+        .await,
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    assert_eq!(unknown_kind["error"]["code"], "invalid_request");
+
+    let malformed_id = expect_json(
+        revise(
+            &app,
+            "knowledge_card",
+            "not-a-uuid",
+            json!({ "expected_updated_at": DEMO_UPDATED_AT, "data": {} }),
+            Some(&owner_cookie),
+        )
+        .await,
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    assert_eq!(malformed_id["error"]["code"], "invalid_request");
+
+    let missing_stamp = expect_json(
+        revise(
+            &app,
+            "knowledge_card",
+            DEMO_CARD,
+            json!({ "data": { "title": "No stamp" } }),
+            Some(&owner_cookie),
+        )
+        .await,
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    assert_eq!(missing_stamp["error"]["code"], "invalid_request");
+}
+
+#[tokio::test]
+async fn revise_endpoint_rejects_content_that_breaks_a_validation_rule() {
+    let (app, state, _dir) = test_state(AuthMode::Invite).await;
+    let owner_cookie = setup_invite_owner(&app, &state).await;
+
+    let rejected = expect_json(
+        revise(
+            &app,
+            "question_card",
+            DEMO_QUESTION,
+            json!({
+                "expected_updated_at": DEMO_UPDATED_AT,
+                "data": { "answer": ["A", "B"] },
+                "publish_now": true,
+            }),
+            Some(&owner_cookie),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await;
+    assert_eq!(rejected["error"]["code"], "validation_failed");
+    let errors = rejected["error"]["details"]["errors"]
+        .as_array()
+        .expect("validation errors");
+    assert!(
+        errors
+            .iter()
+            .any(|error| error["rule"] == "type_grading_consistency"
+                && error["field_path"] == "answer"),
+        "expected a grading error, got {errors:?}"
+    );
+
+    let stored = expect_json(
+        json_call(
+            &app,
+            Method::GET,
+            &format!("/api/questions/{DEMO_QUESTION}"),
+            None,
+            Some(&owner_cookie),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(stored["answer"], json!(["A"]));
+    assert_eq!(stored["updated_at"], DEMO_UPDATED_AT);
+}

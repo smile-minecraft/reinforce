@@ -16,6 +16,11 @@ use reinforce_core::content_store;
 use reinforce_core::db::search::{self, SearchHit};
 use reinforce_core::db::{quiz as quiz_store, subject_groups as subject_groups_store};
 use reinforce_core::primitives::{CardStatus, ResourceKind};
+use reinforce_core::proposal::{
+    ExpectedUpdatedAtIssue, PublishedEntityKind, PublishedEntityRef, ReviseEntityOptions,
+    ReviseEntityOutcome, revise_published_entity,
+};
+use reinforce_core::validation::Actor;
 use reinforce_core::{
     Anchor, AnchorId, Edge, EdgeEndpoint, ExamSet, ExamSetId, GraphNode, KnowledgeCard,
     KnowledgeCardId, Note, NoteId, QuestionCard, QuestionCardId, QuestionGroup, QuestionGroupId,
@@ -78,6 +83,7 @@ pub fn router() -> Router<AppState> {
             post(upload_resource).layer(axum::extract::DefaultBodyLimit::max(UPLOAD_BODY_LIMIT)),
         )
         .route("/notes/{id}/view_settings", put(update_note_view_settings))
+        .route("/entities/{kind}/{id}/revise", post(revise_entity))
         .route("/subject_groups", post(create_subject_group))
         .route(
             "/subject_groups/{id}",
@@ -501,6 +507,125 @@ async fn update_note_view_settings(
         .await?;
 
     Ok(Json(updated))
+}
+
+#[derive(Debug, Deserialize)]
+struct ReviseEntityPath {
+    kind: String,
+    id: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct ReviseEntityRequest {
+    #[serde(default)]
+    expected_updated_at: Option<String>,
+    data: Value,
+    #[serde(default)]
+    publish_now: bool,
+}
+
+#[derive(Debug, Serialize)]
+struct ReviseEntityResponse {
+    proposal: reinforce_core::Proposal,
+    published: bool,
+    applied: usize,
+    entity: Value,
+}
+
+/// `POST /entities/{kind}/{id}/revise`
+///
+/// Revises one already published entity by merging the supplied fields into the
+/// stored row. Cookie-only on purpose: a bearer token edits through the proposal
+/// routes, and this path applies content immediately when the caller may
+/// publish.
+async fn revise_entity(
+    State(state): State<AppState>,
+    PathParam(path): PathParam<ReviseEntityPath>,
+    principal: Principal,
+    JsonBody(request): JsonBody<ReviseEntityRequest>,
+) -> ApiResult<Json<ReviseEntityResponse>> {
+    let kind = PublishedEntityKind::from_str(&path.kind)?;
+    let target = PublishedEntityRef::parse(kind, &path.id)?;
+    let expected_updated_at = match request.expected_updated_at.as_deref() {
+        Some(text) => Some(
+            Timestamp::from_str(text)
+                .map_err(|error| ApiError::bad_request("expected_updated_at", error.to_string()))?,
+        ),
+        None => None,
+    };
+    let user_id = principal.user_id.clone();
+    let policy = principal.policy.clone();
+    let data = request.data;
+    let publish_now = request.publish_now;
+    let response = state
+        .with_db(move |database| {
+            // A browser session submits under its user name, exactly like the
+            // proposal route; the owner keeps the owner actor.
+            let actor = if policy.is_owner() {
+                Actor::Owner
+            } else {
+                Actor::Agent {
+                    name: format!("user:{user_id}"),
+                }
+            };
+            let reviewer_name =
+                reinforce_core::auth::user_by_id(database.connection(), &user_id)?
+                    .map(|user| user.display_name)
+                    .unwrap_or_else(|| format!("user:{user_id}"));
+            let options = ReviseEntityOptions {
+                actor: &actor,
+                user_id: &user_id,
+                reviewer_name: &reviewer_name,
+                policy: &policy,
+                publish_now,
+                expected_updated_at,
+            };
+            let outcome = revise_published_entity(
+                database.connection_mut(),
+                options,
+                &target,
+                data,
+            )?;
+            match outcome {
+                ReviseEntityOutcome::Revised {
+                    proposal,
+                    published,
+                    applied,
+                    entity,
+                } => Ok(ReviseEntityResponse {
+                    proposal: *proposal,
+                    published,
+                    applied,
+                    entity,
+                }),
+                ReviseEntityOutcome::NotFound => Err(ApiError::not_found(kind.as_str())),
+                ReviseEntityOutcome::Forbidden => Err(ApiError::forbidden(
+                    "contributor access is required to stage a revision and reviewer access to publish it",
+                )),
+                ReviseEntityOutcome::Conflict { current_updated_at } => Err(ApiError {
+                    details: Some(json!({ "current_updated_at": current_updated_at })),
+                    ..ApiError::conflict(
+                        "the entity changed since expected_updated_at; reload and retry",
+                    )
+                }),
+                ReviseEntityOutcome::InvalidExpectedUpdatedAt(issue) => {
+                    Err(ApiError::bad_request(
+                        "expected_updated_at",
+                        match issue {
+                            ExpectedUpdatedAtIssue::Missing => {
+                                "is required for this entity kind".to_owned()
+                            }
+                            ExpectedUpdatedAtIssue::Unsupported => {
+                                "is not supported by this entity kind".to_owned()
+                            }
+                        },
+                    ))
+                }
+                ReviseEntityOutcome::Rejected { errors } => Err(ApiError::validation(errors)),
+            }
+        })
+        .await?;
+    Ok(Json(response))
 }
 
 async fn list_note_edges(
