@@ -697,10 +697,26 @@ impl TestServer {
             while !thread_shutdown.load(Ordering::SeqCst) {
                 match listener.accept() {
                     Ok((mut stream, _)) => {
+                        // On macOS an accepted socket inherits the listener's
+                        // non-blocking flag, and a single read may see only
+                        // part of the request header. Read until the blank line.
+                        let _ = stream.set_nonblocking(false);
                         let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
-                        let mut request = [0u8; 4096];
-                        let read = stream.read(&mut request).unwrap_or(0);
-                        let text = String::from_utf8_lossy(&request[..read]);
+                        let mut request = Vec::new();
+                        let mut buffer = [0u8; 1024];
+                        while request.len() < 8192 {
+                            match stream.read(&mut buffer) {
+                                Ok(0) => break,
+                                Ok(read) => {
+                                    request.extend_from_slice(&buffer[..read]);
+                                    if request.windows(4).any(|window| window == b"\r\n\r\n") {
+                                        break;
+                                    }
+                                }
+                                Err(_) => break,
+                            }
+                        }
+                        let text = String::from_utf8_lossy(&request);
                         let path = text
                             .lines()
                             .next()
