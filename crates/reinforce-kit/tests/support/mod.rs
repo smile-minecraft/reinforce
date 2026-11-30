@@ -6,7 +6,7 @@
 #![allow(dead_code)]
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Output};
 
 use serde_json::Value;
@@ -165,6 +165,33 @@ pub fn stdout_json(output: &Output) -> Value {
         "--json must print exactly one line, got {text:?}"
     );
     serde_json::from_str(&text).expect("stdout is one JSON object")
+}
+
+/// A display path must be workspace-relative and use `/` on every platform.
+pub fn assert_display_path(value: &str, context: &str) {
+    assert!(!value.is_empty(), "{context} is empty");
+    assert!(!value.contains('\\'), "{context} has a backslash: {value}");
+    let path = Path::new(value);
+    assert!(!path.has_root(), "{context} is absolute: {value}");
+    assert!(
+        path.components()
+            .all(|component| matches!(component, Component::Normal(_))),
+        "{context} is not a clean relative path: {value}"
+    );
+}
+
+/// Every diagnostic `file` in a CLI report must be a workspace-relative path.
+pub fn assert_diagnostic_paths(json: &Value, context: &str) {
+    for key in ["errors", "warnings"] {
+        let Some(entries) = json[key].as_array() else {
+            continue;
+        };
+        for (index, entry) in entries.iter().enumerate() {
+            if let Some(file) = entry["file"].as_str() {
+                assert_display_path(file, &format!("{context} {key}[{index}].file"));
+            }
+        }
+    }
 }
 
 pub fn init_workspace(root: &Path, subject: &str) {

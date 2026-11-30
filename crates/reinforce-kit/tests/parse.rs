@@ -19,7 +19,10 @@ use reinforce_kit::sandbox::Sandbox;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use support::{example_binary, init_root, minimal_pdf, run_kit, stdout_json, tempdir};
+use support::{
+    assert_diagnostic_paths, assert_display_path, example_binary, init_root, minimal_pdf, run_kit,
+    stdout_json, tempdir,
+};
 
 const PYTHON: &str = "3.12.9";
 
@@ -48,10 +51,14 @@ fn fixture(label: &str, source: &str, pages: &[Option<&str>]) -> Fixture {
     }
 }
 
-fn parse(fixture: &Fixture, arguments: &[&str]) -> Output {
+fn parse_at(fixture: &Fixture, current: &Path, arguments: &[&str]) -> Output {
     let mut all = vec!["parse"];
     all.extend_from_slice(arguments);
-    run_kit(&fixture.config, &fixture.workspace, &all)
+    run_kit(&fixture.config, current, &all)
+}
+
+fn parse(fixture: &Fixture, arguments: &[&str]) -> Output {
+    parse_at(fixture, &fixture.workspace, arguments)
 }
 
 fn document(fixture: &Fixture, key: &str) -> Value {
@@ -212,6 +219,107 @@ fn the_text_layer_document_records_everything_it_knows() {
         .collect();
     names.sort();
     assert_eq!(names, vec!["paper"], "staging directories must be gone");
+}
+
+#[test]
+fn parse_paths_stay_relative_for_relative_and_linked_workspaces() {
+    let fixture = fixture("parse-paths", "paper.pdf", &[Some("path page")]);
+    let directory = fixture._directory.path();
+    let sibling = directory.join("sibling");
+    fs::create_dir(&sibling).expect("sibling directory");
+    let linked = directory.join("linked");
+    support::link_dir(&fixture.workspace, &linked);
+
+    let spellings: Vec<(&Path, &str, &str)> = vec![
+        (directory, "./workspace", "workspace/sources/paper.pdf"),
+        (
+            sibling.as_path(),
+            "../workspace",
+            "../workspace/sources/paper.pdf",
+        ),
+        (directory, "./linked", "linked/sources/paper.pdf"),
+    ];
+    for (current, workspace, source) in spellings {
+        let output = parse_at(
+            &fixture,
+            current,
+            &[
+                source,
+                "--workspace",
+                workspace,
+                "--engine",
+                "text-layer",
+                "--allow-redirected",
+                "--json",
+            ],
+        );
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        let report = stdout_json(&output);
+        assert_eq!(report["ok"], true, "{report}");
+        assert_display_path(
+            report["source"].as_str().expect("parse source"),
+            "parse source",
+        );
+        assert_display_path(
+            report["output"].as_str().expect("parse output"),
+            "parse output",
+        );
+        assert_diagnostic_paths(&report, "parse");
+        assert_eq!(report["source"], "sources/paper.pdf", "{report}");
+        assert_eq!(report["output"], "parsed/paper/document.json", "{report}");
+        let document = document(&fixture, "paper");
+        assert_display_path(
+            document["source"]["path"]
+                .as_str()
+                .expect("document source"),
+            "document source",
+        );
+        assert_eq!(
+            document["source"]["path"], "sources/paper.pdf",
+            "{document}"
+        );
+    }
+    support::unlink_dir(&linked);
+}
+
+#[test]
+fn parse_error_diagnostics_stay_relative_through_a_linked_workspace() {
+    let fixture = fixture("parse-path-error", "scan.pdf", &[None]);
+    let directory = fixture._directory.path();
+    let linked = directory.join("linked-scan");
+    support::link_dir(&fixture.workspace, &linked);
+
+    let output = parse_at(
+        &fixture,
+        directory,
+        &[
+            "linked-scan/sources/scan.pdf",
+            "--workspace",
+            "./linked-scan",
+            "--engine",
+            "text-layer",
+            "--allow-redirected",
+            "--json",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let report = stdout_json(&output);
+    assert_eq!(report["ok"], false, "{report}");
+    assert_display_path(
+        report["source"].as_str().expect("parse source"),
+        "parse source",
+    );
+    assert_display_path(
+        report["output"].as_str().expect("parse output"),
+        "parse output",
+    );
+    assert_diagnostic_paths(&report, "parse");
+    assert_eq!(report["errors"][0]["file"], "sources/scan.pdf", "{report}");
+    assert_eq!(
+        document(&fixture, "scan")["source"]["path"],
+        "sources/scan.pdf"
+    );
+    support::unlink_dir(&linked);
 }
 
 #[test]
