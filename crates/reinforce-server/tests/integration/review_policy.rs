@@ -1351,3 +1351,23 @@ async fn two_users_can_upload_the_same_ordinary_image() {
     }
     assert_eq!(ids[0], ids[1]);
 }
+
+#[tokio::test]
+async fn single_mode_ignores_a_leftover_bearer_header() {
+    let dir = TempDir::new();
+    let state = AppState::open(&ServeArgs {
+        host: "127.0.0.1".to_owned(),
+        port: 0,
+        db: dir.0.join("reinforce.db"),
+        blobs: dir.0.join("blobs"),
+        fonts: dir.0.join("fonts"),
+        auth: AuthMode::Single,
+        demo: false,
+        plugins: None,
+    })
+    .await
+    .expect("open state");
+    let app = reinforce_server::app(state);
+    let response = token_get(&app, "/api/notes", "left-over").await;
+    expect_json(response, StatusCode::OK).await;
+}

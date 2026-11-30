@@ -150,12 +150,14 @@ pub async fn agent_token_gate(
     mut request: Request,
     next: Next,
 ) -> Response {
+    // Single mode has no tokens: the loopback caller is already the owner, and
+    // a leftover header from an invite-mode client config must not lock it out.
+    if state.auth_mode != AuthMode::Invite {
+        return next.run(request).await;
+    }
     let Some(token) = bearer_from_headers(request.headers()) else {
         return next.run(request).await;
     };
-    if state.auth_mode != AuthMode::Invite {
-        return ApiError::unauthorized().into_response();
-    }
     let resolved = state
         .with_db(move |database| resolve_agent_policy(database.connection(), &token))
         .await;

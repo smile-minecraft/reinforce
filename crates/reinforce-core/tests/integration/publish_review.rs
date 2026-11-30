@@ -857,3 +857,104 @@ fn an_owner_token_never_counts_as_the_interactive_owner() {
     let owner_session = AccessPolicy::owner(fixture.owner.clone());
     assert!(owner_session.is_owner());
 }
+
+/// A pending proposal whose card shows a file the reviewer cannot open.
+fn proposal_with_restricted_image(
+    fixture: &mut Fixture,
+    submitter: &UserId,
+) -> reinforce_core::Proposal {
+    let file = resource("restricted-scan");
+    content_store::upsert_resource(fixture.database.connection(), &file).expect("resource");
+    let mut entity = card(ANATOMY, "Shows A Restricted File", Verification::Unchecked);
+    entity.blocks = vec![ContentBlock::Image {
+        resource_id: file.id,
+        alt: String::new(),
+        caption: None,
+    }];
+    let outcome = reinforce_core::submit_batch_for_user(
+        fixture.database.connection_mut(),
+        Actor::Agent {
+            name: "submitter-bot".to_owned(),
+        },
+        Some(submitter.clone()),
+        vec![card_operation(&entity)],
+    )
+    .expect("submit");
+    match outcome {
+        reinforce_core::SubmitOutcome::Accepted { proposal } => *proposal,
+        reinforce_core::SubmitOutcome::Rejected { errors } => panic!("rejected: {errors:?}"),
+    }
+}
+
+#[test]
+fn a_review_token_cannot_release_media_its_holder_cannot_open() {
+    let mut fixture = Fixture::new();
+    let submitter = fixture.owner.clone();
+    let proposal = proposal_with_restricted_image(&mut fixture, &submitter);
+    let permissions = [AgentPermission::Read, AgentPermission::Review];
+
+    let policy = fixture.policy(&fixture.reviewer, &permissions);
+    let outcome = review_proposal_as_agent(
+        fixture.database.connection_mut(),
+        review_params(
+            AgentReviewDecision::Approve,
+            &policy,
+            &fixture.reviewer,
+            &proposal.id,
+            proposal.updated_at,
+            None,
+        ),
+    )
+    .expect("review");
+    assert!(matches!(outcome, AgentReviewOutcome::Ineligible { .. }));
+
+    // Same proposal, now from someone other than the owner: an owner's token
+    // can open the file and may approve.
+    fixture
+        .database
+        .connection()
+        .execute(
+            "UPDATE proposals SET submitted_by_user_id = ?1 WHERE id = ?2",
+            params![fixture.reviewer, proposal.id],
+        )
+        .expect("reassign");
+    let policy = fixture.policy(&fixture.owner, &permissions);
+    let outcome = review_proposal_as_agent(
+        fixture.database.connection_mut(),
+        review_params(
+            AgentReviewDecision::Approve,
+            &policy,
+            &fixture.owner,
+            &proposal.id,
+            proposal.updated_at,
+            None,
+        ),
+    )
+    .expect("review");
+    assert!(matches!(outcome, AgentReviewOutcome::Approved { .. }));
+}
+
+#[test]
+fn publishing_a_pending_proposal_rechecks_its_media() {
+    let mut fixture = Fixture::new();
+    settings_store::set_review_required(fixture.database.connection(), false).expect("setting");
+    let submitter = fixture.reviewer.clone();
+    let proposal = proposal_with_restricted_image(&mut fixture, &submitter);
+    let policy = fixture.policy(
+        &fixture.reviewer,
+        &[
+            AgentPermission::Read,
+            AgentPermission::Propose,
+            AgentPermission::Publish,
+        ],
+    );
+    let outcome = publish_pending_proposal_for_user(
+        fixture.database.connection_mut(),
+        &proposal.id,
+        &fixture.reviewer,
+        Some(&policy),
+        Some(&Fixture::identity()),
+    )
+    .expect("publish");
+    assert!(matches!(outcome, PublishProposalOutcome::Pending { .. }));
+}

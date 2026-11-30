@@ -607,10 +607,14 @@ impl AccessPolicy {
         {
             return Ok(false);
         }
-        Ok(scope
+        if !scope
             .subjects
             .iter()
-            .all(|subject| self.effective_role_for_subject(subject) >= Role::Reviewer))
+            .all(|subject| self.effective_role_for_subject(subject) >= Role::Reviewer)
+        {
+            return Ok(false);
+        }
+        self.can_reference_existing_media(connection, &scope)
     }
 
     /// Agent-token review is a separate capability from human review. It never
@@ -644,10 +648,14 @@ impl AccessPolicy {
         {
             return Ok(false);
         }
-        Ok(scope
+        if !scope
             .subjects
             .iter()
-            .all(|subject| self.effective_role_for_subject(subject) >= Role::Reviewer))
+            .all(|subject| self.effective_role_for_subject(subject) >= Role::Reviewer)
+        {
+            return Ok(false);
+        }
+        self.can_reference_existing_media(connection, &scope)
     }
 
     /// Whether the caller may preview a resource online (metadata, anchors,
