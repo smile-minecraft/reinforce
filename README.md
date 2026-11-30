@@ -424,6 +424,72 @@ usage errors (unknown engine or parameter, a source outside `sources/`,
 missing model, no sandbox without `--allow-redirected`, an unreadable or
 oversized PDF).
 
+### TikZ figures
+
+`tikz render` typesets one figure body into an SVG inside the workspace. A body
+is a `tikzpicture`, a `\chemfig` call, a formula or plain text; the preamble is
+not the author's business.
+
+```sh
+cargo run -p reinforce-kit -- tikz install --yes    # prints sources, sizes and licences first
+cargo run -p reinforce-kit -- tikz status
+cargo run -p reinforce-kit -- tikz render figures/membrane.tex   # writes assets/membrane.svg
+cargo run -p reinforce-kit -- tikz render figures/membrane.tex --out assets/fig-01.svg
+```
+
+Every glyph in the SVG is a filled path, so a figure never depends on a font
+installed on the machine that displays it. Text that was pure black becomes
+`currentColor`, which makes the same file readable on a light and on a dark page;
+any other colour is content and is copied unchanged. The root element is
+transparent, and an SVG that still carried a `<text>` element, a font reference
+or an external link is refused rather than written.
+
+Installing downloads the pinned Tectonic 0.17.0 build for this platform (five
+targets, each with its archive size and SHA-256 compiled in) and Noto Sans CJK TC
+Regular (SIL OFL, downloaded from a commit-pinned URL so the bytes cannot change
+under the pin). It then primes the offline bundle: it compiles one fixed sample
+that touches every size and series of the Latin families, the maths fonts at all
+three sizes, the AMS symbols, TikZ, `chemfig` and CJK text, and caches the
+resulting TeX Live resources in `cache/tectonic/`. The install ends by compiling
+that sample again with `--only-cached` inside the offline sandbox, so a primed
+bundle is only recorded when an offline render has actually worked.
+
+Rendering is a two-step pipeline, both steps in an isolated child process:
+Tectonic compiles the wrapped document with `--untrusted` and `--only-cached`,
+and the kit converts the resulting PDF into SVG itself. A body is checked before
+anything runs: it may not read or write a file, run a shell command, load a
+package or change how the document is parsed, and the wrapper additionally
+replaces the user-facing readers (`\input`, `\include`, `\includegraphics`, …)
+for the duration of the body. `\csname` and `\catcode` are refused, so a body
+cannot assemble a blocked command from parts. Anything the check misses still
+runs inside the sandbox, which allows writes only in the run directory and no
+network at all; the deadline stops a body that never terminates together with its
+whole process tree, and a platform without a working sandbox refuses to render
+unless `--allow-redirected` is given (the level is recorded in the cached figure).
+
+The wrapper loads a fixed set of libraries — `arrows.meta`, `arrows.spaced`,
+`angles`, `backgrounds`, `calc`, `chains`, `decorations.markings`,
+`decorations.pathmorphing`, `decorations.pathreplacing`, `fit`, `intersections`,
+`math`, `matrix`, `patterns`, `plotmarks`, `positioning`, `quotes`,
+`shapes.arrows`, `shapes.geometric`, `shapes.misc` — plus `amsmath`, `amssymb`,
+`xcolor`, `chemfig` and `xeCJK` with the pinned CJK font for every size. Latin
+text is set from single OpenType files rather than the default TeX font shapes,
+so `\small` inside a picture does not need one more bundle file per size. Bold
+and italic CJK fall back to the regular face (reported as a warning, because
+there is no second CJK weight): use `\textbf` on Latin text, or a `tikz` node
+style, when the weight matters.
+
+A rendered figure is cached under `cache/tikz/<key>/` with its SVG and a record;
+the key covers the body's SHA-256 and every pinned input that shaped it (engine
+version, target and archive hash, font hash, format version). A second render of
+the same body — even after the engine was removed — is served from the cache
+without starting TeX. `--force` renders again and replaces the entry, and a
+damaged entry (a truncated or rewritten SVG) is discarded instead of served. The
+cache lives in the root and is emptied by `gc`, which also drops the primed
+bundle; run `tikz install --yes` once afterwards to restore it. A body that needs
+a TeX resource outside the primed set fails with a message naming that fact and
+the command that fixes it, never with a silently incomplete figure.
+
 ### Machine candidates
 
 `doctor` detects the OS, architecture, CPU brand and core count, memory and, on

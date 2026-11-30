@@ -34,12 +34,15 @@ pub const ALLOWED_HOSTS: [&str; 4] = [
 const MAX_REDIRECTS: usize = 5;
 
 /// Which hosts a download may reach. The tool list is the narrow one; model
-/// downloads additionally accept Hugging Face and its regional CDN hosts (the
-/// pinned SHA-256 is what actually decides whether the bytes are accepted).
+/// downloads additionally accept Hugging Face and its regional CDN hosts, and
+/// font downloads accept raw.githubusercontent.com, which serves one pinned file
+/// without a release archive (the pinned SHA-256 is what actually decides
+/// whether the bytes are accepted).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Hosts {
     Tools,
     Models,
+    Assets,
 }
 
 /// Transport rules. The secure value is the only one the CLI can construct.
@@ -63,6 +66,16 @@ impl HttpPolicy {
             allow_loopback_http: false,
             timeout: Duration::from_secs(120),
             hosts: Hosts::Tools,
+        }
+    }
+
+    /// Font downloads: the tool hosts plus the raw content host of the
+    /// repository that publishes the font, for a single pinned file.
+    pub fn for_assets() -> Self {
+        Self {
+            allow_loopback_http: false,
+            timeout: Duration::from_secs(600),
+            hosts: Hosts::Assets,
         }
     }
 
@@ -343,6 +356,7 @@ fn check_url(raw: &str, policy: &HttpPolicy) -> Result<Url> {
                 "{} and huggingface.co, *.huggingface.co, hf.co, *.hf.co",
                 ALLOWED_HOSTS.join(", ")
             ),
+            Hosts::Assets => format!("{} and raw.githubusercontent.com", ALLOWED_HOSTS.join(", ")),
         };
         return Err(Error::Environment(format!(
             "{raw} points at `{host}`, which is not on the download allowlist ({list})"
@@ -360,6 +374,7 @@ fn allowed_host(host: &str, hosts: Hosts) -> bool {
     }
     match hosts {
         Hosts::Tools => false,
+        Hosts::Assets => host == "raw.githubusercontent.com",
         Hosts::Models => {
             host == "huggingface.co"
                 || host.ends_with(".huggingface.co")
