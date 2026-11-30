@@ -128,6 +128,21 @@ export function buildUserRequest(form: UserFormState) {
   }
 }
 
+export function validateUserForm(form: UserFormState): string | null {
+  if (!USER_ROLES.includes(form.role)) return 'role'
+  if (
+    form.grants.some(
+      (grant) =>
+        grant.scope_kind !== 'subject_group' ||
+        !grant.scope_id.trim() ||
+        !GRANT_ROLES.includes(grant.role),
+    )
+  ) {
+    return 'grants'
+  }
+  return null
+}
+
 export function findGroupName(
   groups: SubjectGroupOption[],
   id: string,

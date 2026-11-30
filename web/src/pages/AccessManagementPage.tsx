@@ -14,6 +14,7 @@ import {
   deriveAccessRoute,
   toUserForm,
   validateInviteForm,
+  validateUserForm,
 } from '../settings/accessLogic'
 import { useSubjectGroups } from '../api/hooks/useSubjectGroups'
 import {
@@ -143,6 +144,7 @@ function InviteManagement() {
             <button
               type="button"
               className="rf-btn rf-btn-quiet"
+              disabled={groups.length === 0}
               onClick={() =>
                 setForm({
                   ...form,
@@ -156,6 +158,9 @@ function InviteManagement() {
               {t('access.invites.addGrant')}
             </button>
           </div>
+          {groups.length === 0 && (
+            <p className="text-xs text-ink-muted">{t('access.noSubjectGroups')}</p>
+          )}
           {form.grants.length === 0 && (
             <p className="text-xs text-ink-muted">{t('access.invites.noGrants')}</p>
           )}
@@ -265,6 +270,7 @@ function GrantEditor({
         <button
           type="button"
           className="rf-btn rf-btn-quiet"
+          disabled={groups.length === 0}
           onClick={() =>
             onChange([...grants, { scope_kind: 'subject_group', scope_id: groups[0]?.id ?? '', role: 'member' }])
           }
@@ -272,6 +278,9 @@ function GrantEditor({
           {t('access.invites.addGrant')}
         </button>
       </div>
+      {groups.length === 0 && (
+        <p className="text-xs text-ink-muted">{t('access.noSubjectGroups')}</p>
+      )}
       {grants.map((grant, index) => (
         <div key={index} className="flex flex-wrap gap-2">
           <select
@@ -336,6 +345,11 @@ function UserEditor({
 
   async function save() {
     setMessage(null)
+    const invalid = validateUserForm(form)
+    if (invalid) {
+      setMessage({ tone: 'bad', text: t(`access.error.${invalid}`) })
+      return
+    }
     try {
       await updateUser.mutateAsync({ id: user.user_id, body: buildUserRequest(form) })
       setMessage({ tone: 'ok', text: t('access.users.saved') })
@@ -460,7 +474,9 @@ function UserManagement() {
               </button>
             </div>
             {selectedId === user.user_id &&
-              (selectedId && userQuery.data ? (
+              (userQuery.isError ? (
+                <Notice tone="bad">{t('access.error.loadUserFailed')}</Notice>
+              ) : userQuery.data ? (
                 <UserEditor
                   user={userQuery.data}
                   groups={groups}

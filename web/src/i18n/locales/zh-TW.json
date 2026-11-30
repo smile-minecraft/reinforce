@@ -686,6 +686,7 @@
     "deniedSingle": "存取權管理僅在邀請制模式下可用。單人模式沒有帳號需要管理。",
     "deniedAnonymous": "請以擁有者身分登入後管理存取權。",
     "deniedMember": "只有擁有者可以管理存取權。",
+    "noSubjectGroups": "目前沒有科目群組，請先建立再指派授權。",
     "roles": {
       "none": "無存取權",
       "member": "成員",
@@ -752,7 +753,8 @@
       "grants": "每筆授權都需要有效的科目群組與角色。",
       "createInviteFailed": "無法建立邀請碼。",
       "loadInvitesFailed": "無法載入邀請碼。",
-      "loadUsersFailed": "無法載入成員。"
+      "loadUsersFailed": "無法載入成員。",
+      "loadUserFailed": "無法載入這位成員。"
     }
   }
 }

@@ -9,6 +9,7 @@ import {
   toUserForm,
   validateInviteForm,
   validatePasswordForm,
+  validateUserForm,
 } from './accessLogic.ts'
 
 describe('access management permission', () => {
@@ -76,6 +77,19 @@ describe('user form', () => {
       grants: [{ scope_kind: 'subject_group', scope_id: 'g1', role: 'contributor' }],
     })
     assert.deepEqual(buildUserRequest(form).grants, form.grants)
+  })
+
+  it('rejects grants without a subject group before saving', () => {
+    const form = toUserForm({
+      role: 'reviewer',
+      disabled_at: null,
+      grants: [{ scope_kind: 'subject_group', scope_id: 'g1', role: 'member' }],
+    })
+    assert.equal(validateUserForm(form), null)
+    assert.equal(
+      validateUserForm({ ...form, grants: [{ scope_kind: 'subject_group', scope_id: ' ', role: 'member' }] }),
+      'grants',
+    )
   })
 
   it('shows a group name or falls back to its id', () => {

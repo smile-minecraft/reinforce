@@ -686,6 +686,7 @@
     "deniedSingle": "Access management is only available in invite mode. A single-user server has no accounts to manage.",
     "deniedAnonymous": "Sign in as the owner to manage access.",
     "deniedMember": "Only the owner can manage access.",
+    "noSubjectGroups": "No subject groups are available. Create one before assigning grants.",
     "roles": {
       "none": "No access",
       "member": "Member",
@@ -752,7 +753,8 @@
       "grants": "Every grant needs a subject group and a valid role.",
       "createInviteFailed": "Could not create the invite.",
       "loadInvitesFailed": "Could not load invites.",
-      "loadUsersFailed": "Could not load members."
+      "loadUsersFailed": "Could not load members.",
+      "loadUserFailed": "Could not load this member."
     }
   }
 }
