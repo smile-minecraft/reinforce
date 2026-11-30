@@ -8,7 +8,7 @@ use axum::extract::rejection::BytesRejection;
 use axum::extract::{Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::Response;
-use axum::routing::{get, patch, put};
+use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
 use futures_util::StreamExt;
 use reinforce_core::access::AccessPolicy;
@@ -32,7 +32,7 @@ use tokio::fs::File;
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio_util::io::ReaderStream;
 
-use crate::auth::Principal;
+use crate::auth::{MaybeTokenPrincipal, Principal};
 use crate::error::{ApiError, ApiResult, JsonBody, MultipartBody, PathParam, QueryParams};
 use crate::state::AppState;
 
@@ -46,11 +46,12 @@ const MAX_CANVAS_ZOOM: f64 = 4.0;
 const CANVAS_VERSION: u32 = 1;
 
 pub fn router() -> Router<AppState> {
-    Router::new()
+    // Only these read endpoints accept an agent token. Every other content
+    // route below keeps the cookie-only Principal extractor.
+    let reads = Router::new()
         .route("/notes", get(list_notes))
         .route("/notes/{id}", get(get_note))
         .route("/notes/{id}/edges", get(list_note_edges))
-        .route("/notes/{id}/view_settings", put(update_note_view_settings))
         .route("/knowledge_cards", get(list_knowledge_cards))
         .route("/knowledge_cards/{id}", get(get_knowledge_card))
         .route(
@@ -63,26 +64,27 @@ pub fn router() -> Router<AppState> {
         .route("/exam_sets/{id}", get(get_exam_set))
         .route("/question_groups", get(list_question_groups))
         .route("/question_groups/{id}", get(get_question_group))
-        .route(
-            "/subject_groups",
-            get(list_subject_groups).post(create_subject_group),
-        )
-        .route(
-            "/subject_groups/{id}",
-            patch(update_subject_group).delete(delete_subject_group),
-        )
+        .route("/subject_groups", get(list_subject_groups))
         .route("/search", get(search_content))
         .route("/graph/{kind}/{id}/neighbors", get(graph_neighbors))
         .route("/resources/{id}", get(get_resource))
         .route("/resources/{id}/blob", get(stream_blob))
+        .route("/anchors/{id}", get(get_anchor));
+
+    Router::new()
+        .merge(reads)
         .route(
             "/resources/upload",
-            axum::routing::post(upload_resource)
-                // The handler enforces the real per-file cap; this only lifts
-                // axum's 2 MiB default so textbook-sized PDFs can reach it.
-                .layer(axum::extract::DefaultBodyLimit::max(UPLOAD_BODY_LIMIT)),
+            // The handler enforces the real per-file cap; this only lifts
+            // axum's 2 MiB default so textbook-sized PDFs can reach it.
+            post(upload_resource).layer(axum::extract::DefaultBodyLimit::max(UPLOAD_BODY_LIMIT)),
         )
-        .route("/anchors/{id}", get(get_anchor))
+        .route("/notes/{id}/view_settings", put(update_note_view_settings))
+        .route("/subject_groups", post(create_subject_group))
+        .route(
+            "/subject_groups/{id}",
+            patch(update_subject_group).delete(delete_subject_group),
+        )
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -1205,11 +1207,12 @@ impl Drop for TempUpload {
 async fn upload_resource(
     State(state): State<AppState>,
     principal: Principal,
+    MaybeTokenPrincipal(token_principal): MaybeTokenPrincipal,
     MultipartBody(mut multipart): MultipartBody,
 ) -> ApiResult<Json<Resource>> {
-    if !principal.policy.can_submit_any_proposal() {
+    if !principal.policy.can_upload() {
         return Err(ApiError::forbidden(
-            "contributor or owner access is required to upload resources",
+            "contributor access and the upload permission are required to upload resources",
         ));
     }
     let mut fields = UploadFields::default();
@@ -1335,16 +1338,50 @@ async fn upload_resource(
     let target = state.blob_path(sha256.as_str());
     temp.publish(&target).await?;
     let is_owner = principal.policy.is_owner();
+    let policy = principal.policy.clone();
+    let user_id = principal.user_id.clone();
+    let token_id = token_principal
+        .as_ref()
+        .map(|token| token.1.token_id.clone());
     let stored = state
         .with_db(move |database| {
             let connection = database.connection();
-            if !is_owner
-                && let Some(existing) =
-                    content_store::find_resource_by_sha256(connection, resource.sha256.as_str())?
+            let existing =
+                content_store::find_resource_by_sha256(connection, resource.sha256.as_str())?;
+            if let Some(existing) = existing
+                && !is_owner
             {
+                // Re-uploading the same bytes returns the stored row. The hash
+                // must not become a way to read another user's restricted
+                // metadata, so a file the caller cannot open is shared only
+                // when it is an ordinary one.
+                if !policy.can_preview_resource(connection, &existing.id)? {
+                    if existing.sensitivity == reinforce_core::primitives::Sensitivity::Normal
+                        && existing.export_policy == reinforce_core::primitives::ExportPolicy::Allow
+                    {
+                        content_store::record_resource_upload(
+                            connection,
+                            &existing.id,
+                            &user_id,
+                            token_id.as_deref(),
+                            resource.created_at,
+                        )?;
+                        return Ok(existing);
+                    }
+                    return Err(ApiError::conflict(
+                        "a resource with identical content already exists and you cannot access it",
+                    ));
+                }
                 return Ok(existing);
             }
             let id = content_store::store_resource(connection, &resource)?;
+            content_store::record_resource_upload(
+                connection,
+                &id,
+                &user_id,
+                token_id.as_deref(),
+                resource.created_at,
+            )?;
             content_store::get_resource(connection, &id)?
                 .ok_or_else(|| ApiError::not_found("resource"))
         })

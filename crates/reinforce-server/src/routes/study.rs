@@ -741,6 +741,9 @@ async fn weakness_report(
     QueryParams(query): QueryParams<WeaknessQuery>,
     principal: Principal,
 ) -> ApiResult<Json<WeaknessReport>> {
+    if !principal.policy.can_use_study() {
+        return Err(ApiError::forbidden("agent token lacks study permission"));
+    }
     check_scope(query.user_id.as_ref(), &principal)?;
     let user_id = principal.user_id;
     let policy = principal.policy;

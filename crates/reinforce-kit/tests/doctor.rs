@@ -1,0 +1,475 @@
+//! Doctor: deterministic decisions from recorded facts, and detection that
+//! reports no identity or environment data.
+
+mod support;
+
+use std::fs;
+use std::path::Path;
+
+use serde_json::{Value, json};
+use support::*;
+
+const GIB: u64 = 1024 * 1024 * 1024;
+
+fn write_facts(directory: &Path, facts: &Value) -> std::path::PathBuf {
+    let file = directory.join("facts.json");
+    fs::write(
+        &file,
+        serde_json::to_string_pretty(facts).expect("facts are JSON"),
+    )
+    .expect("write facts");
+    file
+}
+
+fn doctor_from_facts(directory: &Path, facts: &Value) -> Value {
+    let config = directory.join("config.toml");
+    let file = write_facts(directory, facts);
+    let output = run_kit(
+        &config,
+        directory,
+        &[
+            "doctor",
+            "--facts",
+            file.to_str().expect("facts path"),
+            "--json",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(0), "doctor: {output:?}");
+    stdout_json(&output)
+}
+
+/// A root whose filesystem was probed. `engines_usable` decides whether the
+/// root can host engines at all.
+fn root_facts(path: &str, available: u64, engines_usable: bool) -> Value {
+    let mut filesystem = json!({
+        "symlink": "supported",
+        "hardlink": "supported",
+        "exec_permission": "supported",
+        "case_sensitive": true,
+        "engines_usable": engines_usable,
+        "runtimes_usable": engines_usable,
+        "note": null
+    });
+    if !engines_usable {
+        filesystem["note"] = json!(
+            "engines/ and runtimes/ cannot live on this filesystem: symbolic links are not supported. models/, workspaces/ and cache/ still work."
+        );
+    }
+    json!({
+        "path": path,
+        "root_id": "019b76da-a800-7236-9870-03d5e6dcb9e2",
+        "available_bytes": available,
+        "problem": null,
+        "filesystem": filesystem
+    })
+}
+
+fn candidate<'a>(json: &'a Value, engine: &str) -> &'a Value {
+    json["candidates"]
+        .as_array()
+        .expect("candidates")
+        .iter()
+        .find(|candidate| candidate["engine"] == engine)
+        .unwrap_or_else(|| panic!("candidate {engine} missing from {json}"))
+}
+
+fn reasons(json: &Value, engine: &str) -> String {
+    candidate(json, engine)["reasons"]
+        .as_array()
+        .expect("reasons")
+        .iter()
+        .map(|reason| reason.as_str().unwrap_or_default())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn assert_candidate_order(json: &Value) {
+    let candidates = json["candidates"].as_array().expect("candidates");
+    let engines: Vec<&str> = candidates
+        .iter()
+        .map(|candidate| candidate["engine"].as_str().expect("engine"))
+        .collect();
+    assert_eq!(
+        engines,
+        [
+            "text-layer",
+            "mineru",
+            "docling",
+            "marker",
+            "paddleocr-vl",
+            "glm-ocr"
+        ],
+        "candidate order is fixed"
+    );
+    for engine in ["text-layer", "docling", "marker", "paddleocr-vl", "glm-ocr"] {
+        assert_eq!(
+            candidate(json, engine)["tier"],
+            "possible",
+            "{engine} is listed as possible, not unavailable because it is unimplemented"
+        );
+    }
+    assert!(
+        candidates
+            .iter()
+            .all(|candidate| candidate["implemented"] == false),
+        "this build has no parse or install command yet: {json}"
+    );
+    assert!(
+        candidates
+            .iter()
+            .all(|candidate| !candidate["reasons"].as_array().expect("reasons").is_empty()),
+        "every candidate explains its tier: {json}"
+    );
+}
+
+#[test]
+fn apple_silicon_with_enough_memory_recommends_mineru() {
+    let directory = tempdir("doctor-apple");
+    let facts = json!({
+        "os": "macos",
+        "os_version": "15.6",
+        "arch": "aarch64",
+        "cpu": "Apple M4 Pro",
+        "cpu_cores": 14,
+        "memory_bytes": 64u64 * GIB,
+        "gpu": { "vendor": "apple", "name": null, "metal": true },
+        "root": root_facts("/Volumes/Study", 500 * GIB, true)
+    });
+    let json = doctor_from_facts(directory.path(), &facts);
+    assert_candidate_order(&json);
+    assert_eq!(candidate(&json, "mineru")["tier"], "recommended");
+    assert_eq!(candidate(&json, "text-layer")["tier"], "possible");
+    assert_eq!(json["facts"]["os"], "macos");
+    assert_eq!(json["facts"]["gpu"]["vendor"], "apple");
+    assert_eq!(json["facts"]["gpu"]["metal"], true);
+    assert_eq!(json["facts"]["memory_bytes"], 64u64 * GIB);
+}
+
+#[test]
+fn a_small_machine_without_a_gpu_keeps_mineru_possible() {
+    let directory = tempdir("doctor-small");
+    let facts = json!({
+        "os": "linux",
+        "arch": "x86_64",
+        "memory_bytes": 8u64 * GIB,
+        "root": root_facts("/mnt/study", 4 * GIB, true)
+    });
+    let json = doctor_from_facts(directory.path(), &facts);
+    assert_candidate_order(&json);
+    assert_eq!(candidate(&json, "mineru")["tier"], "possible");
+    let text = reasons(&json, "mineru");
+    assert!(text.contains("RAM"), "memory reason missing: {text}");
+    assert!(text.contains("free space"), "disk reason missing: {text}");
+    assert_eq!(json["facts"]["gpu"]["vendor"], Value::Null);
+}
+
+#[test]
+fn an_nvidia_gpu_with_enough_resources_recommends_mineru() {
+    let directory = tempdir("doctor-nvidia");
+    let facts = json!({
+        "os": "linux",
+        "arch": "x86_64",
+        "memory_bytes": 32u64 * GIB,
+        "gpu": {
+            "vendor": "nvidia",
+            "name": "NVIDIA GeForce RTX 4090",
+            "metal": null
+        },
+        "root": root_facts("/mnt/study", 1000 * GIB, true)
+    });
+    let json = doctor_from_facts(directory.path(), &facts);
+    assert_eq!(candidate(&json, "mineru")["tier"], "recommended");
+    assert_eq!(json["facts"]["gpu"]["vendor"], "nvidia");
+    assert_eq!(json["facts"]["gpu"]["name"], "NVIDIA GeForce RTX 4090");
+    assert_eq!(json["facts"]["gpu"]["metal"], Value::Null);
+}
+
+#[test]
+fn unknown_values_never_become_recommendations() {
+    let directory = tempdir("doctor-null");
+    let facts = json!({
+        "os": "linux",
+        "os_version": null,
+        "arch": "x86_64",
+        "cpu": null,
+        "cpu_cores": null,
+        "memory_bytes": null,
+        "gpu": { "vendor": null, "name": null, "metal": null },
+        "root": null
+    });
+    let json = doctor_from_facts(directory.path(), &facts);
+    assert_candidate_order(&json);
+    assert_eq!(candidate(&json, "mineru")["tier"], "possible");
+    assert_eq!(candidate(&json, "text-layer")["tier"], "possible");
+    let text = reasons(&json, "mineru");
+    assert!(text.contains("memory size could not be detected"), "{text}");
+    assert!(text.contains("no root directory is configured"), "{text}");
+    assert_eq!(json["facts"]["memory_bytes"], Value::Null);
+    assert_eq!(json["facts"]["root"], Value::Null);
+}
+
+#[test]
+fn a_filesystem_that_cannot_host_engines_makes_mineru_unavailable() {
+    let directory = tempdir("doctor-filesystem");
+    let facts = json!({
+        "os": "linux",
+        "arch": "x86_64",
+        "memory_bytes": 64u64 * GIB,
+        "root": root_facts("/mnt/exfat", 500 * GIB, false)
+    });
+    let json = doctor_from_facts(directory.path(), &facts);
+    let mineru = candidate(&json, "mineru");
+    assert_eq!(
+        mineru["tier"], "unavailable",
+        "a filesystem that cannot host engines blocks MinerU: {json}"
+    );
+    let text = reasons(&json, "mineru");
+    assert!(text.contains("cannot live on this filesystem"), "{text}");
+    // The unimplemented engines stay possible; the tier is about the machine.
+    assert_eq!(candidate(&json, "docling")["tier"], "possible");
+}
+
+#[test]
+fn an_unusable_or_unknown_root_keeps_mineru_possible_with_reasons() {
+    let directory = tempdir("doctor-root-state");
+    let facts = json!({
+        "os": "linux",
+        "arch": "x86_64",
+        "memory_bytes": 64u64 * GIB,
+        "root": {
+            "path": "/absent",
+            "available_bytes": null,
+            "problem": "root directory /absent is not available: No such file or directory",
+            "filesystem": null
+        }
+    });
+    let json = doctor_from_facts(directory.path(), &facts);
+    let mineru = candidate(&json, "mineru");
+    assert_eq!(mineru["tier"], "possible");
+    let text = reasons(&json, "mineru");
+    assert!(text.contains("not usable"), "{text}");
+    assert!(text.contains("filesystem capabilities"), "{text}");
+
+    // A root with readable facts but no filesystem report is still possible.
+    let directory = tempdir("doctor-filesystem-unknown");
+    let facts = json!({
+        "os": "linux",
+        "arch": "x86_64",
+        "memory_bytes": 64u64 * GIB,
+        "root": { "path": "/mnt/study", "available_bytes": 500u64 * GIB }
+    });
+    let json = doctor_from_facts(directory.path(), &facts);
+    assert_eq!(candidate(&json, "mineru")["tier"], "possible");
+    assert!(
+        reasons(&json, "mineru").contains("filesystem capabilities"),
+        "{json}"
+    );
+}
+
+#[test]
+fn human_output_marks_every_candidate_as_not_implemented() {
+    let directory = tempdir("doctor-human");
+    let config = directory.path().join("config.toml");
+    let facts = json!({
+        "os": "linux",
+        "arch": "x86_64",
+        "memory_bytes": 64u64 * GIB,
+        "root": root_facts("/mnt/study", 500 * GIB, true)
+    });
+    let file = write_facts(directory.path(), &facts);
+    let output = run_kit(
+        &config,
+        directory.path(),
+        &["doctor", "--facts", file.to_str().expect("facts path")],
+    );
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let stderr = String::from_utf8(output.stderr).expect("UTF-8");
+    assert!(stderr.contains("candidates:"), "{stderr}");
+    for line in stderr.lines().filter(|line| {
+        line.starts_with("  text-layer")
+            || line.starts_with("  mineru")
+            || line.starts_with("  docling")
+            || line.starts_with("  marker")
+            || line.starts_with("  paddleocr-vl")
+            || line.starts_with("  glm-ocr")
+    }) {
+        assert!(
+            line.contains("(not implemented yet)"),
+            "every candidate carries the marker: {line}"
+        );
+    }
+}
+
+#[test]
+fn the_same_facts_produce_byte_identical_output() {
+    let directory = tempdir("doctor-determinism");
+    let facts = json!({
+        "os": "windows",
+        "os_version": "11",
+        "arch": "x86_64",
+        "cpu": "AMD Ryzen 9",
+        "cpu_cores": 16,
+        "memory_bytes": 64u64 * GIB,
+        "gpu": { "vendor": null, "name": null, "metal": null },
+        "root": root_facts("D:\\library", 900 * GIB, true)
+    });
+    let file = write_facts(directory.path(), &facts);
+    let config = directory.path().join("config.toml");
+    let args = [
+        "doctor",
+        "--facts",
+        file.to_str().expect("facts path"),
+        "--json",
+    ];
+    let first = run_kit(&config, directory.path(), &args);
+    let second = run_kit(&config, directory.path(), &args);
+    assert_eq!(first.status.code(), Some(0));
+    assert_eq!(second.status.code(), Some(0));
+    assert_eq!(
+        first.stdout, second.stdout,
+        "doctor must be a pure function of the facts"
+    );
+}
+
+#[test]
+fn malformed_facts_files_are_rejected() {
+    let directory = tempdir("doctor-bad-facts");
+    let config = directory.path().join("config.toml");
+    let missing = directory.path().join("absent.json");
+    let output = run_kit(
+        &config,
+        directory.path(),
+        &[
+            "doctor",
+            "--facts",
+            missing.to_str().expect("path"),
+            "--json",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+
+    let unknown = write_facts(
+        directory.path(),
+        &json!({ "os": "linux", "arch": "x86_64", "made_up_field": 1 }),
+    );
+    let output = run_kit(
+        &config,
+        directory.path(),
+        &[
+            "doctor",
+            "--facts",
+            unknown.to_str().expect("path"),
+            "--json",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    let json = stdout_json(&output);
+    assert_eq!(json["ok"], false);
+    assert!(
+        json["errors"][0]["message"]
+            .as_str()
+            .expect("message")
+            .contains("unknown field"),
+        "{json}"
+    );
+}
+
+#[test]
+fn detection_does_not_print_identity_or_environment() {
+    let directory = tempdir("doctor-identity");
+    let config = directory.path().join("missing-config.toml");
+    let output = run_kit(&config, directory.path(), &["doctor", "--json"]);
+    assert_eq!(output.status.code(), Some(0), "doctor: {output:?}");
+    let text = String::from_utf8(output.stdout.clone()).expect("JSON is UTF-8");
+    let json: Value = serde_json::from_str(&text).expect("one JSON object");
+    assert!(json["facts"]["os"].as_str().expect("os").len() >= 2);
+    assert!(json["facts"]["arch"].as_str().expect("arch").len() >= 2);
+    assert_eq!(json["facts"]["root"], Value::Null);
+    assert_eq!(json["candidates"].as_array().expect("candidates").len(), 6);
+
+    for name in ["HOME", "USER", "USERNAME", "HOSTNAME", "COMPUTERNAME"] {
+        if let Ok(value) = std::env::var(name) {
+            if value.len() >= 3 {
+                assert!(
+                    !text.contains(&value),
+                    "{name} leaked into the doctor output"
+                );
+            }
+        }
+    }
+    if let Ok(output) = std::process::Command::new("hostname").output() {
+        if let Ok(name) = String::from_utf8(output.stdout) {
+            let name = name.trim();
+            if name.len() >= 3 {
+                assert!(
+                    !text.contains(name),
+                    "the host name leaked into the doctor output"
+                );
+            }
+        }
+    }
+    assert!(
+        !text.contains(directory.path().to_str().expect("path")) && !text.contains("config.toml"),
+        "doctor must not print the settings path: {text}"
+    );
+}
+
+#[test]
+fn detection_reports_the_active_root_and_free_space() {
+    let directory = tempdir("doctor-root");
+    let config = directory.path().join("config.toml");
+    let root = directory.path().join("root dir 根目錄");
+    init_root(&config, directory.path(), &root);
+
+    let output = run_kit(&config, directory.path(), &["doctor", "--json"]);
+    assert_eq!(output.status.code(), Some(0), "doctor: {output:?}");
+    let json = stdout_json(&output);
+    assert_candidate_order(&json);
+    let facts_root = &json["facts"]["root"];
+    assert_eq!(
+        facts_root["path"],
+        reinforce_kit::platform::canonicalize(&root)
+            .expect("canonical root")
+            .display()
+            .to_string()
+    );
+    assert!(facts_root["available_bytes"].as_u64().expect("free space") > 0);
+    assert_eq!(facts_root["problem"], Value::Null);
+    assert_eq!(facts_root["root_id"].as_str().expect("root id").len(), 36);
+    assert!(
+        facts_root["filesystem"]["engines_usable"].is_boolean(),
+        "the decision input carries the measured filesystem: {json}"
+    );
+    assert!(json["facts"]["memory_bytes"].as_u64().expect("memory") > 0);
+    assert!(!json["facts"]["cpu"].as_str().expect("cpu").is_empty());
+    assert!(json["facts"]["cpu_cores"].as_u64().expect("cores") >= 1);
+
+    // Detection probes the filesystem and still leaves the layout untouched.
+    assert_eq!(
+        fs::read_dir(&root).expect("root").count(),
+        9,
+        "eight sections plus the manifest"
+    );
+
+    // Feeding the recorded facts back reproduces the same candidates.
+    let facts_file = directory.path().join("recorded-facts.json");
+    fs::write(
+        &facts_file,
+        serde_json::to_string(&json["facts"]).expect("encode facts"),
+    )
+    .expect("write facts");
+    let replay = run_kit(
+        &config,
+        directory.path(),
+        &[
+            "doctor",
+            "--facts",
+            facts_file.to_str().expect("facts path"),
+            "--json",
+        ],
+    );
+    assert_eq!(replay.status.code(), Some(0), "replay: {replay:?}");
+    let replay = stdout_json(&replay);
+    assert_eq!(replay["facts"], json["facts"]);
+    assert_eq!(replay["candidates"], json["candidates"]);
+}
