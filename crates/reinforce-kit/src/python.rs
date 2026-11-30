@@ -286,8 +286,9 @@ fn build(
     let _guard = StagingGuard {
         path: staging.clone(),
     };
+    // The lock copy is written after `uv venv`, which refuses a non-empty
+    // target directory.
     let lock_path = staging.join(LOCK_COPY);
-    fs::write(&lock_path, lock).map_err(|error| Error::io(lock_path.display(), error))?;
 
     // Installing downloads wheels from PyPI, so it is the one command that
     // runs without the offline sandbox; the environment is still cleared and
@@ -321,6 +322,7 @@ fn build(
     )?;
     require_success(&venv, "uv venv")?;
 
+    fs::write(&lock_path, lock).map_err(|error| Error::io(lock_path.display(), error))?;
     let interpreter = staging.join(python_path());
     if !interpreter.is_file() {
         return Err(Error::Environment(format!(
