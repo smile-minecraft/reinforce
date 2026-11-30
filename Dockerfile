@@ -16,15 +16,10 @@ WORKDIR /app
 
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
-COPY plugins ./plugins
 COPY fixtures ./fixtures
 COPY --from=web-builder /app/web/dist ./web/dist
 
-RUN cargo build --release --locked \
-    -p reinforce-server \
-    -p reinforce-plugin-mineru \
-    -p reinforce-plugin-tikz \
-    -p reinforce-plugin-acp
+RUN cargo build --release --locked -p reinforce-server
 
 FROM debian:bookworm-slim AS runtime
 
@@ -37,9 +32,6 @@ RUN apt-get update \
     && chown -R reinforce:reinforce /data
 
 COPY --from=rust-builder /app/target/release/reinforce /usr/local/bin/reinforce
-COPY --from=rust-builder /app/target/release/reinforce-plugin-mineru /usr/local/bin/reinforce-plugin-mineru
-COPY --from=rust-builder /app/target/release/reinforce-plugin-tikz /usr/local/bin/reinforce-plugin-tikz
-COPY --from=rust-builder /app/target/release/reinforce-plugin-acp /usr/local/bin/reinforce-plugin-acp
 
 ENV REINFORCE_HOST=0.0.0.0 \
     REINFORCE_PORT=2486 \

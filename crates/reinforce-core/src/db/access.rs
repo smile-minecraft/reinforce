@@ -140,8 +140,7 @@ impl AccessPolicy {
         self.base_role == Role::Owner
     }
 
-    /// System administration: managing users, invites, plugins, and global
-    /// settings.
+    /// System administration: managing users, invites and global settings.
     pub fn can_manage_system(&self) -> bool {
         self.is_owner()
     }

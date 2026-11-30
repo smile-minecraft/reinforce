@@ -165,7 +165,6 @@ impl Env {
             fonts: dir.0.join("fonts"),
             auth: AuthMode::Invite,
             demo: false,
-            plugins: None,
         };
         let state = AppState::open(&config).await.expect("open state");
         let app = reinforce_server::app(state.clone());
@@ -1363,7 +1362,6 @@ async fn single_mode_ignores_a_leftover_bearer_header() {
         fonts: dir.0.join("fonts"),
         auth: AuthMode::Single,
         demo: false,
-        plugins: None,
     })
     .await
     .expect("open state");

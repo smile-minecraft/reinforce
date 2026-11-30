@@ -9,7 +9,6 @@ mod bundle_schema;
 mod export;
 mod import;
 mod mcp;
-mod plugins;
 mod proposal_operations;
 mod rbac;
 mod review_policy;
