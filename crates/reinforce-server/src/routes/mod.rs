@@ -9,9 +9,10 @@ use crate::embed;
 use crate::error::ApiError;
 use crate::state::AppState;
 
-mod auth;
+pub mod auth;
 mod content;
 mod export;
+pub mod oauth;
 mod proposals;
 mod settings;
 mod study;
@@ -29,10 +30,12 @@ pub fn router() -> Router<AppState> {
         .merge(study::router())
         .merge(sync::router())
         .merge(uploads::router())
+        .merge(oauth::api_router())
         .fallback(api_not_found);
 
     Router::new()
         .nest("/api", api)
+        .merge(oauth::public_router())
         .fallback(static_fallback)
         .layer(TraceLayer::new_for_http())
 }

@@ -1,4 +1,4 @@
-pub const SCHEMA_VERSION: u32 = 8;
+pub const SCHEMA_VERSION: u32 = 9;
 
 pub const SCHEMA: &str = r#"
 -- Content Store: shared, source-grounded entities.
@@ -295,6 +295,78 @@ CREATE TABLE IF NOT EXISTS agent_tokens (
 );
 
 CREATE INDEX IF NOT EXISTS agent_tokens_user ON agent_tokens (user_id);
+
+-- MCP OAuth 2.1. A client is either pre-registered by the owner (static) or
+-- registered through RFC 7591 dynamic client registration; both end up in the
+-- same table so one authorization path serves every client. The client secret,
+-- the authorization code and both token kinds are stored as SHA-256 hashes
+-- only, exactly like agent tokens and sessions.
+CREATE TABLE IF NOT EXISTS oauth_clients (
+    client_id TEXT PRIMARY KEY,
+    client_secret_hash TEXT,
+    name TEXT NOT NULL,
+    redirect_uris_json TEXT NOT NULL DEFAULT '[]',
+    is_dynamic INTEGER NOT NULL CHECK (is_dynamic IN (0,1)),
+    is_confidential INTEGER NOT NULL CHECK (is_confidential IN (0,1)),
+    created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL,
+    CHECK (is_confidential = 0 OR client_secret_hash IS NOT NULL)
+);
+
+CREATE INDEX IF NOT EXISTS oauth_clients_created ON oauth_clients (created_at);
+
+-- One row per (user, client) consent. A grant carries the permission set and
+-- the optional subject-group cap the user approved, so every access token
+-- resolves through the same `AccessPolicy` an agent token uses.
+CREATE TABLE IF NOT EXISTS oauth_grants (
+    id TEXT PRIMARY KEY,
+    client_id TEXT NOT NULL REFERENCES oauth_clients(client_id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    permissions_json TEXT NOT NULL,
+    subject_group_id TEXT REFERENCES subject_groups(id) ON DELETE SET NULL,
+    resource TEXT,
+    created_at TEXT NOT NULL,
+    last_used_at TEXT,
+    revoked_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS oauth_grants_user ON oauth_grants (user_id, created_at);
+CREATE INDEX IF NOT EXISTS oauth_grants_client ON oauth_grants (client_id);
+
+-- A single-use, 60-second authorization code. Consuming it deletes the row, so
+-- a replayed code can never mint a second grant, and the PKCE challenge that
+-- protects the exchange travels with the code.
+CREATE TABLE IF NOT EXISTS oauth_auth_codes (
+    code_hash TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    client_id TEXT NOT NULL REFERENCES oauth_clients(client_id) ON DELETE CASCADE,
+    redirect_uri TEXT NOT NULL,
+    permissions_json TEXT NOT NULL,
+    subject_group_id TEXT REFERENCES subject_groups(id) ON DELETE SET NULL,
+    resource TEXT,
+    code_challenge TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS oauth_auth_codes_expiry ON oauth_auth_codes (expires_at);
+
+-- Issued access and refresh tokens, hashed. A refresh token is rotated by
+-- stamping `rotated_at`; presenting one that is already stamped revokes the
+-- whole grant, which is how a stolen refresh token is contained.
+CREATE TABLE IF NOT EXISTS oauth_tokens (
+    token_hash TEXT PRIMARY KEY,
+    grant_id TEXT NOT NULL REFERENCES oauth_grants(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('access','refresh')),
+    scope TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    rotated_at TEXT,
+    revoked_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS oauth_tokens_grant ON oauth_tokens (grant_id);
+CREATE INDEX IF NOT EXISTS oauth_tokens_expiry ON oauth_tokens (expires_at);
 
 CREATE TABLE IF NOT EXISTS attempt_logs (
     id TEXT PRIMARY KEY,

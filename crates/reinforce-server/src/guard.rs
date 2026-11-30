@@ -8,12 +8,13 @@
 //! CLI or an MCP bridge send no `Origin` and are unaffected.
 
 use axum::extract::{Request, State};
-use axum::http::{Method, header};
+use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 
 use crate::config::AuthMode;
 use crate::error::ApiError;
+use crate::routes::oauth::MCP_PATH;
 use crate::state::AppState;
 
 /// Hostname part of a `host[:port]` authority, keeping IPv6 brackets.
@@ -56,9 +57,59 @@ fn is_unsafe(method: &Method) -> bool {
     !matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS)
 }
 
+/// Endpoints a foreign origin may call.
+///
+/// The OAuth token, registration, revocation and discovery endpoints are
+/// authenticated by client credentials, PKCE and bearer tokens rather than
+/// cookies, so letting another origin reach them cannot borrow a user's
+/// session. `POST /oauth/authorize` and every `/api/*` route stay off this list:
+/// they spend the session cookie, so they keep the strict same-origin rule.
+fn allows_cross_origin(path: &str, auth_mode: AuthMode) -> bool {
+    // Single-auth mode has no login wall, so `/mcp` there accepts any caller as
+    // the owner. Exposing it to another origin would let any web page drive the
+    // local owner's MCP server, so the exemption applies to invite mode only.
+    if path == MCP_PATH && auth_mode != AuthMode::Invite {
+        return false;
+    }
+    matches!(
+        path,
+        "/oauth/token" | "/oauth/register" | "/oauth/revoke" | MCP_PATH
+    ) || path.starts_with("/.well-known/")
+}
+
+const CORS_ALLOW_HEADERS: &str =
+    "authorization, content-type, mcp-protocol-version, mcp-session-id, last-event-id";
+const CORS_EXPOSE_HEADERS: &str = "mcp-session-id, mcp-protocol-version";
+
+/// Answers a CORS preflight without routing it: the OAuth endpoints only accept
+/// POST, so the framework would otherwise reject the browser's OPTIONS probe.
+fn preflight_response() -> Response {
+    (
+        StatusCode::NO_CONTENT,
+        [
+            (header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"),
+            (header::ACCESS_CONTROL_ALLOW_METHODS, "GET, POST, OPTIONS"),
+            (header::ACCESS_CONTROL_ALLOW_HEADERS, CORS_ALLOW_HEADERS),
+            (header::ACCESS_CONTROL_MAX_AGE, "600"),
+        ],
+    )
+        .into_response()
+}
+
+fn apply_cors_headers(headers: &mut HeaderMap) {
+    let attributes = [
+        (header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"),
+        (header::ACCESS_CONTROL_EXPOSE_HEADERS, CORS_EXPOSE_HEADERS),
+    ];
+    for (name, value) in attributes {
+        headers.insert(name, header::HeaderValue::from_static(value));
+    }
+}
+
 pub async fn check_origin(State(state): State<AppState>, request: Request, next: Next) -> Response {
     let host_value = request.headers().get(header::HOST).cloned();
     let host = host_value.as_ref().and_then(|value| value.to_str().ok());
+    let cors_allowed = allows_cross_origin(request.uri().path(), state.auth_mode);
 
     if state.auth_mode == AuthMode::Single {
         match host {
@@ -70,7 +121,11 @@ pub async fn check_origin(State(state): State<AppState>, request: Request, next:
         }
     }
 
-    if is_unsafe(request.method()) {
+    if cors_allowed && request.method() == Method::OPTIONS {
+        return preflight_response();
+    }
+
+    if is_unsafe(request.method()) && !cors_allowed {
         if let Some(origin) = request.headers().get(header::ORIGIN) {
             let same_origin = origin
                 .to_str()
@@ -85,7 +140,11 @@ pub async fn check_origin(State(state): State<AppState>, request: Request, next:
         }
     }
 
-    next.run(request).await
+    let mut response = next.run(request).await;
+    if cors_allowed {
+        apply_cors_headers(response.headers_mut());
+    }
+    response
 }
 
 #[cfg(test)]
@@ -125,5 +184,35 @@ mod tests {
             Some("localhost:3000")
         );
         assert_eq!(origin_authority("null"), None);
+    }
+
+    #[test]
+    fn only_token_facing_endpoints_accept_another_origin() {
+        for path in [
+            "/oauth/token",
+            "/oauth/register",
+            "/oauth/revoke",
+            "/.well-known/oauth-authorization-server",
+            "/.well-known/oauth-protected-resource/mcp",
+        ] {
+            assert!(allows_cross_origin(path, AuthMode::Invite), "{path}");
+            assert!(allows_cross_origin(path, AuthMode::Single), "{path}");
+        }
+        // The consent POST and the admin API spend the session cookie.
+        for path in [
+            "/oauth/authorize",
+            "/api/oauth/authorize/context",
+            "/api/oauth/grants",
+            "/api/auth/login",
+            "/login",
+            "/oauth/consent",
+        ] {
+            assert!(!allows_cross_origin(path, AuthMode::Invite), "{path}");
+            assert!(!allows_cross_origin(path, AuthMode::Single), "{path}");
+        }
+        // `/mcp` needs a bearer token in invite mode; in single mode it is the
+        // unauthenticated owner, so a foreign origin must stay out.
+        assert!(allows_cross_origin("/mcp", AuthMode::Invite));
+        assert!(!allows_cross_origin("/mcp", AuthMode::Single));
     }
 }
