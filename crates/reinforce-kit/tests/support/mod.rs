@@ -844,6 +844,51 @@ pub fn tar_gz(files: &[(&str, &[u8])]) -> Vec<u8> {
         .expect("finish gzip")
 }
 
+/// A hand-written one-page PDF with one black stroke and one red fill.
+///
+/// The fixtures in this repository are made from scratch: this is a PDF built
+/// here, byte by byte, with a real cross-reference table, so the converter has
+/// something genuine to read without shipping a document from anywhere else.
+pub fn fixture_pdf() -> Vec<u8> {
+    let content = b"0 0 0 RG 2 w 10 50 m 190 50 l S\n1 0 0 rg 20 20 40 20 re f\n";
+    let objects: [Vec<u8>; 4] = [
+        b"<</Type/Catalog/Pages 2 0 R>>".to_vec(),
+        b"<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 200 100]>>".to_vec(),
+        b"<</Type/Page/Parent 2 0 R/Resources<<>>/Contents 4 0 R>>".to_vec(),
+        [
+            b"<</Length ".as_slice(),
+            content.len().to_string().as_bytes(),
+            b">>\nstream\n".as_slice(),
+            content,
+            b"endstream".as_slice(),
+        ]
+        .concat(),
+    ];
+    let mut out: Vec<u8> = b"%PDF-1.4\n".to_vec();
+    let mut offsets = Vec::new();
+    for (index, body) in objects.iter().enumerate() {
+        offsets.push(out.len());
+        out.extend_from_slice(format!("{} 0 obj\n", index + 1).as_bytes());
+        out.extend_from_slice(body);
+        out.extend_from_slice(b"\nendobj\n");
+    }
+    let xref_at = out.len();
+    out.extend_from_slice(
+        format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes(),
+    );
+    for offset in offsets {
+        out.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    out.extend_from_slice(
+        format!(
+            "trailer\n<</Size {}/Root 1 0 R>>\nstartxref\n{xref_at}\n%%EOF\n",
+            objects.len() + 1
+        )
+        .as_bytes(),
+    );
+    out
+}
+
 pub fn sha256_hex(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();

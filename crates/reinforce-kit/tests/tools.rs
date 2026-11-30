@@ -298,8 +298,12 @@ fn list_reports_missing_and_installed_tools() {
     let (_directory, root, _server, download) = fixture("tool-list");
     let uv = tool::find("uv").expect("uv is pinned");
     let states = tool::list(&root);
-    assert_eq!(states.len(), 1);
-    assert!(!states[0].installed);
+    assert_eq!(states.len(), tool::TOOLS.len());
+    let state = states
+        .iter()
+        .find(|state| state.tool == "uv")
+        .expect("uv is listed");
+    assert!(!state.installed);
     tool::install_from(
         &root,
         uv,
@@ -309,9 +313,13 @@ fn list_reports_missing_and_installed_tools() {
     )
     .expect("install");
     let states = tool::list(&root);
-    assert!(states[0].installed);
-    assert!(states[0].verified);
-    assert_eq!(states[0].target.as_deref(), Some("test-target"));
+    let state = states
+        .iter()
+        .find(|state| state.tool == "uv")
+        .expect("uv is listed");
+    assert!(state.installed);
+    assert!(state.verified);
+    assert_eq!(state.target.as_deref(), Some("test-target"));
 }
 
 #[test]
@@ -321,6 +329,19 @@ fn the_manifest_covers_the_documented_platforms() {
     assert_eq!(uv.name, "uv");
     assert_eq!(uv.version, "0.13.10");
     assert_eq!(uv.sources.len(), 5);
+    let tectonic = tool::find("tectonic").expect("tectonic is pinned");
+    assert_eq!(tectonic.version, "0.17.0");
+    assert_eq!(tectonic.sources.len(), 5);
+    for source in tectonic.sources {
+        // Tectonic publishes a Musl build where no glibc build exists; either
+        // way the artifact must be a small, hash-pinned archive.
+        assert!(
+            source.archive.starts_with("tectonic-0.17.0-"),
+            "{}",
+            source.archive
+        );
+        assert!(source.size < 32 * 1024 * 1024, "{}", source.archive);
+    }
     assert!(tool::current_target().is_some());
 }
 

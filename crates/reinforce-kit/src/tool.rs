@@ -90,22 +90,77 @@ const UV_SOURCES: [PlatformSource; 5] = [
     },
 ];
 
-/// The compiled-in manifest, in display order.
-pub const TOOLS: [Tool; 1] = [Tool {
-    name: "uv",
-    version: "0.13.10",
-    summary: "Python package and environment manager used to build engines",
-    homepage: "https://github.com/astral-sh/uv",
-    releases: "https://github.com/astral-sh/uv/releases/tag/0.13.10",
-    license: "MIT OR Apache-2.0",
-    license_url: "https://github.com/astral-sh/uv#license",
-    sources: &UV_SOURCES,
-}];
+const TECTONIC_SOURCES: [PlatformSource; 5] = [
+    PlatformSource {
+        target: "aarch64-apple-darwin",
+        archive: "tectonic-0.17.0-aarch64-apple-darwin.tar.gz",
+        url: "https://github.com/tectonic-typesetting/tectonic/releases/download/tectonic%400.17.0/tectonic-0.17.0-aarch64-apple-darwin.tar.gz",
+        sha256: "a3f1cac7c5678f01661a92212f58480ae3b0634115d880dbc59e2953ded45667",
+        size: 21704674,
+    },
+    PlatformSource {
+        target: "x86_64-apple-darwin",
+        archive: "tectonic-0.17.0-x86_64-apple-darwin.tar.gz",
+        url: "https://github.com/tectonic-typesetting/tectonic/releases/download/tectonic%400.17.0/tectonic-0.17.0-x86_64-apple-darwin.tar.gz",
+        sha256: "7c90ef5b6ddb1eb1937e4337add5237b79338e4b9676459fa91187d24d6cdf80",
+        size: 21790177,
+    },
+    PlatformSource {
+        target: "x86_64-unknown-linux-gnu",
+        archive: "tectonic-0.17.0-x86_64-unknown-linux-gnu.tar.gz",
+        url: "https://github.com/tectonic-typesetting/tectonic/releases/download/tectonic%400.17.0/tectonic-0.17.0-x86_64-unknown-linux-gnu.tar.gz",
+        sha256: "1a715688baf591e650c8aeb160ae934e181685eecbb38b317de30b269ac5d606",
+        size: 22749118,
+    },
+    // Tectonic publishes no glibc build for Arm Linux. Its Musl build is a
+    // fully static executable, so it runs unchanged on the glibc systems this
+    // target names; that trades a slightly larger download for a portable one.
+    PlatformSource {
+        target: "aarch64-unknown-linux-gnu",
+        archive: "tectonic-0.17.0-aarch64-unknown-linux-musl.tar.gz",
+        url: "https://github.com/tectonic-typesetting/tectonic/releases/download/tectonic%400.17.0/tectonic-0.17.0-aarch64-unknown-linux-musl.tar.gz",
+        sha256: "b10954a95404f3ab2328d2fa59a5ebab8e657f893fab096f98be8db7c0c979b8",
+        size: 9926834,
+    },
+    PlatformSource {
+        target: "x86_64-pc-windows-msvc",
+        archive: "tectonic-0.17.0-x86_64-pc-windows-msvc.zip",
+        url: "https://github.com/tectonic-typesetting/tectonic/releases/download/tectonic%400.17.0/tectonic-0.17.0-x86_64-pc-windows-msvc.zip",
+        sha256: "f61ce51f0b0ade1015b7de7ef368541c5424e9756ecbd0d7af97d6d48030845f",
+        size: 21060223,
+    },
+];
+
+/// The compiled-in manifest, in display order. `uv` stays first: the Python
+/// environment record names its pinned version.
+pub const TOOLS: [Tool; 2] = [
+    Tool {
+        name: "uv",
+        version: "0.13.10",
+        summary: "Python package and environment manager used to build engines",
+        homepage: "https://github.com/astral-sh/uv",
+        releases: "https://github.com/astral-sh/uv/releases/tag/0.13.10",
+        license: "MIT OR Apache-2.0",
+        license_url: "https://github.com/astral-sh/uv#license",
+        sources: &UV_SOURCES,
+    },
+    Tool {
+        name: "tectonic",
+        version: "0.17.0",
+        summary: "TeX engine that renders TikZ figures to PDF without a system TeX installation",
+        homepage: "https://tectonic-typesetting.github.io/",
+        releases: "https://github.com/tectonic-typesetting/tectonic/releases/tag/tectonic%400.17.0",
+        license: "MIT",
+        license_url: "https://github.com/tectonic-typesetting/tectonic/blob/master/LICENSE",
+        sources: &TECTONIC_SOURCES,
+    },
+];
 
 /// Binaries expected in an unpacked archive, per tool.
 fn binaries(tool: &Tool) -> &'static [&'static str] {
     match tool.name {
         "uv" => &["uv", "uv.exe"],
+        "tectonic" => &["tectonic", "tectonic.exe"],
         _ => &[],
     }
 }
