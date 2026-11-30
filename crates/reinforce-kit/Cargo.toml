@@ -1,0 +1,53 @@
+[package]
+name = "reinforce-kit"
+description = "Offline authoring toolkit for Reinforce workspaces, isolated roots and machine checks."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "reinforce-kit"
+path = "src/main.rs"
+
+[lib]
+name = "reinforce_kit"
+path = "src/lib.rs"
+
+[dependencies]
+clap.workspace = true
+# Strips the Windows `\\?\` prefix from canonical paths when the plain form is
+# still valid, so stored paths stay usable by other programs.
+dunce = "1"
+fs4 = "1.1"
+image = { version = "0.25", default-features = false, features = [
+    "bmp",
+    "gif",
+    "jpeg",
+    "png",
+    "tiff",
+    "webp",
+] }
+reinforce-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+# Only the system half of sysinfo is used: OS version, CPU brand and core
+# count, and total memory. Disk, network, component, process and user
+# collection stay out of the build.
+sysinfo = { version = "0.31", default-features = false, features = ["system"] }
+thiserror.workspace = true
+time.workspace = true
+toml = "0.8"
+unicode-normalization = "0.1"
+uuid.workspace = true
+
+[dev-dependencies]
+reinforce-server = { path = "../reinforce-server" }
+tempfile = "3"
+tokio.workspace = true
+
+[lints]
+workspace = true
