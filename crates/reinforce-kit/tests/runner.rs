@@ -187,9 +187,10 @@ fn marker_script(marker: &Path) -> Vec<u8> {
     }
     #[cfg(windows)]
     {
+        // The grandchild is its own batch file so no nested quoting is needed.
         format!(
-            "@echo off\r\nstart /B cmd /C \"ping -n 4 127.0.0.1 >nul & echo x > \"\"{}\"\"\"\r\nping -n 60 127.0.0.1 >nul\r\n",
-            marker.display()
+            "@echo off\r\nstart /B \"\" \"{}\"\r\nping -n 60 127.0.0.1 >nul\r\n",
+            marker.with_extension("grandchild.bat").display()
         )
         .into_bytes()
     }
@@ -204,6 +205,15 @@ fn marker_command(root: &Root, marker: &Path) -> (PathBuf, Vec<String>) {
     }
     #[cfg(windows)]
     {
+        let grandchild = marker.with_extension("grandchild.bat");
+        fs::write(
+            &grandchild,
+            format!(
+                "@echo off\r\nping -n 4 127.0.0.1 >nul\r\necho x > \"{}\"\r\n",
+                marker.display()
+            ),
+        )
+        .expect("write grandchild script");
         let script = root.path.join("home").join("tree.bat");
         fs::write(&script, marker_script(marker)).expect("write script");
         let comspec = std::env::var("ComSpec").unwrap_or_else(|_| "cmd.exe".to_owned());
@@ -421,7 +431,7 @@ fn slow_args(root: &Root) -> Vec<String> {
         let script = root.path.join("home").join("slow.bat");
         fs::write(
             &script,
-            "@echo off\r\nprintf x > \"%HOME%\\ready\"\r\nping -n 30 127.0.0.1 >nul\r\n",
+            "@echo off\r\necho x > \"%HOME%\\ready\"\r\nping -n 30 127.0.0.1 >nul\r\n",
         )
         .expect("write slow script");
         vec!["/C".to_owned(), script.display().to_string()]

@@ -60,7 +60,11 @@ nix = { version = "0.32", features = ["signal", "process"] }
 [target.'cfg(windows)'.dependencies]
 # A Job Object groups the whole child tree so one close terminates it. The
 # crate wraps the Win32 calls, so this crate still forbids `unsafe`.
-process-wrap = { version = "11", default-features = false, features = ["std"] }
+process-wrap = { version = "11", default-features = false, features = [
+    "std",
+    "job-object",
+    "kill-on-drop",
+] }
 
 [dev-dependencies]
 reinforce-server = { path = "../reinforce-server" }

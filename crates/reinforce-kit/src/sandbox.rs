@@ -131,10 +131,22 @@ impl Sandbox {
             };
         }
         let plan = match kind {
-            SandboxKind::SandboxExec => Plan::SandboxExec(profile(root)),
+            SandboxKind::SandboxExec => {
+                #[cfg(target_os = "macos")]
+                {
+                    Plan::SandboxExec(profile(root))
+                }
+                // Only macOS can report this kind; the arm keeps the match
+                // exhaustive on every platform.
+                #[cfg(not(target_os = "macos"))]
+                {
+                    let _ = root;
+                    Plan::None
+                }
+            }
             SandboxKind::Bubblewrap => match path {
                 Some(path) => Plan::Bubblewrap(path),
-                None => unreachable!("a bwrap candidate always carries its path"),
+                None => Plan::None,
             },
             SandboxKind::None => Plan::None,
         };
