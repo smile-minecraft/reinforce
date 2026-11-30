@@ -101,20 +101,23 @@ fn assert_candidate_order(json: &Value) {
         ],
         "candidate order is fixed"
     );
-    for engine in ["text-layer", "docling", "marker", "paddleocr-vl", "glm-ocr"] {
+    for engine in ["text-layer", "mineru", "docling", "marker"] {
         assert_eq!(
-            candidate(json, engine)["tier"],
-            "possible",
-            "{engine} is listed as possible, not unavailable because it is unimplemented"
+            candidate(json, engine)["implemented"],
+            true,
+            "{engine} is implemented in this build: {json}"
         );
     }
-    assert_eq!(candidate(json, "text-layer")["implemented"], true);
-    assert_eq!(candidate(json, "mineru")["implemented"], true);
-    for engine in ["docling", "marker", "paddleocr-vl", "glm-ocr"] {
+    for engine in ["paddleocr-vl", "glm-ocr"] {
         assert_eq!(
             candidate(json, engine)["implemented"],
             false,
             "{engine} is still a plan in this build: {json}"
+        );
+        assert_eq!(
+            candidate(json, engine)["tier"],
+            "possible",
+            "{engine} is listed as possible, not unavailable because it is unimplemented"
         );
     }
     assert!(
@@ -163,6 +166,11 @@ fn a_small_machine_without_a_gpu_keeps_mineru_possible() {
     let text = reasons(&json, "mineru");
     assert!(text.contains("RAM"), "memory reason missing: {text}");
     assert!(text.contains("free space"), "disk reason missing: {text}");
+    // Docling's measured requirement is 6 GiB of disk, so 4 GiB keeps it
+    // possible with the reason spelled out; Marker's measured 4 GiB fits.
+    assert_eq!(candidate(&json, "docling")["tier"], "possible");
+    assert!(reasons(&json, "docling").contains("free space"), "{json}");
+    assert_eq!(candidate(&json, "marker")["tier"], "recommended");
     assert_eq!(json["facts"]["gpu"]["vendor"], Value::Null);
 }
 
@@ -308,15 +316,15 @@ fn human_output_marks_only_the_planned_engines_as_not_implemented() {
         })
         .collect();
     for line in &candidate_lines {
-        if line.starts_with("  text-layer") || line.starts_with("  mineru") {
-            assert!(
-                !line.contains("(not implemented yet)"),
-                "implemented engines must not be marked as planned: {line}"
-            );
-        } else {
+        if line.starts_with("  paddleocr-vl") || line.starts_with("  glm-ocr") {
             assert!(
                 line.contains("(not implemented yet)"),
                 "planned engines carry the marker: {line}"
+            );
+        } else {
+            assert!(
+                !line.contains("(not implemented yet)"),
+                "implemented engines must not be marked as planned: {line}"
             );
         }
     }
@@ -351,6 +359,89 @@ fn the_same_facts_produce_byte_identical_output() {
         first.stdout, second.stdout,
         "doctor must be a pure function of the facts"
     );
+}
+
+#[test]
+fn fixed_facts_lock_the_docling_and_marker_tiers_and_reasons() {
+    let directory = tempdir("doctor-new-engines");
+    // The machine the design note measured: both engines fit and say why.
+    let apple = json!({
+        "os": "macos",
+        "os_version": "26.1",
+        "arch": "aarch64",
+        "cpu": "Apple M4",
+        "cpu_cores": 10,
+        "memory_bytes": 32u64 * GIB,
+        "gpu": { "vendor": "apple", "name": null, "metal": true },
+        "root": root_facts("/Volumes/Study", 186 * GIB, true)
+    });
+    let json = doctor_from_facts(directory.path(), &apple);
+    assert_eq!(candidate(&json, "docling")["tier"], "recommended", "{json}");
+    assert_eq!(
+        candidate(&json, "docling")["reasons"],
+        json!([
+            "reads a PDF text layer, detects layout regions and rebuilds tables",
+            "OCRs scanned pages with a pinned RapidOCR PP-OCRv6 Chinese model",
+            "install it with `reinforce-kit engine install docling --yes`",
+            "memory and free disk space meet the measured 8 GiB RAM and 6 GiB disk thresholds"
+        ]),
+        "{json}"
+    );
+    assert_eq!(candidate(&json, "marker")["tier"], "recommended", "{json}");
+    assert_eq!(
+        candidate(&json, "marker")["reasons"],
+        json!([
+            "runs the Indra ONNX layout and OCR models in process, with the CJK recogniser pinned",
+            "is the smallest pinned OCR engine: a 383 MB environment plus 123 MB of models",
+            "install it with `reinforce-kit engine install marker --yes`",
+            "memory and free disk space meet the measured 4 GiB RAM and 4 GiB disk thresholds"
+        ]),
+        "{json}"
+    );
+
+    // A 2 GiB machine with 3 GiB free keeps both possible and names every gap.
+    let small = json!({
+        "os": "linux",
+        "arch": "x86_64",
+        "memory_bytes": 2u64 * GIB,
+        "root": root_facts("/mnt/study", 3 * GIB, true)
+    });
+    let json = doctor_from_facts(directory.path(), &small);
+    assert_eq!(candidate(&json, "docling")["tier"], "possible", "{json}");
+    assert_eq!(
+        candidate(&json, "docling")["reasons"],
+        json!([
+            "about 8 GiB of RAM is the measured requirement; this machine has 2 GiB",
+            "about 6 GiB of free space is the measured requirement (a 1.2 GB environment plus 397 MB of models); the root has 3 GiB"
+        ]),
+        "{json}"
+    );
+    assert_eq!(candidate(&json, "marker")["tier"], "possible", "{json}");
+    assert_eq!(
+        candidate(&json, "marker")["reasons"],
+        json!([
+            "about 4 GiB of RAM is the measured requirement; this machine has 2 GiB",
+            "about 4 GiB of free space is the measured requirement (a 383 MB environment plus 123 MB of models); the root has 3 GiB"
+        ]),
+        "{json}"
+    );
+
+    // Intel macOS cannot build either environment: the wheel that is missing is
+    // named instead of failing in the middle of an install.
+    let intel = json!({
+        "os": "macos",
+        "arch": "x86_64",
+        "memory_bytes": 32u64 * GIB,
+        "root": root_facts("/Volumes/Study", 186 * GIB, true)
+    });
+    let json = doctor_from_facts(directory.path(), &intel);
+    assert_eq!(candidate(&json, "docling")["tier"], "unavailable", "{json}");
+    assert!(reasons(&json, "docling").contains("torch 2.15.0"), "{json}");
+    assert_eq!(candidate(&json, "marker")["tier"], "unavailable", "{json}");
+    assert!(reasons(&json, "marker").contains("onnxruntime"), "{json}");
+    // The other two engines are unaffected by the Intel Mac limit.
+    assert_eq!(candidate(&json, "mineru")["tier"], "recommended", "{json}");
+    assert_eq!(candidate(&json, "text-layer")["tier"], "possible", "{json}");
 }
 
 #[test]

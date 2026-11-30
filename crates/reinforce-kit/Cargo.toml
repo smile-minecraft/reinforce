@@ -18,6 +18,8 @@ path = "src/lib.rs"
 
 [dependencies]
 clap.workspace = true
+# The `marker` engine reports block images as base64 inside its JSON.
+base64 = "0.22"
 # Blocking HTTP for pinned tool downloads: no async runtime is pulled in, and
 # TLS comes from rustls so the download path does not depend on OpenSSL.
 ureq = { version = "3.5", default-features = false, features = ["rustls"] }

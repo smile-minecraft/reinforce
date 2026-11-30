@@ -7,13 +7,19 @@
 
 mod support;
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
 use reinforce_kit::document::FORMAT;
+use reinforce_kit::engine::docling::Docling;
+use reinforce_kit::engine::marker::Marker;
 use reinforce_kit::engine::mineru::{self, MODEL_REVISION, MODEL_ROOT, MODELS, Mineru};
-use reinforce_kit::engine::{self, Engine, MODEL_RECORD_FORMAT, ModelRecord, PageRange, ParseJob};
+use reinforce_kit::engine::{
+    self, Engine, MODEL_RECORD_FORMAT, ModelFile, ModelRecord, PageRange, ParseJob,
+};
+use reinforce_kit::engine::{docling, marker};
 use reinforce_kit::root::Root;
 use reinforce_kit::sandbox::Sandbox;
 use serde_json::{Value, json};
@@ -599,7 +605,7 @@ fn engine_list_install_and_verify_agree_with_doctor() {
     assert_eq!(list.status.code(), Some(0), "{list:?}");
     let report = stdout_json(&list);
     let engines = report["engines"].as_array().expect("engines");
-    assert_eq!(engines.len(), 2, "{report}");
+    assert_eq!(engines.len(), 4, "{report}");
     assert_eq!(engines[0]["name"], "text-layer");
     assert_eq!(engines[0]["builtin"], true);
     assert_eq!(engines[0]["ready"], true);
@@ -616,6 +622,36 @@ fn engine_list_install_and_verify_agree_with_doctor() {
             .as_str()
             .expect("license")
             .contains("LicenseRef-MinerU-Open-Source-License"),
+        "{report}"
+    );
+    assert_eq!(engines[2]["name"], "docling");
+    assert_eq!(engines[2]["version"], "2.154.0");
+    assert_eq!(engines[2]["ready"], false);
+    assert_eq!(engines[2]["license"], "MIT");
+    assert!(
+        engines[2]["model_license"]
+            .as_str()
+            .expect("model license")
+            .contains("CDLA-Permissive-2.0"),
+        "{report}"
+    );
+    assert_eq!(
+        engines[2]["model_dir"].as_str().expect("model directory"),
+        "models/docling"
+    );
+    assert_eq!(engines[3]["name"], "marker");
+    assert_eq!(engines[3]["version"], "2.2.1");
+    assert_eq!(engines[3]["ready"], false);
+    assert_eq!(engines[3]["license"], "Apache-2.0");
+    assert!(
+        engines[3]["model_license"]
+            .as_str()
+            .expect("model license")
+            .contains("Open RAIL-M"),
+        "{report}"
+    );
+    assert!(
+        engines[3]["model_bytes"].as_u64().expect("model bytes") > 100 * 1024 * 1024,
         "{report}"
     );
 
@@ -663,28 +699,43 @@ fn engine_list_install_and_verify_agree_with_doctor() {
     assert!(!fixture.workspace.join("parsed/paper").exists());
 }
 
-/// A MinerU installation whose environment and models are made of the pinned
-/// file list but do not contain the real bytes: every file is sparse and only
-/// its size is right. The engine's fast probe accepts that, which is exactly
-/// what lets CI run the real engine against the stand-in executable. Full
-/// hashing (`engine verify` and the parse pre-check) is covered by unit tests
-/// over the same code with small files.
-fn install_fake_mineru(root: &Root) {
-    let environment = root.path.join("engines").join("mineru");
+/// One stand-in installation: the environment manifest, the lock copy, the
+/// interpreter stub and the pinned file list, where every model file is sparse and
+/// only its size is right. That is exactly what the engine's fast probe accepts,
+/// which is what lets CI run the real engine against a stand-in executable
+/// without downloading anything. Full hashing (`engine verify` and the parse
+/// pre-check) is covered by unit tests over the same code with small files.
+struct FakeEngine<'a> {
+    name: &'a str,
+    version: &'a str,
+    revision: &'a str,
+    source: &'a str,
+    license: &'a str,
+    lock: &'a str,
+    packages: &'a [(&'a str, &'a str)],
+    /// Where the model record and the pinned files live.
+    record_dir: PathBuf,
+    files: Vec<ModelFile>,
+    /// Extra directories the engine expects below the record directory.
+    extra_dirs: &'a [&'a str],
+    stand_in: &'a str,
+    program: PathBuf,
+}
+
+fn install_fake_engine(install: FakeEngine<'_>) {
+    let environment = root_engine_dir(&install);
     fs::create_dir_all(environment.join("bin")).expect("bin");
     #[cfg(windows)]
     fs::create_dir_all(environment.join("Scripts")).expect("Scripts");
-    let lock_sha256 = engine::hex(&Sha256::digest(mineru::LOCK.as_bytes()));
-    let installed = vec![
-        reinforce_kit::python::InstalledPackage {
-            name: "docvortex".to_owned(),
-            version: "0.5.9".to_owned(),
-        },
-        reinforce_kit::python::InstalledPackage {
-            name: "mineru".to_owned(),
-            version: "4.0.10".to_owned(),
-        },
-    ];
+    let lock_sha256 = engine::hex(&Sha256::digest(install.lock.as_bytes()));
+    let installed: Vec<reinforce_kit::python::InstalledPackage> = install
+        .packages
+        .iter()
+        .map(|(name, version)| reinforce_kit::python::InstalledPackage {
+            name: (*name).to_owned(),
+            version: (*version).to_owned(),
+        })
+        .collect();
     let site = if cfg!(windows) {
         environment.join("Lib").join("site-packages")
     } else {
@@ -705,11 +756,11 @@ fn install_fake_mineru(root: &Root) {
     }
     let manifest = reinforce_kit::python::EnvironmentManifest {
         format: reinforce_kit::python::MANIFEST_FORMAT,
-        name: "mineru".to_owned(),
+        name: install.name.to_owned(),
         python: PYTHON.to_owned(),
         uv_version: "0.13.10".to_owned(),
         lock_sha256: lock_sha256.clone(),
-        packages: 145,
+        packages: install.files.len(),
         installed,
         created_at: "2026-11-30T00:00:00Z".to_owned(),
     };
@@ -718,44 +769,103 @@ fn install_fake_mineru(root: &Root) {
         toml::to_string(&manifest).expect("manifest"),
     )
     .expect("manifest");
-    fs::write(environment.join("requirements.lock"), mineru::LOCK).expect("lock");
+    fs::write(environment.join("requirements.lock"), install.lock).expect("lock");
     fs::write(
         environment.join(reinforce_kit::python::interpreter_path()),
         b"",
     )
     .expect("interpreter");
-    fs::copy(example_binary("fake-mineru"), mineru::kit_program(root))
+    if let Some(parent) = install.program.parent() {
+        fs::create_dir_all(parent).expect("program directory");
+    }
+    fs::copy(example_binary(install.stand_in), &install.program)
         .expect("copy the stand-in executable");
 
-    let directory = mineru::models_dir(root);
-    fs::create_dir_all(directory.join(".locks")).expect("locks");
-    for model in MODELS {
-        let path = directory.join(MODEL_ROOT).join(model.path);
-        fs::create_dir_all(path.parent().expect("parent")).expect("parent");
-        let file = fs::File::create(&path).expect("model file");
-        file.set_len(model.size).expect("sparse model file");
+    fs::create_dir_all(&install.record_dir).expect("model directory");
+    for directory in install.extra_dirs {
+        fs::create_dir_all(install.record_dir.join(directory)).expect("extra directory");
     }
-    let files = mineru::pinned_files();
-    for file in &files {
-        if file.path.ends_with(mineru::MODEL_COMPLETE_MARKER) {
-            let path = directory.join(&file.path);
-            fs::create_dir_all(path.parent().expect("parent")).expect("parent");
-            fs::write(path, b"").expect("marker");
-        }
+    for file in &install.files {
+        let path = install.record_dir.join(&file.path);
+        fs::create_dir_all(path.parent().expect("parent")).expect("parent");
+        let handle = fs::File::create(&path).expect("model file");
+        handle.set_len(file.size).expect("sparse model file");
     }
     let record = ModelRecord {
         format: MODEL_RECORD_FORMAT,
-        engine: "mineru".to_owned(),
-        version: "4.0.10".to_owned(),
-        revision: MODEL_REVISION.to_owned(),
-        source: mineru::MODEL_SOURCE.to_owned(),
-        license: "Apache-2.0".to_owned(),
+        engine: install.name.to_owned(),
+        version: install.version.to_owned(),
+        revision: install.revision.to_owned(),
+        source: install.source.to_owned(),
+        license: install.license.to_owned(),
         lock_sha256: lock_sha256.clone(),
-        inputs_sha256: engine::model_inputs_sha256(&files, &lock_sha256),
+        inputs_sha256: engine::model_inputs_sha256(&install.files, &lock_sha256),
         installed_at: "2026-11-30T00:00:00Z".to_owned(),
-        files,
+        files: install.files.clone(),
     };
-    engine::write_model_record(&directory, &record).expect("model record");
+    engine::write_model_record(&install.record_dir, &record).expect("model record");
+}
+
+fn root_engine_dir(install: &FakeEngine<'_>) -> PathBuf {
+    // The program lives at `engines/<name>/bin/<command>`, so its grandparent is
+    // the environment directory on every platform.
+    install
+        .program
+        .parent()
+        .and_then(Path::parent)
+        .expect("engines/<name>/bin")
+        .to_path_buf()
+}
+
+fn install_fake_mineru(root: &Root) {
+    install_fake_engine(FakeEngine {
+        name: "mineru",
+        version: "4.0.10",
+        revision: MODEL_REVISION,
+        source: mineru::MODEL_SOURCE,
+        license: "Apache-2.0",
+        lock: mineru::LOCK,
+        packages: &[("docvortex", "0.5.9"), ("mineru", "4.0.10")],
+        record_dir: mineru::models_dir(root),
+        files: mineru::pinned_files(),
+        extra_dirs: &[".locks"],
+        stand_in: "fake-mineru",
+        program: mineru::kit_program(root),
+    });
+}
+
+fn install_fake_docling(root: &Root) {
+    install_fake_engine(FakeEngine {
+        name: "docling",
+        version: "2.154.0",
+        revision: docling::MODEL_REVISION,
+        source: docling::MODEL_SOURCE,
+        license: docling::MODEL_LICENSE,
+        lock: docling::LOCK,
+        packages: &[("docling", "2.154.0"), ("rapidocr", "3.10.0")],
+        record_dir: docling::artifacts_dir(root),
+        files: docling::pinned_files(),
+        extra_dirs: &[],
+        stand_in: "fake-docling",
+        program: docling::program(root),
+    });
+}
+
+fn install_fake_marker(root: &Root) {
+    install_fake_engine(FakeEngine {
+        name: "marker",
+        version: "2.2.1",
+        revision: marker::MODEL_REVISION,
+        source: marker::MODEL_SOURCE,
+        license: marker::MODEL_LICENSE,
+        lock: marker::LOCK,
+        packages: &[("marker-pdf", "2.2.1"), ("indra-ocr", "1.2.0")],
+        record_dir: marker::models_dir(root),
+        files: marker::pinned_files(),
+        extra_dirs: &[],
+        stand_in: "fake-marker",
+        program: marker::program(root),
+    });
 }
 
 #[test]
@@ -837,6 +947,231 @@ fn the_mineru_engine_runs_the_stand_in_and_materialises_images() {
         !message.contains("fake mineru-kit") && !message.contains("asked to fail"),
         "the stand-in must never start when a model is missing: {message}"
     );
+}
+
+#[test]
+fn the_docling_engine_converts_tables_and_pictures_from_the_stand_in() {
+    let fixture = fixture(
+        "parse-docling",
+        "exam.pdf",
+        &[Some("scanned"), Some("scanned")],
+    );
+    install_fake_docling(&fixture.root);
+    let source = fixture.workspace.join("sources").join("exam.pdf");
+    let parameters = Docling.default_parameters();
+    let sandbox = Sandbox::detect(&fixture.root);
+    let record = engine::read_model_record(&docling::artifacts_dir(&fixture.root))
+        .expect("record read")
+        .expect("record");
+    let job = ParseJob {
+        root: &fixture.root,
+        source: &source,
+        parameters: &parameters,
+        sandbox: &sandbox,
+        inputs_sha256: &record.inputs_sha256,
+    };
+    let chunk = Docling
+        .parse(&job, PageRange::new(1, 2).expect("range"))
+        .expect("the stand-in converts");
+    assert_eq!(chunk.pages.len(), 2);
+    let first = &chunk.pages[0];
+    assert_eq!(first.page, 1);
+    assert_eq!(first.width, Some(595.2));
+    assert_eq!(first.height, Some(841.44));
+    assert!(!first.needs_ocr);
+    assert_eq!(first.blocks.len(), 3, "{:?}", first.blocks);
+    assert_eq!(first.blocks[0].kind, "section_header");
+    assert!(
+        first.blocks[0]
+            .text
+            .as_deref()
+            .expect("text")
+            .contains("第 1 頁題幹"),
+        "{:?}",
+        first.blocks[0]
+    );
+    assert_eq!(first.blocks[1].kind, "table");
+    assert_eq!(
+        first.blocks[1].text.as_deref(),
+        Some("藥物\t處置\n氯化鈣\t立即停止輸注")
+    );
+    assert_eq!(first.blocks[2].kind, "picture");
+    assert_eq!(first.blocks[2].text, None);
+    assert_eq!(
+        first.blocks[2].images,
+        vec!["images/page-0001-00.png".to_owned()]
+    );
+    let image = chunk
+        .images
+        .iter()
+        .find(|image| image.name == "page-0001-00.png")
+        .expect("image");
+    assert!(
+        image.bytes.starts_with(b"\x89PNG"),
+        "the picture bytes survive"
+    );
+    // Even pages carry no table or picture in the stand-in.
+    assert_eq!(chunk.pages[1].blocks.len(), 1);
+    assert_eq!(chunk.isolation, sandbox.isolation());
+
+    // A missing model file stops the parse before the child can run; the
+    // failure names the model, never the engine's own network fallback.
+    let pinned = docling::pinned_files()
+        .into_iter()
+        .next()
+        .expect("at least one pinned file");
+    fs::remove_file(docling::artifacts_dir(&fixture.root).join(&pinned.path))
+        .expect("remove a model file");
+    fs::write(
+        source.with_extension("pdf.fail-page-1"),
+        b"make the stand-in fail",
+    )
+    .expect("control file");
+    let error = Docling
+        .parse(&job, PageRange::new(1, 2).expect("range"))
+        .expect_err("a missing model must stop the parse");
+    let message = error.to_string();
+    assert!(message.contains("not ready"), "{message}");
+    assert!(message.contains("missing"), "{message}");
+    assert!(
+        !message.contains("asked to fail"),
+        "the stand-in must never start when a model is missing: {message}"
+    );
+}
+
+#[test]
+fn docling_exiting_zero_without_a_report_is_not_a_success() {
+    let fixture = fixture("parse-empty-report", "exam.pdf", &[Some("scanned")]);
+    install_fake_docling(&fixture.root);
+    let source = fixture.workspace.join("sources").join("exam.pdf");
+    let parameters = Docling.default_parameters();
+    let sandbox = Sandbox::detect(&fixture.root);
+    let record = engine::read_model_record(&docling::artifacts_dir(&fixture.root))
+        .expect("record read")
+        .expect("record");
+    let job = ParseJob {
+        root: &fixture.root,
+        source: &source,
+        parameters: &parameters,
+        sandbox: &sandbox,
+        inputs_sha256: &record.inputs_sha256,
+    };
+    fs::write(
+        source.with_extension("pdf.no-report"),
+        b"exit 0 without converting",
+    )
+    .expect("control file");
+    let error = Docling
+        .parse(&job, PageRange::new(1, 1).expect("range"))
+        .expect_err("a successful exit without a report is a failure");
+    let message = error.to_string();
+    assert!(
+        message.contains("produced no report"),
+        "the failure must name the missing report: {message}"
+    );
+    assert!(
+        message.contains("exited successfully"),
+        "the exit code is reported honestly: {message}"
+    );
+}
+
+#[test]
+fn the_marker_engine_converts_figures_and_honours_ocr_mode() {
+    let fixture = fixture(
+        "parse-marker",
+        "exam.pdf",
+        &[Some("scanned"), Some("scanned")],
+    );
+    install_fake_marker(&fixture.root);
+    let source = fixture.workspace.join("sources").join("exam.pdf");
+    let sandbox = Sandbox::detect(&fixture.root);
+    let record = engine::read_model_record(&marker::models_dir(&fixture.root))
+        .expect("record read")
+        .expect("record");
+
+    let parameters = Marker.default_parameters();
+    let job = ParseJob {
+        root: &fixture.root,
+        source: &source,
+        parameters: &parameters,
+        sandbox: &sandbox,
+        inputs_sha256: &record.inputs_sha256,
+    };
+    let chunk = Marker
+        .parse(&job, PageRange::new(1, 2).expect("range"))
+        .expect("the stand-in parses");
+    assert_eq!(chunk.pages.len(), 2);
+    let first = &chunk.pages[0];
+    assert_eq!(first.page, 1);
+    assert_eq!(first.width, Some(595.2));
+    assert_eq!(first.height, Some(841.44));
+    assert!(!first.needs_ocr);
+    assert_eq!(first.blocks.len(), 3, "{:?}", first.blocks);
+    assert_eq!(first.blocks[0].kind, "section_header");
+    assert!(
+        first.blocks[0]
+            .text
+            .as_deref()
+            .expect("text")
+            .contains("第 1 頁題幹"),
+        "{:?}",
+        first.blocks[0]
+    );
+    assert_eq!(first.blocks[1].kind, "text");
+    assert_eq!(
+        first.blocks[1].text.as_deref(),
+        Some("靜脈注射藥物外滲時，最優先的處置為何？")
+    );
+    assert_eq!(first.blocks[2].kind, "figure");
+    assert_eq!(first.blocks[2].text.as_deref(), Some("圖 1"));
+    assert_eq!(
+        first.blocks[2].images,
+        vec!["images/page-0001-00.jpg".to_owned()]
+    );
+    assert_eq!(chunk.images.len(), 1);
+    assert_eq!(chunk.images[0].bytes, b"PNG");
+    assert_eq!(chunk.isolation, sandbox.isolation());
+
+    // Without OCR the stand-in reports pages with no text at all, and the
+    // document records that instead of pretending the pages are empty.
+    let text_parameters = BTreeMap::from([("ocr_mode".to_owned(), "txt".to_owned())]);
+    let job = ParseJob {
+        root: &fixture.root,
+        source: &source,
+        parameters: &text_parameters,
+        sandbox: &sandbox,
+        inputs_sha256: &record.inputs_sha256,
+    };
+    let chunk = Marker
+        .parse(&job, PageRange::new(1, 2).expect("range"))
+        .expect("the stand-in parses");
+    assert!(chunk.pages.iter().all(|page| page.needs_ocr));
+    assert!(chunk.pages.iter().all(|page| page.blocks.is_empty()));
+}
+
+#[test]
+fn the_cli_verifies_an_engines_files_before_it_parses() {
+    let fixture = fixture("parse-verify", "exam.pdf", &[Some("scanned")]);
+    install_fake_docling(&fixture.root);
+    let output = parse(
+        &fixture,
+        &[
+            "sources/exam.pdf",
+            "--engine",
+            "docling",
+            "--allow-redirected",
+            "--json",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    let report = stdout_json(&output);
+    let message = report["errors"][0]["message"].as_str().expect("message");
+    assert!(message.contains("not ready"), "{message}");
+    assert!(
+        message.contains("SHA-256"),
+        "the pre-check re-hashes every model file: {message}"
+    );
+    assert!(!fixture.workspace.join("parsed/exam").exists());
 }
 
 #[test]

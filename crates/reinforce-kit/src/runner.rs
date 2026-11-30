@@ -159,6 +159,11 @@ pub fn environment(
     if spec.offline {
         set("UV_OFFLINE", PathBuf::from("1"));
     }
+    // An engine's own variables come last: they describe where that engine
+    // reads its models and must not be overridable by anything above.
+    for (name, value) in &spec.extra_env {
+        env.insert(OsString::from(name), OsString::from(value));
+    }
     #[cfg(windows)]
     {
         set("APPDATA", home.join("AppData").join("Roaming"));
@@ -277,6 +282,10 @@ pub struct RunSpec {
     pub uv_cache: Option<PathBuf>,
     /// Extra paths a sandboxed run may write, in addition to its run directory.
     pub write_paths: Vec<PathBuf>,
+    /// Extra variables for this run. They are values the caller computed from
+    /// the root and the engine, never inherited ones, so the whitelist stays a
+    /// whitelist: a token or proxy variable in the parent cannot ride in here.
+    pub extra_env: Vec<(String, String)>,
 }
 
 impl RunSpec {
@@ -296,7 +305,16 @@ impl RunSpec {
             isolated_home: offline,
             uv_cache: None,
             write_paths: Vec::new(),
+            extra_env: Vec::new(),
         }
+    }
+
+    /// Adds an engine-specific variable. Only names the engine's own module
+    /// names are accepted by its caller; nothing here is read from the parent
+    /// process.
+    pub fn with_env(mut self, name: &str, value: impl Into<String>) -> Self {
+        self.extra_env.push((name.to_owned(), value.into()));
+        self
     }
 }
 

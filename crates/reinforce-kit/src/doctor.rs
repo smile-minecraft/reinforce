@@ -41,6 +41,18 @@ pub const ENGINES: [&str; 6] = [
 pub const MINERU_MEMORY_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 pub const MINERU_DISK_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 
+/// Thresholds for Docling 2.154.0, measured on an Apple M4 with 32 GiB of memory:
+/// a 1.2 GB environment, 397 MB of pinned models and a 2.0 GB peak resident set
+/// while OCR runs. The numbers below leave room for the uv cache, the chunk cache
+/// and a slower machine.
+pub const DOCLING_MEMORY_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+pub const DOCLING_DISK_BYTES: u64 = 6 * 1024 * 1024 * 1024;
+
+/// Thresholds for Marker 2.2.1, measured the same way: a 383 MB environment,
+/// 123 MB of pinned models and a 0.95 GB peak resident set.
+pub const MARKER_MEMORY_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+pub const MARKER_DISK_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+
 pub const GIB: u64 = 1024 * 1024 * 1024;
 
 /// Deadline for the optional `nvidia-smi` probe.
@@ -120,8 +132,8 @@ pub enum Tier {
 #[serde(deny_unknown_fields)]
 pub struct Candidate {
     pub engine: String,
-    /// False for every engine in this build: there are no parse or install
-    /// commands yet. A tier describes the machine, not what this build can run.
+    /// True when this build can install and run the engine. A tier describes the
+    /// machine; `implemented` describes the build.
     pub implemented: bool,
     pub tier: Tier,
     pub reasons: Vec<String>,
@@ -133,10 +145,162 @@ pub struct Candidate {
 pub fn decide(facts: &Facts) -> Vec<Candidate> {
     let mineru = mineru_candidate(facts);
     let mut candidates = vec![text_layer_candidate(), mineru];
-    for engine in &ENGINES[2..] {
+    candidates.push(python_engine_candidate(
+        facts,
+        &PythonEnginePolicy {
+            engine: "docling",
+            memory: DOCLING_MEMORY_BYTES,
+            disk: DOCLING_DISK_BYTES,
+            strengths: &[
+                "reads a PDF text layer, detects layout regions and rebuilds tables",
+                "OCRs scanned pages with a pinned RapidOCR PP-OCRv6 Chinese model",
+            ],
+            install_hint: "reinforce-kit engine install docling --yes",
+            intel_mac_reason: "Docling builds an environment with torch 2.15.0, which publishes no macOS x86_64 wheel",
+            install_size: "a 1.2 GB environment plus 397 MB of models",
+        },
+    ));
+    candidates.push(python_engine_candidate(
+        facts,
+        &PythonEnginePolicy {
+            engine: "marker",
+            memory: MARKER_MEMORY_BYTES,
+            disk: MARKER_DISK_BYTES,
+            strengths: &[
+                "runs the Indra ONNX layout and OCR models in process, with the CJK recogniser pinned",
+                "is the smallest pinned OCR engine: a 383 MB environment plus 123 MB of models",
+            ],
+            install_hint: "reinforce-kit engine install marker --yes",
+            intel_mac_reason: "Marker needs the onnxruntime and cryptography wheels, which publish no macOS x86_64 build",
+            install_size: "a 383 MB environment plus 123 MB of models",
+        },
+    ));
+    for engine in &ENGINES[4..] {
         candidates.push(planned_candidate(engine, facts));
     }
     candidates
+}
+
+/// What one pinned Python engine needs, and why it is worth running.
+struct PythonEnginePolicy {
+    engine: &'static str,
+    memory: u64,
+    disk: u64,
+    strengths: &'static [&'static str],
+    install_hint: &'static str,
+    intel_mac_reason: &'static str,
+    install_size: &'static str,
+}
+
+/// The decision for a pinned Python engine that this build implements. Only
+/// measurable facts move the tier: an unknown value lowers it and says so.
+fn python_engine_candidate(facts: &Facts, policy: &PythonEnginePolicy) -> Candidate {
+    let engine = policy.engine.to_owned();
+    if facts.arch != "x86_64" && facts.arch != "aarch64" {
+        return Candidate {
+            engine,
+            implemented: true,
+            tier: Tier::Unavailable,
+            reasons: vec![format!(
+                "{} needs a 64-bit x86 or ARM platform; this is `{}`",
+                policy.engine, facts.arch
+            )],
+        };
+    }
+    if facts.os == "macos" && facts.arch == "x86_64" {
+        return Candidate {
+            engine,
+            implemented: true,
+            tier: Tier::Unavailable,
+            reasons: vec![policy.intel_mac_reason.to_owned()],
+        };
+    }
+    let mut reasons = Vec::new();
+    let mut blocked = false;
+    match &facts.root {
+        None => reasons.push(
+            "no root directory is configured, so free space and filesystem capabilities are unknown"
+                .to_owned(),
+        ),
+        Some(root) => {
+            if let Some(problem) = &root.problem {
+                reasons.push(format!("the configured root is not usable: {problem}"));
+            }
+            match &root.filesystem {
+                None => reasons.push(
+                    "filesystem capabilities of the root are unknown; it may not be able to host engines"
+                        .to_owned(),
+                ),
+                Some(filesystem) if !filesystem.engines_usable => {
+                    blocked = true;
+                    reasons.push(filesystem.note.clone().unwrap_or_else(|| {
+                        "engines and runtimes cannot live on the root filesystem".to_owned()
+                    }));
+                }
+                Some(_) => {}
+            }
+        }
+    }
+    if !blocked {
+        match facts.memory_bytes {
+            Some(bytes) if bytes >= policy.memory => {}
+            Some(bytes) => reasons.push(format!(
+                "about {} GiB of RAM is the measured requirement; this machine has {} GiB",
+                policy.memory / GIB,
+                bytes / GIB
+            )),
+            None => reasons.push(format!(
+                "memory size could not be detected; the {} GiB requirement is unconfirmed",
+                policy.memory / GIB
+            )),
+        }
+        match facts.root.as_ref().and_then(|root| root.available_bytes) {
+            Some(bytes) if bytes >= policy.disk => {}
+            Some(bytes) => reasons.push(format!(
+                "about {} GiB of free space is the measured requirement ({}); the root has {} GiB",
+                policy.disk / GIB,
+                policy.install_size,
+                bytes / GIB
+            )),
+            None if facts.root.is_some() => {
+                reasons.push("free space of the root could not be read".to_owned());
+            }
+            None => {}
+        }
+    }
+    if blocked {
+        return Candidate {
+            engine,
+            implemented: true,
+            tier: Tier::Unavailable,
+            reasons,
+        };
+    }
+    if reasons.is_empty() {
+        let mut all: Vec<String> = policy
+            .strengths
+            .iter()
+            .map(|strength| (*strength).to_owned())
+            .collect();
+        all.push(format!("install it with `{}`", policy.install_hint));
+        all.push(format!(
+            "memory and free disk space meet the measured {} GiB RAM and {} GiB disk thresholds",
+            policy.memory / GIB,
+            policy.disk / GIB
+        ));
+        return Candidate {
+            engine,
+            implemented: true,
+            tier: Tier::Recommended,
+            reasons: all,
+        };
+    }
+    Candidate {
+        engine,
+        implemented: true,
+        tier: Tier::Possible,
+        reasons,
+    }
 }
 
 /// Engines whose requirements are not verified in this build. A root that
@@ -454,7 +618,7 @@ mod tests {
     }
 
     #[test]
-    fn candidate_order_is_fixed_and_only_two_engines_are_implemented() {
+    fn candidate_order_is_fixed_and_only_two_engines_are_planned() {
         let candidates = decide(&facts("linux", "x86_64", None, None));
         let engines: Vec<&str> = candidates
             .iter()
@@ -466,20 +630,39 @@ mod tests {
                 .iter()
                 .all(|candidate| !candidate.reasons.is_empty())
         );
-        assert!(by_engine(&candidates, "text-layer").implemented);
-        assert!(by_engine(&candidates, "mineru").implemented);
-        for engine in &ENGINES[2..] {
+        for engine in ["text-layer", "mineru", "docling", "marker"] {
+            assert!(by_engine(&candidates, engine).implemented, "{engine}");
+        }
+        for engine in &ENGINES[4..] {
             assert!(!by_engine(&candidates, engine).implemented);
             assert_eq!(by_engine(&candidates, engine).tier, Tier::Possible);
         }
     }
 
     #[test]
-    fn enough_memory_and_space_recommends_mineru() {
+    fn enough_memory_and_space_recommends_every_pinned_engine() {
         let candidates = decide(&facts("linux", "x86_64", Some(32 * GIB), Some(100 * GIB)));
         assert_eq!(by_engine(&candidates, "mineru").tier, Tier::Recommended);
         assert_eq!(by_engine(&candidates, "text-layer").tier, Tier::Possible);
-        assert_eq!(by_engine(&candidates, "docling").tier, Tier::Possible);
+        assert_eq!(by_engine(&candidates, "docling").tier, Tier::Recommended);
+        assert_eq!(by_engine(&candidates, "marker").tier, Tier::Recommended);
+        let docling = by_engine(&candidates, "docling");
+        assert!(
+            docling
+                .reasons
+                .iter()
+                .any(|reason| reason.contains("engine install docling --yes")),
+            "{:?}",
+            docling.reasons
+        );
+        assert!(
+            docling
+                .reasons
+                .iter()
+                .any(|reason| reason.contains("RapidOCR")),
+            "{:?}",
+            docling.reasons
+        );
     }
 
     #[test]
@@ -500,6 +683,18 @@ mod tests {
                 .any(|reason| reason.contains("no root directory is configured"))
         );
         assert_eq!(by_engine(&candidates, "text-layer").tier, Tier::Possible);
+        for engine in ["docling", "marker"] {
+            let candidate = by_engine(&candidates, engine);
+            assert_eq!(candidate.tier, Tier::Possible, "{engine}");
+            assert!(
+                candidate
+                    .reasons
+                    .iter()
+                    .any(|reason| reason.contains("memory size could not be detected")),
+                "{engine}: {:?}",
+                candidate.reasons
+            );
+        }
     }
 
     #[test]
@@ -514,6 +709,19 @@ mod tests {
                 .iter()
                 .any(|reason| reason.contains("free space"))
         );
+        // Docling's measured requirement is 6 GiB of disk, so 4 GiB leaves it
+        // possible with the reason spelled out; Marker's 4 GiB just fits.
+        let docling = by_engine(&candidates, "docling");
+        assert_eq!(docling.tier, Tier::Possible);
+        assert!(
+            docling
+                .reasons
+                .iter()
+                .any(|reason| reason.contains("free space") && reason.contains("6 GiB")),
+            "{:?}",
+            docling.reasons
+        );
+        assert_eq!(by_engine(&candidates, "marker").tier, Tier::Recommended);
     }
 
     #[test]
@@ -521,6 +729,47 @@ mod tests {
         let candidates = decide(&facts("linux", "x86", Some(64 * GIB), Some(64 * GIB)));
         assert_eq!(by_engine(&candidates, "mineru").tier, Tier::Unavailable);
         assert_eq!(by_engine(&candidates, "text-layer").tier, Tier::Possible);
+        for engine in ["docling", "marker"] {
+            let candidate = by_engine(&candidates, engine);
+            assert_eq!(candidate.tier, Tier::Unavailable, "{engine}");
+            assert!(
+                candidate
+                    .reasons
+                    .iter()
+                    .any(|reason| reason.contains("64-bit x86 or ARM")),
+                "{engine}: {:?}",
+                candidate.reasons
+            );
+        }
+    }
+
+    #[test]
+    fn intel_macos_is_unavailable_for_the_engines_that_need_wheels_it_lacks() {
+        let candidates = decide(&facts("macos", "x86_64", Some(32 * GIB), Some(100 * GIB)));
+        let docling = by_engine(&candidates, "docling");
+        assert_eq!(docling.tier, Tier::Unavailable);
+        assert!(
+            docling
+                .reasons
+                .iter()
+                .any(|reason| reason.contains("torch 2.15.0")),
+            "{:?}",
+            docling.reasons
+        );
+        let marker = by_engine(&candidates, "marker");
+        assert_eq!(marker.tier, Tier::Unavailable);
+        assert!(
+            marker
+                .reasons
+                .iter()
+                .any(|reason| reason.contains("onnxruntime")),
+            "{:?}",
+            marker.reasons
+        );
+        // The Apple Silicon case stays available; this is about Intel Macs only.
+        let apple = decide(&facts("macos", "aarch64", Some(32 * GIB), Some(100 * GIB)));
+        assert_eq!(by_engine(&apple, "docling").tier, Tier::Recommended);
+        assert_eq!(by_engine(&apple, "marker").tier, Tier::Recommended);
     }
 
     #[test]
@@ -559,7 +808,8 @@ mod tests {
             problem: Some("root directory /absent is not available".to_owned()),
             filesystem: None,
         });
-        let mineru = by_engine(&decide(&input), "mineru").clone();
+        let candidates = decide(&input);
+        let mineru = by_engine(&candidates, "mineru").clone();
         assert_eq!(mineru.tier, Tier::Possible);
         assert!(
             mineru
@@ -567,13 +817,26 @@ mod tests {
                 .iter()
                 .any(|reason| reason.contains("not usable"))
         );
+        for engine in ["docling", "marker"] {
+            let candidate = by_engine(&candidates, engine);
+            assert_eq!(candidate.tier, Tier::Possible, "{engine}");
+            assert!(
+                candidate
+                    .reasons
+                    .iter()
+                    .any(|reason| reason.contains("not usable")),
+                "{engine}: {:?}",
+                candidate.reasons
+            );
+        }
     }
 
     #[test]
     fn an_unknown_filesystem_keeps_mineru_possible_with_a_reason() {
         let mut input = facts("linux", "x86_64", Some(64 * GIB), None);
         input.root = Some(root_facts(100 * GIB, None));
-        let mineru = by_engine(&decide(&input), "mineru").clone();
+        let candidates = decide(&input);
+        let mineru = by_engine(&candidates, "mineru").clone();
         assert_eq!(mineru.tier, Tier::Possible);
         assert!(
             mineru
@@ -581,5 +844,14 @@ mod tests {
                 .iter()
                 .any(|reason| reason.contains("filesystem capabilities"))
         );
+        for engine in ["docling", "marker"] {
+            assert!(
+                by_engine(&candidates, engine)
+                    .reasons
+                    .iter()
+                    .any(|reason| reason.contains("filesystem capabilities")),
+                "{engine}"
+            );
+        }
     }
 }

@@ -1,12 +1,17 @@
 //! Parsing engines: descriptors, probes, install plans and the parse interface.
 //!
 //! An engine turns a PDF inside a workspace's `sources/` directory into pages of
-//! the intermediate format. Two engines are built in:
+//! the intermediate format. Four engines are built in:
 //!
 //! * `text-layer` reads an existing PDF text layer with a pure Rust parser and
 //!   marks every page without one as needing OCR.
 //! * `mineru` runs the pinned MinerU 4.0.10 environment in `engines/mineru`
 //!   completely offline against models in `models/mineru`.
+//! * `docling` runs the pinned Docling 2.154.0 environment in `engines/docling`
+//!   against the layout, TableFormer and RapidOCR artifacts in
+//!   `models/docling/artifacts`.
+//! * `marker` runs the pinned Marker 2.2.1 environment in `engines/marker`
+//!   against the Indra ONNX models in `models/marker`.
 //!
 //! Every engine runs through [`crate::runner`] and [`crate::sandbox`]: argv
 //! only, no shell, a deadline, bounded output, a killed process tree, a cleared
@@ -32,11 +37,14 @@ use crate::root::Root;
 use crate::sandbox::Sandbox;
 use crate::tool::{self, Consent};
 
+pub mod convert;
+pub mod docling;
+pub mod marker;
 pub mod mineru;
 pub mod text_layer;
 
 /// Fixed candidate order, shared with `doctor`.
-pub const NAMES: [&str; 2] = ["text-layer", "mineru"];
+pub const NAMES: [&str; 4] = ["text-layer", "mineru", "docling", "marker"];
 
 #[derive(Debug, Clone, Copy, Serialize)]
 pub struct Descriptor {
@@ -244,6 +252,8 @@ pub fn find(name: &str) -> Option<Box<dyn Engine>> {
     match name {
         "text-layer" => Some(Box::new(text_layer::TextLayer)),
         "mineru" => Some(Box::new(mineru::Mineru)),
+        "docling" => Some(Box::new(docling::Docling)),
+        "marker" => Some(Box::new(marker::Marker)),
         _ => None,
     }
 }
@@ -253,6 +263,8 @@ pub fn descriptor(name: &str) -> Option<&'static Descriptor> {
     match name {
         "text-layer" => Some(&text_layer::DESCRIPTOR),
         "mineru" => Some(&mineru::DESCRIPTOR),
+        "docling" => Some(&docling::DESCRIPTOR),
+        "marker" => Some(&marker::DESCRIPTOR),
         _ => None,
     }
 }
@@ -329,6 +341,8 @@ pub fn execute(
 fn lock_bytes(name: &str) -> Result<Vec<u8>> {
     match name {
         "mineru" => Ok(mineru::LOCK.as_bytes().to_vec()),
+        "docling" => Ok(docling::LOCK.as_bytes().to_vec()),
+        "marker" => Ok(marker::LOCK.as_bytes().to_vec()),
         other => Err(Error::Environment(format!(
             "the install plan names an environment `{other}` with no embedded lock"
         ))),
@@ -682,6 +696,24 @@ pub fn require_desktop_target(engine: &str) -> Result<()> {
     }
 }
 
+/// The platform gate for the engines whose environment needs `torch`.
+///
+/// torch 2.15.0 (Docling 2.154.0) and torch 2.14.1 (MinerU 4.0.10) publish no
+/// macOS x86_64 wheel, so an Intel Mac cannot build these environments at all.
+/// Refusing here keeps that a clear message instead of a resolver failure in the
+/// middle of an install.
+pub fn require_torch_target(engine: &str) -> Result<()> {
+    if matches!(
+        (std::env::consts::OS, std::env::consts::ARCH),
+        ("macos", "x86_64")
+    ) {
+        return Err(Error::Environment(format!(
+            "no pinned {engine} build exists for macOS x86_64: torch publishes no wheel for Intel Macs, which every {engine} environment needs. Supported platforms: macOS (arm64), Linux (x86_64, aarch64) and Windows (x86_64). Nothing was installed"
+        )));
+    }
+    require_desktop_target(engine)
+}
+
 /// The canonical digest of a parameter map, used in cache keys and recorded in
 /// the document.
 pub fn parameters_digest(parameters: &BTreeMap<String, String>) -> String {
@@ -874,12 +906,21 @@ mod tests {
 
     #[test]
     fn engine_names_match_doctor() {
-        assert_eq!(crate::doctor::ENGINES[..2], NAMES);
+        assert_eq!(crate::doctor::ENGINES[..4], NAMES);
         for name in NAMES {
             assert!(descriptor(name).is_some(), "{name}");
             assert!(find(name).is_some(), "{name}");
         }
-        assert!(find("docling").is_none());
+        assert!(find("paddleocr-vl").is_none());
+        assert!(find("glm-ocr").is_none());
+        assert_eq!(
+            find("docling").expect("docling").descriptor().version,
+            "2.154.0"
+        );
+        assert_eq!(
+            find("marker").expect("marker").descriptor().version,
+            "2.2.1"
+        );
     }
 
     #[test]

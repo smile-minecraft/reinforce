@@ -342,15 +342,43 @@ cargo run -p reinforce-kit -- engine install mineru --yes   # prints sources, si
 cargo run -p reinforce-kit -- engine verify mineru          # re-hashes every model file and imports the package
 cargo run -p reinforce-kit -- parse sources/exam.pdf        # default engine: mineru
 cargo run -p reinforce-kit -- parse sources/exam.pdf --engine text-layer
+cargo run -p reinforce-kit -- parse sources/exam.pdf --engine docling --ocr-mode auto
+cargo run -p reinforce-kit -- parse sources/exam.pdf --engine marker --ocr-mode txt
 cargo run -p reinforce-kit -- engine remove mineru --yes
 ```
 
-Two engines are built in. `text-layer` is pure Rust and reads the text layer a
+Four engines are built in. `text-layer` is pure Rust and reads the text layer a
 PDF already contains; a page without one is recorded with `"needs_ocr": true`
 and no blocks, never as an empty success. A document in which every page needs
-OCR is written but the command exits 1. `mineru` is MinerU 4.0.10 in a pinned
-environment, run at its `basic` tier (in-process layout and OCR models); the VLM
-tiers are not offered because they are not verified for offline use here.
+OCR is written but the command exits 1.
+
+`mineru` is MinerU 4.0.10 in a pinned environment, run at its `basic` tier
+(in-process layout and OCR models); the VLM tiers are not offered because they
+are not verified for offline use here.
+
+`docling` is Docling 2.154.0 in a pinned environment: it reads a text layer,
+detects layout regions, rebuilds tables with the accurate TableFormer and OCRs
+scanned pages with RapidOCR's PP-OCRv6 Chinese recogniser. `--ocr-mode` is
+`auto` (OCR on bitmap regions, the default), `txt` (text layer only) or `ocr`
+(full-page OCR). With `txt`, a page that produces no block is recorded as
+needing OCR, so a scanned PDF is reported instead of silently turning into an
+empty document.
+
+`marker` is Marker 2.2.1 in a pinned environment, run in its `fast` (Indra ONNX)
+pipeline. `--ocr-mode` is `auto` (`fast`, the default), `txt` (`no_ocr`) or `ocr`
+(`fast` with full-page OCR forced). The `balanced` and `vllm` pipelines are not
+offered: they need Surya VLM weights that are not part of the pinned set.
+
+Docling needs `torch`, and Marker needs the `onnxruntime` and `cryptography`
+wheels; none of those publishes a macOS x86_64 build, so both engines are
+refused on Intel Macs before anything is installed (and `doctor` marks them
+unavailable with that reason). MinerU's `torch` lock has the same limit.
+
+`crates/reinforce-kit/fixtures/pdf/` holds four self-made Chinese samples (a
+scanned PDF, a text-layer PDF with a figure, a table page and a figure page)
+with the expected result of every engine on each; see the README next to them.
+They are the input of the manual offline check, because the pinned engines cannot
+run in CI.
 
 The document records the source path and SHA-256, the engine name, version,
 parameters and isolation level, and one entry per page from 1 with `width`,
@@ -407,14 +435,34 @@ and reports missing, extra or version-changed distributions (a wheel swapped by
 hand inside the environment is damage). The environment records that list when
 it is built; a manual `pip install` inside it makes verification fail.
 
+Docling and Marker follow the same rules with their own pinned sets. Docling's
+lock (`crates/reinforce-kit/src/engine/docling.lock`) names `onnxruntime`
+explicitly because `docling[standard]` does not pull it and the RapidOCR backend
+needs it; its models are the layout model and the accurate TableFormer from
+Hugging Face plus RapidOCR's PP-OCRv6 detection, recognition, orientation and
+dictionary files from ModelScope — ten files, 397 MB, each pinned with a size and
+SHA-256 at an immutable revision. Code-formula, picture-classifier and VLM
+artifacts are never downloaded because the arguments never enable them. Marker's
+lock (`crates/reinforce-kit/src/engine/marker.lock`) is CPU-only, with `torch`
+confined to an upstream extra; its models are the 30 files of
+`datalab-to/indra-ocr` at one commit (109 MB) plus the `GoNotoCurrent-Regular`
+rendering font. The Indra weights are published under the AI Pubs Open RAIL-M
+licence (modified), which carries use restrictions; the font is SIL OFL 1.1.
+Marker's cloud services arrive as libraries and are never enabled: no
+`--llm_service` is ever passed, no API key reaches the child, and every URL in
+argv is refused.
+
 Every child runs through the runner and the offline sandbox: argv only, no
-shell, a 30-minute deadline per chunk, bounded output, the whole process tree
-stopped on timeout or Ctrl-C, and a cleared environment. Model files stay
-read-only for the engine; only MinerU's own `models/mineru/models/.locks`
-directory is writable. The engine writes its archive into a staging directory,
-and this process verifies and converts it before moving the result into
-`parsed/`. On a platform without a working sandbox, `parse` refuses unless
-`--allow-redirected` is given, and the actual level is recorded in the document.
+shell, a deadline per chunk (30 minutes, 60 for Docling's CPU OCR), bounded
+output, the whole process tree stopped on timeout or Ctrl-C, and a cleared
+environment. Model files stay read-only for the engine; only MinerU's own
+`models/mineru/models/.locks` directory, the Docling report directory and the
+staging directory are writable. Each engine writes its own report into a staging
+directory and this process verifies it before moving the result into `parsed/`.
+Docling exits 0 even when it converts nothing, so its report has to exist and
+list exactly the requested pages; that, not the exit code, decides success. On a
+platform without a working sandbox, `parse` refuses unless `--allow-redirected`
+is given, and the actual level is recorded in the document.
 
 `--json` prints exactly one object on stdout; progress and human messages go to
 stderr. A failing engine keeps the last twelve non-empty stderr lines and names
