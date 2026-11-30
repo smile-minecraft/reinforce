@@ -14,6 +14,17 @@ use reinforce_kit::tool::{self, Consent, PlatformSource};
 
 use support::{TestResponse, TestServer, library_root, sha256_hex, tempdir};
 
+/// Root locks are `flock` locks: a child spawned by another test thread while
+/// this thread holds the lock inherits the open file description until it execs,
+/// which can make an immediate second acquisition fail. Production has one
+/// thread per command, so the tests take turns instead.
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 fn source(url: String, archive: &'static str, bytes: &[u8]) -> PlatformSource {
     PlatformSource {
         target: "test-target",
@@ -53,6 +64,7 @@ fn fixture(name: &str) -> (tempfile::TempDir, Root, TestServer, PlatformSource) 
 
 #[test]
 fn refused_consent_never_contacts_the_server() {
+    let _serial = serial();
     let (_directory, root, server, download) = fixture("tool-consent");
     let uv = tool::find("uv").expect("uv is pinned");
     let error = tool::install_from(
@@ -74,6 +86,7 @@ fn refused_consent_never_contacts_the_server() {
 
 #[test]
 fn a_hash_mismatch_is_refused_and_leaves_nothing() {
+    let _serial = serial();
     let (_directory, root, server, download) = fixture("tool-hash");
     let uv = tool::find("uv").expect("uv is pinned");
     let wrong = PlatformSource {
@@ -109,6 +122,7 @@ fn a_hash_mismatch_is_refused_and_leaves_nothing() {
 
 #[test]
 fn a_truncated_download_is_refused() {
+    let _serial = serial();
     let (_directory, root, _server, download) = fixture("tool-truncated");
     let uv = tool::find("uv").expect("uv is pinned");
     let truncated = PlatformSource {
@@ -129,6 +143,7 @@ fn a_truncated_download_is_refused() {
 
 #[test]
 fn redirects_must_stay_on_https_and_the_allowlist() {
+    let _serial = serial();
     let (_directory, root, _server, download) = fixture("tool-redirect");
     let uv = tool::find("uv").expect("uv is pinned");
     for (path, location, expected) in [
@@ -166,6 +181,7 @@ fn redirects_must_stay_on_https_and_the_allowlist() {
 
 #[test]
 fn install_records_every_file_and_verify_detects_tampering() {
+    let _serial = serial();
     let (_directory, root, server, download) = fixture("tool-install");
     let uv = tool::find("uv").expect("uv is pinned");
     let policy = HttpPolicy::loopback_for_tests();
@@ -213,6 +229,7 @@ fn install_records_every_file_and_verify_detects_tampering() {
 
 #[test]
 fn a_verified_installation_skips_the_download() {
+    let _serial = serial();
     let (_directory, root, server, download) = fixture("tool-skip");
     let uv = tool::find("uv").expect("uv is pinned");
     let policy = HttpPolicy::loopback_for_tests();
@@ -226,6 +243,7 @@ fn a_verified_installation_skips_the_download() {
 
 #[test]
 fn an_extra_file_fails_verification() {
+    let _serial = serial();
     let (_directory, root, _server, download) = fixture("tool-extra");
     let uv = tool::find("uv").expect("uv is pinned");
     tool::install_from(
@@ -252,6 +270,7 @@ fn an_extra_file_fails_verification() {
 
 #[test]
 fn a_platform_without_a_pinned_build_is_refused() {
+    let _serial = serial();
     static ODD: &[PlatformSource] = &[PlatformSource {
         target: "mips-unknown-none",
         archive: "uv-mips.tar.gz",
@@ -275,6 +294,7 @@ fn a_platform_without_a_pinned_build_is_refused() {
 
 #[test]
 fn list_reports_missing_and_installed_tools() {
+    let _serial = serial();
     let (_directory, root, _server, download) = fixture("tool-list");
     let uv = tool::find("uv").expect("uv is pinned");
     let states = tool::list(&root);
@@ -296,6 +316,7 @@ fn list_reports_missing_and_installed_tools() {
 
 #[test]
 fn the_manifest_covers_the_documented_platforms() {
+    let _serial = serial();
     let uv = tool::find("uv").expect("uv is pinned");
     assert_eq!(uv.name, "uv");
     assert_eq!(uv.version, "0.13.10");
