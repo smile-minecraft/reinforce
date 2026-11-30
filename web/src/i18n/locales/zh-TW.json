@@ -21,7 +21,11 @@
     "exportShort": "匯出",
     "settings": "設定",
     "signIn": "登入",
-    "signOut": "登出"
+    "signOut": "登出",
+    "label": "主要導覽",
+    "learnSection": "學習",
+    "manageSection": "管理",
+    "agents": "代理與權杖"
   },
   "workspace": {
     "tabs": {
@@ -74,7 +78,7 @@
       "guessed": "亂猜"
     },
     "groups": {
-      "title": "巢狀科目分組",
+      "title": "科目分組",
       "allGroups": "全部科目",
       "createRoot": "新增分組",
       "createChild": "新增子分組",
@@ -104,8 +108,8 @@
       "wrongVsCorrect": "常誤選 {{wrong}}（正解 {{correct}}）· {{count}} 次"
     },
     "settings": {
-      "title": "工作區設定",
-      "subtitle": "調整外觀主題、介面語言、個人顯示名稱與帳號連線。",
+      "title": "設定",
+      "subtitle": "外觀、語言與帳號。",
       "displayName": "顯示名稱",
       "displayNamePlaceholder": "例如：Smile",
       "appearance": "外觀主題",
@@ -481,7 +485,8 @@
       "tipCoords": "針尖 ({{x}}, {{y}})",
       "labelCoords": "標籤 ({{x}}, {{y}})",
       "readOnly": "此提案已審核完成，圖釘座標已鎖定。"
-    }
+    },
+    "reviewedBy": "審查者：{{name}}"
   },
   "export": {
     "title": "匯出中心",
@@ -546,88 +551,90 @@
       "copyNamed": "複製{{name}}"
     },
     "mcp": {
-      "title": "MCP 連線",
-      "subtitle": "透過 Model Context Protocol 讓 AI 代理連上 Reinforce。代理可以瀏覽內容並送出提案，送來的內容都要經過你審核才會發布。",
+      "title": "連線設定",
       "stdioTitle": "本機 stdio",
       "stdioHint": "給在這台電腦上執行的代理使用。請把路徑換成你的執行檔、資料庫與 blob 目錄。",
       "httpTitle": "Streamable HTTP",
       "httpHintInvite": "給遠端代理使用。每次呼叫都要帶上具名 Agent Token 作為 Bearer token，提案會記錄 token 名稱作為送出者。",
       "httpHintSingle": "單人模式接受本機迴路連線，不需要 token。若要讓這台電腦以外的代理連線，請改用邀請模式。",
       "tokensSingleMode": "Agent Token 只在邀請模式（reinforce serve --auth invite）下使用。單人模式中，本機的 HTTP 用戶端不需要 token 就能連線。",
-      "tokensOwnerOnly": "只有擁有者可以建立或撤銷 Agent Token。如需連接代理，請向擁有者索取 token。"
+      "kind": "連線方式"
     },
     "tokens": {
-      "title": "Agent Token",
-      "subtitle": "為每個代理各建立一組具名 token，方便分辨提案來源，也能個別撤銷存取權。",
-      "nameLabel": "Token 名稱",
-      "namePlaceholder": "名稱（選填），例如 claude",
-      "create": "建立 token",
+      "title": "權杖",
+      "subtitle": "每個代理使用一組自己的權杖，可以分開調整權限或撤銷。",
+      "nameLabel": "名稱",
+      "namePlaceholder": "例如：claude",
+      "create": "建立權杖",
       "creating": "建立中…",
       "createFailed": "無法建立 token：{{message}}",
       "createdNotice": "已建立 token「{{name}}」。請立即複製，之後不會再顯示。",
       "plaintextLabel": "新的 Agent Token",
       "copyToken": "複製 token",
       "copyConfig": "複製含此 token 的 HTTP 設定",
-      "dismiss": "關閉新 token 提示",
+      "dismiss": "我已複製",
       "unnamed": "未命名 token",
-      "createdAt": "建立於 {{time}}",
-      "empty": "目前還沒有 Agent Token。",
+      "empty": "還沒有權杖。建立一組，就能把代理連上題庫。",
       "listLabel": "Agent Token 列表",
       "loadFailed": "無法載入 Agent Token：{{message}}",
       "revoke": "撤銷",
-      "revokeNamed": "撤銷 token {{name}}",
       "revoking": "撤銷中…",
-      "confirmRevoke": "確認撤銷 token {{name}}",
       "confirmRevokeShort": "使用它的代理會失去存取權。",
-      "revokeFailed": "無法撤銷 token：{{message}}",
-      "alreadyRevoked": "這組 token 先前已被撤銷。"
+      "permissions": "權限",
+      "sensitive": "這組權杖可以不經你確認就改變題庫。權杖外洩時，請立刻撤銷。",
+      "group": "可存取的科目",
+      "allSubjects": "全部科目",
+      "groupLocked": "這組權杖有審核權限，只有擁有者能更改科目範圍。",
+      "limitedGroup": "限定科目分組",
+      "separator": "、",
+      "lastUsed": "上次使用 {{time}}",
+      "neverUsed": "尚未使用",
+      "edit": "編輯",
+      "editNamed": "編輯權杖 {{name}}"
     },
-    "plugins": {
-      "title": "外掛",
-      "subtitle": "為擁有者設定檔中宣告的外掛排入任務。結果會以待審核提案的形式送達。",
-      "loadFailed": "無法載入外掛：{{message}}",
-      "listLabel": "已設定的外掛",
-      "capabilities": "功能",
-      "limits": "逾時 {{timeout}} 秒 · 最多嘗試 {{attempts}} 次",
-      "emptyTitle": "這台伺服器尚未設定任何外掛。",
-      "emptyManifest": "撰寫一份設定檔（例如 plugins.json），宣告每個外掛與它提供的功能：",
-      "emptyServe": "接著帶著這份設定檔重新啟動伺服器：",
-      "emptyBoundary": "外掛只能透過編輯該檔案新增或修改；這個頁面只能排入任務，不會修改設定檔。",
-      "submitTitle": "排入任務",
-      "plugin": "外掛",
-      "capability": "功能",
-      "input": "輸入內容（JSON）",
-      "inputHint": "傳給外掛的 JSON 物件，例如 {\"resource_id\": \"…\"}。",
-      "input_empty": "請輸入 JSON 物件。",
-      "input_notObject": "輸入內容必須是 JSON 物件，不能是陣列或單一值。",
-      "inputInvalid": "JSON 格式錯誤：{{message}}",
-      "submit": "排入任務",
-      "submitting": "排入中…",
-      "submitted": "已排入任務 {{id}}。",
-      "submitFailed": "無法排入任務：{{message}}"
+    "save": "儲存",
+    "saving": "儲存中…",
+    "saved": "已儲存",
+    "saveFailed": "無法儲存：{{message}}",
+    "noAccess": "你的帳號沒有管理這個頁面的權限。",
+    "review": {
+      "title": "代理提交的內容要先審查",
+      "onHint": "代理送出的題目與筆記會先進入審核台，核准後才會出現。",
+      "offHint": "審查已關閉。有「直接發布」權限的代理送出的內容會立刻進入題庫，並標示為待核對。",
+      "confirmBody": "關閉後，有「直接發布」權限的代理可以不經審查新增或覆寫題目，錯誤內容會立刻被看到。沒有這項權限的代理仍會進入審核台。",
+      "keep": "維持審查",
+      "turnOff": "關閉審查",
+      "loadFailed": "無法載入審查設定。"
     },
-    "jobs": {
-      "title": "任務佇列",
-      "polling": "有進行中的任務，正在自動重新整理。",
-      "idle": "目前沒有進行中的任務。",
-      "refresh": "重新整理",
-      "empty": "目前還沒有任務。",
-      "listLabel": "外掛任務",
-      "loadFailed": "無法載入任務：{{message}}",
-      "meta": "排入於 {{time}} · 第 {{attempts}}/{{max}} 次嘗試",
-      "cancelRequested": "已要求取消",
-      "cancelNamed": "取消任務 {{name}}",
-      "cancelling": "取消中…",
-      "cancelFailed": "無法取消任務：{{message}}",
-      "progressLabel": "{{name}} 的進度",
-      "viewProposal": "審核提案",
-      "status": {
-        "queued": "排隊中",
-        "running": "執行中",
-        "succeeded": "已完成",
-        "failed": "失敗",
-        "cancelled": "已取消"
+    "permission": {
+      "read": {
+        "name": "讀取",
+        "hint": "搜尋並讀取筆記、題目與題本。"
+      },
+      "study": {
+        "name": "學習紀錄",
+        "hint": "查看作答紀錄、弱點與到期複習。"
+      },
+      "propose": {
+        "name": "提交內容",
+        "hint": "送出新增或修改，等候審查。"
+      },
+      "upload": {
+        "name": "上傳素材",
+        "hint": "上傳圖片與 PDF。"
+      },
+      "publish": {
+        "name": "直接發布",
+        "hint": "審查關閉時，提交的內容立即生效。"
+      },
+      "review": {
+        "name": "審核",
+        "hint": "核准或退回其他人與其他代理的提交。"
       }
     }
+  },
+  "agents": {
+    "title": "代理與權杖",
+    "description": "決定哪些 AI 代理能連上題庫，以及各自能做什麼。"
   }
 }

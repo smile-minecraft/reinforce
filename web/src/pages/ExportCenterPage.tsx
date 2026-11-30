@@ -11,7 +11,7 @@ import {
   FolderOpen,
   Loader2,
   PenTool,
-  Sparkles,
+  MapPin,
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -20,6 +20,7 @@ import { useExportContent } from '../api/hooks/useExport'
 import { useKnowledgeCards } from '../api/hooks/useKnowledgeCards'
 import { useNotes } from '../api/hooks/useNotes'
 import { useWeaknessReport } from '../api/hooks/useStudySession'
+import { PageHeader } from '../components/PageHeader'
 import type { ExportFormat, ExportPreset, ExportRequest, ExportScope } from '../api/types'
 
 type ScopeKind = ExportScope['kind']
@@ -185,14 +186,7 @@ export function ExportCenterPage() {
 
   return (
     <div className="mx-auto max-w-6xl space-y-6 px-4 py-5 sm:px-6 lg:py-8">
-      {/* Header */}
-      <section className="rounded-xl border border-border bg-surface p-4 sm:p-5">
-        <div className="flex items-center gap-2 text-lg font-semibold text-ink">
-          <FileOutput className="h-5 w-5 text-accent" />
-          <h1>{t('export.title')}</h1>
-        </div>
-        <p className="mt-0.5 text-sm text-ink-muted">{t('export.subtitle')}</p>
-      </section>
+      <PageHeader title={t('export.title')} description={t('export.subtitle')} />
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] lg:items-start">
         {/* Left: Configuration form */}
@@ -226,7 +220,7 @@ export function ExportCenterPage() {
                       <Icon className="h-4 w-4 shrink-0" />
                       <span>{title}</span>
                     </div>
-                    <span className="mt-1 text-[11px] leading-snug text-ink-muted">{desc}</span>
+                    <span className="mt-1 text-xs leading-snug text-ink-muted">{desc}</span>
                   </button>
                 )
               })}
@@ -369,7 +363,7 @@ export function ExportCenterPage() {
                 <div className="space-y-2">
                   {PRESETS.map((p) => {
                     const active = preset === p
-                    const Icon = p === 'goodnotes' ? PenTool : p === 'worksheet' ? Sparkles : FileText
+                    const Icon = p === 'goodnotes' ? PenTool : p === 'worksheet' ? MapPin : FileText
                     return (
                       <button
                         key={p}
@@ -414,7 +408,7 @@ export function ExportCenterPage() {
               placeholder={t('export.deepLinkPlaceholder')}
               className="min-h-11 w-full rounded-lg border border-border bg-canvas px-3 text-xs text-ink placeholder:text-ink-muted"
             />
-            <p className="text-[11px] text-ink-muted">{t('export.deepLinkHint')}</p>
+            <p className="text-xs text-ink-muted">{t('export.deepLinkHint')}</p>
           </div>
 
           {errorState && (
@@ -435,7 +429,7 @@ export function ExportCenterPage() {
             type="button"
             disabled={!canSubmit}
             onClick={() => void handleExport()}
-            className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-accent px-5 text-sm font-semibold text-white hover:bg-accent-hover disabled:opacity-45"
+            className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-accent px-5 text-sm font-semibold text-on-accent hover:bg-accent-hover disabled:opacity-45"
           >
             {exportMutation.isPending ? (
               <>
@@ -475,7 +469,7 @@ export function ExportCenterPage() {
                 <button
                   type="button"
                   onClick={() => triggerDownload(artifact.url, artifact.filename)}
-                  className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-accent px-3 text-xs font-medium text-white hover:bg-accent-hover"
+                  className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-accent px-3 text-xs font-medium text-on-accent hover:bg-accent-hover"
                 >
                   <Download className="h-3.5 w-3.5" />
                   <span>{t('export.downloadPdf')}</span>
@@ -516,7 +510,7 @@ export function ExportCenterPage() {
                 <button
                   type="button"
                   onClick={() => triggerDownload(artifact.url, artifact.filename)}
-                  className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-accent px-4 text-sm font-medium text-white hover:bg-accent-hover"
+                  className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-accent px-4 text-sm font-medium text-on-accent hover:bg-accent-hover"
                 >
                   <Download className="h-4 w-4" />
                   <span>{t('export.downloadAgain')}</span>

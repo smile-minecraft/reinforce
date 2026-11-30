@@ -140,7 +140,7 @@ export function OperationPreviewCard({
           </span>
           <span className="text-xs font-semibold text-ink">{t(`triage.ops.${op.op}`)}</span>
           {op.temp_ref && (
-            <code className="rounded bg-subtle px-1.5 py-0.5 font-mono text-[11px] text-ink-muted">
+            <code className="rounded bg-subtle px-1.5 py-0.5 font-mono text-xs text-ink-muted">
               {op.temp_ref}
             </code>
           )}
@@ -278,7 +278,7 @@ export function OperationPreviewCard({
                 {/* Options with linked_card_ids */}
                 {op.data.options.length > 0 && (
                   <div className="space-y-2">
-                    <h4 className="text-xs font-semibold uppercase tracking-wide text-ink-muted">
+                    <h4 className="text-xs font-semibold text-ink-muted">
                       {t('triage.optionsHeading')}
                     </h4>
                     <div className="space-y-2">
@@ -377,7 +377,7 @@ export function OperationPreviewCard({
                 {/* Explanation */}
                 {op.data.explanation_blocks && op.data.explanation_blocks.length > 0 && (
                   <div>
-                    <h4 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-ink-muted">
+                    <h4 className="mb-1.5 text-xs font-semibold text-ink-muted">
                       {t('triage.explanationHeading')}
                     </h4>
                     <BlocksPreview
@@ -423,7 +423,7 @@ export function OperationPreviewCard({
                 <h3 className="text-lg font-semibold text-ink">{op.data.title}</h3>
                 <FieldErrorList errors={getFieldValidationErrors(opErrors, ['title'])} />
                 <div>
-                  <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-muted">
+                  <h4 className="mb-2 text-xs font-semibold text-ink-muted">
                     {t('triage.outlineHeading')}
                   </h4>
                   <OutlinePreview nodes={op.data.outline} />

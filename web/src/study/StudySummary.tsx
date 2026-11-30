@@ -222,7 +222,7 @@ export function StudySummary({
         <div className="mt-6 flex flex-wrap gap-3">
           <Link
             to="/study"
-            className="inline-flex min-h-11 items-center rounded-lg bg-accent px-4 text-sm font-medium text-white hover:bg-accent-hover"
+            className="inline-flex min-h-11 items-center rounded-lg bg-accent px-4 text-sm font-medium text-on-accent hover:bg-accent-hover"
           >
             {t('study.runner.summary.backToStudy')}
           </Link>

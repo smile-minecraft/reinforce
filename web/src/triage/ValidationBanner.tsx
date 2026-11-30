@@ -41,10 +41,10 @@ export function ValidationBanner({
                   {t('triage.validationOpRef', { index: err.op_index + 1 })}
                 </button>
               )}
-              <code className="rounded bg-surface/80 px-1.5 py-0.5 font-mono text-[11px] text-ink">
+              <code className="rounded bg-surface/80 px-1.5 py-0.5 font-mono text-xs text-ink">
                 {err.field_path}
               </code>
-              <span className="rounded bg-bad/10 px-1.5 py-0.5 font-mono text-[11px] opacity-85">
+              <span className="rounded bg-bad/10 px-1.5 py-0.5 font-mono text-xs opacity-85">
                 {err.rule}
               </span>
               <span className="text-ink">{err.message}</span>

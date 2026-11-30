@@ -75,7 +75,7 @@ export function ImageOcclusionBlock({
               className={`absolute flex items-center justify-center rounded border-2 text-xs font-semibold transition-all ${
                 isRevealed
                   ? 'border-accent/60 bg-accent/10 text-transparent hover:bg-accent/20'
-                  : 'border-accent bg-accent text-white shadow-sm hover:bg-accent-hover'
+                  : 'border-accent bg-accent text-on-accent shadow-sm hover:bg-accent-hover'
               }`}
             >
               {!isRevealed && <span className="truncate px-1">{mask.group_id}</span>}

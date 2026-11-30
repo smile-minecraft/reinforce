@@ -85,6 +85,8 @@ function localizedBuiltinTitle(tabId: string, t: (key: string) => string): strin
       return t('workspace.tabs.analytics')
     case 'export':
       return t('workspace.tabs.export')
+    case 'agents':
+      return t('nav.agents')
     case 'settings':
       return t('workspace.tabs.settings')
     case 'login':
@@ -132,6 +134,9 @@ function routeToTabDescriptor(
   }
   if (pathname === '/export') {
     return { id: 'export', kind: 'export', path: '/export', title: t('workspace.tabs.export') }
+  }
+  if (pathname === '/manage/agents') {
+    return { id: 'agents', kind: 'agents', path: pathname, title: t('nav.agents') }
   }
   if (pathname === '/settings') {
     return { id: 'settings', kind: 'settings', path: '/settings', title: t('workspace.tabs.settings') }

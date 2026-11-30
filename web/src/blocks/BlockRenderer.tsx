@@ -1,5 +1,6 @@
 import type { ContentBlock } from '../api/types'
 import { DiagramBlock } from './DiagramBlock'
+import { ImageBlock } from './ImageBlock'
 import { ImageOcclusionBlock } from './ImageOcclusionBlock'
 import { InteractivePinsBlock } from './InteractivePinsBlock'
 import { MarkdownBlock } from './MarkdownBlock'
@@ -30,6 +31,14 @@ export function BlockRenderer({
       )
     case 'image_occlusion':
       return <ImageOcclusionBlock resourceId={block.resource_id} masks={block.masks} />
+    case 'image':
+      return (
+        <ImageBlock
+          resourceId={block.resource_id}
+          alt={block.alt ?? ''}
+          caption={block.caption ?? null}
+        />
+      )
     case 'interactive_pins':
       return (
         <InteractivePinsBlock
