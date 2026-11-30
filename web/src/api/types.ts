@@ -37,6 +37,87 @@ export type Confidence = 'certain' | 'split' | 'guessed'
 export type SchedulingState = 'new' | 'learning' | 'review' | 'relearning'
 export type AuthMode = 'single' | 'invite'
 export type UserRole = 'owner' | 'reviewer' | 'contributor' | 'member' | 'none'
+/** Roles assignable through an invite template or a user-scope grant. */
+export type AssignableRole = Exclude<UserRole, 'none' | 'owner'>
+export type ScopeKind = 'subject_group' | 'subject'
+
+export interface ScopeGrant {
+  id: string
+  user_id: string
+  scope_kind: ScopeKind
+  scope_id: string
+  role: AssignableRole
+  granted_by?: string | null
+  created_at: string
+}
+
+/** Wire shape of InviteGrantSpec; subject-group templates use scope_kind. */
+export interface ScopeGrantSpec {
+  scope_kind: ScopeKind
+  scope_id: string
+  role: AssignableRole
+}
+
+export interface InviteSummary {
+  id: string
+  role: AssignableRole
+  grants: ScopeGrantSpec[]
+  note: string | null
+  created_by: string
+  created_at: string
+  expires_at: string
+}
+
+export interface UserAccount {
+  user_id: string
+  username: string
+  display_name: string
+  role: UserRole
+  disabled_at: string | null
+  created_at: string
+  grants: ScopeGrant[]
+}
+
+export interface InviteList {
+  invites: InviteSummary[]
+}
+
+export interface UserList {
+  users: UserAccount[]
+}
+
+/** Plaintext is returned only once when the invite is created. */
+export interface CreatedInvite {
+  id: string
+  code: string
+  role: AssignableRole
+  grants: ScopeGrantSpec[]
+  note: string | null
+  expires_at: string
+}
+
+export interface CreateInviteRequest {
+  expires_in_secs?: number
+  role?: AssignableRole
+  grants?: ScopeGrantSpec[]
+  note?: string
+}
+
+export interface UpdateUserRequest {
+  role?: UserRole
+  disabled?: boolean
+  grants?: ScopeGrantSpec[]
+}
+
+export interface ChangePasswordRequest {
+  current_password: string
+  new_password: string
+}
+
+export interface RevokedResponse {
+  ok: boolean
+  revoked: boolean
+}
 
 export interface NormalizedRect {
   x: number

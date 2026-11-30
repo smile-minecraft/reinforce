@@ -8,9 +8,11 @@ import {
   closeWorkspaceTab,
   findUnitIndexBySessionIndex,
   isDescendantOrSelf,
+  localizedBuiltinTitle,
   mapConfidence5ToCore,
   openOrFocusTab,
   resolveGroupSubjects,
+  routeToTabDescriptor,
   type WorkspaceTab,
 } from './workspaceLogic.ts'
 
@@ -58,6 +60,20 @@ function makeQuestion(
     ...overrides,
   }
 }
+
+describe('workspace route descriptors', () => {
+  const t = (key: string) => key
+
+  it('opens /manage/access as the localized access tab', () => {
+    assert.deepEqual(routeToTabDescriptor('/manage/access', t), {
+      id: 'access',
+      kind: 'access',
+      path: '/manage/access',
+      title: 'nav.access',
+    })
+    assert.equal(localizedBuiltinTitle('access', t), 'nav.access')
+  })
+})
 
 describe('workspaceLogic: tabs', () => {
   const home: WorkspaceTab = { id: 'home', kind: 'home', path: '/', title: '首頁' }
