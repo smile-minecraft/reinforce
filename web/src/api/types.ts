@@ -730,6 +730,33 @@ export interface Proposal {
   sync_cursor: number
 }
 
+export type ReviseEntityKind =
+  | 'knowledge_card'
+  | 'question_card'
+  | 'note'
+  | 'exam_set'
+  | 'question_group'
+
+export type ReviseableEntity =
+  | KnowledgeCard
+  | QuestionCard
+  | Note
+  | ExamSet
+  | QuestionGroup
+
+export interface ReviseEntityRequest {
+  expected_updated_at?: string | null
+  data: Record<string, unknown>
+  publish_now?: boolean
+}
+
+export interface ReviseEntityResponse {
+  proposal: Proposal
+  published: boolean
+  applied: number
+  entity: ReviseableEntity
+}
+
 export type ValidationRule =
   | 'answer_provenance'
   | 'original_anti_fabrication'

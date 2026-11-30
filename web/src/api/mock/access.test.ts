@@ -95,3 +95,109 @@ describe('mock access handlers', () => {
     assert.ok(body(groups).some((group: SubjectGroup) => group.id === GROUP_ID))
   })
 })
+
+describe('mock entity revise handlers', () => {
+  const CARD_ID = '01a21714-c98d-716e-9b53-ead7c8ee810f'
+  const reviseUrl = `/api/entities/knowledge_card/${CARD_ID}/revise`
+
+  it('requires review permission to publish and preserves protected fields', async () => {
+    const before = body(await handleMockRequest(`/api/knowledge_cards/${CARD_ID}`))
+
+    const denied = await handleMockRequest(reviseUrl, {
+      method: 'POST',
+      headers: { 'x-mock-role': 'contributor' },
+      body: JSON.stringify({ publish_now: true, data: { title: 'Denied' } }),
+    })
+    assert.equal(denied.status, 403)
+
+    const published = await handleMockRequest(reviseUrl, {
+      method: 'POST',
+      headers: { 'x-mock-role': 'reviewer' },
+      body: JSON.stringify({
+        expected_updated_at: before.updated_at,
+        publish_now: true,
+        data: {
+          id: 'tampered-id',
+          created_at: '1970-01-01T00:00:00.000000Z',
+          anchor_ids: ['tampered-anchor'],
+          title: 'Published revision',
+        },
+      }),
+    })
+    assert.equal(published.status, 200)
+    const result = body(published)
+    assert.equal(result.published, true)
+    assert.equal(result.applied, 1)
+    assert.equal(result.proposal.status, 'approved')
+    assert.equal(result.entity.id, CARD_ID)
+    assert.equal(result.entity.created_at, before.created_at)
+    assert.deepEqual(result.entity.anchor_ids, before.anchor_ids)
+    assert.equal(result.entity.title, 'Published revision')
+    assert.notEqual(result.entity.updated_at, before.updated_at)
+
+    const after = body(await handleMockRequest(`/api/knowledge_cards/${CARD_ID}`))
+    assert.equal(after.title, 'Published revision')
+    assert.deepEqual(after.anchor_ids, before.anchor_ids)
+  })
+
+  it('rejects a stale expected_updated_at with 409', async () => {
+    const conflict = await handleMockRequest(reviseUrl, {
+      method: 'POST',
+      headers: { 'x-mock-role': 'reviewer' },
+      body: JSON.stringify({
+        expected_updated_at: '1970-01-01T00:00:00.000000Z',
+        data: { title: 'Stale revision' },
+      }),
+    })
+    assert.equal(conflict.status, 409)
+    assert.equal(body(conflict).error.code, 'conflict')
+  })
+
+  it('creates a pending proposal for contributors without changing the entity', async () => {
+    const before = body(await handleMockRequest(`/api/knowledge_cards/${CARD_ID}`))
+    const pending = await handleMockRequest(reviseUrl, {
+      method: 'POST',
+      headers: { 'x-mock-role': 'contributor' },
+      body: JSON.stringify({
+        expected_updated_at: before.updated_at,
+        data: { title: 'Pending revision' },
+      }),
+    })
+    assert.equal(pending.status, 200)
+    const result = body(pending)
+    assert.equal(result.published, false)
+    assert.equal(result.applied, 1)
+    assert.equal(result.proposal.status, 'pending')
+
+    const after = body(await handleMockRequest(`/api/knowledge_cards/${CARD_ID}`))
+    assert.equal(after.title, before.title)
+
+    const proposal = await handleMockRequest(
+      `/api/proposals/${encodeURIComponent(result.proposal.id)}`,
+    )
+    assert.equal(proposal.status, 200)
+    assert.equal(body(proposal).status, 'pending')
+  })
+
+  it('rejects members and invalid revisions', async () => {
+    const forbidden = await handleMockRequest(reviseUrl, {
+      method: 'POST',
+      headers: { 'x-mock-role': 'member' },
+      body: JSON.stringify({ data: { title: 'Member revision' } }),
+    })
+    assert.equal(forbidden.status, 403)
+
+    const invalid = await handleMockRequest(reviseUrl, {
+      method: 'POST',
+      headers: { 'x-mock-role': 'contributor' },
+      body: JSON.stringify({ data: { title: '' } }),
+    })
+    assert.equal(invalid.status, 422)
+    assert.equal(body(invalid).error.code, 'validation_failed')
+    assert.ok(
+      body(invalid).error.details.errors.some(
+        (error: { field_path: string }) => error.field_path === 'title',
+      ),
+    )
+  })
+})
