@@ -33,3 +33,13 @@ export function useRevokeAgentToken() {
     },
   })
 }
+
+export function useUpdateAgentToken() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: api.updateAgentToken,
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: agentTokenKeys.all })
+    },
+  })
+}

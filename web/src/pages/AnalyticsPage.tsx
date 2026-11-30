@@ -1,4 +1,4 @@
-import { Activity, Flame, Layers, Play, Shuffle } from 'lucide-react'
+import { Flame, Layers, Play, Shuffle } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ApiError } from '../api/client'
@@ -44,8 +44,7 @@ export function AnalyticsPage() {
       <div className="mx-auto max-w-4xl space-y-6">
         <header className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight text-ink">
-              <Activity className="h-5 w-5 text-accent" />
+            <h1 className="text-2xl font-semibold tracking-tight text-ink">
               <span>{t('workspace.analytics.title')}</span>
             </h1>
             <p className="mt-1 text-sm text-ink-muted">{t('workspace.analytics.subtitle')}</p>
@@ -55,7 +54,7 @@ export function AnalyticsPage() {
             type="button"
             onClick={() => void launchWeaknessDrill()}
             disabled={createSession.isPending}
-            className="inline-flex h-10 items-center gap-2 rounded-full bg-accent px-5 text-xs font-semibold text-white hover:bg-accent-hover disabled:opacity-50"
+            className="inline-flex h-10 items-center gap-2 rounded-full bg-accent px-5 text-xs font-semibold text-on-accent hover:bg-accent-hover disabled:opacity-50"
           >
             <Play className="h-3.5 w-3.5 fill-current" />
             <span>{t('workspace.analytics.startWeaknessTab')}</span>

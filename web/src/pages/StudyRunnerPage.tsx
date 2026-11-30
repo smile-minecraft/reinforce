@@ -710,7 +710,7 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
                 <ListChecks className="h-3.5 w-3.5 text-accent" />
                 <span>{t('workspace.sidebar.questionList')}</span>
               </div>
-              <span className="rounded-full bg-subtle px-2 py-0.5 font-mono text-[10px] font-medium text-ink-muted">
+              <span className="rounded-full bg-subtle px-2 py-0.5 font-mono text-xs font-medium text-ink-muted">
                 {t('workspace.sidebar.answeredCount', {
                   answered: answeredCount,
                   total: totalQuestionCount,
@@ -726,7 +726,7 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
 
                 {subjectBucket.exams.map((examBucket) => (
                   <div key={examBucket.key} className="space-y-1 pl-2">
-                    <div className="flex items-center gap-1.5 px-1 text-[11px] font-medium text-ink-muted">
+                    <div className="flex items-center gap-1.5 px-1 text-xs font-medium text-ink-muted">
                       <span className="h-1.5 w-1.5 rounded-full border border-ink-muted/60" />
                       <span className="truncate">{examBucket.label}</span>
                     </div>
@@ -778,7 +778,7 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
                               </span>
 
                               {unit.items.length > 1 && (
-                                <span className="shrink-0 rounded-full bg-surface px-1.5 py-0.5 text-[10px] font-medium text-ink-muted">
+                                <span className="shrink-0 rounded-full bg-surface px-1.5 py-0.5 text-xs font-medium text-ink-muted">
                                   {t('workspace.sidebar.questionGroupBadge', {
                                     count: unit.items.length,
                                   })}
@@ -858,7 +858,7 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
               type="button"
               onClick={() => void handleFinish()}
               disabled={finishMutation.isPending}
-              className="inline-flex h-8 items-center gap-1.5 rounded-full border border-accent/40 bg-accent-soft px-3 text-xs font-semibold text-accent hover:bg-accent hover:text-white disabled:opacity-50"
+              className="inline-flex h-8 items-center gap-1.5 rounded-full border border-accent/40 bg-accent-soft px-3 text-xs font-semibold text-accent hover:bg-accent hover:text-on-accent disabled:opacity-50"
             >
               <Flag className="h-3.5 w-3.5" />
               <span>{t('study.runner.finish')}</span>
@@ -907,7 +907,7 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
               <button
                 type="button"
                 onClick={() => resumeMutation.mutate()}
-                className="mt-5 inline-flex h-11 items-center gap-2 rounded-full bg-accent px-6 text-sm font-semibold text-white hover:bg-accent-hover"
+                className="mt-5 inline-flex h-11 items-center gap-2 rounded-full bg-accent px-6 text-sm font-semibold text-on-accent hover:bg-accent-hover"
               >
                 <Play className="h-4 w-4 fill-current" />
                 <span>{t('study.runner.resume')}</span>
@@ -922,7 +922,7 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
                 type="button"
                 onClick={() => void handleFinish()}
                 disabled={finishMutation.isPending}
-                className="mt-5 inline-flex h-11 items-center gap-2 rounded-full bg-accent px-6 text-sm font-semibold text-white hover:bg-accent-hover"
+                className="mt-5 inline-flex h-11 items-center gap-2 rounded-full bg-accent px-6 text-sm font-semibold text-on-accent hover:bg-accent-hover"
               >
                 <Flag className="h-4 w-4" />
                 <span>{t('study.runner.finish')}</span>
@@ -936,7 +936,7 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
                 type="button"
                 onClick={() => void handleFinish()}
                 disabled={finishMutation.isPending}
-                className="mt-5 inline-flex h-11 items-center gap-2 rounded-full bg-accent px-6 text-sm font-semibold text-white hover:bg-accent-hover"
+                className="mt-5 inline-flex h-11 items-center gap-2 rounded-full bg-accent px-6 text-sm font-semibold text-on-accent hover:bg-accent-hover"
               >
                 <Flag className="h-4 w-4" />
                 <span>{t('study.runner.finish')}</span>
@@ -1132,7 +1132,7 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
                                         : isWrongSelected
                                           ? 'border-bad bg-bad text-white'
                                           : isSelected
-                                            ? 'border-accent bg-accent text-white'
+                                            ? 'border-accent bg-accent text-on-accent'
                                             : 'border-border bg-canvas text-ink-muted'
                                     }`}
                                   >
@@ -1409,7 +1409,7 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
               type="button"
               disabled={submittableItems.length === 0 || submitMutation.isPending}
               onClick={() => void handleSubmitCurrentUnit()}
-              className="inline-flex h-10 flex-1 max-w-xs items-center justify-center gap-1.5 rounded-full bg-accent px-5 text-xs font-semibold text-white transition-colors hover:bg-accent-hover disabled:opacity-40"
+              className="inline-flex h-10 flex-1 max-w-xs items-center justify-center gap-1.5 rounded-full bg-accent px-5 text-xs font-semibold text-on-accent transition-colors hover:bg-accent-hover disabled:opacity-40"
             >
               <Send className="h-3.5 w-3.5" />
               <span>
@@ -1433,7 +1433,7 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
                 type="button"
                 onClick={() => void handleFinish()}
                 disabled={finishMutation.isPending}
-                className="inline-flex h-10 items-center gap-1.5 rounded-full border border-accent bg-accent-soft px-4 text-xs font-semibold text-accent hover:bg-accent hover:text-white disabled:opacity-50"
+                className="inline-flex h-10 items-center gap-1.5 rounded-full border border-accent bg-accent-soft px-4 text-xs font-semibold text-accent hover:bg-accent hover:text-on-accent disabled:opacity-50"
               >
                 <Flag className="h-3.5 w-3.5" />
                 <span>{t('study.runner.finish')}</span>

@@ -57,7 +57,7 @@ export function KnowledgeCardView({
                 title={checked ? t('workspace.sidebar.hideChecked') : t('common.confirm')}
                 className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-colors ${
                   checked
-                    ? 'border-accent bg-accent text-white'
+                    ? 'border-accent bg-accent text-on-accent'
                     : 'border-border bg-surface text-transparent hover:border-accent'
                 }`}
               >
@@ -72,7 +72,7 @@ export function KnowledgeCardView({
               {card.title}
             </h3>
             <span
-              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
+              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${
                 card.verification === 'verified'
                   ? 'bg-ok-soft text-ok'
                   : 'bg-warn-soft text-warn'
@@ -92,7 +92,7 @@ export function KnowledgeCardView({
               {card.topics.map((topic) => (
                 <span
                   key={topic}
-                  className="rounded-full border border-border bg-canvas px-2.5 py-0.5 text-[11px] text-ink-muted"
+                  className="rounded-full border border-border bg-canvas px-2.5 py-0.5 text-xs text-ink-muted"
                 >
                   # {topic}
                 </span>
@@ -108,7 +108,7 @@ export function KnowledgeCardView({
               onClick={() => onOpenRelatedQuestions(card)}
               disabled={openingQuestions || hasNoRelated}
               title={hasNoRelated ? t('workspace.sidebar.noRelatedQuestions') : undefined}
-              className="inline-flex h-9 items-center gap-1.5 rounded-full border border-accent/40 bg-accent-soft px-3 text-xs font-medium text-accent transition-colors hover:bg-accent hover:text-white disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-accent-soft disabled:hover:text-accent"
+              className="inline-flex h-9 items-center gap-1.5 rounded-full border border-accent/40 bg-accent-soft px-3 text-xs font-medium text-accent transition-colors hover:bg-accent hover:text-on-accent disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-accent-soft disabled:hover:text-accent"
             >
               <GraduationCap className="h-3.5 w-3.5" />
               <span>

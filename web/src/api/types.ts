@@ -36,7 +36,7 @@ export type SessionMode =
 export type Confidence = 'certain' | 'split' | 'guessed'
 export type SchedulingState = 'new' | 'learning' | 'review' | 'relearning'
 export type AuthMode = 'single' | 'invite'
-export type UserRole = 'owner' | 'learner'
+export type UserRole = 'owner' | 'reviewer' | 'contributor' | 'member' | 'none'
 
 export interface NormalizedRect {
   x: number
@@ -128,6 +128,12 @@ export type ContentBlock =
       type: 'image_occlusion'
       resource_id: string
       masks: OcclusionMask[]
+    }
+  | {
+      type: 'image'
+      resource_id: string
+      alt?: string
+      caption?: string | null
     }
   | {
       type: 'interactive_pins'
@@ -557,6 +563,9 @@ export interface AuthStatus {
 export interface AuthSession {
   user_id: string
   role: UserRole
+  can_manage_tokens?: boolean
+  can_review?: boolean
+  can_submit_proposals?: boolean
 }
 
 // Proposals & Triage
@@ -633,6 +642,8 @@ export interface Proposal {
   submitted_by: string
   status: ProposalStatus
   review_note: string | null
+  reviewed_by_name?: string | null
+  reviewed_at?: string | null
   created_at: string
   updated_at: string
   sync_cursor: number
@@ -772,10 +783,39 @@ export interface SyncContentUnchanged {
 export type SyncContentResponse = SyncContentSnapshot | SyncContentUnchanged
 
 // MCP agent tokens (invite mode, owner only)
+export type AgentPermission =
+  | 'read'
+  | 'propose'
+  | 'upload'
+  | 'publish'
+  | 'review'
+  | 'study'
+
 export interface AgentTokenSummary {
   id: string
+  user_id?: string
   name: string | null
+  permissions: AgentPermission[]
+  subject_group_id?: string | null
   created_at: string
+  last_used_at?: string | null
+}
+
+export interface CreateAgentTokenRequest {
+  name?: string
+  permissions?: AgentPermission[]
+  subject_group_id?: string | null
+}
+
+export interface UpdateAgentTokenRequest {
+  name?: string
+  permissions?: AgentPermission[]
+  /** `null` removes the subject limit; leaving it out keeps it. */
+  subject_group_id?: string | null
+}
+
+export interface ServerSettings {
+  review_required: boolean
 }
 
 export interface AgentTokenList {
@@ -790,61 +830,4 @@ export interface CreatedAgentToken extends AgentTokenSummary {
 export interface RevokeAgentTokenResponse {
   ok: boolean
   revoked: boolean
-}
-
-// Plugins (owner only)
-export interface PluginSummary {
-  name: string
-  capabilities: string[]
-  transport: string
-  command: string
-  args: string[]
-  timeout_secs: number
-  max_output_bytes: number
-  max_attempts: number
-}
-
-export type PluginJobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
-
-export type PluginJobErrorCode =
-  | 'timeout'
-  | 'crashed'
-  | 'output_too_large'
-  | 'protocol_violation'
-  | 'spawn_failed'
-  | 'validation_failed'
-  | 'interrupted'
-  | 'cancelled'
-  | 'plugin_not_configured'
-  | 'plugin_reported'
-  | 'internal'
-
-export interface PluginJobError {
-  code: PluginJobErrorCode
-  message: string
-  details?: unknown
-}
-
-export interface PluginJob {
-  id: string
-  plugin: string
-  capability: string
-  input: Record<string, unknown>
-  status: PluginJobStatus
-  attempts: number
-  max_attempts: number
-  cancel_requested: boolean
-  progress: number
-  progress_message: string | null
-  proposal_id: string | null
-  error: PluginJobError | null
-  created_at: string
-  updated_at: string
-  started_at: string | null
-  finished_at: string | null
-}
-
-export interface SubmitPluginJobRequest {
-  capability: string
-  input: Record<string, unknown>
 }

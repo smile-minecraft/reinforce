@@ -540,7 +540,7 @@ export function OperationTextEditor({
           type="button"
           disabled={updateOp.isPending}
           onClick={() => void handleSave()}
-          className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-accent px-4 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-50"
+          className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-accent px-4 text-sm font-medium text-on-accent hover:bg-accent-hover disabled:opacity-50"
         >
           {updateOp.isPending ? (
             <Loader2 className="h-4 w-4 animate-spin" />

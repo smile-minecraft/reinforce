@@ -301,7 +301,7 @@ function NotePageContent({ id }: { id: string | undefined }) {
                 <FileText className="h-3.5 w-3.5 text-accent" />
                 <span>{t('workspace.sidebar.documentList')}</span>
               </div>
-              <span className="rounded-full bg-subtle px-2 py-0.5 font-mono text-[10px] font-medium text-ink-muted">
+              <span className="rounded-full bg-subtle px-2 py-0.5 font-mono text-xs font-medium text-ink-muted">
                 {checkedCount}/{totalCount}
               </span>
             </div>
@@ -311,7 +311,7 @@ function NotePageContent({ id }: { id: string | undefined }) {
                 <button
                   type="button"
                   onClick={() => setShowChecked((v) => !v)}
-                  className={`inline-flex h-7 flex-1 items-center justify-center gap-1 rounded-lg border px-2 text-[11px] font-medium transition-colors ${
+                  className={`inline-flex h-7 flex-1 items-center justify-center gap-1 rounded-lg border px-2 text-xs font-medium transition-colors ${
                     showChecked
                       ? 'border-accent bg-accent-soft text-accent'
                       : 'border-border bg-surface text-ink-muted hover:text-ink'
@@ -330,7 +330,7 @@ function NotePageContent({ id }: { id: string | undefined }) {
                     type="button"
                     onClick={resetChecked}
                     title={t('workspace.sidebar.resetChecked')}
-                    className="inline-flex h-7 items-center justify-center gap-1 rounded-lg border border-border bg-surface px-2 text-[11px] font-medium text-ink-muted hover:border-accent hover:text-accent"
+                    className="inline-flex h-7 items-center justify-center gap-1 rounded-lg border border-border bg-surface px-2 text-xs font-medium text-ink-muted hover:border-accent hover:text-accent"
                   >
                     <RotateCcw className="h-3 w-3" />
                     <span>{t('workspace.sidebar.resetChecked')}</span>
@@ -345,7 +345,7 @@ function NotePageContent({ id }: { id: string | undefined }) {
               <div key={chapter.id} className="space-y-1">
                 <div
                   style={{ paddingLeft: `${chapter.depth * 10}px` }}
-                  className="px-1.5 text-[11px] font-semibold tracking-tight text-ink-muted"
+                  className="px-1.5 text-xs font-semibold tracking-tight text-ink-muted"
                 >
                   {chapter.heading}
                 </div>
@@ -387,7 +387,7 @@ function NotePageContent({ id }: { id: string | undefined }) {
                           onClick={() => toggleChecked(entry.key)}
                           className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-all duration-200 ${
                             isChecked
-                              ? 'scale-105 border-accent bg-accent text-white'
+                              ? 'scale-105 border-accent bg-accent text-on-accent'
                               : 'border-ink-muted/50 bg-surface text-transparent hover:border-accent'
                           }`}
                         >
@@ -460,7 +460,7 @@ function NotePageContent({ id }: { id: string | undefined }) {
                 <button
                   type="button"
                   onClick={resetChecked}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-accent px-4 text-xs font-medium text-white hover:bg-accent-hover"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-accent px-4 text-xs font-medium text-on-accent hover:bg-accent-hover"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
                   <span>{t('workspace.sidebar.resetChecked')}</span>

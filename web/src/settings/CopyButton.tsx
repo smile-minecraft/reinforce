@@ -33,7 +33,7 @@ export function CopyButton({ value, label, variant = 'ghost' }: CopyButtonProps)
     'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent'
   const tone =
     variant === 'solid'
-      ? 'bg-accent text-white hover:bg-accent-hover'
+      ? 'bg-accent text-on-accent hover:bg-accent-hover'
       : 'border border-border bg-surface text-ink-muted hover:text-ink'
 
   return (

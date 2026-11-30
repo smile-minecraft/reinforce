@@ -324,13 +324,13 @@ export function PracticalCanvas({
                     className={`flex h-7 w-7 items-center justify-center rounded-full border-2 font-mono text-xs font-bold shadow ${
                       revealPins
                         ? 'border-white bg-ok text-white ring-2 ring-ok/40'
-                        : 'border-white bg-accent text-white ring-2 ring-accent/40'
+                        : 'border-white bg-accent text-on-accent ring-2 ring-accent/40'
                     }`}
                   >
                     {pin.no}
                   </div>
                   {revealPins && (
-                    <div className="absolute top-full left-1/2 mt-1 -translate-x-1/2 whitespace-nowrap rounded bg-surface/95 px-1.5 py-0.5 text-center text-[11px] font-medium text-ink shadow">
+                    <div className="absolute top-full left-1/2 mt-1 -translate-x-1/2 whitespace-nowrap rounded bg-surface/95 px-1.5 py-0.5 text-center text-xs font-medium text-ink shadow">
                       {pin.term_primary}
                     </div>
                   )}
