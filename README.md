@@ -118,6 +118,109 @@ blocks engines.
 `workspaces/`, `logs/` or `home/`, refuses when `cache/` or `tmp/` is itself a
 link, and removes links without following them, so re-running converges.
 
+### Pinned tools and isolated runs
+
+`tool` downloads exactly one pinned build per platform from a manifest compiled
+into the binary; there is no flag, environment variable or remote file that can
+add an entry, change a URL or weaken the transport rules.
+
+```sh
+cargo run -p reinforce-kit -- tool list
+cargo run -p reinforce-kit -- tool install uv --yes   # prints source, size, licence first
+cargo run -p reinforce-kit -- tool verify uv          # re-hashes every installed file
+cargo run -p reinforce-kit -- tool run uv --offline -- --version
+```
+
+The manifest is `crates/reinforce-kit/src/tool.rs`. It currently pins uv 0.13.10
+for macOS arm64/x86_64, Linux x86_64/aarch64 (GNU) and Windows x86_64, with the
+archive URL, byte size and SHA-256 taken from the release's `sha256.sum` and
+`dist-manifest.json`. A platform without an entry is refused with exit code 3
+instead of falling back to another build.
+
+`tool install` requires consent: pass `--yes`, or confirm the printed source,
+size and licence at an interactive prompt. Without a terminal and without
+`--yes` it refuses with exit code 2 before any request. Downloads are HTTPS
+only; every redirect is re-checked against the same scheme rule and a fixed host
+allowlist, the caller's proxy variables are ignored, a deadline and the
+manifest's exact byte count are enforced, and the archive is discarded unless
+the SHA-256 matches. The archive is unpacked into `tmp/` after every entry is
+checked: absolute paths, `..`, Windows drive prefixes, backslashes, symbolic and
+hard links, device nodes, deep nesting and oversized entries are refused as a
+whole. Only then is the result renamed to `runtimes/<name>/<version>/`.
+
+Each installation carries `install.toml` with the SHA-256 and size of every
+file. `tool verify` re-hashes them, reports missing, changed and unexpected
+files, and `tool install` replaces a damaged installation. A verified
+installation is reused without downloading again, and any failure leaves no
+executable behind, so re-running converges.
+
+`tool run` starts the installed tool with an empty environment. Only these
+variables survive, all pointing inside the root: `HOME`/`USERPROFILE`,
+`TMPDIR`/`TEMP`/`TMP`, `XDG_CACHE_HOME`/`XDG_CONFIG_HOME`/`XDG_DATA_HOME`/
+`XDG_STATE_HOME`/`XDG_RUNTIME_DIR`, `UV_CACHE_DIR`, `UV_PYTHON_INSTALL_DIR`,
+`UV_TOOL_DIR`, `UV_TOOL_BIN_DIR`, `UV_PYTHON_PREFERENCE=only-managed`,
+`UV_NO_CONFIG`, `UV_NO_MODIFY_PATH`, `HF_HOME`, `MODELSCOPE_CACHE`,
+`MINERU_HOME`, `PYTHONNOUSERSITE`, `PYTHONDONTWRITEBYTECODE`, and `PATH` made of
+the controlled runtimes plus the operating system's own directories. Windows
+additionally keeps `SystemRoot`, `WINDIR`, `SYSTEMDRIVE`, `NUMBER_OF_PROCESSORS`,
+`PROCESSOR_ARCHITECTURE` and `PATHEXT`, which the system loader and runtimes
+need; none of them can carry a credential. Tokens, proxy settings,
+`PYTHONPATH`, `LD_*`/`DYLD_*` and `SSH_AUTH_SOCK` are never inherited. Arguments
+are passed as `argv` without a shell, stdin is closed, stdout and stderr are
+drained continuously with a bounded tail, and the working directory is a fresh
+`tmp/run-<id>/` that is removed afterwards. A deadline, Ctrl-C or an output
+overrun kills the whole process tree: the Unix child leads its own process group
+and the group is signalled; on Windows the child runs in a Job Object. Runs are
+logged under `logs/` without stdin, file contents or environment values.
+
+`tool run` holds a shared root lock for the whole run, so `gc --yes` (exclusive
+lock) refuses while a tool is running. Installs and `env` builds take the
+exclusive lock, which keeps two writers from racing.
+
+### Offline runs and the sandbox
+
+`--offline` never silently degrades. Before an offline run the toolkit measures
+the operating system's isolation by executing a probe inside it: a write inside
+the root must succeed, while a write outside the root and a socket must fail.
+Only then is the run labelled `sandboxed`.
+
+* macOS uses `/usr/bin/sandbox-exec` with a generated profile that denies all
+  network operations and every write outside the root (`/dev` is exempt).
+* Linux uses `bwrap` when it is installed and works: the system is read-only,
+  the root is writable, and the network and pid namespaces are unshared.
+* Windows has no supported mechanism in this version, so runs are `redirected`.
+
+If the sandbox is unavailable, `--offline` fails with exit code 3. Passing
+`--allow-redirected` downgrades explicitly: the environment is still redirected,
+but writes and network are not restricted, and the JSON reports
+`"isolation": "redirected"` (otherwise `"sandboxed"`). A successful measurement
+is cached per root, sandbox and system version under `cache/sandbox/`; a failure
+is not cached, so installing `bwrap` takes effect immediately. The sandbox
+restricts writes and network only: reads outside the root stay allowed, because
+tools must read the system's own libraries.
+
+### Python environments
+
+```sh
+cargo run -p reinforce-kit -- env install mineru --lock mineru.lock --python 3.12.9 --yes
+cargo run -p reinforce-kit -- env list
+cargo run -p reinforce-kit -- env remove mineru
+```
+
+`env install` uses only the pinned `uv` from `runtimes/`, creates
+`engines/<name>/` from a requirements file where every requirement carries a
+SHA-256 hash, and runs `uv pip sync --require-hashes`. The environment is built
+in a staging directory and moved into place only when it is complete. Next to it
+are a copy of the lock and `environment.toml` with the lock hash, exact Python
+version and uv version. The user's Python, pip and site-packages are never used.
+
+`root relocate <path>` adopts a root the user moved: it verifies that the new
+path carries the configured `root_id`, updates the settings, and rebuilds every
+environment from its recorded lock with `UV_OFFLINE=1` and the root's cache.
+`workspaces/` and `models/` are never touched. A rebuild failure is listed per
+environment, the settings still point at the new path, and the command can be
+re-run.
+
 `doctor` detects the OS, architecture, CPU brand and core count, memory and, on
 macOS Apple Silicon, Metal support; on Linux and Windows it reads an NVIDIA GPU
 only when `nvidia-smi` answers within a short deadline. It installs nothing and

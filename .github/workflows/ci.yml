@@ -131,4 +131,9 @@ jobs:
       - name: Install lld
         if: runner.os == 'Linux'
         run: sudo apt-get update -y && sudo apt-get install -y lld
+      # The sandbox tests exercise bwrap when it works; where unprivileged user
+      # namespaces are restricted they assert the documented fallback instead.
+      - name: Install bubblewrap
+        if: runner.os == 'Linux'
+        run: sudo apt-get install -y bubblewrap
       - run: cargo test -p reinforce-kit --locked
