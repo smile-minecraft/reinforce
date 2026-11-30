@@ -158,17 +158,84 @@ pub(crate) fn is_windows_reserved(key: &str) -> bool {
 
 /// Workspace-relative display path with forward slashes so diagnostics are
 /// identical on every platform.
+///
+/// The same directory can reach a diagnostic in more than one spelling. On
+/// Windows, `fs::canonicalize` adds a verbatim `\\?\` prefix that `dunce`
+/// strips, callers mix `\` with `/`, and a drive letter keeps the case it was
+/// given. Comparing raw encodings turns any of those into a prefix mismatch, so
+/// an in-workspace file was reported as an absolute path built from path
+/// components (`D:/\/work/sources/a.pdf`). Both sides are normalized by
+/// [`display_parts`] first, and a path that really is outside the root still
+/// prints as a clean absolute path.
 pub fn display_path(root: &Path, path: &Path) -> String {
-    let relative = path.strip_prefix(root).unwrap_or(path);
-    relative
-        .components()
-        .map(|component| component.as_os_str().to_string_lossy())
-        .collect::<Vec<_>>()
-        .join("/")
+    let root = display_parts(root);
+    let path = display_parts(path);
+    if path.len() >= root.len() && path[..root.len()] == root[..] {
+        return path[root.len()..].join("/");
+    }
+    path.join("/")
 }
 
-fn is_inside(root: &Path, canonical: &Path) -> bool {
-    canonical.starts_with(root)
+/// True when `canonical` lives under `root`, using the same normalization as
+/// [`display_path`] so a containment check and its diagnostic never disagree.
+pub(crate) fn is_inside(root: &Path, canonical: &Path) -> bool {
+    let root = display_parts(root);
+    let path = display_parts(canonical);
+    path.len() >= root.len() && path[..root.len()] == root[..]
+}
+
+/// Splits a path into the parts diagnostics display and prefix checks compare.
+///
+/// A leading empty part marks an absolute or UNC root and keeps rendering
+/// (`/a/b`, `//host/share`) and prefix comparison working on plain strings.
+/// Verbatim prefixes (`\\?\`, `\\?\UNC\`), `\` separators, repeated
+/// separators, `.` and `..` are folded away, and a drive letter is upper-cased
+/// because Windows ignores its case.
+///
+/// The split works on the text form on purpose: a Windows spelling has to
+/// normalize the same way when a test builds it on a host where `Path` does not
+/// treat `\` or `\\?\` as syntax at all.
+fn display_parts(path: &Path) -> Vec<String> {
+    let mut text = path.to_string_lossy().replace('\\', "/");
+    if let Some(rest) = text.strip_prefix("//?/UNC/") {
+        text = format!("//{rest}");
+    } else if let Some(rest) = text.strip_prefix("//?/") {
+        text = rest.to_owned();
+    }
+    let mut parts: Vec<String> = Vec::new();
+    let mut rest = text.as_str();
+    if let Some(tail) = rest.strip_prefix("//") {
+        parts.push(String::new());
+        parts.push(String::new());
+        rest = tail;
+    } else if let Some(tail) = rest.strip_prefix('/') {
+        parts.push(String::new());
+        rest = tail;
+    }
+    // `..` may climb back to the root but never above it.
+    let depth = parts.len();
+    for segment in rest.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                if parts.len() > depth {
+                    parts.pop();
+                }
+            }
+            segment => parts.push(segment.to_owned()),
+        }
+    }
+    match parts.first_mut() {
+        Some(drive) if is_drive(drive) => drive.make_ascii_uppercase(),
+        _ => {}
+    }
+    parts
+}
+
+/// Matches a Windows drive root such as `D:`.
+fn is_drive(part: &str) -> bool {
+    let bytes = part.as_bytes();
+    bytes.len() == 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
 }
 
 /// Resolves a manifest-declared relative file, following symlinks, and rejects
@@ -198,7 +265,7 @@ pub fn resolve_workspace_file(root: &Path, relative: &str) -> std::result::Resul
         }
     }
     let joined = root.join(path);
-    let canonical = fs::canonicalize(&joined)
+    let canonical = crate::platform::canonicalize(&joined)
         .map_err(|error| format!("cannot read file `{relative}`: {error}"))?;
     if !is_inside(root, &canonical) {
         return Err(format!(
@@ -274,7 +341,7 @@ pub fn scan_entities(root: &Path, errors: &mut Vec<Diagnostic>) -> Vec<EntityFil
             let path = entry.path();
             let display = display_path(root, &path);
             let file_type = entry.file_type();
-            let canonical = match fs::canonicalize(&path) {
+            let canonical = match crate::platform::canonicalize(&path) {
                 Ok(canonical) => canonical,
                 Err(error) => {
                     errors.push(Diagnostic::error(
@@ -441,7 +508,7 @@ fn walk_assets(
             walk_assets(root, &path, files, errors);
             continue;
         }
-        let canonical = match fs::canonicalize(&path) {
+        let canonical = match crate::platform::canonicalize(&path) {
             Ok(canonical) => canonical,
             Err(error) => {
                 errors.push(Diagnostic::error(
@@ -537,5 +604,130 @@ mod tests {
         assert_eq!(canonical_key(nfc), Ok(nfc.to_owned()));
         // The raw decomposed key is still rejected by the character check.
         assert!(validate_key(nfd).is_err());
+    }
+
+    #[test]
+    fn display_path_is_relative_with_forward_slashes() {
+        assert_eq!(
+            display_path(
+                Path::new("/work/ws"),
+                Path::new("/work/ws/sources/paper.pdf")
+            ),
+            "sources/paper.pdf"
+        );
+        assert_eq!(
+            display_path(Path::new("/work/ws"), Path::new("/work/ws")),
+            ""
+        );
+    }
+
+    #[test]
+    fn display_path_ignores_a_windows_verbatim_prefix_on_either_side() {
+        // `fs::canonicalize` returns the verbatim form while `dunce` strips it,
+        // so the two spellings of one directory must compare equal.
+        assert_eq!(
+            display_path(
+                Path::new(r"\\?\D:\work\ws"),
+                Path::new(r"D:\work\ws\sources\paper.pdf")
+            ),
+            "sources/paper.pdf"
+        );
+        assert_eq!(
+            display_path(
+                Path::new(r"D:\work\ws"),
+                Path::new(r"\\?\D:\work\ws\sources\paper.pdf")
+            ),
+            "sources/paper.pdf"
+        );
+        assert_eq!(
+            display_path(
+                Path::new(r"\\?\UNC\server\share\ws"),
+                Path::new(r"\\server\share\ws\sources\paper.pdf")
+            ),
+            "sources/paper.pdf"
+        );
+    }
+
+    #[test]
+    fn display_path_ignores_drive_letter_case() {
+        assert_eq!(
+            display_path(
+                Path::new(r"d:/work/ws"),
+                Path::new(r"D:\work\ws\content\cards\a.toml")
+            ),
+            "content/cards/a.toml"
+        );
+        // The drive letter is the one part Windows spells inconsistently;
+        // every other part still compares exactly, as a Unix host requires.
+        assert_eq!(
+            display_path(Path::new("/work/ws"), Path::new("/Work/ws/sources/a.pdf")),
+            "/Work/ws/sources/a.pdf"
+        );
+    }
+
+    #[test]
+    fn display_path_tolerates_mixed_and_repeated_separators() {
+        assert_eq!(
+            display_path(
+                Path::new(r"D:\work\ws"),
+                Path::new("D:/work/ws/sources//paper.pdf")
+            ),
+            "sources/paper.pdf"
+        );
+        assert_eq!(
+            display_path(
+                Path::new("D:/work/ws"),
+                Path::new(r"D:\work\ws\assets\img.png")
+            ),
+            "assets/img.png"
+        );
+    }
+
+    #[test]
+    fn display_path_falls_back_to_a_clean_absolute_path() {
+        // A path outside the workspace still has to read as one path, never as
+        // `D:/\/work/...` produced by joining path components blindly.
+        assert_eq!(
+            display_path(Path::new(r"D:\work\ws"), Path::new(r"D:\work\other\x.pdf")),
+            "D:/work/other/x.pdf"
+        );
+        assert_eq!(
+            display_path(Path::new("/work/ws"), Path::new("/work/other/x.pdf")),
+            "/work/other/x.pdf"
+        );
+        assert_eq!(
+            display_path(Path::new(r"D:\work\ws"), Path::new(r"\\?\D:\temp\x.pdf")),
+            "D:/temp/x.pdf"
+        );
+        assert_eq!(
+            display_path(Path::new("/work/ws"), Path::new("elsewhere/x.pdf")),
+            "elsewhere/x.pdf"
+        );
+    }
+
+    #[test]
+    fn display_path_resolves_dot_components_before_comparing() {
+        assert_eq!(
+            display_path(
+                Path::new(r"D:\work\ws"),
+                Path::new(r"D:\work\ws\.\sources\..\sources\paper.pdf")
+            ),
+            "sources/paper.pdf"
+        );
+        assert_eq!(
+            display_path(Path::new("/work/ws"), Path::new("/work/ws/../other/x.pdf")),
+            "/work/other/x.pdf"
+        );
+    }
+
+    #[test]
+    fn containment_uses_the_same_normalization_as_display() {
+        let root = Path::new(r"\\?\D:\work\ws");
+        assert!(is_inside(root, Path::new(r"d:/work/ws/sources/a.pdf")));
+        assert!(is_inside(root, Path::new(r"\\?\D:\work\ws")));
+        assert!(!is_inside(root, Path::new(r"D:\work\ws-other\a.pdf")));
+        assert!(!is_inside(root, Path::new(r"D:\work\a.pdf")));
+        assert!(is_inside(Path::new("/work/ws"), Path::new("/work/ws/a")));
+        assert!(!is_inside(Path::new("/work/ws"), Path::new("/work/wsx/a")));
     }
 }
