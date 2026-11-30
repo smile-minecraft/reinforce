@@ -269,9 +269,10 @@ struct ChildTree {
 }
 
 impl ChildTree {
-    fn spawn(mut command: Command) -> std::io::Result<Self> {
+    fn spawn(command: Command) -> std::io::Result<Self> {
         #[cfg(unix)]
         {
+            let mut command = command;
             let inner = command.spawn()?;
             let pid = inner.id();
             Ok(Self { inner, pid })
@@ -287,6 +288,7 @@ impl ChildTree {
         }
         #[cfg(not(any(unix, windows)))]
         {
+            let mut command = command;
             let inner = command.spawn()?;
             let pid = inner.id();
             Ok(Self { inner, pid })
