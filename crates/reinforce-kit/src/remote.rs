@@ -151,9 +151,19 @@ impl Client {
         self.origin.as_str()
     }
 
+    /// The header value; the only place the token leaves [`Token`].
+    fn bearer(&self) -> String {
+        format!("Bearer {}", self.token.expose())
+    }
+
     /// GET expecting JSON. Missing and denied answers are values, not errors.
     pub fn get<T: DeserializeOwned>(&self, path: &str) -> Result<Fetched<T>> {
-        let response = self.call(self.agent.get(self.origin.url(path)).call())?;
+        let response = self.call(
+            self.agent
+                .get(self.origin.url(path))
+                .header("authorization", self.bearer())
+                .call(),
+        )?;
         let status = response.status().as_u16();
         match status {
             200..=299 => {
@@ -211,6 +221,7 @@ impl Client {
         let request = self
             .agent
             .post(self.origin.url(path))
+            .header("authorization", self.bearer())
             .header("content-type", content_type);
         let response = self.call(request.send(body))?;
         let status = response.status().as_u16();

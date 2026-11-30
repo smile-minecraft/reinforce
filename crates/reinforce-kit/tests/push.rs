@@ -1,0 +1,1060 @@
+//! End-to-end `push` against a real invite-mode server on a loopback port.
+//!
+//! Every test starts `reinforce-server` with a temporary database and blob
+//! store, creates the owner and one agent token, then runs the built
+//! `reinforce-kit` binary against it. Nothing here talks to a remote server or
+//! to the real keychain: the token always comes from `REINFORCE_TOKEN`, and
+//! `login`/`logout` are covered by unit tests with an in-memory store.
+
+mod support;
+
+use std::fs;
+use std::path::Path;
+use std::process::{Command, Output};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
+
+use axum::Router;
+use axum::extract::{Request, State};
+use axum::http::StatusCode;
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use reinforce_server::config::{AuthMode, ServeArgs};
+use reinforce_server::state::AppState;
+use serde_json::{Value, json};
+use support::*;
+
+const OWNER_SETUP_TOKEN: &str = "push-owner-setup-token";
+const OWNER_PASSWORD: &str = "owner-password";
+const MEMBER_PASSWORD: &str = "member-password";
+
+/// Injection points for the two interruption tests. Each fault fires once.
+#[derive(Default)]
+struct Fault(AtomicU8);
+
+const FAULT_NONE: u8 = 0;
+const FAULT_PROPOSAL_AFTER_APPLY: u8 = 1;
+const FAULT_PROPOSAL_BEFORE_APPLY: u8 = 2;
+const FAULT_UPLOAD_AFTER_APPLY: u8 = 3;
+
+async fn fault_layer(State(fault): State<Arc<Fault>>, request: Request, next: Next) -> Response {
+    let mode = fault.0.load(Ordering::SeqCst);
+    let path = request.uri().path().to_owned();
+    let target = request.method() == axum::http::Method::POST
+        && match mode {
+            FAULT_PROPOSAL_AFTER_APPLY | FAULT_PROPOSAL_BEFORE_APPLY => path == "/api/proposals",
+            FAULT_UPLOAD_AFTER_APPLY => path == "/api/resources/upload",
+            _ => false,
+        };
+    if !target {
+        return next.run(request).await;
+    }
+    fault.0.store(FAULT_NONE, Ordering::SeqCst);
+    if mode == FAULT_PROPOSAL_BEFORE_APPLY {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    // The handler already committed; the client only loses the response.
+    let _applied = next.run(request).await;
+    StatusCode::SERVICE_UNAVAILABLE.into_response()
+}
+
+struct Harness {
+    state: AppState,
+    origin: String,
+    token: String,
+    owner_cookie: String,
+    member_cookie: String,
+    group_id: String,
+    fault: Arc<Fault>,
+    server: tokio::task::JoinHandle<()>,
+    directory: tempfile::TempDir,
+}
+
+impl Drop for Harness {
+    fn drop(&mut self) {
+        self.server.abort();
+    }
+}
+
+impl Harness {
+    async fn start(review_required: bool) -> Self {
+        let directory = tempdir("push-server");
+        let config = ServeArgs {
+            host: "127.0.0.1".to_owned(),
+            port: 0,
+            db: directory.path().join("reinforce.db"),
+            blobs: directory.path().join("blobs"),
+            fonts: directory.path().join("fonts"),
+            auth: AuthMode::Invite,
+            demo: false,
+        };
+        let state = AppState::open(&config).await.expect("open state");
+        let group_id = state
+            .with_db(|database| {
+                let group = reinforce_core::subject_groups_store::create_subject_group(
+                    database.connection(),
+                    None,
+                    "Medicine",
+                    &["physiology".to_owned()],
+                    0,
+                    reinforce_core::Timestamp::now(),
+                )?;
+                Ok(group.id.as_str().to_owned())
+            })
+            .await
+            .expect("subject group");
+        let setup_hash = reinforce_server::auth::hash_token(OWNER_SETUP_TOKEN);
+        state
+            .with_db(move |database| {
+                reinforce_core::auth::set_setting(
+                    database.connection(),
+                    "owner_setup_token_hash",
+                    &setup_hash,
+                )?;
+                Ok(())
+            })
+            .await
+            .expect("setup token");
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .expect("bind");
+        let origin = format!("http://{}", listener.local_addr().expect("address"));
+        let fault = Arc::new(Fault::default());
+        let app = reinforce_server::app(state.clone())
+            .layer(middleware::from_fn_with_state(fault.clone(), fault_layer));
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        let mut harness = Self {
+            state,
+            origin,
+            token: String::new(),
+            owner_cookie: String::new(),
+            member_cookie: String::new(),
+            group_id,
+            fault,
+            server,
+            directory,
+        };
+        harness.owner_cookie = harness.owner_login().await;
+        harness.set_review_required(review_required).await;
+        harness.member_cookie = harness.register_member().await;
+        harness.token = harness.create_token(&harness.owner_cookie.clone()).await;
+        harness
+    }
+
+    async fn owner_login(&self) -> String {
+        let setup = json!({
+            "token": OWNER_SETUP_TOKEN,
+            "username": "owner",
+            "password": OWNER_PASSWORD
+        });
+        let (status, _, _) = http(
+            "POST",
+            &format!("{}/api/auth/owner/setup", self.origin),
+            Some(setup),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(status, 200, "owner setup");
+        let (status, _, cookie) = http(
+            "POST",
+            &format!("{}/api/auth/login", self.origin),
+            Some(json!({"username": "owner", "password": OWNER_PASSWORD})),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(status, 200, "owner login");
+        cookie.expect("owner cookie")
+    }
+
+    async fn set_review_required(&self, required: bool) {
+        let (status, _, _) = http(
+            "PUT",
+            &format!("{}/api/settings", self.origin),
+            Some(json!({"review_required": required})),
+            Some(&self.owner_cookie),
+            None,
+        )
+        .await;
+        assert_eq!(status, 200, "settings");
+    }
+
+    async fn register_member(&self) -> String {
+        let grants = json!([{
+            "scope_kind": "subject_group",
+            "scope_id": self.group_id,
+            "role": "reviewer"
+        }]);
+        let (status, invite, _) = http(
+            "POST",
+            &format!("{}/api/auth/invites", self.origin),
+            Some(json!({"role": "none", "grants": grants})),
+            Some(&self.owner_cookie),
+            None,
+        )
+        .await;
+        assert_eq!(status, 200, "invite: {invite}");
+        let code = invite["code"].as_str().expect("invite code").to_owned();
+        let (status, body, _) = http(
+            "POST",
+            &format!("{}/api/auth/register", self.origin),
+            Some(json!({
+                "invite_code": code,
+                "username": "member",
+                "password": MEMBER_PASSWORD
+            })),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(status, 200, "register: {body}");
+        let (status, _, cookie) = http(
+            "POST",
+            &format!("{}/api/auth/login", self.origin),
+            Some(json!({"username": "member", "password": MEMBER_PASSWORD})),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(status, 200, "member login");
+        cookie.expect("member cookie")
+    }
+
+    async fn create_token(&self, cookie: &str) -> String {
+        let (status, body, _) = http(
+            "POST",
+            &format!("{}/api/auth/agent-tokens", self.origin),
+            Some(json!({
+                "name": "kit-bot",
+                "permissions": ["read", "propose", "upload"]
+            })),
+            Some(cookie),
+            None,
+        )
+        .await;
+        assert_eq!(status, 200, "create token: {body}");
+        body["token"].as_str().expect("token").to_owned()
+    }
+
+    async fn member_token(&self) -> String {
+        self.create_token(&self.member_cookie.clone()).await
+    }
+
+    fn kit(&self, workspace: &Path, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_reinforce-kit"))
+            .current_dir(workspace)
+            .env("REINFORCE_TOKEN", &self.token)
+            .env(
+                "REINFORCE_KIT_CONFIG",
+                self.directory.path().join("kit-config.json"),
+            )
+            .args(args)
+            .output()
+            .expect("run reinforce-kit")
+    }
+
+    fn push(&self, workspace: &Path) -> Output {
+        self.kit(
+            workspace,
+            &["push", ".", "--server", &self.origin, "--json"],
+        )
+    }
+
+    fn status(&self, workspace: &Path) -> Output {
+        self.kit(
+            workspace,
+            &["status", ".", "--server", &self.origin, "--json"],
+        )
+    }
+
+    fn pull_status(&self, workspace: &Path) -> Output {
+        self.kit(
+            workspace,
+            &["pull-status", ".", "--server", &self.origin, "--json"],
+        )
+    }
+
+    async fn proposals(&self, status: &str) -> Vec<Value> {
+        let (code, body, _) = http(
+            "GET",
+            &format!("{}/api/proposals?status={status}", self.origin),
+            None,
+            None,
+            Some(&self.token),
+        )
+        .await;
+        assert_eq!(code, 200, "list proposals: {body}");
+        body.as_array().cloned().unwrap_or_default()
+    }
+
+    async fn approve(&self, proposal: &str) {
+        let (status, body, _) = http(
+            "POST",
+            &format!("{}/api/proposals/{proposal}/approve", self.origin),
+            Some(json!({"promote_verified": false})),
+            Some(&self.owner_cookie),
+            None,
+        )
+        .await;
+        assert_eq!(status, 200, "approve: {body}");
+    }
+
+    async fn reject(&self, proposal: &str, note: &str) {
+        let (status, body, _) = http(
+            "POST",
+            &format!("{}/api/proposals/{proposal}/reject", self.origin),
+            Some(json!({"review_note": note})),
+            Some(&self.owner_cookie),
+            None,
+        )
+        .await;
+        assert_eq!(status, 200, "reject: {body}");
+    }
+
+    async fn get(&self, path: &str) -> Value {
+        let (status, body, _) = http(
+            "GET",
+            &format!("{}{path}", self.origin),
+            None,
+            None,
+            Some(&self.token),
+        )
+        .await;
+        assert_eq!(status, 200, "GET {path}: {body}");
+        body
+    }
+
+    /// A remote edit made by a separate proposal, approved immediately.
+    async fn edit_remote_card(&self, id: &str, title: &str) {
+        let batch = json!({"operations": [{
+            "op": "knowledge_card",
+            "data": {
+                "id": id,
+                "subject": "physiology",
+                "topics": [],
+                "title": title,
+                "blocks": [{"type": "markdown", "text": "remote edit"}],
+                "anchor_ids": [],
+                "status": "draft",
+                "verification": "unchecked",
+                "unsure_count": 0,
+                "metadata": {},
+                "created_at": "2026-01-01T00:00:00.000000Z",
+                "updated_at": "2026-01-01T00:00:00.000000Z"
+            }
+        }]});
+        let (status, body, _) = http(
+            "POST",
+            &format!("{}/api/proposals", self.origin),
+            Some(batch),
+            None,
+            Some(&self.token),
+        )
+        .await;
+        assert_eq!(status, 200, "remote edit: {body}");
+        let proposal = body["id"].as_str().expect("proposal id").to_owned();
+        self.approve(&proposal).await;
+    }
+
+    async fn resource_count(&self) -> i64 {
+        self.state
+            .with_db(|database| {
+                let count = database
+                    .connection()
+                    .query_row("SELECT COUNT(*) FROM resources", [], |row| row.get(0))
+                    .map_err(reinforce_core::Error::from)?;
+                Ok(count)
+            })
+            .await
+            .expect("count resources")
+    }
+}
+
+/// An optional request header value.
+type Header<'a> = Option<&'a str>;
+
+/// One blocking HTTP call against the test server.
+async fn http(
+    method: &str,
+    url: &str,
+    body: Option<Value>,
+    cookie: Header<'_>,
+    token: Header<'_>,
+) -> (u16, Value, Option<String>) {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .proxy(None)
+        .build()
+        .into();
+    macro_rules! headers {
+        ($request:expr) => {{
+            let mut request = $request.header("content-type", "application/json");
+            if let Some(cookie) = cookie {
+                request = request.header("cookie", cookie);
+            }
+            if let Some(token) = token {
+                request = request.header("authorization", format!("Bearer {token}"));
+            }
+            request
+        }};
+    }
+    let payload = body.map(|value| value.to_string()).unwrap_or_default();
+    let sent = match method {
+        "GET" => headers!(agent.get(url)).call(),
+        "POST" => headers!(agent.post(url)).send(payload.as_bytes()),
+        "PUT" => headers!(agent.put(url)).send(payload.as_bytes()),
+        _ => panic!("unsupported method {method}"),
+    };
+    let response = match sent {
+        Ok(response) => response,
+        Err(error) => panic!("{method} {url}: {error}"),
+    };
+    let status = response.status().as_u16();
+    let cookie = response
+        .headers()
+        .get("set-cookie")
+        .and_then(|value| value.to_str().ok())
+        .map(|value| value.split(';').next().unwrap_or_default().to_owned());
+    let mut response = response;
+    let bytes = response
+        .body_mut()
+        .with_config()
+        .limit(8 * 1024 * 1024)
+        .read_to_vec()
+        .unwrap_or_default();
+    let value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    (status, value, cookie)
+}
+
+fn fixture(directory: &tempfile::TempDir) -> std::path::PathBuf {
+    let workspace = directory.path().join("ws");
+    init_workspace(&workspace, "physiology");
+    write_fixture(&workspace);
+    workspace
+}
+
+fn push_json(output: &Output) -> Value {
+    stdout_json(output)
+}
+
+fn card_id(workspace: &Path, key: &str) -> String {
+    // The compiled id is deterministic; read it back through a build-free check
+    // by running the binary once is unnecessary. Derive it from the same rules
+    // the kit uses instead: namespace + kind + key.
+    let manifest =
+        fs::read_to_string(workspace.join("reinforce-workspace.toml")).expect("manifest");
+    let namespace = manifest
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("namespace = \""))
+        .and_then(|value| value.strip_suffix('"'))
+        .expect("namespace")
+        .to_owned();
+    let created_at = manifest
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("created_at = \""))
+        .and_then(|value| value.strip_suffix('"'))
+        .expect("created_at")
+        .to_owned();
+    let created_at: reinforce_core::Timestamp = created_at.parse().expect("timestamp");
+    let datetime = created_at.as_datetime();
+    let millis = datetime.unix_timestamp() * 1_000 + i64::from(datetime.nanosecond() / 1_000_000);
+    let namespace: uuid::Uuid = namespace.parse().expect("uuid");
+    reinforce_kit::id::stable_id(&namespace, millis, "card", key).to_string()
+}
+
+/// Replaces a line in an entity file and fails if the old text is absent.
+fn edit(path: &Path, from: &str, to: &str) {
+    let body = fs::read_to_string(path).expect("read entity");
+    let next = body.replace(from, to);
+    assert_ne!(body, next, "{} must contain {from:?}", path.display());
+    fs::write(path, next).expect("write entity");
+}
+
+fn assert_no_token_anywhere(token: &str, workspace: &Path, output: &Output) {
+    for (label, bytes) in [
+        ("stdout", output.stdout.as_slice()),
+        ("stderr", output.stderr.as_slice()),
+    ] {
+        assert!(
+            !String::from_utf8_lossy(bytes).contains(token),
+            "the token must not appear on {label}"
+        );
+    }
+    let mut stack = vec![workspace.to_path_buf()];
+    while let Some(directory) = stack.pop() {
+        for entry in fs::read_dir(&directory).expect("read workspace") {
+            let entry = entry.expect("entry");
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            let bytes = fs::read(&path).unwrap_or_default();
+            assert!(
+                !String::from_utf8_lossy(&bytes).contains(token),
+                "{} must not contain the token",
+                path.display()
+            );
+        }
+    }
+}
+
+fn proposal_ids(json: &Value) -> Vec<String> {
+    json["batches"]
+        .as_array()
+        .map(|batches| {
+            batches
+                .iter()
+                .filter_map(|batch| batch["proposal"].as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn push_uploads_review_reads_back_and_never_resends() {
+    let server = Harness::start(true).await;
+    let directory = tempdir("push-first");
+    let workspace = fixture(&directory);
+
+    let output = server.push(&workspace);
+    assert_eq!(output.status.code(), Some(0), "push: {output:?}");
+    let json = push_json(&output);
+    assert_eq!(json["ok"], true, "push json: {json}");
+    assert_eq!(json["status"], "done", "push json: {json}");
+    assert_eq!(json["uploaded"], 2, "two image blobs: {json}");
+    assert!(!json["batches"].as_array().expect("batches").is_empty());
+    assert_no_token_anywhere(&server.token, &workspace, &output);
+
+    // Nothing has been applied yet: the proposals wait for review.
+    let pending = server.proposals("pending").await;
+    let ids = proposal_ids(&json);
+    assert_eq!(pending.len(), ids.len(), "one pending proposal per batch");
+    let entities: Vec<String> = pending
+        .iter()
+        .flat_map(|proposal| {
+            proposal["payload"]["operations"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|operation| operation["id"].as_str().map(str::to_owned))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    assert_eq!(entities.len(), 18, "every non-uploaded entity was proposed");
+
+    // The same content is not submitted twice while it is pending.
+    let again = server.push(&workspace);
+    assert_eq!(again.status.code(), Some(0), "second push: {again:?}");
+    assert!(
+        push_json(&again)["batches"]
+            .as_array()
+            .is_none_or(Vec::is_empty),
+        "a pending proposal must not be resent: {again:?}"
+    );
+    assert_eq!(server.proposals("pending").await.len(), ids.len());
+
+    for id in &ids {
+        server.approve(id).await;
+    }
+    let status = server.status(&workspace);
+    assert_eq!(status.status.code(), Some(0), "status: {status:?}");
+    let status = push_json(&status);
+    assert_eq!(status["status"], "up-to-date", "status: {status}");
+    assert_eq!(status["unchanged"], 20, "every entity matches: {status}");
+
+    // A third push has nothing to do and creates no proposal.
+    let third = server.push(&workspace);
+    assert_eq!(third.status.code(), Some(0), "third push: {third:?}");
+    let third = push_json(&third);
+    assert!(third["batches"].as_array().is_none_or(Vec::is_empty));
+    assert_eq!(third["uploaded"], 0);
+    // Two images were uploaded and the PDF is metadata only; the row for the
+    // PDF exists once its proposal is approved, and there is never a duplicate.
+    assert_eq!(server.resource_count().await, 3, "no duplicate resources");
+
+    // Group questions and image references survived the round trip.
+    let cards = server
+        .get("/api/knowledge_cards?subject=physiology&limit=200")
+        .await;
+    assert_eq!(cards.as_array().expect("cards").len(), 4);
+    let questions = server
+        .get("/api/questions?subject=physiology&limit=200")
+        .await;
+    assert_eq!(questions.as_array().expect("questions").len(), 3);
+    for question in questions.as_array().expect("questions") {
+        let blocks = question["stem_blocks"].as_array().expect("stem blocks");
+        if blocks.iter().any(|block| block["type"] == "image") {
+            let resource = blocks
+                .iter()
+                .find_map(|block| block["resource_id"].as_str())
+                .expect("image resource id");
+            let stored = server.get(&format!("/api/resources/{resource}")).await;
+            assert_eq!(stored["kind"], "image");
+        }
+    }
+    let groups = server.get("/api/question_groups?limit=200").await;
+    assert!(groups.is_array());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_the_changed_card_is_sent_and_updates_the_same_id() {
+    let server = Harness::start(true).await;
+    let directory = tempdir("push-one-card");
+    let workspace = fixture(&directory);
+    let first = server.push(&workspace);
+    assert_eq!(first.status.code(), Some(0), "first push: {first:?}");
+    for id in proposal_ids(&push_json(&first)) {
+        server.approve(&id).await;
+    }
+    assert_eq!(server.proposals("pending").await.len(), 0);
+    let before = server.proposals("approved").await.len();
+
+    edit(
+        &workspace.join("content/cards/basics.toml"),
+        "\"Membrane basics\"",
+        "\"Updated Membrane basics\"",
+    );
+    let pushed = server.push(&workspace);
+    assert_eq!(pushed.status.code(), Some(0), "push: {pushed:?}");
+    let json = push_json(&pushed);
+    let batches = json["batches"].as_array().expect("batches");
+    assert_eq!(batches.len(), 1, "exactly one proposal: {json}");
+    assert_eq!(batches[0]["operations"], 1, "exactly one operation: {json}");
+    assert_eq!(batches[0]["entities"], json!(["card/basics"]));
+    assert_eq!(json["uploaded"], 0);
+
+    server
+        .approve(batches[0]["proposal"].as_str().expect("id"))
+        .await;
+    assert_eq!(
+        server.proposals("approved").await.len(),
+        before + 1,
+        "one proposal was added"
+    );
+    let card = server
+        .get(&format!(
+            "/api/knowledge_cards/{}",
+            card_id(&workspace, "basics")
+        ))
+        .await;
+    assert!(
+        card["title"]
+            .as_str()
+            .is_some_and(|title| title.starts_with("Updated ")),
+        "the same id now holds the new title: {card}"
+    );
+    let status = server.status(&workspace);
+    assert_eq!(push_json(&status)["unchanged"], 20);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_conflict_sends_nothing_and_a_remote_only_change_is_skipped() {
+    let server = Harness::start(true).await;
+    let directory = tempdir("push-conflict");
+    let workspace = fixture(&directory);
+    let first = server.push(&workspace);
+    for id in proposal_ids(&push_json(&first)) {
+        server.approve(&id).await;
+    }
+    let approved = server.proposals("approved").await.len();
+    let id = card_id(&workspace, "basics");
+
+    // Remote edit only: the local file is untouched, so push skips it.
+    server.edit_remote_card(&id, "Remote only").await;
+    let skipped = server.push(&workspace);
+    assert_eq!(
+        skipped.status.code(),
+        Some(0),
+        "remote-only push: {skipped:?}"
+    );
+    let json = push_json(&skipped);
+    assert!(
+        json["batches"].as_array().is_none_or(Vec::is_empty),
+        "nothing to send: {json}"
+    );
+    assert!(
+        json["remote_changes"]
+            .as_array()
+            .is_some_and(|changes| changes
+                .iter()
+                .any(|change| change["entity"] == "card/basics")),
+        "the remote change is reported: {json}"
+    );
+    let card = server.get(&format!("/api/knowledge_cards/{id}")).await;
+    assert_eq!(
+        card["title"], "Remote only",
+        "the local copy never overwrote it"
+    );
+
+    // Both sides changed: exit 4 and not a single request that writes.
+    server.edit_remote_card(&id, "Remote again").await;
+    let proposals_before = server.proposals("approved").await.len();
+    edit(
+        &workspace.join("content/cards/basics.toml"),
+        "\"Membrane basics\"",
+        "\"Local again\"",
+    );
+    let conflicted = server.push(&workspace);
+    assert_eq!(
+        conflicted.status.code(),
+        Some(4),
+        "conflict: {conflicted:?}"
+    );
+    let json = push_json(&conflicted);
+    assert_eq!(json["status"], "conflict");
+    assert!(
+        json["conflicts"]
+            .as_array()
+            .is_some_and(|conflicts| conflicts
+                .iter()
+                .any(|change| change["entity"] == "card/basics")),
+        "{json}"
+    );
+    assert_eq!(
+        server.proposals("approved").await.len(),
+        proposals_before,
+        "no proposal was submitted"
+    );
+    let card = server.get(&format!("/api/knowledge_cards/{id}")).await;
+    assert_eq!(card["title"], "Remote again");
+    assert!(approved > 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn interrupted_uploads_and_proposals_converge_without_duplicates() {
+    // 1. The server stores the blob, the client never sees the answer.
+    let server = Harness::start(true).await;
+    let directory = tempdir("push-interrupt-upload");
+    let workspace = fixture(&directory);
+    server
+        .fault
+        .0
+        .store(FAULT_UPLOAD_AFTER_APPLY, Ordering::SeqCst);
+    let failed = server.push(&workspace);
+    assert_eq!(
+        failed.status.code(),
+        Some(3),
+        "upload interruption: {failed:?}"
+    );
+    let retried = server.push(&workspace);
+    assert_eq!(retried.status.code(), Some(0), "retry: {retried:?}");
+    // Two blobs exist; the metadata-only PDF row waits for approval, so a
+    // duplicate upload would show up as a fourth row.
+    assert_eq!(server.resource_count().await, 2, "no duplicate resources");
+
+    // 2. The server stores the proposal, the client never sees the answer; the
+    // rerun must adopt it instead of submitting the same content again.
+    let server = Harness::start(true).await;
+    let directory = tempdir("push-interrupt-proposal");
+    let workspace = fixture(&directory);
+    server
+        .fault
+        .0
+        .store(FAULT_PROPOSAL_AFTER_APPLY, Ordering::SeqCst);
+    let failed = server.push(&workspace);
+    assert_eq!(
+        failed.status.code(),
+        Some(3),
+        "proposal interruption: {failed:?}"
+    );
+    let pending_after_failure = server.proposals("pending").await.len();
+    assert_eq!(
+        pending_after_failure, 1,
+        "the first batch reached the server"
+    );
+    let retried = server.push(&workspace);
+    assert_eq!(retried.status.code(), Some(0), "retry: {retried:?}");
+    let json = push_json(&retried);
+    assert_eq!(
+        server.proposals("pending").await.len(),
+        pending_after_failure + 1,
+        "the adopted batch is not duplicated and only the next batch is sent: {json}"
+    );
+    assert_eq!(
+        json["batches"].as_array().map(Vec::len),
+        Some(1),
+        "only the remaining batch is submitted: {json}"
+    );
+
+    // 3. Nothing reached the server at all: the same batch is submitted once.
+    let server = Harness::start(true).await;
+    let directory = tempdir("push-interrupt-before");
+    let workspace = fixture(&directory);
+    server
+        .fault
+        .0
+        .store(FAULT_PROPOSAL_BEFORE_APPLY, Ordering::SeqCst);
+    let failed = server.push(&workspace);
+    assert_eq!(failed.status.code(), Some(3), "before apply: {failed:?}");
+    assert_eq!(server.proposals("pending").await.len(), 0);
+    let retried = server.push(&workspace);
+    assert_eq!(retried.status.code(), Some(0), "retry: {retried:?}");
+    assert_eq!(
+        push_json(&retried)["batches"]
+            .as_array()
+            .map(Vec::len)
+            .unwrap_or(0),
+        server.proposals("pending").await.len(),
+        "every intended batch is sent exactly once"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rejection_keeps_its_reason_and_unchanged_content_is_not_resent() {
+    let server = Harness::start(true).await;
+    let directory = tempdir("push-reject");
+    let workspace = fixture(&directory);
+    let first = server.push(&workspace);
+    assert_eq!(first.status.code(), Some(0), "push: {first:?}");
+    let ids = proposal_ids(&push_json(&first));
+    assert!(!ids.is_empty());
+    let extra = card_id(&workspace, "extra");
+    let pending = server.proposals("pending").await;
+    let target = pending
+        .iter()
+        .find(|proposal| {
+            let operations = proposal["payload"]["operations"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+            operations.len() == 1 && operations[0]["data"]["id"] == json!(extra)
+        })
+        .expect("the card/extra proposal");
+    server
+        .reject(
+            target["id"].as_str().expect("id"),
+            "Please cite the source.",
+        )
+        .await;
+
+    let pulled = server.pull_status(&workspace);
+    assert_eq!(pulled.status.code(), Some(0), "pull-status: {pulled:?}");
+    let json = push_json(&pulled);
+    assert!(
+        json["rejected"].as_array().is_some_and(|rejected| rejected
+            .iter()
+            .any(|item| item["note"] == "Please cite the source.")),
+        "the review note is reported: {json}"
+    );
+    let human = server.kit(
+        &workspace,
+        &["pull-status", ".", "--server", &server.origin],
+    );
+    assert!(
+        String::from_utf8_lossy(&human.stderr).contains("Please cite the source."),
+        "the review note is shown to a human too: {human:?}"
+    );
+
+    // Content unchanged since the rejection: nothing is resubmitted.
+    let resend = server.push(&workspace);
+    assert_eq!(resend.status.code(), Some(0), "push: {resend:?}");
+    assert!(
+        push_json(&resend)["batches"]
+            .as_array()
+            .is_none_or(Vec::is_empty),
+        "a rejected, unchanged proposal is not resent"
+    );
+
+    // Editing the rejected entity makes it eligible again.
+    edit(
+        &workspace.join("content/cards/extra.toml"),
+        "\"Extra card\"",
+        "\"Extra card, now cited\"",
+    );
+    let resend = server.push(&workspace);
+    assert_eq!(resend.status.code(), Some(0), "push after edit: {resend:?}");
+    let json = push_json(&resend);
+    let batches = json["batches"].as_array().expect("batches");
+    assert!(
+        !batches.is_empty(),
+        "the edited entity is sent again: {json}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_direct_publish_token_publishes_without_review() {
+    let server = Harness::start(false).await;
+    let directory = tempdir("push-direct");
+    let workspace = fixture(&directory);
+    let output = server.push(&workspace);
+    assert_eq!(output.status.code(), Some(0), "push: {output:?}");
+    let json = push_json(&output);
+    assert_eq!(json["uploaded"], 2);
+    for batch in json["batches"].as_array().expect("batches") {
+        assert_eq!(batch["status"], "approved", "directly published: {batch}");
+    }
+    assert_eq!(server.proposals("pending").await.len(), 0);
+    let status = server.status(&workspace);
+    assert_eq!(push_json(&status)["status"], "up-to-date");
+    let again = server.push(&workspace);
+    assert!(
+        push_json(&again)["batches"]
+            .as_array()
+            .is_none_or(Vec::is_empty),
+        "nothing left to push"
+    );
+    assert_eq!(server.resource_count().await, 3);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deleting_kit_resyncs_identical_content_and_conflicts_without_a_baseline() {
+    let server = Harness::start(true).await;
+    let directory = tempdir("push-delete-kit");
+    let workspace = fixture(&directory);
+    let first = server.push(&workspace);
+    for id in proposal_ids(&push_json(&first)) {
+        server.approve(&id).await;
+    }
+    let approved = server.proposals("approved").await.len();
+
+    fs::remove_dir_all(workspace.join(".kit")).expect("delete .kit");
+    let resync = server.push(&workspace);
+    assert_eq!(resync.status.code(), Some(0), "resync: {resync:?}");
+    let json = push_json(&resync);
+    assert!(
+        json["batches"].as_array().is_none_or(Vec::is_empty),
+        "identical remote content is adopted without a proposal: {json}"
+    );
+    assert_eq!(push_json(&resync)["conflicts"].as_array(), None);
+    assert_eq!(server.proposals("approved").await.len(), approved);
+
+    // Without a baseline, different remote content is a conflict, never an
+    // overwrite.
+    fs::remove_dir_all(workspace.join(".kit")).expect("delete .kit again");
+    edit(
+        &workspace.join("content/cards/basics.toml"),
+        "\"Membrane basics\"",
+        "\"No baseline\"",
+    );
+    let conflicted = server.push(&workspace);
+    assert_eq!(
+        conflicted.status.code(),
+        Some(4),
+        "conflict: {conflicted:?}"
+    );
+    assert_eq!(
+        server.proposals("approved").await.len(),
+        approved,
+        "nothing was submitted"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_subject_scoped_token_submits_content_with_its_own_image() {
+    let server = Harness::start(true).await;
+    let directory = tempdir("push-scoped");
+    let workspace = directory.path().join("ws");
+    init_workspace(&workspace, "physiology");
+    fs::create_dir_all(workspace.join("assets")).expect("assets");
+    let image = image::RgbaImage::from_pixel(3, 2, image::Rgba([10, 20, 30, 255]));
+    image
+        .save(workspace.join("assets/fig.png"))
+        .expect("write png");
+    fs::create_dir_all(workspace.join("content/resources")).expect("resources dir");
+    fs::create_dir_all(workspace.join("content/cards")).expect("cards dir");
+    fs::write(
+        workspace.join("content/resources/fig.toml"),
+        "kind = \"image\"\nfile = \"assets/fig.png\"\ntitle = \"Scoped figure\"\n",
+    )
+    .expect("resource");
+    fs::write(
+        workspace.join("content/cards/scoped.toml"),
+        r#"title = "Scoped card"
+status = "published"
+
+[[blocks]]
+type = "image"
+resource_id = "$resource/fig"
+alt = "Scoped figure"
+caption = "Figure 1"
+"#,
+    )
+    .expect("card");
+
+    let token = server.member_token().await;
+    let output = Command::new(env!("CARGO_BIN_EXE_reinforce-kit"))
+        .current_dir(&workspace)
+        .env("REINFORCE_TOKEN", &token)
+        .env(
+            "REINFORCE_KIT_CONFIG",
+            directory.path().join("kit-config.json"),
+        )
+        .args(["push", ".", "--server", &server.origin, "--json"])
+        .output()
+        .expect("run kit");
+    assert_eq!(output.status.code(), Some(0), "scoped push: {output:?}");
+    let json = stdout_json(&output);
+    assert_eq!(json["uploaded"], 1, "{json}");
+    assert_no_token_anywhere(&token, &workspace, &output);
+    let pending = {
+        let (code, body, _) = http(
+            "GET",
+            &format!("{}/api/proposals?status=pending", server.origin),
+            None,
+            None,
+            Some(&token),
+        )
+        .await;
+        assert_eq!(code, 200, "{body}");
+        body.as_array().cloned().unwrap_or_default()
+    };
+    assert_eq!(pending.len(), 1, "one proposal: {pending:?}");
+    let proposal = pending[0]["id"].as_str().expect("id").to_owned();
+    server.approve(&proposal).await;
+    let card = server
+        .get(&format!(
+            "/api/knowledge_cards/{}",
+            card_id(&workspace, "scoped")
+        ))
+        .await;
+    let blocks = card["blocks"].as_array().expect("blocks");
+    assert_eq!(blocks[0]["type"], "image");
+    assert!(
+        blocks[0]["resource_id"].as_str().is_some(),
+        "the image reference resolved: {card}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn plain_http_off_loopback_and_redirects_are_refused() {
+    let server = Harness::start(true).await;
+    let directory = tempdir("push-transport");
+    let workspace = fixture(&directory);
+
+    let refused = server.kit(
+        &workspace,
+        &["push", ".", "--server", "http://example.test", "--json"],
+    );
+    assert_eq!(refused.status.code(), Some(2), "plain http: {refused:?}");
+    assert!(
+        String::from_utf8_lossy(&refused.stdout).contains("plain HTTP"),
+        "{refused:?}"
+    );
+
+    // A loopback server that answers every request with a redirect.
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .expect("bind");
+    let origin = format!("http://{}", listener.local_addr().expect("address"));
+    let redirector = tokio::spawn(async move {
+        let app = Router::new().fallback(|| async {
+            (
+                StatusCode::FOUND,
+                [("location", "https://elsewhere.example/api")],
+            )
+        });
+        let _ = axum::serve(listener, app).await;
+    });
+    let output = server.kit(&workspace, &["push", ".", "--server", &origin, "--json"]);
+    redirector.abort();
+    assert_eq!(output.status.code(), Some(3), "redirect: {output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("redirects are never followed"),
+        "{output:?}"
+    );
+}

@@ -250,7 +250,7 @@ impl Local {
         if let Some(resource) = &self.resource {
             return resource.sha256.as_str().to_owned();
         }
-        hash_json(&canonical(self.kind, &self.data).unwrap_or_else(|_| self.data.clone()))
+        hash_json(&canonical_local(self.kind, &self.data).unwrap_or_else(|_| self.data.clone()))
     }
 }
 
@@ -901,8 +901,12 @@ fn classify(
             ),
         });
     };
-    let remote_hash = align(&local.data, remote, resources, client).map(|value| hash_json(&value));
-    if remote_hash.as_deref() == Some(local_hash.as_str()) {
+    // The local operation still carries the volatile fields the contract lets
+    // the server refresh, so compare the canonical form of both sides.
+    let local_canonical = canonical_local(local.kind, &local.data)?;
+    let aligned = align(&local_canonical, remote, resources, client);
+    let remote_hash = hash_json(&aligned);
+    if remote_hash == *local_hash.as_str() {
         return Ok((Verdict::Unchanged, None));
     }
     let Some(base) = base else {
@@ -919,7 +923,7 @@ fn classify(
             Some("the server changed this entity; the local copy is unchanged".to_owned()),
         ));
     }
-    if remote_hash.as_deref() == Some(base) {
+    if remote_hash == *base {
         return Ok((Verdict::Update, None));
     }
     Ok((
@@ -1033,10 +1037,23 @@ fn canonical(kind: Kind, value: &Value) -> Result<Value> {
     canonical_operation(kind.operation(), value)
 }
 
+/// A resource operation the compiler emits has no id at all; the server picks
+/// one by content hash. The typed form needs a placeholder that is removed
+/// again before anything is compared.
+const RESOURCE_ID_PLACEHOLDER: &str = "00000000-0000-7000-8000-000000000000";
+
 fn canonical_operation(kind: OperationKind, value: &Value) -> Result<Value> {
     let kind = kind_of(kind);
+    let mut prepared = value.clone();
+    if kind == Kind::Resource
+        && let Some(object) = prepared.as_object_mut()
+    {
+        object
+            .entry("id")
+            .or_insert_with(|| Value::String(RESOURCE_ID_PLACEHOLDER.to_owned()));
+    }
     let encoded = match kind {
-        Kind::Resource => typed::<Resource>(kind, value)?,
+        Kind::Resource => typed::<Resource>(kind, &prepared)?,
         Kind::Anchor => typed::<Anchor>(kind, value)?,
         Kind::KnowledgeCard => typed::<KnowledgeCard>(kind, value)?,
         Kind::Note => typed::<Note>(kind, value)?,
@@ -1059,6 +1076,83 @@ fn canonical_operation(kind: OperationKind, value: &Value) -> Result<Value> {
     Ok(Value::Object(map))
 }
 
+/// Canonical form of a local operation. The compiler writes `$r_<sha>` where a
+/// resource is referenced; those aliases are not valid ids for the typed
+/// decoder, so each one is substituted with a deterministic placeholder id and
+/// restored after the round trip.
+fn canonical_local(kind: Kind, value: &Value) -> Result<Value> {
+    let mut placeholders = BTreeMap::new();
+    let replaced = replace_aliases(value, &mut placeholders);
+    let encoded = canonical(kind, &replaced)?;
+    Ok(restore_aliases(&encoded, &placeholders))
+}
+
+fn replace_aliases(value: &Value, placeholders: &mut BTreeMap<String, String>) -> Value {
+    match value {
+        Value::String(text) => {
+            if let Some(sha) = text.strip_prefix("$r_")
+                && sha.len() == 64
+                && sha.chars().all(|character| character.is_ascii_hexdigit())
+            {
+                let placeholder = placeholders
+                    .entry(text.clone())
+                    .or_insert_with(|| placeholder_id(sha));
+                return Value::String(placeholder.clone());
+            }
+            Value::String(text.clone())
+        }
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .map(|item| replace_aliases(item, placeholders))
+                .collect(),
+        ),
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(key, item)| (key.clone(), replace_aliases(item, placeholders)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+fn restore_aliases(value: &Value, placeholders: &BTreeMap<String, String>) -> Value {
+    match value {
+        Value::String(text) => match placeholders
+            .iter()
+            .find(|(_, placeholder)| *placeholder == text)
+        {
+            Some((alias, _)) => Value::String(alias.clone()),
+            None => Value::String(text.clone()),
+        },
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .map(|item| restore_aliases(item, placeholders))
+                .collect(),
+        ),
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(key, item)| (key.clone(), restore_aliases(item, placeholders)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+/// A valid UUIDv7 derived from a resource hash; it only exists for one typed
+/// decode round trip and is never sent anywhere.
+fn placeholder_id(sha: &str) -> String {
+    let mut bytes = [0u8; 16];
+    for (index, byte) in bytes.iter_mut().enumerate() {
+        let start = index * 2;
+        *byte = u8::from_str_radix(&sha[start..start + 2], 16).unwrap_or(0);
+    }
+    bytes[6] = 0x70 | (bytes[6] & 0x0f);
+    bytes[8] = 0x80 | (bytes[8] & 0x3f);
+    uuid::Uuid::from_bytes(bytes).to_string()
+}
+
 fn typed<T>(kind: Kind, value: &Value) -> Result<Value>
 where
     T: serde::de::DeserializeOwned + Serialize,
@@ -1073,56 +1167,57 @@ where
         .map_err(|error| Error::Environment(format!("cannot encode an entity: {error}")))
 }
 
-/// Rewrites resource ids in `remote` to the local `$r_<sha>` aliases. Returns
-/// `None` when the shapes differ or a resource cannot be resolved.
-fn align(
-    local: &Value,
-    remote: &Value,
-    resources: &mut ResourceIndex,
-    client: &Client,
-) -> Option<Value> {
+/// Rewrites resource ids in `remote` to the local `$r_<sha>` aliases, so the
+/// two sides can be compared as text. Content that differs is kept as the
+/// remote value: the caller only needs equal content to hash equally.
+fn align(local: &Value, remote: &Value, resources: &mut ResourceIndex, client: &Client) -> Value {
     match (local, remote) {
         (Value::Object(local), Value::Object(remote)) => {
-            if local.len() != remote.len() {
-                return None;
+            if local.len() != remote.len() || local.keys().any(|key| !remote.contains_key(key)) {
+                return Value::Object(remote.clone());
             }
             let mut aligned = Map::new();
             for (key, local_value) in local {
-                let remote_value = remote.get(key)?;
+                let remote_value = remote.get(key).expect("keys were checked");
                 aligned.insert(
                     key.clone(),
-                    align(local_value, remote_value, resources, client)?,
+                    align(local_value, remote_value, resources, client),
                 );
             }
-            Some(Value::Object(aligned))
+            Value::Object(aligned)
         }
         (Value::Array(local), Value::Array(remote)) => {
             if local.len() != remote.len() {
-                return None;
+                return Value::Array(remote.clone());
             }
-            let mut aligned = Vec::with_capacity(local.len());
-            for (local_value, remote_value) in local.iter().zip(remote) {
-                aligned.push(align(local_value, remote_value, resources, client)?);
-            }
-            Some(Value::Array(aligned))
+            Value::Array(
+                local
+                    .iter()
+                    .zip(remote)
+                    .map(|(local_value, remote_value)| {
+                        align(local_value, remote_value, resources, client)
+                    })
+                    .collect(),
+            )
         }
         (Value::String(local), Value::String(remote)) => {
             if local == remote {
-                return Some(Value::String(local.clone()));
+                return Value::String(local.clone());
             }
-            let sha = local.strip_prefix("$r_")?;
-            let resolved = resources.sha_for(client, remote).ok().flatten()?;
-            if resolved == sha {
-                Some(Value::String(local.clone()))
-            } else {
-                None
+            if let Some(sha) = local.strip_prefix("$r_") {
+                if let Ok(Some(resolved)) = resources.sha_for(client, remote)
+                    && resolved == sha
+                {
+                    return Value::String(local.clone());
+                }
             }
+            Value::String(remote.clone())
         }
         _ => {
             if local == remote {
-                Some(local.clone())
+                local.clone()
             } else {
-                None
+                remote.clone()
             }
         }
     }
@@ -1313,14 +1408,44 @@ fn build_batches(
             }
         }
     }
-    let mut pending: BTreeMap<String, String> = BTreeMap::new();
+    // Targets that a batch cannot reference yet: an entity whose proposal is
+    // still pending, or one that was rejected and has not been edited since.
+    let mut blockers: BTreeMap<String, Blocker> = BTreeMap::new();
     for (name, state) in &server.entities {
-        if state.pending.is_empty() {
+        if state.pending.is_empty() && state.last_rejected.is_none() {
             continue;
         }
-        pending.insert(state.id.clone(), name.clone());
-        if let Some(resource) = server.resources.get(name) {
-            pending.insert(format!("$r_{}", resource.sha256), name.clone());
+        let blocker = if !state.pending.is_empty() {
+            Blocker {
+                name: name.clone(),
+                kind: "pending",
+                proposals: state
+                    .pending
+                    .iter()
+                    .map(|pending| pending.proposal.clone())
+                    .collect(),
+            }
+        } else {
+            Blocker {
+                name: name.clone(),
+                kind: "rejected",
+                proposals: state
+                    .last_rejected
+                    .iter()
+                    .map(|rejected| rejected.proposal.clone())
+                    .collect(),
+            }
+        };
+        if nodes.contains_key(&state.id) {
+            // The target is being sent in this run, so it shares a component
+            // with every dependent and needs no blocking.
+            continue;
+        }
+        blockers.insert(state.id.clone(), blocker.clone());
+        if let Some(resource) = server.resources.get(name)
+            && !nodes.contains_key(&format!("$r_{}", resource.sha256))
+        {
+            blockers.insert(format!("$r_{}", resource.sha256), blocker);
         }
     }
     let mut groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
@@ -1357,20 +1482,25 @@ fn build_batches(
     for component in components {
         let mut blocked = BTreeSet::new();
         for index in &component {
-            collect_pending(&send[*index].local.data, &pending, &mut blocked);
+            collect_pending(&send[*index].local.data, &blockers, &mut blocked);
         }
         if !blocked.is_empty() {
-            let proposals = blocking_proposals(server, &blocked);
+            let mut proposals = BTreeSet::new();
+            let mut reasons = Vec::new();
+            for blocker in &blocked {
+                proposals.extend(blocker.proposals.iter().cloned());
+                reasons.push(format!("{} ({})", blocker.name, blocker.kind));
+            }
             report.waiting.push(Waiting {
                 entities: component
                     .iter()
                     .map(|index| send[*index].local.name.clone())
                     .collect(),
                 reason: format!(
-                    "references {} whose proposal is still pending; approve it first",
-                    blocked.iter().cloned().collect::<Vec<_>>().join(", ")
+                    "references {}; approve or fix those proposals first",
+                    reasons.join(", ")
                 ),
-                proposals,
+                proposals: proposals.into_iter().collect(),
             });
             continue;
         }
@@ -1425,10 +1555,12 @@ fn build_batches(
             continue;
         }
         if batches.len() == 1 {
-            return Err(Error::Environment(format!(
-                "{} would be a proposal without a subject, which the server rejects; add a card, note, exam set, group or question to this push",
-                batches[index].entities.join(", ")
-            )));
+            let skipped: Vec<String> = batches.remove(index).entities;
+            report.notes.push(format!(
+                "{} was not sent: a proposal must carry a subject, so these changes will travel with the next subject-bearing change",
+                skipped.join(", ")
+            ));
+            break;
         }
         let target = if index > 0 { index - 1 } else { 1 };
         let moved = batches.remove(index);
@@ -1464,18 +1596,6 @@ fn operation_has_subject(operation: &BatchOperation) -> bool {
         .is_some_and(|subject| !subject.is_empty())
 }
 
-fn blocking_proposals(server: &ServerState, entities: &BTreeSet<String>) -> Vec<String> {
-    let mut proposals = BTreeSet::new();
-    for entity in entities {
-        if let Some(state) = server.entities.get(entity) {
-            for pending in &state.pending {
-                proposals.insert(pending.proposal.clone());
-            }
-        }
-    }
-    proposals.into_iter().collect()
-}
-
 fn collect_references(value: &Value, nodes: &BTreeMap<String, usize>, found: &mut BTreeSet<usize>) {
     match value {
         Value::String(text) => {
@@ -1497,25 +1617,33 @@ fn collect_references(value: &Value, nodes: &BTreeMap<String, usize>, found: &mu
     }
 }
 
+/// Information about a target a batch may not reference yet.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Blocker {
+    name: String,
+    kind: &'static str,
+    proposals: Vec<String>,
+}
+
 fn collect_pending(
     value: &Value,
-    pending: &BTreeMap<String, String>,
-    found: &mut BTreeSet<String>,
+    blockers: &BTreeMap<String, Blocker>,
+    found: &mut BTreeSet<Blocker>,
 ) {
     match value {
         Value::String(text) => {
-            if let Some(name) = pending.get(text) {
-                found.insert(name.clone());
+            if let Some(blocker) = blockers.get(text) {
+                found.insert(blocker.clone());
             }
         }
         Value::Array(items) => {
             for item in items {
-                collect_pending(item, pending, found);
+                collect_pending(item, blockers, found);
             }
         }
         Value::Object(map) => {
             for item in map.values() {
-                collect_pending(item, pending, found);
+                collect_pending(item, blockers, found);
             }
         }
         _ => {}
@@ -1636,6 +1764,10 @@ fn submit(
         })
         .collect();
 
+    debug_log(&format!(
+        "SUBMIT hash={hash} intents={:?}",
+        server.intents.keys().collect::<Vec<_>>()
+    ));
     if let Some(recorded) = server.intents.get(&hash).cloned() {
         match find_submitted(client, &recorded)? {
             Some(proposal) => {
@@ -1737,9 +1869,17 @@ fn find_submitted(client: &Client, intent: &Intent) -> Result<Option<Proposal>> 
             client.get_list(&format!("/api/proposals?status={status}"))?;
         for proposal in proposals {
             let Ok(payload) = reinforce_core::proposal::batch_from_proposal(&proposal) else {
+                debug_log(&format!("LIST {} does not parse", proposal.id));
                 continue;
             };
-            if payload_matches(&payload, &intended) {
+            let matched = payload_matches(&payload, &intended);
+            debug_log(&format!(
+                "LIST {} stored={} intended={} matched={matched}",
+                proposal.id,
+                payload.operations.len(),
+                intended.len()
+            ));
+            if matched {
                 return Ok(Some(proposal));
             }
         }
@@ -1754,20 +1894,31 @@ fn payload_matches(payload: &BatchPayload, intended: &[BatchOperation]) -> bool 
     if payload.operations.len() != intended.len() {
         return false;
     }
-    payload
-        .operations
-        .iter()
-        .zip(intended)
-        .all(|(stored, intended)| {
-            stored.op == intended.kind()
-                && match (
-                    canonical_operation(stored.op, &stored.data),
-                    canonical_operation(intended.kind(), intended.data()),
-                ) {
-                    (Ok(stored), Ok(intended)) => values_align(&intended, &stored),
-                    _ => false,
-                }
-        })
+    let mut all = true;
+    for (index, (stored, intended)) in payload.operations.iter().zip(intended).enumerate() {
+        let left = canonical_local(kind_of(intended.kind()), intended.data());
+        let right = canonical_local(kind_of(stored.op), &stored.data);
+        let matched = stored.op == intended.kind()
+            && match (&left, &right) {
+                (Ok(left), Ok(right)) => values_align(left, right),
+                _ => false,
+            };
+        if !matched {
+            all = false;
+            debug_log(&format!(
+                "OP {index} {} matched=false\n left={}\n right={}",
+                stored.op.as_str(),
+                left.as_ref()
+                    .map(|value| serde_json::to_string(value).unwrap_or_default())
+                    .unwrap_or_else(|error| format!("ERR {error}")),
+                right
+                    .as_ref()
+                    .map(|value| serde_json::to_string(value).unwrap_or_default())
+                    .unwrap_or_else(|error| format!("ERR {error}"))
+            ));
+        }
+    }
+    all
 }
 
 /// Compares two canonical operations where an intended `$r_<sha>` alias may be
@@ -1833,6 +1984,24 @@ fn upload_fields(asset: &ResourceAsset, items: &[PlanItem]) -> UploadFields {
         export_policy: text("export_policy"),
     }
 }
+
+#[cfg(debug_assertions)]
+fn debug_log(message: &str) {
+    use std::io::Write;
+    let Ok(path) = std::env::var("KIT_DEBUG_ALIGN") else {
+        return;
+    };
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = writeln!(file, "{message}");
+    }
+}
+
+#[cfg(not(debug_assertions))]
+fn debug_log(_message: &str) {}
 
 fn hash_json(value: &Value) -> String {
     hash_bytes(&serde_json::to_vec(value).unwrap_or_default())
@@ -1926,10 +2095,10 @@ mod tests {
         };
         assert_eq!(
             align(&local, &remote, &mut index, &test_client()),
-            Some(local.clone())
+            local.clone()
         );
         let other = json!({"type": "image", "resource_id": "00000000-0000-7000-8000-000000000002", "alt": null});
-        assert!(align(&local, &other, &mut index, &test_client()).is_none());
+        assert_ne!(align(&local, &other, &mut index, &test_client()), local);
     }
 
     #[test]
