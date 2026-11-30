@@ -2,6 +2,7 @@ import SwiftUI
 
 enum StudyModeChoice: String, CaseIterable, Identifiable {
     case dailyDue = "daily_due"
+    case subjectGroup = "subject_group"
     case fullExam = "full_exam"
     case topicDrill = "topic_drill"
     case practicalExam = "practical_exam"
@@ -12,6 +13,7 @@ enum StudyModeChoice: String, CaseIterable, Identifiable {
     var iconName: String {
         switch self {
         case .dailyDue: return "sparkles"
+        case .subjectGroup: return "folder.badge.gearshape"
         case .fullExam: return "doc.text.fill"
         case .topicDrill: return "square.stack.3d.up.fill"
         case .practicalExam: return "timer"
@@ -25,11 +27,13 @@ struct StudyHubView: View {
     let l10n: LocalizationManager
     let defaultMode: StudyModeChoice
     var onRequestExport: ((PDFExportContext) -> Void)? = nil
+    var onOpenGroupManager: (() -> Void)? = nil
 
     @State private var selectedMode: StudyModeChoice
     @State private var questionLimit: Int = 20
     @State private var newCardLimit: Int = 10
     @State private var selectedExamSetId: String = ""
+    @State private var selectedGroupId: String = ""
     @State private var totalTimeMinutesText: String = ""
     @State private var selectedCardIds: Set<String> = []
     @State private var secondsPerQuestion: Double = 30
@@ -44,12 +48,14 @@ struct StudyHubView: View {
         store: AppStore,
         l10n: LocalizationManager,
         defaultMode: StudyModeChoice = .dailyDue,
-        onRequestExport: ((PDFExportContext) -> Void)? = nil
+        onRequestExport: ((PDFExportContext) -> Void)? = nil,
+        onOpenGroupManager: (() -> Void)? = nil
     ) {
         self.store = store
         self.l10n = l10n
         self.defaultMode = defaultMode
         self.onRequestExport = onRequestExport
+        self.onOpenGroupManager = onOpenGroupManager
         self._selectedMode = State(initialValue: defaultMode)
     }
 
@@ -74,6 +80,9 @@ struct StudyHubView: View {
         .onAppear {
             if selectedExamSetId.isEmpty, let first = store.examSets.first {
                 selectedExamSetId = first.examSet.id
+            }
+            if selectedGroupId.isEmpty, let current = store.selectedGroupId {
+                selectedGroupId = current
             }
         }
     }
@@ -158,6 +167,8 @@ struct StudyHubView: View {
                     .foregroundStyle(ReinforceTheme.inkMuted)
             }
 
+            groupScopeStrip
+
             modeSpecificControls
 
             Divider().background(ReinforceTheme.border)
@@ -196,8 +207,40 @@ struct StudyHubView: View {
     }
 
     @ViewBuilder
+    private var groupScopeStrip: some View {
+        if let node = store.activeGroupNode, selectedMode != .subjectGroup {
+            HStack(spacing: 8) {
+                Image(systemName: "folder")
+                    .font(.caption)
+                    .foregroundStyle(ReinforceTheme.accent)
+                Text(l10n.t("study.groupScope.active", node.name, node.resolvedSubjects.count))
+                    .font(.caption)
+                    .foregroundStyle(ReinforceTheme.accent)
+                    .lineLimit(2)
+                Spacer(minLength: 0)
+                Button {
+                    store.selectedGroupId = nil
+                } label: {
+                    Text(l10n.t("study.groupScope.clear"))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(ReinforceTheme.accent)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("study-clear-group-filter")
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(ReinforceTheme.accentSoft)
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+    }
+
+    @ViewBuilder
     private var modeSpecificControls: some View {
         switch selectedMode {
+        case .subjectGroup:
+            subjectGroupControls
+
         case .dailyDue:
             VStack(spacing: 12) {
                 Stepper(
@@ -439,11 +482,101 @@ struct StudyHubView: View {
         }
     }
 
+    @ViewBuilder
+    private var subjectGroupControls: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(l10n.t("study.modes.subject_group.desc"))
+                .font(.caption)
+                .foregroundStyle(ReinforceTheme.inkMuted)
+
+            if let onOpenGroupManager {
+                Button {
+                    onOpenGroupManager()
+                } label: {
+                    Label(l10n.t("workspace.groups.manage"), systemImage: "folder.badge.gearshape")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(ReinforceTheme.accent)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("study-manage-groups")
+            }
+
+            if store.subjectGroups.isEmpty {
+                Text(l10n.t("workspace.groups.empty"))
+                    .font(.subheadline)
+                    .foregroundStyle(ReinforceTheme.inkMuted)
+            } else {
+                SubjectGroupOutlineView(
+                    store: store,
+                    l10n: l10n,
+                    selection: Binding(
+                        get: { selectedGroupId.isEmpty ? nil : selectedGroupId },
+                        set: { selectedGroupId = $0 ?? "" }
+                    ),
+                    onReview: nil,
+                    compact: true
+                )
+                .padding(8)
+                .background(ReinforceTheme.canvas)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(ReinforceTheme.border, lineWidth: 1)
+                )
+
+                if let node = store.groupNode(id: selectedGroupId) {
+                    Text(l10n.t("workspace.groups.selectedGroupSummary", node.resolvedSubjects.count, node.resolvedSubjects.joined(separator: ", ")))
+                        .font(.caption2)
+                        .foregroundStyle(ReinforceTheme.ink)
+                        .accessibilityIdentifier("study-group-summary")
+                    if node.resolvedSubjects.isEmpty {
+                        Text(l10n.t("workspace.groups.groupHasNoSubjects"))
+                            .font(.caption2)
+                            .foregroundStyle(ReinforceTheme.warn)
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(l10n.t("study.options.totalTimeMins"))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(ReinforceTheme.inkMuted)
+                    TextField(l10n.t("study.options.noTimeLimit"), text: $totalTimeMinutesText)
+                        .keyboardType(.numberPad)
+                        .padding(10)
+                        .background(ReinforceTheme.canvas)
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .stroke(ReinforceTheme.border, lineWidth: 1)
+                        )
+                }
+            }
+        }
+    }
+
     private func startSelectedMode() {
         errorMessage = nil
         do {
             let launched: Bool
             switch selectedMode {
+            case .subjectGroup:
+                guard !selectedGroupId.isEmpty else {
+                    errorMessage = l10n.t("workspace.groups.empty")
+                    return
+                }
+                guard store.groupNode(id: selectedGroupId)?.resolvedSubjects.isEmpty == false else {
+                    errorMessage = l10n.t("workspace.groups.groupHasNoSubjects")
+                    return
+                }
+                store.selectedGroupId = selectedGroupId
+                let mins = Int(totalTimeMinutesText.trimmingCharacters(in: .whitespaces))
+                let totalSecs = (mins != nil && mins! > 0) ? UInt32(mins! * 60) : nil
+                launched = try store.startSubjectGroupExam(
+                    groupId: selectedGroupId,
+                    totalTimeSecs: totalSecs,
+                    affectsScheduling: affectsScheduling
+                )
+
             case .dailyDue:
                 launched = try store.startDailyDue(
                     questionLimit: UInt32(questionLimit),
