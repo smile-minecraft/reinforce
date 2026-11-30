@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 use crate::document::{Block, Chunk, Page};
 use crate::engine::{Descriptor, Engine, InstallPlan, PageRange, ParseJob, Probe};
@@ -57,19 +58,17 @@ impl Engine for TextLayer {
             installed: true,
             ready: true,
             problems: Vec::new(),
-            notes: vec![
-                "built into reinforce-kit; nothing to download and no models".to_owned(),
-            ],
+            notes: vec!["built into reinforce-kit; nothing to download and no models".to_owned()],
         }
     }
 
     fn inputs_sha256(&self, _root: &Root) -> Result<String> {
-        let mut hasher = sha2::Sha256::new();
-        sha2::Digest::update(&mut hasher, b"text-layer 1\0");
-        sha2::Digest::update(&mut hasher, DESCRIPTOR.version.as_bytes());
-        sha2::Digest::update(&mut hasher, b"\0");
-        sha2::Digest::update(&mut hasher, env!("CARGO_PKG_VERSION").as_bytes());
-        Ok(crate::engine::hex(&sha2::Digest::finalize(hasher)))
+        let mut hasher = Sha256::new();
+        hasher.update(b"text-layer 1\0");
+        hasher.update(DESCRIPTOR.version.as_bytes());
+        hasher.update(b"\0");
+        hasher.update(env!("CARGO_PKG_VERSION").as_bytes());
+        Ok(crate::engine::hex(&hasher.finalize()))
     }
 
     fn default_parameters(&self) -> BTreeMap<String, String> {
@@ -173,7 +172,9 @@ pub fn page_count(root: &Root, sandbox: &Sandbox, source: &Path) -> Result<u32> 
         "pdf-count",
     )?;
     let report: InternalReport = serde_json::from_value(output.value).map_err(|error| {
-        Error::Environment(format!("the PDF reader returned an invalid report: {error}"))
+        Error::Environment(format!(
+            "the PDF reader returned an invalid report: {error}"
+        ))
     })?;
     if report.page_count == 0 {
         return Err(Error::Environment(
@@ -215,8 +216,7 @@ fn run_internal(
         ))
     })?;
     let staging_root = root.path.join("tmp");
-    fs::create_dir_all(&staging_root)
-        .map_err(|error| Error::io(staging_root.display(), error))?;
+    fs::create_dir_all(&staging_root).map_err(|error| Error::io(staging_root.display(), error))?;
     let staging = crate::document::Staging::create(&staging_root, label)?;
     let output = staging.path.join("report.json");
     let mut arguments = vec![
@@ -238,7 +238,13 @@ fn run_internal(
     let mut spec = RunSpec::new(
         program,
         arguments,
-        format!("text-layer-{}", request.range.map(PageRange::label).unwrap_or_else(|| "count".to_owned())),
+        format!(
+            "text-layer-{}",
+            request
+                .range
+                .map(PageRange::label)
+                .unwrap_or_else(|| "count".to_owned())
+        ),
         timeout,
         true,
     );
@@ -331,7 +337,8 @@ pub fn internal_extract(
         };
         return write_report(output, &report);
     }
-    let first = first.ok_or_else(|| "--first is required unless --count-only is given".to_owned())?;
+    let first =
+        first.ok_or_else(|| "--first is required unless --count-only is given".to_owned())?;
     let last = last.ok_or_else(|| "--last is required unless --count-only is given".to_owned())?;
     if first == 0 || last < first || last > page_count {
         return Err(format!(
@@ -385,7 +392,10 @@ fn page_box(document: &lopdf::Document, page_id: lopdf::ObjectId) -> Option<(f64
             }
             return None;
         }
-        match dictionary.get(b"Parent").and_then(lopdf::Object::as_reference) {
+        match dictionary
+            .get(b"Parent")
+            .and_then(lopdf::Object::as_reference)
+        {
             Ok(parent) => current = parent,
             Err(_) => return None,
         }
@@ -419,10 +429,11 @@ mod tests {
 
     #[test]
     fn descriptor_is_builtin_and_has_no_models() {
-        assert!(DESCRIPTOR.builtin);
-        assert_eq!(DESCRIPTOR.model_dir, None);
-        assert_eq!(DESCRIPTOR.model_bytes, 0);
-        assert_eq!(DESCRIPTOR.name, "text-layer");
+        let descriptor = crate::engine::descriptor("text-layer").expect("registered");
+        assert!(descriptor.builtin);
+        assert_eq!(descriptor.model_dir, None);
+        assert_eq!(descriptor.model_bytes, 0);
+        assert_eq!(descriptor.name, "text-layer");
     }
 
     #[test]

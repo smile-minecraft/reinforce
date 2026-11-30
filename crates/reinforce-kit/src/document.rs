@@ -183,10 +183,9 @@ impl Page {
 impl Block {
     fn validate(&self, page: u32) -> Result<()> {
         if self.kind.trim().is_empty()
-            || !self
-                .kind
-                .chars()
-                .all(|character| character.is_ascii_lowercase() || character.is_ascii_digit() || character == '_')
+            || !self.kind.chars().all(|character| {
+                character.is_ascii_lowercase() || character.is_ascii_digit() || character == '_'
+            })
         {
             return Err(Error::Environment(format!(
                 "page {page}: block kind `{}` is not a lowercase ASCII token",
@@ -419,10 +418,7 @@ fn copy_file(source: &Path, destination: &Path) -> Result<()> {
 /// and only then is the old directory removed. A failed rename restores it.
 pub fn replace_directory(root: &Root, destination: &Path, staging: &Path) -> Result<()> {
     let parent = destination.parent().ok_or_else(|| {
-        Error::Environment(format!(
-            "{} has no parent directory",
-            destination.display()
-        ))
+        Error::Environment(format!("{} has no parent directory", destination.display()))
     })?;
     fs::create_dir_all(parent).map_err(|error| Error::io(parent.display(), error))?;
     if !destination.exists() {
@@ -613,8 +609,8 @@ mod tests {
     fn bounding_boxes_are_normalised_or_refused() {
         let normalised = normalize_bbox([0.1, 0.2, 0.9, 0.8], None, "test").expect("normalised");
         assert_eq!(normalised, [0.1, 0.2, 0.9, 0.8]);
-        let converted =
-            normalize_bbox([10.0, 20.0, 90.0, 80.0], Some((100.0, 100.0)), "test").expect("page units");
+        let converted = normalize_bbox([10.0, 20.0, 90.0, 80.0], Some((100.0, 100.0)), "test")
+            .expect("page units");
         assert!((converted[0] - 0.1).abs() < 1e-9);
         assert!((converted[3] - 0.8).abs() < 1e-9);
         assert!(normalize_bbox([10.0, 20.0, 90.0, 80.0], None, "test").is_err());

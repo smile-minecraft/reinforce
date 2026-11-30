@@ -330,11 +330,7 @@ pub fn run() -> i32 {
             last,
         } => {
             return match crate::engine::text_layer::internal_extract(
-                &input,
-                &output,
-                count_only,
-                first,
-                last,
+                &input, &output, count_only, first, last,
             ) {
                 Ok(()) => 0,
                 Err(message) => {

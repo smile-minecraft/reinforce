@@ -79,7 +79,14 @@ pub fn install(
     consent: Consent,
 ) -> Result<InstallOutcome> {
     let lock = fs::read(lock_path).map_err(|error| Error::io(lock_path.display(), error))?;
-    install_bytes_with_name(root, name, &lock, python, consent, &lock_path.display().to_string())
+    install_bytes_with_name(
+        root,
+        name,
+        &lock,
+        python,
+        consent,
+        &lock_path.display().to_string(),
+    )
 }
 
 /// Installs `name` from an embedded hashed lock. Used by engines, whose locks

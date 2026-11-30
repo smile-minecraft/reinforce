@@ -10,16 +10,16 @@ use std::path::PathBuf;
 
 use serde_json::json;
 
-use crate::cli::{confirm, data_outcome, error_outcome, format_bytes, EngineCommand, Outcome};
+use crate::cli::{EngineCommand, Outcome, confirm, data_outcome, error_outcome, format_bytes};
 use crate::engine::{self, InstallPlan};
-use crate::error::{Error, Result};
+use crate::error::Error;
 use crate::fetch::HttpPolicy;
 use crate::parse::{self, ParseReport, ParseRequest};
 use crate::report::Diagnostic;
 use crate::root::Root;
 use crate::tool::Consent;
 
-pub fn engine_command(command: EngineCommand) -> Outcome {
+pub(crate) fn engine_command(command: EngineCommand) -> Outcome {
     match command {
         EngineCommand::List => engine_list(),
         EngineCommand::Install { name, yes } => engine_install(&name, yes),
@@ -86,16 +86,10 @@ fn engine_list() -> Outcome {
 
 fn engine_install(name: &str, yes: bool) -> Outcome {
     let Some(descriptor) = engine::descriptor(name) else {
-        return error_outcome(
-            "engine install",
-            Error::Usage(unknown_engine(name)),
-        );
+        return error_outcome("engine install", Error::Usage(unknown_engine(name)));
     };
     let Some(engine) = engine::find(name) else {
-        return error_outcome(
-            "engine install",
-            Error::Usage(unknown_engine(name)),
-        );
+        return error_outcome("engine install", Error::Usage(unknown_engine(name)));
     };
     let root = match Root::open() {
         Ok(root) => root,
@@ -367,7 +361,7 @@ fn install_details(plan: &InstallPlan) -> Vec<String> {
     lines
 }
 
-pub fn parse_command(
+pub(crate) fn parse_command(
     workspace: Option<PathBuf>,
     source: PathBuf,
     engine_name: Option<String>,

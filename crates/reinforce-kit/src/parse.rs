@@ -20,7 +20,7 @@ use std::time::Instant;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::document::{self, Block, Chunk, Document, EngineInfo, Page, Product, Source};
+use crate::document::{self, Chunk, Document, EngineInfo, Page, Product, Source};
 use crate::engine::{self, Descriptor, PageRange, ParseJob};
 use crate::error::{Error, Result};
 use crate::lock::RootLock;
@@ -82,17 +82,15 @@ pub fn parse(request: &ParseRequest, progress: &mut dyn FnMut(&str)) -> Result<P
             engine::NAMES.join(", ")
         ))
     })?;
-    let engine = engine::find(&request.engine).ok_or_else(|| {
-        Error::Usage(format!("unknown engine `{}`", request.engine))
-    })?;
+    let engine = engine::find(&request.engine)
+        .ok_or_else(|| Error::Usage(format!("unknown engine `{}`", request.engine)))?;
     if request.engine == "text-layer" && !request.parameters.is_empty() {
         return Err(Error::Usage(
             "`text-layer` accepts no parameters in this build".to_owned(),
         ));
     }
     let source = resolve_source(&workspace.root, &request.source)?;
-    let metadata =
-        fs::metadata(&source).map_err(|error| Error::io(source.display(), error))?;
+    let metadata = fs::metadata(&source).map_err(|error| Error::io(source.display(), error))?;
     let extension = source
         .extension()
         .and_then(|extension| extension.to_str())
@@ -340,7 +338,8 @@ fn resolve_source(workspace_root: &Path, source: &Path) -> Result<PathBuf> {
             sources.display()
         ))
     })?;
-    let canonical = platform::canonicalize(&absolute).map_err(|error| Error::io(absolute.display(), error))?;
+    let canonical =
+        platform::canonicalize(&absolute).map_err(|error| Error::io(absolute.display(), error))?;
     if !canonical.starts_with(&sources) {
         return Err(Error::Usage(format!(
             "{} is outside {}/; only sources inside the workspace are parsed",
@@ -383,7 +382,9 @@ pub fn document_key(source: &Path) -> Result<String> {
             sanitized.push('-');
         }
     }
-    let sanitized = sanitized.trim_matches(|character| character == '-' || character == '.').to_owned();
+    let sanitized = sanitized
+        .trim_matches(|character| character == '-' || character == '.')
+        .to_owned();
     let sanitized = if sanitized.is_empty() {
         "source".to_owned()
     } else {
@@ -578,12 +579,7 @@ fn gc_remove(path: &Path) -> std::io::Result<()> {
     }
 }
 
-fn write_chunk(
-    cache: &Path,
-    key: &str,
-    identity: &ChunkIdentity<'_>,
-    chunk: &Chunk,
-) -> Result<()> {
+fn write_chunk(cache: &Path, key: &str, identity: &ChunkIdentity<'_>, chunk: &Chunk) -> Result<()> {
     let staging = cache.join(format!(
         ".staging-{key}-{}-{}",
         std::process::id(),
@@ -594,8 +590,9 @@ fn write_chunk(
     let mut images = Vec::with_capacity(chunk.images.len());
     for image in &chunk.images {
         let destination = staging.join("images").join(&image.name);
-        document::validate_image_name(&image.name)
-            .map_err(|reason| Error::Environment(format!("chunk image `{}`: {reason}", image.name)))?;
+        document::validate_image_name(&image.name).map_err(|reason| {
+            Error::Environment(format!("chunk image `{}`: {reason}", image.name))
+        })?;
         fs::copy(&image.path, &destination)
             .map_err(|error| Error::io(destination.display(), error))?;
         let metadata =
@@ -670,7 +667,13 @@ mod tests {
             identity("bb", "inputs", "params", range).key(),
             identity("aa", "other", "params", range).key(),
             identity("aa", "inputs", "other", range).key(),
-            identity("aa", "inputs", "params", PageRange::new(2, 41).expect("range")).key(),
+            identity(
+                "aa",
+                "inputs",
+                "params",
+                PageRange::new(2, 41).expect("range"),
+            )
+            .key(),
         ];
         for changed in changes {
             assert_ne!(base, changed);
@@ -686,7 +689,10 @@ mod tests {
         let key = document_key(Path::new("/w/sources/我的 考卷 (1).pdf")).expect("key");
         assert!(workspace::canonical_key(&key).is_ok(), "{key}");
         assert!(!key.contains(' '), "{key}");
-        assert_eq!(key, document_key(Path::new("/w/sources/我的 考卷 (1).pdf")).expect("key"));
+        assert_eq!(
+            key,
+            document_key(Path::new("/w/sources/我的 考卷 (1).pdf")).expect("key")
+        );
     }
 
     #[test]

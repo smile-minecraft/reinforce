@@ -37,8 +37,8 @@ use sha2::{Digest, Sha256};
 
 use crate::document::{self, Block, Chunk, ImageFile, Page};
 use crate::engine::{
-    self, Descriptor, DownloadStep, Engine, InstallPlan, InstallStep, ModelFile, ModelRecord,
-    PageRange, ParseJob, Probe, MODEL_RECORD_FORMAT,
+    self, Descriptor, DownloadStep, Engine, InstallPlan, InstallStep, MODEL_RECORD_FORMAT,
+    ModelFile, ModelRecord, PageRange, ParseJob, Probe,
 };
 use crate::error::{Error, Result};
 use crate::root::Root;
@@ -203,7 +203,7 @@ impl Engine for Mineru {
         ])
     }
 
-    fn install_plan(&self, root: &Root) -> Result<InstallPlan> {
+    fn install_plan(&self, _root: &Root) -> Result<InstallPlan> {
         engine::require_desktop_target(DESCRIPTOR.name)?;
         let packages = crate::python::count_lock(LOCK.as_bytes())?;
         let mut steps = vec![
@@ -224,10 +224,7 @@ impl Engine for Mineru {
                 url: model_url(file.path),
                 sha256: file.sha256.to_owned(),
                 size: file.size,
-                destination: format!(
-                    "models/mineru/models/{MODEL_ROOT}/{}",
-                    file.path
-                ),
+                destination: format!("models/mineru/models/{MODEL_ROOT}/{}", file.path),
                 license: MODEL_LICENSE.to_owned(),
             }));
         }
@@ -312,10 +309,7 @@ impl Engine for Mineru {
             PARSE_TIMEOUT,
             true,
         );
-        spec.write_paths = vec![
-            staging.path.clone(),
-            models_dir(job.root).join(".locks"),
-        ];
+        spec.write_paths = vec![staging.path.clone(), models_dir(job.root).join(".locks")];
         let outcome = runner::run(job.root, job.sandbox, &spec)?;
         require_success(&outcome, range)?;
         let (pages, images) = convert_archive(&archive, &staging.path, range)?;
@@ -363,7 +357,10 @@ fn environment_probe(root: &Root, full: bool) -> Probe {
         );
     }
     probe.installed = true;
-    if !environment.join(crate::python::interpreter_path()).is_file() {
+    if !environment
+        .join(crate::python::interpreter_path())
+        .is_file()
+    {
         probe.problems.push(format!(
             "{} is missing; the environment is damaged and must be rebuilt",
             environment
@@ -410,7 +407,8 @@ fn environment_probe(root: &Root, full: bool) -> Probe {
                 ));
             } else if record.inputs_sha256 != expected_inputs {
                 probe.problems.push(
-                    "the model record does not match its own file list; reinstall MinerU".to_owned(),
+                    "the model record does not match its own file list; reinstall MinerU"
+                        .to_owned(),
                 );
             } else if record.lock_sha256 != lock_sha256 {
                 probe.problems.push(
@@ -581,9 +579,7 @@ pub(crate) fn convert_middle_json(
     let pages = value
         .get("pages")
         .and_then(Value::as_array)
-        .ok_or_else(|| {
-            Error::Environment("MinerU returned no `pages` array".to_owned())
-        })?;
+        .ok_or_else(|| Error::Environment("MinerU returned no `pages` array".to_owned()))?;
     let sizes = page_sizes(value);
     let mut converted = Vec::new();
     let mut expected = range.first;
@@ -635,9 +631,7 @@ fn convert_block(block: &Value, page: u32, size: Option<(f64, f64)>) -> Result<D
     let kind = block
         .get("type")
         .and_then(Value::as_str)
-        .ok_or_else(|| {
-            Error::Environment(format!("page {page}: a MinerU block has no `type`"))
-        })?
+        .ok_or_else(|| Error::Environment(format!("page {page}: a MinerU block has no `type`")))?
         .to_owned();
     let bbox = match block.get("bbox") {
         None | Some(Value::Null) => None,
@@ -773,8 +767,7 @@ pub fn convert_archive(
     let drafts = convert_middle_json(&value, range)?;
     let sizes = page_sizes(&value);
     let images_dir = staging.join(document::IMAGE_DIR);
-    fs::create_dir_all(&images_dir)
-        .map_err(|error| Error::io(images_dir.display(), error))?;
+    fs::create_dir_all(&images_dir).map_err(|error| Error::io(images_dir.display(), error))?;
     let mut pages = Vec::with_capacity(drafts.len());
     let mut images = Vec::new();
     for (page_number, blocks) in drafts {
@@ -936,16 +929,32 @@ mod tests {
         assert!(plan.download_bytes > 800 * 1024 * 1024);
         assert_eq!(plan.downloads().count(), MODELS.len());
         for download in plan.downloads() {
-            assert!(download.url.starts_with("https://huggingface.co/"), "{}", download.url);
+            assert!(
+                download.url.starts_with("https://huggingface.co/"),
+                "{}",
+                download.url
+            );
             assert_eq!(download.sha256.len(), 64);
             assert!(download.sha256.chars().all(|c| c.is_ascii_hexdigit()));
             assert!(download.size > 0);
-            assert!(download.destination.starts_with("models/mineru/models/MinerU-4_models_torch/"));
+            assert!(
+                download
+                    .destination
+                    .starts_with("models/mineru/models/MinerU-4_models_torch/")
+            );
         }
         let total: u64 = MODELS.iter().map(|model| model.size).sum();
         assert_eq!(total, MODEL_BYTES);
-        assert!(plan.steps.iter().any(|step| matches!(step, InstallStep::Tool { name: "uv" })));
-        assert!(plan.steps.iter().any(|step| matches!(step, InstallStep::Environment { .. })));
+        assert!(
+            plan.steps
+                .iter()
+                .any(|step| matches!(step, InstallStep::Tool { name: "uv" }))
+        );
+        assert!(
+            plan.steps
+                .iter()
+                .any(|step| matches!(step, InstallStep::Environment { .. }))
+        );
     }
 
     #[test]
@@ -958,7 +967,10 @@ mod tests {
         assert_eq!(blocks.len(), 3);
         assert_eq!(blocks[0].kind, "paragraph_title");
         assert_eq!(blocks[0].text.as_deref(), Some("臨床護理模擬試題 第1頁"));
-        assert_eq!(blocks[1].text.as_deref(), Some("靜脈注射藥物外滲時，最優先的處置為何？"));
+        assert_eq!(
+            blocks[1].text.as_deref(),
+            Some("靜脈注射藥物外滲時，最優先的處置為何？")
+        );
         assert_eq!(blocks[2].kind, "image");
         assert_eq!(blocks[2].text.as_deref(), Some("圖一"));
         assert_eq!(
@@ -984,8 +996,8 @@ mod tests {
             "bbox": [59.52, 84.19, 297.6, 336.76],
             "content": [{"type": "text", "content": "x"}]
         }]);
-        let pages = convert_middle_json(&value, PageRange::new(1, 2).expect("range"))
-            .expect("normalised");
+        let pages =
+            convert_middle_json(&value, PageRange::new(1, 2).expect("range")).expect("normalised");
         let bbox = pages[0].1[0].bbox.expect("bbox");
         assert!((bbox[0] - 0.1).abs() < 1e-9, "{bbox:?}");
         assert!((bbox[3] - 0.4).abs() < 1e-9, "{bbox:?}");
@@ -997,19 +1009,15 @@ mod tests {
             "bbox": [-5.0, 0.0, 2.0, 0.5],
             "content": "x"
         }]);
-        assert!(
-            convert_middle_json(&broken, PageRange::new(1, 2).expect("range")).is_err()
-        );
+        assert!(convert_middle_json(&broken, PageRange::new(1, 2).expect("range")).is_err());
     }
 
     #[test]
     fn only_local_parse_arguments_are_built() {
         let range = PageRange::new(3, 7).expect("range");
-        let parameters = parse_parameters(&BTreeMap::from([(
-            "ocr_mode".to_owned(),
-            "ocr".to_owned(),
-        )]))
-        .expect("parameters");
+        let parameters =
+            parse_parameters(&BTreeMap::from([("ocr_mode".to_owned(), "ocr".to_owned())]))
+                .expect("parameters");
         let arguments = parse_arguments(
             Path::new("/workspace/sources/exam.pdf"),
             Path::new("/root/tmp/run/middle.zip"),
@@ -1039,7 +1047,9 @@ mod tests {
             assert!(parse_parameters(&bad).is_err(), "{bad:?}");
         }
         assert_eq!(
-            parse_parameters(&BTreeMap::new()).expect("defaults").ocr_mode,
+            parse_parameters(&BTreeMap::new())
+                .expect("defaults")
+                .ocr_mode,
             "auto"
         );
     }
@@ -1053,8 +1063,11 @@ mod tests {
         writer
             .start_file("middle_json.json", zip::write::SimpleFileOptions::default())
             .expect("start");
-        std::io::Write::write_all(&mut writer, serde_json::to_string(&sample()).unwrap().as_bytes())
-            .expect("write");
+        std::io::Write::write_all(
+            &mut writer,
+            serde_json::to_string(&sample()).unwrap().as_bytes(),
+        )
+        .expect("write");
         writer
             .start_file(
                 "images/page_0_image_1.jpg",
@@ -1066,14 +1079,12 @@ mod tests {
 
         let staging = directory.path().join("staging");
         fs::create_dir(&staging).expect("staging");
-        let (pages, images) = convert_archive(&archive, &staging, PageRange::new(1, 2).expect("range"))
-            .expect("converted");
+        let (pages, images) =
+            convert_archive(&archive, &staging, PageRange::new(1, 2).expect("range"))
+                .expect("converted");
         assert_eq!(images.len(), 1);
         assert_eq!(images[0].name, "page-0001-00.jpg");
-        assert_eq!(
-            fs::read(&images[0].path).expect("image"),
-            b"jpeg bytes"
-        );
+        assert_eq!(fs::read(&images[0].path).expect("image"), b"jpeg bytes");
         assert_eq!(
             pages[0].blocks[2].image.as_deref(),
             Some("images/page-0001-00.jpg")

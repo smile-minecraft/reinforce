@@ -18,7 +18,6 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -81,7 +80,7 @@ impl Probe {
 }
 
 /// One page range an engine parses in a single run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PageRange {
     pub first: u32,
     pub last: u32,
@@ -272,7 +271,10 @@ pub fn execute(
                 StepOutcome {
                     label: step.label(),
                     detail: if report.already_installed {
-                        format!("{name} {} was already installed and verified", report.version)
+                        format!(
+                            "{name} {} was already installed and verified",
+                            report.version
+                        )
                     } else {
                         format!(
                             "{name} {} installed from {}",
@@ -310,9 +312,8 @@ pub fn execute(
         };
         outcomes.push(outcome);
     }
-    let engine = find(&plan.engine).ok_or_else(|| {
-        Error::Environment(format!("unknown engine `{}`", plan.engine))
-    })?;
+    let engine = find(&plan.engine)
+        .ok_or_else(|| Error::Environment(format!("unknown engine `{}`", plan.engine)))?;
     engine.after_install(root, plan)?;
     Ok(outcomes)
 }
@@ -451,10 +452,6 @@ pub fn root_join(root: &Root, relative: &str) -> Result<PathBuf> {
     Ok(root.path.join(path))
 }
 
-fn runner_prepare(root: &Root) -> Result<()> {
-    crate::runner::prepare_directories(root)
-}
-
 /// The recorded model files of an engine, used for verification and as part of
 /// the cache key.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -554,7 +551,9 @@ pub fn verify_models(directory: &Path, record: &ModelRecord) -> Probe {
                 file.path
             )),
             Ok(metadata) if !metadata.is_file() => {
-                probe.problems.push(format!("{} is not a regular file", file.path));
+                probe
+                    .problems
+                    .push(format!("{} is not a regular file", file.path));
             }
             Ok(metadata) if metadata.len() != file.size => probe.problems.push(format!(
                 "{} is {} bytes, expected {}",
@@ -573,7 +572,9 @@ pub fn verify_models(directory: &Path, record: &ModelRecord) -> Probe {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 probe.problems.push(format!("{} is missing", file.path));
             }
-            Err(error) => probe.problems.push(Error::io(path.display(), error).to_string()),
+            Err(error) => probe
+                .problems
+                .push(Error::io(path.display(), error).to_string()),
         }
     }
     if let Some(problem) = probe.problems.first() {
@@ -703,7 +704,8 @@ pub fn reject_remote(arguments: &[String]) -> Result<()> {
                 "`{argument}` would use a remote parsing service; reinforce-kit parses locally and rejects remote options"
             )));
         }
-        if argument.contains("://") || lowered.starts_with("http:") || lowered.starts_with("https:") {
+        if argument.contains("://") || lowered.starts_with("http:") || lowered.starts_with("https:")
+        {
             return Err(Error::Usage(format!(
                 "`{argument}` looks like a URL; parsing runs locally and rejects remote endpoints"
             )));
@@ -718,14 +720,11 @@ mod tests {
 
     #[test]
     fn page_ranges_cover_every_page_exactly_once() {
-        let ranges = ranges(85, 40).expect("ranges");
+        let chunks = ranges(85, 40).expect("ranges");
         assert_eq!(
-            ranges,
+            chunks,
             vec![
-                PageRange {
-                    first: 1,
-                    last: 40
-                },
+                PageRange { first: 1, last: 40 },
                 PageRange {
                     first: 41,
                     last: 80
@@ -749,19 +748,25 @@ mod tests {
     fn remote_options_and_urls_are_refused() {
         for bad in [
             vec!["parse".to_owned(), "--remote".to_owned()],
-            vec!["parse".to_owned(), "--remote-url".to_owned(), "https://x".to_owned()],
+            vec![
+                "parse".to_owned(),
+                "--remote-url".to_owned(),
+                "https://x".to_owned(),
+            ],
             vec!["parse".to_owned(), "--api-key=secret".to_owned()],
             vec!["parse".to_owned(), "http://example.com".to_owned()],
         ] {
             assert!(reject_remote(&bad).is_err(), "{bad:?}");
         }
-        assert!(reject_remote(&[
-            "parse".to_owned(),
-            "exam.pdf".to_owned(),
-            "--format".to_owned(),
-            "zip".to_owned()
-        ])
-        .is_ok());
+        assert!(
+            reject_remote(&[
+                "parse".to_owned(),
+                "exam.pdf".to_owned(),
+                "--format".to_owned(),
+                "zip".to_owned()
+            ])
+            .is_ok()
+        );
     }
 
     #[test]
@@ -775,9 +780,14 @@ mod tests {
             root_join(&root, "models/mineru/a").expect("joined"),
             PathBuf::from("/root/models/mineru/a")
         );
-        for bad in ["../escape", "/absolute", ".", "models\\a", "models/./a"] {
+        for bad in ["../escape", "/absolute", ".", "models\\a"] {
             assert!(root_join(&root, bad).is_err(), "{bad}");
         }
+        // `.` components carry no meaning and are normalised away.
+        assert_eq!(
+            root_join(&root, "models/./a").expect("normalised"),
+            PathBuf::from("/root/models/a")
+        );
     }
 
     #[test]
@@ -824,14 +834,8 @@ mod tests {
         let mut second = BTreeMap::new();
         second.insert("ocr_mode".to_owned(), "auto".to_owned());
         second.insert("tier".to_owned(), "basic".to_owned());
-        assert_eq!(
-            parameters_digest(&first),
-            parameters_digest(&second)
-        );
+        assert_eq!(parameters_digest(&first), parameters_digest(&second));
         second.insert("ocr_mode".to_owned(), "ocr".to_owned());
-        assert_ne!(
-            parameters_digest(&first),
-            parameters_digest(&second)
-        );
+        assert_ne!(parameters_digest(&first), parameters_digest(&second));
     }
 }

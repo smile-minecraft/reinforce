@@ -228,7 +228,7 @@ fn open_body(download: &Download, policy: &HttpPolicy) -> Result<(ureq::Body, St
                 policy.timeout.as_secs()
             )));
         }
-        let mut response = agent
+        let response = agent
             .get(current.as_str())
             .call()
             .map_err(|error| Error::Environment(format!("cannot download {current}: {error}")))?;
@@ -276,6 +276,21 @@ fn open_body(download: &Download, policy: &HttpPolicy) -> Result<(ureq::Body, St
         "{} redirected more than {MAX_REDIRECTS} times",
         download.url
     )))
+}
+
+fn sha256_file(path: &Path) -> Result<String> {
+    let bytes = fs::read(path).map_err(|error| Error::io(path.display(), error))?;
+    let mut hasher = Sha256::new();
+    hasher.update(&bytes);
+    Ok(hex(&hasher.finalize()))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    let mut text = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        text.push_str(&format!("{byte:02x}"));
+    }
+    text
 }
 
 /// Rejects a URL that would escape the HTTPS-only, allowlisted transport.

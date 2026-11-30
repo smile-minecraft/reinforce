@@ -265,7 +265,8 @@ fn mineru_candidate(facts: &Facts) -> Candidate {
             implemented: true,
             tier: Tier::Recommended,
             reasons: vec![
-                "MinerU is implemented and is the default engine for scanned and complex PDFs".to_owned(),
+                "MinerU is implemented and is the default engine for scanned and complex PDFs"
+                    .to_owned(),
                 "install it with `reinforce-kit engine install mineru --yes`".to_owned(),
                 format!(
                     "memory and free disk space meet the conservative {} GiB RAM and {} GiB disk thresholds",

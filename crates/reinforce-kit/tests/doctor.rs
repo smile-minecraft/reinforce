@@ -108,12 +108,15 @@ fn assert_candidate_order(json: &Value) {
             "{engine} is listed as possible, not unavailable because it is unimplemented"
         );
     }
-    assert!(
-        candidates
-            .iter()
-            .all(|candidate| candidate["implemented"] == false),
-        "this build has no parse or install command yet: {json}"
-    );
+    assert_eq!(candidate(&json, "text-layer")["implemented"], true);
+    assert_eq!(candidate(&json, "mineru")["implemented"], true);
+    for engine in ["docling", "marker", "paddleocr-vl", "glm-ocr"] {
+        assert_eq!(
+            candidate(&json, engine)["implemented"],
+            false,
+            "{engine} is still a plan in this build: {json}"
+        );
+    }
     assert!(
         candidates
             .iter()
@@ -275,7 +278,7 @@ fn an_unusable_or_unknown_root_keeps_mineru_possible_with_reasons() {
 }
 
 #[test]
-fn human_output_marks_every_candidate_as_not_implemented() {
+fn human_output_marks_only_the_planned_engines_as_not_implemented() {
     let directory = tempdir("doctor-human");
     let config = directory.path().join("config.toml");
     let facts = json!({
@@ -293,18 +296,29 @@ fn human_output_marks_every_candidate_as_not_implemented() {
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     let stderr = String::from_utf8(output.stderr).expect("UTF-8");
     assert!(stderr.contains("candidates:"), "{stderr}");
-    for line in stderr.lines().filter(|line| {
-        line.starts_with("  text-layer")
-            || line.starts_with("  mineru")
-            || line.starts_with("  docling")
-            || line.starts_with("  marker")
-            || line.starts_with("  paddleocr-vl")
-            || line.starts_with("  glm-ocr")
-    }) {
-        assert!(
-            line.contains("(not implemented yet)"),
-            "every candidate carries the marker: {line}"
-        );
+    let candidate_lines: Vec<&str> = stderr
+        .lines()
+        .filter(|line| {
+            line.starts_with("  text-layer")
+                || line.starts_with("  mineru")
+                || line.starts_with("  docling")
+                || line.starts_with("  marker")
+                || line.starts_with("  paddleocr-vl")
+                || line.starts_with("  glm-ocr")
+        })
+        .collect();
+    for line in &candidate_lines {
+        if line.starts_with("  text-layer") || line.starts_with("  mineru") {
+            assert!(
+                !line.contains("(not implemented yet)"),
+                "implemented engines must not be marked as planned: {line}"
+            );
+        } else {
+            assert!(
+                line.contains("(not implemented yet)"),
+                "planned engines carry the marker: {line}"
+            );
+        }
     }
 }
 
