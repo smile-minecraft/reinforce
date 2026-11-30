@@ -3,7 +3,7 @@
 mod support;
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use reinforce_core::Database;
@@ -93,6 +93,111 @@ fn check_accepts_every_entity_and_block_kind() {
     assert_eq!(json["stats"]["exam_sets"][0]["expected"], 2);
     assert_eq!(json["stats"]["exam_sets"][0]["actual"], 2);
     assert_eq!(json["warnings"].as_array().expect("warnings").len(), 0);
+}
+
+#[test]
+fn check_and_build_paths_stay_relative_for_relative_and_linked_workspaces() {
+    let directory = tempdir("path-spellings");
+    let workspace = directory.path().join("ws");
+    init_workspace(&workspace, "physiology");
+    write_fixture(&workspace);
+    fs::copy(
+        workspace.join("assets/paper.pdf"),
+        workspace.join("assets/orphan.pdf"),
+    )
+    .expect("orphan asset");
+    let sibling = directory.path().join("sibling");
+    fs::create_dir(&sibling).expect("sibling directory");
+    let linked = directory.path().join("linked");
+    link_dir(&workspace, &linked);
+
+    let spellings: Vec<(&Path, &str)> = vec![
+        (directory.path(), "./ws"),
+        (sibling.as_path(), "../ws"),
+        (directory.path(), "./linked"),
+    ];
+    let mut bundles = Vec::new();
+    for (index, (current, spelling)) in spellings.into_iter().enumerate() {
+        let checked = run(current, &["check", spelling, "--json"]);
+        assert_eq!(
+            checked.status.code(),
+            Some(0),
+            "check {spelling}: {checked:?}"
+        );
+        let json = stdout_json(&checked);
+        assert_eq!(json["ok"], true, "{json}");
+        assert_diagnostic_paths(&json, "check");
+        assert_eq!(json["warnings"][0]["file"], "assets/orphan.pdf", "{json}");
+        let unreferenced = json["stats"]["assets"]["unreferenced"][0]
+            .as_str()
+            .expect("unreferenced asset");
+        assert_display_path(unreferenced, "unreferenced asset");
+        assert_eq!(unreferenced, "assets/orphan.pdf");
+
+        let out = directory.path().join(format!("out-{index}"));
+        let built = run(
+            current,
+            &[
+                "build",
+                spelling,
+                "--out",
+                out.to_str().expect("out path"),
+                "--json",
+            ],
+        );
+        assert_eq!(built.status.code(), Some(0), "build {spelling}: {built:?}");
+        let json = stdout_json(&built);
+        assert_eq!(json["ok"], true, "{json}");
+        assert_diagnostic_paths(&json, "build");
+        assert_eq!(json["warnings"][0]["file"], "assets/orphan.pdf", "{json}");
+        bundles.push(fs::read(out.join("bundle.jsonl")).expect("bundle"));
+    }
+    assert_eq!(bundles[0], bundles[1]);
+    assert_eq!(
+        bundles[0], bundles[2],
+        "a linked workspace must build the same bundle"
+    );
+    unlink_dir(&linked);
+}
+
+#[test]
+fn check_and_build_errors_stay_relative_through_a_linked_workspace() {
+    let directory = tempdir("path-errors");
+    let workspace = directory.path().join("ws");
+    init_workspace(&workspace, "physiology");
+    write_fixture(&workspace);
+    fs::write(
+        workspace.join("content/cards/broken.toml"),
+        "title = \"Broken\"\ncolr = \"red\"\n",
+    )
+    .expect("broken entity");
+    let linked = directory.path().join("linked");
+    link_dir(&workspace, &linked);
+    let out = directory.path().join("out");
+    let out = out.to_str().expect("out path");
+
+    for command in ["check", "build"] {
+        let mut args = vec![command, "./linked"];
+        if command == "build" {
+            args.extend(["--out", out]);
+        }
+        args.push("--json");
+        let output = run(directory.path(), &args);
+        assert_eq!(output.status.code(), Some(1), "{command}: {output:?}");
+        let json = stdout_json(&output);
+        assert_eq!(json["ok"], false, "{json}");
+        assert_diagnostic_paths(&json, command);
+        assert!(
+            json["errors"]
+                .as_array()
+                .expect("errors")
+                .iter()
+                .any(|error| error["file"] == "content/cards/broken.toml"
+                    && error["field"] == "colr"),
+            "{command} must locate the broken entity relative to the workspace: {json}"
+        );
+    }
+    unlink_dir(&linked);
 }
 
 #[test]
