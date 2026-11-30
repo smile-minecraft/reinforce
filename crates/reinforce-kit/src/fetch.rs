@@ -33,11 +33,21 @@ pub const ALLOWED_HOSTS: [&str; 4] = [
 
 const MAX_REDIRECTS: usize = 5;
 
+/// Which hosts a download may reach. The tool list is the narrow one; model
+/// downloads additionally accept Hugging Face and its regional CDN hosts (the
+/// pinned SHA-256 is what actually decides whether the bytes are accepted).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Hosts {
+    Tools,
+    Models,
+}
+
 /// Transport rules. The secure value is the only one the CLI can construct.
 #[derive(Debug, Clone)]
 pub struct HttpPolicy {
     allow_loopback_http: bool,
     timeout: Duration,
+    hosts: Hosts,
 }
 
 impl Default for HttpPolicy {
@@ -52,6 +62,17 @@ impl HttpPolicy {
         Self {
             allow_loopback_http: false,
             timeout: Duration::from_secs(120),
+            hosts: Hosts::Tools,
+        }
+    }
+
+    /// Model downloads: Hugging Face hosts, pinned hashes and a deadline that
+    /// covers a multi-gigabyte file on a slow connection.
+    pub fn for_models() -> Self {
+        Self {
+            allow_loopback_http: false,
+            timeout: Duration::from_secs(60 * 60),
+            hosts: Hosts::Models,
         }
     }
 
@@ -62,6 +83,7 @@ impl HttpPolicy {
         Self {
             allow_loopback_http: true,
             timeout: Duration::from_secs(30),
+            hosts: Hosts::Tools,
         }
     }
 
@@ -109,7 +131,81 @@ pub fn fetch(download: &Download, destination: &Path, policy: &HttpPolicy) -> Re
     Ok(())
 }
 
+/// Streams the same pinned download to disk while hashing it, so a model file
+/// of a gigabyte never has to fit in memory. The size and hash rules are those
+/// of [`fetch`].
+pub fn fetch_file(download: &Download, destination: &Path, policy: &HttpPolicy) -> Result<()> {
+    if let Some(parent) = destination.parent() {
+        fs::create_dir_all(parent).map_err(|error| Error::io(parent.display(), error))?;
+    }
+    let written = (|| -> Result<()> {
+        let (body, url) = open_body(download, policy)?;
+        let limit = download.size.saturating_add(1);
+        let mut reader = body.into_with_config().limit(limit).reader();
+        let mut file = fs::File::create(destination)
+            .map_err(|error| Error::io(destination.display(), error))?;
+        let mut hasher = Sha256::new();
+        let mut buffer = vec![0u8; 256 * 1024];
+        let mut total = 0u64;
+        loop {
+            let read = std::io::Read::read(&mut reader, &mut buffer)
+                .map_err(|error| Error::Environment(format!("cannot read {url}: {error}")))?;
+            if read == 0 {
+                break;
+            }
+            total += read as u64;
+            if total > download.size {
+                return Err(Error::Environment(format!(
+                    "{url} produced more than the {} bytes the manifest allows; refusing the download",
+                    download.size
+                )));
+            }
+            hasher.update(&buffer[..read]);
+            file.write_all(&buffer[..read])
+                .map_err(|error| Error::io(destination.display(), error))?;
+        }
+        file.sync_all()
+            .map_err(|error| Error::io(destination.display(), error))?;
+        if total != download.size {
+            return Err(Error::Environment(format!(
+                "{url} produced {total} bytes but the manifest expects {}; refusing the download",
+                download.size
+            )));
+        }
+        let actual = hex(&hasher.finalize());
+        if actual != download.sha256.to_ascii_lowercase() {
+            return Err(Error::Environment(format!(
+                "{url} does not match its pinned SHA-256: expected {}, got {actual}. The download was discarded",
+                download.sha256
+            )));
+        }
+        Ok(())
+    })();
+    if written.is_err() {
+        let _ = fs::remove_file(destination);
+    }
+    written
+}
+
 fn download_bytes(download: &Download, policy: &HttpPolicy) -> Result<Vec<u8>> {
+    let (body, url) = open_body(download, policy)?;
+    let limit = download.size.saturating_add(1);
+    let mut reader = body.into_with_config().limit(limit).reader();
+    let mut bytes = Vec::with_capacity(download.size.min(16 * 1024 * 1024) as usize);
+    std::io::Read::read_to_end(&mut reader, &mut bytes)
+        .map_err(|error| Error::Environment(format!("cannot read {url}: {error}")))?;
+    if bytes.len() as u64 != download.size {
+        return Err(Error::Environment(format!(
+            "{url} produced {} bytes but the manifest expects {}; refusing the download",
+            bytes.len(),
+            download.size
+        )));
+    }
+    Ok(bytes)
+}
+
+/// Follows redirects (checking every hop) and returns the body of a `200`.
+fn open_body(download: &Download, policy: &HttpPolicy) -> Result<(ureq::Body, String)> {
     // ureq reads proxy variables by default; a pinned download must not depend
     // on the caller's proxy configuration, so the proxy is disabled explicitly.
     let config = ureq::Agent::config_builder()
@@ -174,41 +270,12 @@ fn download_bytes(download: &Download, policy: &HttpPolicy) -> Result<Vec<u8>> {
                 )));
             }
         }
-        let limit = download.size.saturating_add(1);
-        let bytes = response
-            .body_mut()
-            .with_config()
-            .limit(limit)
-            .read_to_vec()
-            .map_err(|error| Error::Environment(format!("cannot read {current}: {error}")))?;
-        if bytes.len() as u64 != download.size {
-            return Err(Error::Environment(format!(
-                "{current} produced {} bytes but the manifest expects {}; refusing the download",
-                bytes.len(),
-                download.size
-            )));
-        }
-        return Ok(bytes);
+        return Ok((response.into_body(), current.to_string()));
     }
     Err(Error::Environment(format!(
         "{} redirected more than {MAX_REDIRECTS} times",
         download.url
     )))
-}
-
-fn sha256_file(path: &Path) -> Result<String> {
-    let bytes = fs::read(path).map_err(|error| Error::io(path.display(), error))?;
-    let mut hasher = Sha256::new();
-    hasher.update(&bytes);
-    Ok(hex(&hasher.finalize()))
-}
-
-fn hex(bytes: &[u8]) -> String {
-    let mut text = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        text.push_str(&format!("{byte:02x}"));
-    }
-    text
 }
 
 /// Rejects a URL that would escape the HTTPS-only, allowlisted transport.
@@ -254,13 +321,37 @@ fn check_url(raw: &str, policy: &HttpPolicy) -> Result<Url> {
                 "{raw} points at a loopback host, which only tests may download from"
             )));
         }
-    } else if !ALLOWED_HOSTS.contains(&host.as_str()) {
+    } else if !allowed_host(&host, policy.hosts) {
+        let list = match policy.hosts {
+            Hosts::Tools => ALLOWED_HOSTS.join(", "),
+            Hosts::Models => format!(
+                "{} and huggingface.co, *.huggingface.co, hf.co, *.hf.co",
+                ALLOWED_HOSTS.join(", ")
+            ),
+        };
         return Err(Error::Environment(format!(
-            "{raw} points at `{host}`, which is not on the download allowlist ({})",
-            ALLOWED_HOSTS.join(", ")
+            "{raw} points at `{host}`, which is not on the download allowlist ({list})"
         )));
     }
     Ok(url)
+}
+
+/// Hugging Face serves files from the main site and from regional CDN hosts
+/// under `hf.co`; the pinned SHA-256, not the host name, is what proves the
+/// bytes.
+fn allowed_host(host: &str, hosts: Hosts) -> bool {
+    if ALLOWED_HOSTS.contains(&host) {
+        return true;
+    }
+    match hosts {
+        Hosts::Tools => false,
+        Hosts::Models => {
+            host == "huggingface.co"
+                || host.ends_with(".huggingface.co")
+                || host == "hf.co"
+                || host.ends_with(".hf.co")
+        }
+    }
 }
 
 fn is_loopback(host: &str) -> bool {

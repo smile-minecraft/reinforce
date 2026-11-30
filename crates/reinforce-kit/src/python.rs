@@ -78,6 +78,30 @@ pub fn install(
     python: &str,
     consent: Consent,
 ) -> Result<InstallOutcome> {
+    let lock = fs::read(lock_path).map_err(|error| Error::io(lock_path.display(), error))?;
+    install_bytes_with_name(root, name, &lock, python, consent, &lock_path.display().to_string())
+}
+
+/// Installs `name` from an embedded hashed lock. Used by engines, whose locks
+/// are compiled into the crate so the bytes cannot be swapped at install time.
+pub fn install_bytes(
+    root: &Root,
+    name: &str,
+    lock: &[u8],
+    python: &str,
+    consent: Consent,
+) -> Result<InstallOutcome> {
+    install_bytes_with_name(root, name, lock, python, consent, "the embedded lock")
+}
+
+fn install_bytes_with_name(
+    root: &Root,
+    name: &str,
+    lock: &[u8],
+    python: &str,
+    consent: Consent,
+    lock_name: &str,
+) -> Result<InstallOutcome> {
     let name = workspace::canonical_key(name)
         .map_err(|reason| Error::Usage(format!("environment name: {reason}")))?;
     if consent != Consent::Granted {
@@ -86,9 +110,9 @@ pub fn install(
         )));
     }
     let python = validate_python(python)?;
-    let lock = fs::read(lock_path).map_err(|error| Error::io(lock_path.display(), error))?;
-    let packages = check_lock(&lock, lock_path)?;
-    let lock_sha256 = hex_sha256(&lock);
+    let lock_path = Path::new(lock_name);
+    let packages = check_lock(lock, lock_path)?;
+    let lock_sha256 = hex_sha256(lock);
 
     runner::prepare_directories(root)?;
     let guard = RootLock::exclusive(root)?;
@@ -98,7 +122,7 @@ pub fn install(
         BuildRequest {
             name: &name,
             python: &python,
-            lock: &lock,
+            lock,
             packages,
             lock_sha256: lock_sha256.clone(),
             uv,
@@ -114,6 +138,16 @@ pub fn install(
         lock_sha256,
         path: build.display().to_string(),
     })
+}
+
+/// Number of hashed requirements in a lock, for install summaries.
+pub fn count_lock(lock: &[u8]) -> Result<usize> {
+    check_lock(lock, Path::new("the embedded lock"))
+}
+
+/// The interpreter of an environment, relative to its directory.
+pub fn interpreter_path() -> PathBuf {
+    python_path()
 }
 
 /// Every environment below `engines/`.
