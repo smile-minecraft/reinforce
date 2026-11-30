@@ -100,3 +100,35 @@ jobs:
       - run: pnpm test
       - run: pnpm lint
       - run: pnpm build
+
+  kit:
+    # The kit is a portable CLI; the workspace-level rust job above only runs on
+    # Linux. This job proves the same crate builds and tests on all three
+    # desktop systems. `-D warnings` applies everywhere; lld is Linux-only.
+    name: Kit (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            rustflags: "-D warnings -C link-arg=-fuse-ld=lld"
+          - os: macos-latest
+            rustflags: "-D warnings"
+          - os: windows-latest
+            rustflags: "-D warnings"
+    runs-on: ${{ matrix.os }}
+    env:
+      RUSTFLAGS: ${{ matrix.rustflags }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          # Keep this version in sync with rust-toolchain.toml.
+          toolchain: 1.98.1
+      - uses: Swatinem/rust-cache@v2
+      - name: Install lld
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -y && sudo apt-get install -y lld
+      - run: cargo test -p reinforce-kit --locked

@@ -21,7 +21,7 @@ and human review before it is published.
 | `crates/reinforce-ffi` | Synchronous UniFFI bindings for offline Swift and Kotlin clients |
 | `crates/reinforce-export` | Embedded Typst PDF engine and lossless Markdown export |
 | `crates/reinforce-plugin-protocol` | Versioned JSON messages shared with out-of-process plugins |
-| `crates/reinforce-kit` | Offline workspace CLI: `init`, `check` and `build` standard bundles |
+| `crates/reinforce-kit` | Offline workspace CLI: workspaces, isolated root, gc and doctor |
 | `crates/reinforce-server` | HTTP/WS API, embedded WebApp, MCP server and the `reinforce` CLI |
 | `plugins/` | Protocol documentation and the official MinerU, TikZ and ACP workers |
 | `web/` | Touch-first WebApp (React, TypeScript, Vite, Tailwind CSS, i18n) |
@@ -75,6 +75,67 @@ alt = "Membrane cross-section"
 `check` runs the same core validation as the server and reports every problem
 with its file and field. `build` writes `bundle.jsonl` plus content-addressed
 `assets/` and refuses to write into a non-empty or in-workspace directory.
+
+`reinforce-kit` also keeps every generated artifact inside one *root* directory,
+which may sit on a large or external drive. The root layout is:
+
+```text
+reinforce-root.toml  engines/ runtimes/ models/ cache/ workspaces/ logs/ tmp/ home/
+```
+
+```sh
+cargo run -p reinforce-kit -- root init "/Volumes/Study/reinforce"  # new or empty directory
+cargo run -p reinforce-kit -- root show --json                      # id, usage, free space, capabilities
+cargo run -p reinforce-kit -- root use "/Volumes/Other/reinforce"   # validate and switch
+cargo run -p reinforce-kit -- gc                                    # dry run: list what would be deleted
+cargo run -p reinforce-kit -- gc --yes                              # delete cache/ and tmp/ contents
+cargo run -p reinforce-kit -- doctor --json                         # machine and engine candidates
+cargo run -p reinforce-kit -- doctor --facts facts.json             # decisions from recorded facts
+```
+
+The root remembers a `root_id` in `reinforce-root.toml`, and the small settings
+file (`<platform config dir>/reinforce-kit/config.toml`, overridable with
+`REINFORCE_KIT_CONFIG`) records the active path and id. `root init` creates only
+the final directory: its parent must already exist, so an unmounted external
+drive is never silently recreated on the internal disk. A missing drive, a
+malformed manifest or a different root mounted at the same path fails with exit
+code 3 and never creates directories; `root init` switches only with
+`--replace`, is checked before anything is created, and the previous root is
+left untouched. Stored paths are UTF-8 (non-UTF-8 roots are rejected) and are
+canonicalized without the Windows `\\?\` prefix, so the settings file, JSON and
+later child process arguments all carry the same plain path.
+
+`root status` measures every section without following symbolic links or Windows
+junctions, reports free space, and probes the filesystem with temporary entries
+inside the root (symlink, hardlink, executable bits, case sensitivity), removing
+them again afterwards. A filesystem without symlinks or executable bits cannot
+host `engines/` or `runtimes/`, but `models/`, `workspaces/` and `cache/` still
+work; on Windows a missing symlink privilege is reported separately and never
+blocks engines.
+
+`gc` is a dry run unless `--yes` is passed. It only empties the contents of
+`cache/` and `tmp/`, never touches `engines/`, `runtimes/`, `models/`,
+`workspaces/`, `logs/` or `home/`, refuses when `cache/` or `tmp/` is itself a
+link, and removes links without following them, so re-running converges.
+
+`doctor` detects the OS, architecture, CPU brand and core count, memory and, on
+macOS Apple Silicon, Metal support; on Linux and Windows it reads an NVIDIA GPU
+only when `nvidia-smi` answers within a short deadline. It installs nothing and
+opens no connection. Detection and decision are separate: the decision is a pure
+function of a JSON facts structure, so `doctor --facts` reproduces candidates
+elsewhere. Values that cannot be detected stay `null` and can only lower an
+engine's tier. A root that is unavailable or whose filesystem cannot host
+engines is reported and reflected in the candidates; unknown capabilities lower
+MinerU to `possible` instead of guessing.
+
+Every candidate carries `implemented`, which is `false` for all engines in this
+build: there are no parse or install commands yet, and the human output marks
+them `(not implemented yet)`. A tier therefore only says whether the machine
+fits an engine. MinerU is recommended when memory and free space meet the
+conservative thresholds in `crates/reinforce-kit/src/doctor.rs` (a planning
+estimate for the measured installation, not a vendor minimum); engines without
+verified requirements are listed as `possible` with a `requirements not
+verified` reason.
 
 ## Development
 
