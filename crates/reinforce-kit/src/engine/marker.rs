@@ -1546,16 +1546,26 @@ mod tests {
         assert!(error.to_string().contains("base64"), "{error}");
     }
 
+    /// An absolute path spelled the way the running platform spells one, so the
+    /// argument rules are checked on Windows as well as on unix.
+    fn absolute(relative: &str) -> PathBuf {
+        if cfg!(windows) {
+            Path::new(r"C:\").join(relative)
+        } else {
+            Path::new("/").join(relative)
+        }
+    }
+
     #[test]
     fn only_local_parse_arguments_are_built() {
-        let source = Path::new("/root/workspaces/w/sources/exam.pdf");
-        let output = Path::new("/root/tmp/marker-1/out");
+        let source = absolute("root/workspaces/w/sources/exam.pdf");
+        let output = absolute("root/tmp/marker-1/out");
         let range = PageRange::new(3, 7).expect("range");
         let parameters = parse_parameters(&BTreeMap::new()).expect("parameters");
-        let arguments = parse_arguments(source, output, range, &parameters).expect("arguments");
+        let arguments = parse_arguments(&source, &output, range, &parameters).expect("arguments");
         let joined = arguments.join(" ");
-        assert!(joined.starts_with("/root/workspaces/w/sources/exam.pdf"));
-        assert!(joined.contains("--output_dir /root/tmp/marker-1/out"));
+        assert!(joined.starts_with(&source.display().to_string()));
+        assert!(joined.contains(&format!("--output_dir {}", output.display())));
         assert!(joined.contains("--output_format json"));
         assert!(joined.contains("--mode fast"));
         // Marker counts pages from zero.
@@ -1564,19 +1574,19 @@ mod tests {
         assert!(!joined.contains("--llm_service"));
         assert!(!joined.contains("--mode balanced"));
         assert!(engine::reject_remote(&arguments).is_ok());
-        assert!(parse_arguments(Path::new("relative.pdf"), output, range, &parameters).is_err());
-        assert!(parse_arguments(source, Path::new("relative"), range, &parameters).is_err());
+        assert!(parse_arguments(Path::new("relative.pdf"), &output, range, &parameters).is_err());
+        assert!(parse_arguments(&source, Path::new("relative"), range, &parameters).is_err());
         let text = parse_parameters(&BTreeMap::from([("ocr_mode".to_owned(), "txt".to_owned())]))
             .expect("parameters");
         assert!(
-            parse_arguments(source, output, range, &text)
+            parse_arguments(&source, &output, range, &text)
                 .expect("arguments")
                 .join(" ")
                 .contains("--mode no_ocr")
         );
         let ocr = parse_parameters(&BTreeMap::from([("ocr_mode".to_owned(), "ocr".to_owned())]))
             .expect("parameters");
-        let joined = parse_arguments(source, output, range, &ocr)
+        let joined = parse_arguments(&source, &output, range, &ocr)
             .expect("arguments")
             .join(" ");
         assert!(joined.contains("--force_ocr"));
