@@ -1,0 +1,4 @@
+# Fixture files are hashed byte for byte: the demo bundle records content
+# sha256 values and the toolkit tests compare them against the files on disk.
+# A checkout must therefore never rewrite their line endings.
+fixtures/** -text
