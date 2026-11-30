@@ -672,28 +672,6 @@ async fn list_knowledge_card_questions(
     ))
 }
 
-fn question_group_is_visible(
-    connection: &Connection,
-    id: &QuestionGroupId,
-    policy: &AccessPolicy,
-) -> ApiResult<bool> {
-    if policy.is_owner() {
-        return Ok(true);
-    }
-    let mut statement = connection
-        .prepare("SELECT subject, status FROM question_cards WHERE question_group_id = ?1")?;
-    let rows = statement.query_map(rusqlite::params![id], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, CardStatus>(1)?))
-    })?;
-    for row in rows {
-        let (subject, status) = row?;
-        if policy.can_read_card_status(&subject, status) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
 async fn list_question_groups(
     State(state): State<AppState>,
     QueryParams(query): QueryParams<QuestionGroupQuery>,
@@ -715,7 +693,7 @@ async fn list_question_groups(
                 .collect::<std::result::Result<Vec<_>, _>>()?;
             let mut results = Vec::new();
             for id in ids {
-                if !question_group_is_visible(connection, &id, &policy)? {
+                if !policy.can_view_question_group_with_db(connection, &id)? {
                     continue;
                 }
                 if let Some(group) = content_store::get_question_group(connection, &id)? {
@@ -742,7 +720,7 @@ async fn get_question_group(
             let connection = database.connection();
             let group = content_store::get_question_group(connection, &id)?
                 .ok_or_else(|| ApiError::not_found("question group"))?;
-            if !question_group_is_visible(connection, &id, &policy)? {
+            if !policy.can_view_question_group_with_db(connection, &id)? {
                 return Err(ApiError::not_found("question group"));
             }
             Ok(group)
@@ -886,36 +864,12 @@ async fn delete_subject_group(
     Ok(Json(json!({ "ok": deleted })))
 }
 
-fn has_visible_question(
-    connection: &Connection,
-    set: &ExamSet,
-    policy: &AccessPolicy,
-) -> ApiResult<bool> {
-    let mut statement =
-        connection.prepare("SELECT subject, status FROM question_cards WHERE exam_set_id = ?1")?;
-    let rows = statement.query_map(rusqlite::params![set.id], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, CardStatus>(1)?))
-    })?;
-    for row in rows {
-        let (subject, status) = row?;
-        if policy.can_read_card_status(&subject, status) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
 fn visible_exam_set(
     connection: &Connection,
     set: ExamSet,
     policy: &AccessPolicy,
 ) -> ApiResult<ExamSet> {
-    if !policy.can_read_subject(&set.subject) {
-        return Err(ApiError::not_found("exam set"));
-    }
-    if policy.effective_role_for_subject(&set.subject) < Role::Contributor
-        && !has_visible_question(connection, &set, policy)?
-    {
+    if !policy.can_view_exam_set_with_db(connection, &set)? {
         return Err(ApiError::not_found("exam set"));
     }
     Ok(set)
