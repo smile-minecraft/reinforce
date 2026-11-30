@@ -19,6 +19,7 @@ path = "src/lib.rs"
 [dependencies]
 argon2.workspace = true
 axum.workspace = true
+base64 = "0.22"
 clap = { workspace = true, features = ["env"] }
 futures-util.workspace = true
 rand.workspace = true

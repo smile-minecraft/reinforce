@@ -477,12 +477,30 @@ or iPad simulator (or choose any available iPhone/iPad destination listed by
 stdio (for local agents) and Streamable HTTP at `/mcp` (when running
 `reinforce serve`).
 
-Available tools:
-- **Browse & read**: `subject_group_list`, `note_list`, `note_get`, `exam_set_list`,
-  `resource_list`, `resource_read_page`, `card_search`, `card_get`, `question_get`,
+Available tools (32):
+- **Schema**: `schema_get` returns entity fields, block types, question types,
+  read-only fields, hard rules and examples that the test suite runs through the
+  same validator an agent batch hits.
+- **Browse & read**: `subject_group_list`, `note_list`, `note_get`,
+  `exam_set_list`, `exam_set_get`, `question_list`, `question_get`,
+  `question_group_get`, `question_find_similar`, `resource_list`,
+  `resource_read_page`, `resource_read_content`, `card_search`, `card_get`,
   `card_get_graph`
-- **Diagnosis**: `study_weakness_report`
-- **Proposals**: `proposal_submit_batch`, `proposal_list`, `proposal_get`
+- **Diagnosis**: `study_weakness_report`, `study_history`, `study_due_list`,
+  `content_audit`
+- **Uploads**: `resource_upload_begin` (preferred: a one-time URL for a larger
+  file), `resource_upload` (small base64 payloads)
+- **Proposals**: `proposal_validate`, `proposal_submit_batch`, `proposal_list`,
+  `proposal_get`, `proposal_revise`, `proposal_withdraw`, `entity_patch`
+- **Review**: `proposal_publish`, `proposal_approve`, `proposal_reject`
+
+`resource_upload_begin` mints a short-lived URL (`POST /api/resources/upload-tickets`)
+bound to the calling token and account and limited to one file of the declared
+size and MIME type. The plaintext secret only ever appears in the returned URL;
+the server stores its hash. Redeeming the URL (`PUT
+/api/resources/upload-tickets/<ticket>`) re-resolves the bearer token, so a
+revoked, disabled or narrowed token fails immediately, and the row is consumed
+atomically when the upload starts so a replayed URL cannot store a second file.
 
 Local stdio client configuration:
 
@@ -523,11 +541,11 @@ request, and a disabled or demoted account loses access immediately.
 | Capability | Grants |
 | --- | --- |
 | `read` | Reading library content over `/mcp` and the read-only HTTP endpoints. Always present. |
-| `propose` | Submitting batches through `proposal_submit_batch` or `POST /api/proposals`. |
-| `upload` | `POST /api/resources/upload`. A contributor can reference their own upload in the next proposal even before any card links to it. |
-| `publish` | Skipping review and applying a batch directly, when review is disabled and the holder is a reviewer on every affected subject. |
-| `study` | `study_weakness_report` and the study report endpoints. |
-| `review` | Approving or rejecting a pending proposal through the agent review path. Only an owner may grant it. |
+| `propose` | `proposal_validate`, `proposal_submit_batch`, `proposal_revise`, `proposal_withdraw`, `entity_patch` and `POST /api/proposals`. |
+| `upload` | `resource_upload`, `resource_upload_begin`, `POST /api/resources/upload` and the one-time upload URL. A contributor can reference their own upload in the next proposal even before any card links to it. |
+| `publish` | `proposal_publish` and skipping review on submit, when review is disabled and the holder is a reviewer on every affected subject. |
+| `study` | `study_weakness_report`, `study_history`, `study_due_list` and the study report endpoints. Only the holder's own rows are returned, filtered by the token's subject scope. |
+| `review` | `proposal_approve` and `proposal_reject` with the `updated_at` the caller last saw. Only an owner may grant it. |
 
 ```sh
 # Default set for an interactive agent: read, propose, upload, study.
@@ -551,12 +569,31 @@ cannot be graded — an unscoped entity, an unresolvable edge endpoint, an
 overwrite of an existing resource, or a subject outside the token's group cap —
 stays pending. Turning review off never widens what a token may touch.
 
+Own pending proposals can be revised (`proposal_revise`, which re-runs the whole
+submit gate and records the current token) or withdrawn (`proposal_withdraw`,
+stored as rejected with a withdrawal note). Both need `propose`, the
+`updated_at` the caller last saw, and sight of the stored proposal, so a
+subject-capped token cannot touch one outside its cap. A revision moves `updated_at`, so a
+reviewer holding the previous timestamp gets a conflict instead of approving
+stale content. `proposal_approve` and `proposal_reject` need the `review`
+capability, a token distinct from the submitter and the current `updated_at`;
+ineligible, foreign or stale proposals answer without any payload. Note that
+`proposal_publish` only applies a proposal the caller submitted itself.
+
+Image material must really exist. A batch submitted, validated or revised by an
+agent may only reference image resources whose bytes were uploaded first, and an
+image resource row added by an agent batch must already have a stored blob.
+This covers `/mcp` and token calls to `POST /api/proposals`. Browser sessions
+and offline bundle imports are unaffected.
+
 Bearer tokens are accepted only on an explicit allowlist: `/mcp`,
-`POST /api/proposals`, `POST /api/resources/upload`, `GET /api/proposals`,
-`GET /api/proposals/{id}` and the read endpoints for notes, cards, questions,
-exam sets, question groups, subject groups, search, graph neighbours, resources
-and anchors. Every other endpoint stays cookie-only, so a token can never
-change settings, manage tokens, approve proposals or reach the device sync API.
+`POST /api/proposals`, `POST /api/resources/upload`,
+`POST /api/resources/upload-tickets`, `PUT /api/resources/upload-tickets/{ticket}`,
+`GET /api/proposals`, `GET /api/proposals/{id}` and the read endpoints for
+notes, cards, questions, exam sets, question groups, subject groups, search,
+graph neighbours, resources and anchors. Every other endpoint stays cookie-only,
+so a token can never change settings, manage tokens, approve proposals from a
+browser session or reach the device sync API.
 
 ## Docker deployment
 

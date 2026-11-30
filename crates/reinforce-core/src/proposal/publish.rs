@@ -16,9 +16,10 @@ use crate::validation::{Actor, ValidationReport, validate_snapshot};
 use crate::{Proposal, Timestamp};
 
 use super::batch::{self, BatchOperation};
-use super::engine::{self, SubmitOutcome};
+use super::engine::{self, BatchCheck, SubmitOutcome};
 
 const AUTO_PUBLISH_NOTE: &str = "automatically published by an authorized agent token";
+pub const WITHDRAWN_NOTE: &str = "withdrawn by the submitter";
 
 /// Identity stamps written to proposals submitted or published by a token.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,6 +85,19 @@ pub enum PublishProposalOutcome {
     NotFound,
 }
 
+/// Everything the submit path needs besides the operations themselves.
+#[derive(Debug, Clone, Copy)]
+pub struct SubmitOptions<'a> {
+    pub actor: &'a Actor,
+    pub submitted_by_user_id: Option<&'a UserId>,
+    pub policy: Option<&'a AccessPolicy>,
+    pub token: Option<&'a AgentTokenIdentity>,
+    /// When set, image material in the batch must have a blob below this root.
+    /// MCP callers pass the server blob directory; human submissions leave it
+    /// `None` so imported bundles keep working.
+    pub blobs_root: Option<&'a std::path::Path>,
+}
+
 /// Validates and stages a batch, applying it immediately only when the token is
 /// allowed to bypass review. Rejected batches remain unstaged.
 pub fn submit_batch_with_optional_publish(
@@ -94,16 +108,35 @@ pub fn submit_batch_with_optional_publish(
     policy: Option<&AccessPolicy>,
     token: Option<&AgentTokenIdentity>,
 ) -> Result<AutoSubmitOutcome> {
+    submit_batch_with_options(
+        connection,
+        SubmitOptions {
+            actor: &actor,
+            submitted_by_user_id: submitted_by_user_id.as_ref(),
+            policy,
+            token,
+            blobs_root: None,
+        },
+        operations,
+    )
+}
+
+/// Same as [`submit_batch_with_optional_publish`], with the agent media gate
+/// available to callers that own the blob store.
+pub fn submit_batch_with_options(
+    connection: &mut Connection,
+    options: SubmitOptions<'_>,
+    operations: Vec<BatchOperation>,
+) -> Result<AutoSubmitOutcome> {
+    let actor = options.actor.clone();
+    let token = options.token.cloned();
     let transaction =
         connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    let prepared = match batch::prepare(&transaction, actor.clone(), operations)? {
-        batch::Preparation::Ready(prepared) => *prepared,
-        batch::Preparation::Invalid(errors) => return Ok(AutoSubmitOutcome::Rejected { errors }),
-    };
-    let errors = validate_snapshot(&prepared.snapshot, &*transaction)?;
-    if !errors.is_ok() {
-        return Ok(AutoSubmitOutcome::Rejected { errors });
-    }
+    let prepared =
+        match engine::check_batch(&transaction, actor.clone(), operations, options.blobs_root)? {
+            BatchCheck::Ready(prepared) => *prepared,
+            BatchCheck::Invalid(errors) => return Ok(AutoSubmitOutcome::Rejected { errors }),
+        };
 
     // Eligibility is graded on the prepared operations: `prepare` has already
     // replaced temp_ref aliases and sha256 matches with their permanent ids, so
@@ -111,20 +144,20 @@ pub fn submit_batch_with_optional_publish(
     // subjects instead of whatever the raw request claimed.
     let auto_publish = !settings::review_required(&transaction)
         && token.is_some()
-        && policy.is_some_and(|policy| {
+        && options.policy.is_some_and(|policy| {
             policy
                 .can_publish_stored_operations_with_db(&transaction, &prepared.payload.operations)
                 .unwrap_or(false)
         });
 
     let now = Timestamp::now();
-    let submitted_by_token_id = token.map(|identity| identity.token_id.clone());
+    let submitted_by_token_id = token.as_ref().map(|identity| identity.token_id.clone());
     let mut proposal = Proposal {
         id: crate::ProposalId::generate(),
         target: batch::batch_target(&prepared.payload)?,
         payload: serde_json::to_value(&prepared.payload)?,
         submitted_by: batch::submitted_by(&actor),
-        submitted_by_user_id: submitted_by_user_id.clone(),
+        submitted_by_user_id: options.submitted_by_user_id.cloned(),
         submitted_by_token_id: submitted_by_token_id.clone(),
         status: if auto_publish {
             ProposalStatus::Approved
@@ -132,12 +165,14 @@ pub fn submit_batch_with_optional_publish(
             ProposalStatus::Pending
         },
         review_note: auto_publish.then(|| AUTO_PUBLISH_NOTE.to_owned()),
-        reviewed_by_user_id: auto_publish.then(|| submitted_by_user_id.clone()).flatten(),
+        reviewed_by_user_id: auto_publish
+            .then(|| options.submitted_by_user_id.cloned())
+            .flatten(),
         reviewed_by_token_id: auto_publish
             .then(|| submitted_by_token_id.clone())
             .flatten(),
         reviewed_by_name: auto_publish
-            .then(|| token.map(|identity| identity.name.clone()))
+            .then(|| token.as_ref().map(|identity| identity.name.clone()))
             .flatten(),
         reviewed_at: auto_publish.then(Timestamp::now),
         created_at: now,
