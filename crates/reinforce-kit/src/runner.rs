@@ -20,7 +20,7 @@
 //! Output is captured by two threads because the crate has no async runtime; the
 //! main loop never joins them without a bound.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::ffi::OsString;
 use std::fs;
 use std::io::Read;
@@ -51,7 +51,12 @@ const REAP_GRACE: Duration = Duration::from_secs(5);
 const READER_GRACE: Duration = Duration::from_secs(3);
 /// How often `ps` is sampled to remember descendants that left the process
 /// group.
-const DESCENDANT_SCAN: Duration = Duration::from_millis(200);
+const DESCENDANT_SCAN: Duration = Duration::from_secs(1);
+
+/// On Windows the Job Object wrapper only reports the leader as exited once the
+/// whole job is empty, so the leader itself is polled separately.
+#[cfg(windows)]
+const LEADER_POLL: Duration = Duration::from_millis(100);
 
 /// Directory that a single run may use. It is unique per process and run.
 pub struct RunDirectory {
@@ -400,7 +405,7 @@ impl ChildTree {
 
     /// Kills everything that is still part of the child tree and reaps the
     /// leader. Safe to call after the leader already exited.
-    fn terminate(&mut self, remembered: &BTreeSet<u32>) {
+    fn terminate(&mut self, remembered: &Remembered) {
         // Only the Unix branch kills remembered descendants; Windows terminates
         // the whole Job Object instead.
         #[cfg(not(unix))]
@@ -414,13 +419,13 @@ impl ChildTree {
                 nix::unistd::Pid::from_raw(self.pid as i32),
                 nix::sys::signal::Signal::SIGKILL,
             );
-            // Descendants that started a new session are not in the group;
-            // kill the ones seen by the periodic snapshot. A pid can only be
-            // reused after its previous process is reaped, so a fresh snapshot
-            // keeps the window small.
-            for pid in remembered {
+            // Descendants that started a new session are not in the group.
+            // Only pids whose start time and uid still match the snapshot are
+            // signalled, so a reused pid is never killed by mistake.
+            let rows = process_table();
+            for pid in matching(remembered, &rows) {
                 let _ = nix::sys::signal::kill(
-                    nix::unistd::Pid::from_raw(*pid as i32),
+                    nix::unistd::Pid::from_raw(pid as i32),
                     nix::sys::signal::Signal::SIGKILL,
                 );
             }
@@ -445,37 +450,90 @@ impl ChildTree {
     }
 }
 
-/// Descendants of `root` found by `ps`, including grandchildren that left the
-/// process group. Best effort: the list only contains what existed when it was
-/// sampled.
+/// One process as `ps` reported it: identity is the start time plus the uid, so
+/// a later reuse of the pid cannot be mistaken for the remembered process.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ProcessRow {
+    pid: u32,
+    ppid: u32,
+    uid: u32,
+    start: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ProcessIdentity {
+    start: String,
+    uid: u32,
+}
+
+type Remembered = BTreeMap<u32, ProcessIdentity>;
+
 #[cfg(unix)]
-fn descendants(root: u32) -> BTreeSet<u32> {
+fn process_table() -> Vec<ProcessRow> {
     let output = match Command::new("/bin/ps")
-        .args(["-axo", "pid=,ppid="])
+        .args(["-axo", "pid=,ppid=,uid=,lstart="])
         .env_clear()
         .output()
     {
         Ok(output) if output.status.success() => output,
-        _ => return BTreeSet::new(),
+        _ => return Vec::new(),
     };
     let text = String::from_utf8_lossy(&output.stdout);
-    let mut children: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+    let mut rows = Vec::new();
     for line in text.lines() {
+        // The start time contains spaces, so the first three fields are split
+        // off and the rest of the line is the start time.
         let mut fields = line.split_whitespace();
-        let (Some(pid), Some(ppid)) = (fields.next(), fields.next()) else {
+        let (Some(pid), Some(ppid), Some(uid)) = (fields.next(), fields.next(), fields.next())
+        else {
             continue;
         };
-        let (Ok(pid), Ok(ppid)) = (pid.parse::<u32>(), ppid.parse::<u32>()) else {
+        let (Ok(pid), Ok(ppid), Ok(uid)) =
+            (pid.parse::<u32>(), ppid.parse::<u32>(), uid.parse::<u32>())
+        else {
             continue;
         };
-        children.entry(ppid).or_default().push(pid);
+        let start = fields.collect::<Vec<_>>().join(" ");
+        if start.is_empty() {
+            continue;
+        }
+        rows.push(ProcessRow {
+            pid,
+            ppid,
+            uid,
+            start,
+        });
     }
-    let mut found = BTreeSet::new();
-    let mut queue = vec![root];
+    rows
+}
+
+#[cfg(not(unix))]
+fn process_table() -> Vec<ProcessRow> {
+    Vec::new()
+}
+
+fn identity(rows: &[ProcessRow], pid: u32) -> Option<ProcessIdentity> {
+    rows.iter()
+        .find(|row| row.pid == pid)
+        .map(|row| ProcessIdentity {
+            start: row.start.clone(),
+            uid: row.uid,
+        })
+}
+
+/// Descendants of `leader`, with the identity captured at the same moment.
+fn descendants(leader: u32, rows: &[ProcessRow]) -> Vec<(u32, ProcessIdentity)> {
+    let mut children: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+    for row in rows {
+        children.entry(row.ppid).or_default().push(row.pid);
+    }
+    let mut found = Vec::new();
+    let mut queue = vec![leader];
     while let Some(parent) = queue.pop() {
         if let Some(ids) = children.get(&parent) {
             for id in ids {
-                if found.insert(*id) {
+                if let Some(identity) = identity(rows, *id) {
+                    found.push((*id, identity));
                     queue.push(*id);
                 }
             }
@@ -484,9 +542,48 @@ fn descendants(root: u32) -> BTreeSet<u32> {
     found
 }
 
-#[cfg(not(unix))]
-fn descendants(_root: u32) -> BTreeSet<u32> {
-    BTreeSet::new()
+/// Pure selection of remembered pids that still have the same identity. The
+/// current process and pid 1 are never selected, and a reused pid whose start
+/// time or uid differs is dropped.
+fn matching(remembered: &Remembered, rows: &[ProcessRow]) -> Vec<u32> {
+    let mut selected = Vec::new();
+    for (pid, expected) in remembered {
+        if *pid == 1 || *pid == std::process::id() {
+            continue;
+        }
+        if identity(rows, *pid).as_ref() == Some(expected) {
+            selected.push(*pid);
+        }
+    }
+    selected
+}
+
+fn remember(remembered: &mut Remembered, leader: u32) {
+    let rows = process_table();
+    for (pid, identity) in descendants(leader, &rows) {
+        remembered.insert(pid, identity);
+    }
+}
+
+#[cfg(windows)]
+fn process_alive(pid: u32, started: Option<u64>) -> bool {
+    use sysinfo::{Pid, ProcessesToUpdate, System};
+    let mut system = System::new();
+    system.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(pid)]), true);
+    match system.process(Pid::from_u32(pid)) {
+        Some(process) => started.is_none_or(|start| process.start_time() == start),
+        None => false,
+    }
+}
+
+#[cfg(windows)]
+fn process_start_time(pid: u32) -> Option<u64> {
+    use sysinfo::{Pid, ProcessesToUpdate, System};
+    let mut system = System::new();
+    system.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(pid)]), true);
+    system
+        .process(Pid::from_u32(pid))
+        .map(sysinfo::Process::start_time)
 }
 
 /// Set while a child runs and Ctrl-C was pressed. Reset before every run.
@@ -579,46 +676,58 @@ pub fn run_with(
         Arc::clone(&over_limit),
     );
 
-    let mut remembered: BTreeSet<u32> = BTreeSet::new();
+    let mut remembered: Remembered = Remembered::new();
     let mut last_scan = Instant::now();
+    #[cfg(windows)]
+    let leader_started = process_start_time(child.pid);
+    #[cfg(windows)]
+    let mut last_leader_poll = Instant::now();
     let mut timed_out = false;
     let mut cancelled = false;
     let mut output_limit_exceeded = false;
     let status = loop {
         if last_scan.elapsed() >= DESCENDANT_SCAN {
-            remembered.extend(descendants(child.pid));
+            remember(&mut remembered, child.pid);
             last_scan = Instant::now();
+        }
+        #[cfg(windows)]
+        if last_leader_poll.elapsed() >= LEADER_POLL {
+            last_leader_poll = Instant::now();
+            if !process_alive(child.pid, leader_started) {
+                // The Job Object wrapper would not report this until the job is
+                // empty, which is exactly the background-descendant case.
+                child.terminate(&remembered);
+                break child.wait();
+            }
         }
         if interrupted() {
             cancelled = true;
-            remembered.extend(descendants(child.pid));
+            remember(&mut remembered, child.pid);
             child.terminate(&remembered);
             break child.wait();
         }
         if started.elapsed() >= spec.timeout {
             timed_out = true;
-            remembered.extend(descendants(child.pid));
+            remember(&mut remembered, child.pid);
             child.terminate(&remembered);
             break child.wait();
         }
         if over_limit.load(Ordering::SeqCst) {
             output_limit_exceeded = true;
-            remembered.extend(descendants(child.pid));
+            remember(&mut remembered, child.pid);
             child.terminate(&remembered);
             break child.wait();
         }
         match child.try_wait() {
             Ok(Some(status)) => {
-                // The leader is gone, but it may have left a background
-                // descendant behind. Stop the group and everything the
-                // snapshots remembered, then reap whatever is left.
-                remembered.extend(descendants(child.pid));
+                // The leader is reaped, so its pid must not be used as a scan
+                // root again. Stop its group right away, then the remembered
+                // descendants that still match their captured identity.
                 child.terminate(&remembered);
                 break Ok(status);
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(20)),
             Err(error) => {
-                remembered.extend(descendants(child.pid));
                 child.terminate(&remembered);
                 break Err(error);
             }
@@ -742,6 +851,20 @@ pub fn validate_write_paths(root: &Root, paths: &[PathBuf]) -> Result<Vec<PathBu
         if canonical == manifest || canonical == lock {
             return Err(Error::Environment(format!(
                 "refusing to make {} writable: root state must stay read-only for children",
+                canonical.display()
+            )));
+        }
+        let cache = root.path.join("cache");
+        let sandbox_cache = cache.join("sandbox");
+        let logs = root.path.join("logs");
+        if canonical == cache
+            || canonical == sandbox_cache
+            || canonical.starts_with(&sandbox_cache)
+            || canonical == logs
+            || canonical.starts_with(&logs)
+        {
+            return Err(Error::Environment(format!(
+                "refusing to make {} writable: sandbox measurements and logs must stay read-only for children",
                 canonical.display()
             )));
         }
@@ -869,6 +992,40 @@ pub fn pinned_binary(root: &Root, tool: &tool::Tool) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reused_pid_is_not_selected_for_killing() {
+        let rows = vec![
+            ProcessRow {
+                pid: 40,
+                ppid: 1,
+                uid: 501,
+                start: "Mon Nov 30 03:00:00 2026".to_owned(),
+            },
+            ProcessRow {
+                pid: 41,
+                ppid: 1,
+                uid: 501,
+                start: "Mon Nov 30 04:00:00 2026".to_owned(),
+            },
+        ];
+        let mut remembered = Remembered::new();
+        remembered.insert(
+            40,
+            ProcessIdentity {
+                start: "Mon Nov 30 03:00:00 2026".to_owned(),
+                uid: 501,
+            },
+        );
+        remembered.insert(
+            41,
+            ProcessIdentity {
+                start: "Mon Nov 30 03:00:00 2026".to_owned(),
+                uid: 501,
+            },
+        );
+        assert_eq!(matching(&remembered, &rows), vec![40]);
+    }
 
     #[test]
     fn capture_keeps_only_the_tail_but_counts_everything() {

@@ -278,15 +278,48 @@ fn models_live_under_models_and_gc_keeps_the_uv_cache_for_environments() {
         }
         text.into_bytes()
     };
-    #[cfg(windows)]
-    let script: Vec<u8> = b"@echo off\r\necho x > \"%HF_HOME%\\model.bin\"\r\necho x > \"%MODELSCOPE_CACHE%\\model.bin\"\r\necho x > \"%MINERU_HOME%\\model.bin\"\r\n".to_vec();
+    #[cfg(unix)]
     let _server = install_fake_uv(&root, &[("uv", &script)]);
+    #[cfg(windows)]
+    let _server = {
+        // Only a real executable is accepted as the pinned uv, so the fake tool
+        // is a copy of cmd.exe driven by a batch file.
+        let system_root = std::env::var("SystemRoot").expect("SystemRoot");
+        let cmd = std::fs::read(PathBuf::from(system_root).join("System32").join("cmd.exe"))
+            .expect("read cmd.exe");
+        install_fake_uv(&root, &[("uv.exe", &cmd)])
+    };
+    #[cfg(windows)]
+    let batch = {
+        let path = directory.path().join("models.bat");
+        fs::write(
+            &path,
+            "@echo off\r\necho x > \"%HF_HOME%\\model.bin\"\r\necho x > \"%MODELSCOPE_CACHE%\\model.bin\"\r\necho x > \"%MINERU_HOME%\\model.bin\"\r\n",
+        )
+        .expect("write batch file");
+        path
+    };
 
-    let output = support::run_kit(
-        &config,
-        directory.path(),
-        &["--json", "tool", "run", "uv", "--"],
-    );
+    #[cfg(unix)]
+    let run_args: Vec<String> = vec![
+        "--json".to_owned(),
+        "tool".to_owned(),
+        "run".to_owned(),
+        "uv".to_owned(),
+        "--".to_owned(),
+    ];
+    #[cfg(windows)]
+    let run_args: Vec<String> = vec![
+        "--json".to_owned(),
+        "tool".to_owned(),
+        "run".to_owned(),
+        "uv".to_owned(),
+        "--".to_owned(),
+        "/C".to_owned(),
+        batch.display().to_string(),
+    ];
+    let run_refs: Vec<&str> = run_args.iter().map(String::as_str).collect();
+    let output = support::run_kit(&config, directory.path(), &run_refs);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     for directory in ["huggingface", "modelscope", "mineru"] {
         assert!(

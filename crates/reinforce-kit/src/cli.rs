@@ -896,6 +896,12 @@ fn tool_run(
             )),
         );
     }
+    // Verify and execute under one shared lock, so gc cannot remove the run
+    // directory between the check and the run.
+    let shared = match RootLock::shared(&root) {
+        Ok(lock) => lock,
+        Err(error) => return error_outcome("tool run", error),
+    };
     match tool::verify_pinned(&root, tool) {
         Ok(report) if report.ok() => {}
         // Let `pinned_binary` explain a missing installation.
@@ -924,7 +930,7 @@ fn tool_run(
         Duration::from_secs(timeout_seconds),
         offline,
     );
-    match runner::run(&root, &sandbox, &spec) {
+    match runner::run_with(&root, &sandbox, &spec, &shared) {
         Ok(outcome) => {
             let redirected = outcome.isolation == Isolation::Redirected;
             let mut human = Vec::new();
