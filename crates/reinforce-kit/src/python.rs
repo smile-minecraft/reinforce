@@ -1,0 +1,542 @@
+//! Python engine environments built by the controlled `uv`.
+//!
+//! An environment lives in `engines/<name>/` and is created exclusively through
+//! the pinned `uv` from `runtimes/`, never through the user's python or pip.
+//! The lock file must carry hashes and is synced with `--require-hashes`; a
+//! copy of the lock and the resolved python and uv versions are stored next to
+//! the environment so a later rebuild (after moving the root) uses exactly the
+//! same inputs.
+//!
+//! Builds happen in a staging directory inside `engines/`, so a failure never
+//! leaves a half-installed environment behind.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::error::{Error, Result};
+use crate::gc;
+use crate::lock::RootLock;
+use crate::root::Root;
+use crate::runner::{self, RunSpec};
+use crate::sandbox::Sandbox;
+use crate::tool::{self, Consent};
+use crate::workspace;
+
+pub const MANIFEST_FILE: &str = "environment.toml";
+pub const LOCK_COPY: &str = "requirements.lock";
+pub const MANIFEST_FORMAT: u32 = 1;
+
+/// A whole environment install may download many wheels.
+const INSTALL_TIMEOUT: Duration = Duration::from_secs(60 * 30);
+/// A rebuild only reads the local cache.
+const REBUILD_TIMEOUT: Duration = Duration::from_secs(60 * 10);
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EnvironmentManifest {
+    pub format: u32,
+    pub name: String,
+    pub python: String,
+    pub uv_version: String,
+    pub lock_sha256: String,
+    pub packages: usize,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct InstallOutcome {
+    pub name: String,
+    pub python: String,
+    pub uv_version: String,
+    pub packages: usize,
+    pub lock_sha256: String,
+    pub path: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct EnvironmentState {
+    pub name: String,
+    pub installed: bool,
+    pub python: String,
+    pub uv_version: String,
+    pub packages: usize,
+    pub lock_sha256: String,
+    pub python_present: bool,
+    pub created_at: String,
+    pub problem: Option<String>,
+}
+
+fn executable(name: &str) -> &str {
+    if cfg!(windows) {
+        match name {
+            "uv" => "uv.exe",
+            "python" => "python.exe",
+            other => other,
+        }
+    } else {
+        name
+    }
+}
+
+/// Installs `name` from a hashed lock file.
+pub fn install(
+    root: &Root,
+    name: &str,
+    lock_path: &Path,
+    python: &str,
+    consent: Consent,
+) -> Result<InstallOutcome> {
+    let name = workspace::canonical_key(name)
+        .map_err(|reason| Error::Usage(format!("environment name: {reason}")))?;
+    if consent != Consent::Granted {
+        return Err(Error::Usage(format!(
+            "building the environment `{name}` was not confirmed; nothing was installed"
+        )));
+    }
+    let python = validate_python(python)?;
+    let lock = fs::read(lock_path).map_err(|error| Error::io(lock_path.display(), error))?;
+    let packages = check_lock(&lock, lock_path)?;
+    let lock_sha256 = hex_sha256(&lock);
+
+    runner::prepare_directories(root)?;
+    let guard = RootLock::exclusive(root)?;
+    let uv = installed_uv(root)?;
+    let build = build(
+        root,
+        &name,
+        &python,
+        &lock,
+        packages,
+        lock_sha256.clone(),
+        uv,
+        false,
+        &guard,
+    )?;
+    Ok(InstallOutcome {
+        name,
+        python,
+        uv_version: tool::TOOLS[0].version.to_owned(),
+        packages,
+        lock_sha256,
+        path: build.display().to_string(),
+    })
+}
+
+/// Every environment below `engines/`.
+pub fn list(root: &Root) -> Vec<EnvironmentState> {
+    let engines = root.path.join("engines");
+    let mut names: Vec<String> = fs::read_dir(&engines)
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter(|entry| entry.path().is_dir())
+                .filter(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names
+        .into_iter()
+        .map(|name| {
+            let directory = engines.join(&name);
+            match read_manifest(&directory) {
+                Ok(manifest) => {
+                    let python_present = directory.join(python_path()).is_file();
+                    EnvironmentState {
+                        name,
+                        installed: true,
+                        python: manifest.python,
+                        uv_version: manifest.uv_version,
+                        packages: manifest.packages,
+                        lock_sha256: manifest.lock_sha256,
+                        python_present,
+                        created_at: manifest.created_at,
+                        problem: None,
+                    }
+                }
+                Err(error) => EnvironmentState {
+                    name,
+                    installed: true,
+                    python: String::new(),
+                    uv_version: String::new(),
+                    packages: 0,
+                    lock_sha256: String::new(),
+                    python_present: false,
+                    created_at: String::new(),
+                    problem: Some(error.to_string()),
+                },
+            }
+        })
+        .collect()
+}
+
+fn python_path() -> PathBuf {
+    if cfg!(windows) {
+        PathBuf::from("Scripts").join("python.exe")
+    } else {
+        PathBuf::from("bin").join("python")
+    }
+}
+
+/// Removes one environment. Only `engines/<name>` is touched, with the same
+/// link-safe deletion `gc` uses.
+pub fn remove(root: &Root, name: &str) -> Result<PathBuf> {
+    let name = workspace::canonical_key(name)
+        .map_err(|reason| Error::Usage(format!("environment name: {reason}")))?;
+    let _lock = RootLock::exclusive(root)?;
+    let directory = root.path.join("engines").join(&name);
+    if !directory.exists() {
+        return Err(Error::Environment(format!(
+            "no environment named `{name}` exists in {}",
+            root.path.join("engines").display()
+        )));
+    }
+    gc::remove_tree(root, &directory)?;
+    Ok(directory)
+}
+
+/// Rebuilds every environment from its recorded lock, offline. Used by
+/// `root relocate` after the root moved, because venv entry points embed
+/// absolute paths.
+pub fn rebuild_all(root: &Root, lock: &RootLock) -> Vec<RebuildResult> {
+    let engines = root.path.join("engines");
+    let mut names: Vec<String> = fs::read_dir(&engines)
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter(|entry| entry.path().is_dir())
+                .filter(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
+                .filter(|entry| entry.path().join(MANIFEST_FILE).is_file())
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names
+        .into_iter()
+        .map(|name| match rebuild(root, &name, lock) {
+            Ok(()) => RebuildResult {
+                name,
+                rebuilt: true,
+                problem: None,
+            },
+            Err(error) => RebuildResult {
+                name,
+                rebuilt: false,
+                problem: Some(error.to_string()),
+            },
+        })
+        .collect()
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RebuildResult {
+    pub name: String,
+    pub rebuilt: bool,
+    pub problem: Option<String>,
+}
+
+fn rebuild(root: &Root, name: &str, root_lock: &RootLock) -> Result<()> {
+    let directory = root.path.join("engines").join(name);
+    let manifest = read_manifest(&directory)?;
+    let lock = fs::read(directory.join(LOCK_COPY))
+        .map_err(|error| Error::io(directory.join(LOCK_COPY).display(), error))?;
+    let lock_sha256 = hex_sha256(&lock);
+    if lock_sha256 != manifest.lock_sha256 {
+        return Err(Error::Environment(format!(
+            "{}: the lock copy no longer matches the recorded SHA-256; the environment must be rebuilt by hand",
+            directory.join(LOCK_COPY).display()
+        )));
+    }
+    let uv = installed_uv(root)?;
+    build(
+        root,
+        name,
+        &manifest.python,
+        &lock,
+        manifest.packages,
+        manifest.lock_sha256.clone(),
+        uv,
+        true,
+        root_lock,
+    )?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build(
+    root: &Root,
+    name: &str,
+    python: &str,
+    lock: &[u8],
+    packages: usize,
+    lock_sha256: String,
+    uv: PathBuf,
+    offline: bool,
+    root_lock: &RootLock,
+) -> Result<PathBuf> {
+    let engines = root.path.join("engines");
+    fs::create_dir_all(&engines).map_err(|error| Error::io(engines.display(), error))?;
+    let staging = unique_staging(&engines, name)?;
+    let _guard = StagingGuard {
+        path: staging.clone(),
+    };
+    let lock_path = staging.join(LOCK_COPY);
+    fs::write(&lock_path, lock).map_err(|error| Error::io(lock_path.display(), error))?;
+
+    // Installing downloads wheels from PyPI, so it is the one command that
+    // runs without the offline sandbox; the environment is still cleared and
+    // redirected. A rebuild stays offline and uses the sandbox when one works.
+    let sandbox = if offline {
+        Sandbox::detect(root)
+    } else {
+        Sandbox::redirected("installing an environment needs network access to download packages")
+    };
+
+    let venv = runner::run_with(
+        root,
+        &sandbox,
+        &RunSpec {
+            program: uv.clone(),
+            args: vec![
+                "venv".to_owned(),
+                "--python".to_owned(),
+                python.to_owned(),
+                staging.display().to_string(),
+            ],
+            label: format!("env-{name}-venv"),
+            timeout: if offline {
+                REBUILD_TIMEOUT
+            } else {
+                INSTALL_TIMEOUT
+            },
+            offline,
+        },
+        root_lock,
+    )?;
+    require_success(&venv, "uv venv")?;
+
+    let interpreter = staging.join(python_path());
+    if !interpreter.is_file() {
+        return Err(Error::Environment(format!(
+            "uv did not create {}; the python {python} runtime is not available in {}",
+            interpreter.display(),
+            root.path.join("runtimes").join("python").display()
+        )));
+    }
+    let sync = runner::run_with(
+        root,
+        &sandbox,
+        &RunSpec {
+            program: uv,
+            args: vec![
+                "pip".to_owned(),
+                "sync".to_owned(),
+                "--require-hashes".to_owned(),
+                "--python".to_owned(),
+                interpreter.display().to_string(),
+                lock_path.display().to_string(),
+            ],
+            label: format!("env-{name}-sync"),
+            timeout: if offline {
+                REBUILD_TIMEOUT
+            } else {
+                INSTALL_TIMEOUT
+            },
+            offline,
+        },
+        root_lock,
+    )?;
+    require_success(&sync, "uv pip sync")?;
+
+    let manifest = EnvironmentManifest {
+        format: MANIFEST_FORMAT,
+        name: name.to_owned(),
+        python: python.to_owned(),
+        uv_version: tool::TOOLS[0].version.to_owned(),
+        lock_sha256,
+        packages,
+        created_at: reinforce_core::Timestamp::now().to_string(),
+    };
+    let text = toml::to_string_pretty(&manifest).map_err(|error| {
+        Error::Environment(format!(
+            "cannot serialize the environment manifest: {error}"
+        ))
+    })?;
+    let manifest_path = staging.join(MANIFEST_FILE);
+    fs::write(&manifest_path, text).map_err(|error| Error::io(manifest_path.display(), error))?;
+
+    let destination = engines.join(name);
+    if destination.exists() {
+        gc::remove_tree(root, &destination)?;
+    }
+    fs::rename(&staging, &destination).map_err(|error| {
+        Error::Environment(format!(
+            "cannot move the finished environment into {}: {error}",
+            destination.display()
+        ))
+    })?;
+    std::mem::forget(_guard);
+    Ok(destination)
+}
+
+fn require_success(outcome: &runner::RunOutcome, what: &str) -> Result<()> {
+    if outcome.success {
+        return Ok(());
+    }
+    let detail = outcome
+        .stderr_tail
+        .lines()
+        .rev()
+        .find(|line| !line.trim().is_empty())
+        .unwrap_or("no diagnostic")
+        .trim()
+        .to_owned();
+    Err(Error::Environment(format!(
+        "{what} failed with exit code {}: {detail}",
+        outcome
+            .exit_code
+            .map(|code| code.to_string())
+            .unwrap_or_else(|| "none (terminated)".to_owned())
+    )))
+}
+
+fn installed_uv(root: &Root) -> Result<PathBuf> {
+    let uv_tool = tool::find("uv").expect("uv is in the manifest");
+    runner::runtime_binary(root, "uv", executable("uv")).map_err(|_| {
+        Error::Environment(format!(
+            "uv {} is not installed; run `reinforce-kit tool install uv --yes` first",
+            uv_tool.version
+        ))
+    })
+}
+
+fn read_manifest(directory: &Path) -> Result<EnvironmentManifest> {
+    let path = directory.join(MANIFEST_FILE);
+    let text = fs::read_to_string(&path).map_err(|error| Error::io(path.display(), error))?;
+    let manifest: EnvironmentManifest = toml::from_str(&text).map_err(|error| {
+        Error::Environment(format!(
+            "{} is not a valid manifest: {error}",
+            path.display()
+        ))
+    })?;
+    if manifest.format != MANIFEST_FORMAT {
+        return Err(Error::Environment(format!(
+            "{}: unsupported environment format {}",
+            path.display(),
+            manifest.format
+        )));
+    }
+    Ok(manifest)
+}
+
+fn unique_staging(engines: &Path, name: &str) -> Result<PathBuf> {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_nanos())
+        .unwrap_or_default();
+    let path = engines.join(format!(".staging-{name}-{}-{nanos}", std::process::id()));
+    fs::create_dir_all(&path).map_err(|error| Error::io(path.display(), error))?;
+    Ok(path)
+}
+
+struct StagingGuard {
+    path: PathBuf,
+}
+
+impl Drop for StagingGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+fn validate_python(value: &str) -> Result<String> {
+    let parts: Vec<&str> = value.split('.').collect();
+    let valid = parts.len() == 3
+        && parts
+            .iter()
+            .all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit()));
+    if !valid {
+        return Err(Error::Usage(format!(
+            "`--python {value}` is not a full version; give X.Y.Z so the rebuild is reproducible"
+        )));
+    }
+    Ok(value.to_owned())
+}
+
+/// True when every requirement line carries a SHA-256 hash. Continuation lines
+/// belong to the requirement above them.
+fn check_lock(lock: &[u8], path: &Path) -> Result<usize> {
+    let text = std::str::from_utf8(lock).map_err(|_| {
+        Error::Usage(format!(
+            "{} is not UTF-8; a hashed requirements file is text",
+            path.display()
+        ))
+    })?;
+    let mut requirements = 0usize;
+    for raw in text.lines() {
+        let line = raw.trim_end();
+        if line.trim().is_empty() || line.trim_start().starts_with('#') {
+            continue;
+        }
+        // Backslash continuations and indented `--hash` lines belong to the
+        // requirement above them, which already carried a hash.
+        if line.ends_with('\\') || raw.starts_with(' ') || raw.starts_with('\t') {
+            continue;
+        }
+        if line.starts_with('-') {
+            // Options such as `--index-url` are allowed but never carry a hash.
+            continue;
+        }
+        requirements += 1;
+        if !line.contains("--hash=sha256:") && !line.contains("--hash sha256:") {
+            return Err(Error::Usage(format!(
+                "{}: the requirement `{}` has no SHA-256 hash; use a fully hashed lock",
+                path.display(),
+                line.trim()
+            )));
+        }
+    }
+    if requirements == 0 {
+        return Err(Error::Usage(format!(
+            "{} contains no requirements",
+            path.display()
+        )));
+    }
+    Ok(requirements)
+}
+
+fn hex_sha256(bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    let digest = hasher.finalize();
+    let mut text = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        text.push_str(&format!("{byte:02x}"));
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lock_without_hashes_is_refused() {
+        let path = Path::new("requirements.txt");
+        assert!(check_lock(b"requests==2.32.0\n", path).is_err());
+        assert!(check_lock(b"requests==2.32.0 --hash=sha256:abc\n", path).is_ok());
+    }
+
+    #[test]
+    fn python_versions_must_be_complete() {
+        assert!(validate_python("3.12.9").is_ok());
+        assert!(validate_python("3.12").is_err());
+        assert!(validate_python("latest").is_err());
+    }
+}

@@ -135,6 +135,12 @@ pub fn apply(root: &Root, plan: &GcPlan) -> Result<Vec<GcItem>> {
     Ok(removed)
 }
 
+/// Removes one path inside the root, never following links and never leaving
+/// the root. Used by `gc`, `env remove` and by installation retries.
+pub fn remove_tree(root: &Root, path: &Path) -> Result<()> {
+    remove_entry(root, path).map(|_| ())
+}
+
 fn remove_entry(root: &Root, path: &Path) -> Result<bool> {
     let metadata = match fs::symlink_metadata(path) {
         Ok(metadata) => metadata,

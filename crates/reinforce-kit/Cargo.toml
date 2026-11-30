@@ -18,6 +18,14 @@ path = "src/lib.rs"
 
 [dependencies]
 clap.workspace = true
+# Blocking HTTP for pinned tool downloads: no async runtime is pulled in, and
+# TLS comes from rustls so the download path does not depend on OpenSSL.
+ureq = { version = "3.5", default-features = false, features = ["rustls"] }
+flate2 = "1"
+tar = "0.4"
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+# Ctrl-C must stop a child process tree instead of leaving it orphaned.
+ctrlc = "3"
 # Strips the Windows `\\?\` prefix from canonical paths when the plain form is
 # still valid, so stored paths stay usable by other programs.
 dunce = "1"
@@ -43,6 +51,16 @@ time.workspace = true
 toml = "0.8"
 unicode-normalization = "0.1"
 uuid.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+# Signal delivery to a child process group; the safe wrappers keep this crate
+# free of `unsafe`.
+nix = { version = "0.32", features = ["signal", "process"] }
+
+[target.'cfg(windows)'.dependencies]
+# A Job Object groups the whole child tree so one close terminates it. The
+# crate wraps the Win32 calls, so this crate still forbids `unsafe`.
+process-wrap = { version = "11", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 reinforce-server = { path = "../reinforce-server" }

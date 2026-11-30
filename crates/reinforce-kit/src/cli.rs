@@ -5,7 +5,9 @@
 //! 0 success, 1 a check or validation failure, 2 usage error, 3 environment,
 //! IO or network error, 4 remote conflict (not used in this phase).
 
+use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use clap::{Parser, Subcommand};
 use serde_json::{Map, Value, json};
@@ -14,10 +16,17 @@ use crate::check;
 use crate::config::{self, Config};
 use crate::doctor;
 use crate::error::Error;
+use crate::fetch::HttpPolicy;
 use crate::gc;
+use crate::lock::RootLock;
 use crate::manifest::Workspace;
+use crate::python;
+use crate::relocate;
 use crate::report::{CheckReport, Diagnostic};
 use crate::root::{FilesystemReport, Root};
+use crate::runner;
+use crate::sandbox::{self, Isolation, Sandbox};
+use crate::tool::{self, Consent};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -78,6 +87,85 @@ enum Command {
         #[arg(long, value_name = "FILE")]
         facts: Option<PathBuf>,
     },
+    /// Manage pinned tools and run them isolated inside the root.
+    Tool {
+        #[command(subcommand)]
+        command: ToolCommand,
+    },
+    /// Build and inspect Python engine environments.
+    Env {
+        #[command(subcommand)]
+        command: EnvCommand,
+    },
+    /// Internal: write a probe file and try a socket inside the sandbox.
+    #[command(hide = true, name = "internal-sandbox-probe")]
+    InternalSandboxProbe {
+        #[arg(long)]
+        inside: PathBuf,
+        #[arg(long)]
+        outside: PathBuf,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum ToolCommand {
+    /// List pinned tools, their pinned versions and what is installed.
+    List,
+    /// Download, verify and install a pinned tool.
+    Install {
+        /// Tool name, e.g. uv.
+        name: String,
+        /// Confirm the download without an interactive prompt.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Re-hash an installed tool and report any changed file.
+    Verify {
+        /// Tool name; every pinned tool when omitted.
+        name: Option<String>,
+    },
+    /// Run an installed tool with the isolated environment and a deadline.
+    Run {
+        /// Tool name, e.g. uv.
+        name: String,
+        /// Run without network access; requires a working sandbox.
+        #[arg(long)]
+        offline: bool,
+        /// Permit an offline run without a sandbox, labelled redirected.
+        #[arg(long)]
+        allow_redirected: bool,
+        /// Deadline in seconds.
+        #[arg(long, default_value_t = 600)]
+        timeout: u64,
+        /// Arguments passed to the tool verbatim.
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum EnvCommand {
+    /// Build engines/<name> from a fully hashed requirements file.
+    Install {
+        /// Environment name, e.g. mineru.
+        name: String,
+        /// Requirements file where every line carries a SHA-256 hash.
+        #[arg(long)]
+        lock: PathBuf,
+        /// Exact Python version, X.Y.Z.
+        #[arg(long)]
+        python: String,
+        /// Confirm without an interactive prompt.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// List environments below engines/.
+    List,
+    /// Delete engines/<name>.
+    Remove {
+        /// Environment name.
+        name: String,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -99,6 +187,11 @@ enum RootCommand {
     Show,
     /// Same as `show`.
     Status,
+    /// Adopt a root that was moved to a new path and rebuild its environments.
+    Relocate {
+        /// New location of the same root directory.
+        path: PathBuf,
+    },
 }
 
 struct Outcome {
@@ -123,6 +216,17 @@ pub fn run() -> i32 {
         Command::Root { command } => root_command(command),
         Command::Gc { yes } => gc_command(yes),
         Command::Doctor { facts } => doctor_command(facts),
+        Command::Tool { command } => tool_command(command),
+        Command::Env { command } => env_command(command),
+        Command::InternalSandboxProbe { inside, outside } => {
+            return match sandbox::probe_inside(&inside, &outside) {
+                Ok(()) => 0,
+                Err(message) => {
+                    eprintln!("sandbox probe: {message}");
+                    1
+                }
+            };
+        }
     };
     if cli.json {
         println!(
@@ -262,6 +366,7 @@ fn root_command(command: RootCommand) -> Outcome {
         RootCommand::Use { path } => root_use(&path),
         RootCommand::Show => root_status("root show"),
         RootCommand::Status => root_status("root status"),
+        RootCommand::Relocate { path } => root_relocate(&path),
     }
 }
 
@@ -356,9 +461,22 @@ fn root_status(command: &str) -> Outcome {
 }
 
 fn gc_command(yes: bool) -> Outcome {
-    let opened = Root::open().and_then(|root| gc::plan(&root).map(|plan| (root, plan)));
-    let (root, plan) = match opened {
-        Ok(opened) => opened,
+    let root = match Root::open() {
+        Ok(root) => root,
+        Err(error) => return error_outcome("gc", error),
+    };
+    // Deleting must not race an install or a running tool, and the lock is
+    // taken before the plan so what is listed is what can be deleted.
+    let _lock = if yes {
+        match RootLock::exclusive(&root) {
+            Ok(lock) => Some(lock),
+            Err(error) => return error_outcome("gc", error),
+        }
+    } else {
+        None
+    };
+    let plan = match gc::plan(&root) {
+        Ok(plan) => plan,
         Err(error) => return error_outcome("gc", error),
     };
     let root_path = root.path.display().to_string();
@@ -429,6 +547,565 @@ fn gc_command(yes: bool) -> Outcome {
     )
 }
 
+fn root_relocate(path: &Path) -> Outcome {
+    match relocate::relocate(path) {
+        Ok(outcome) => {
+            let mut human = vec![format!(
+                "reinforce-kit root relocate: {} is now the active root (root_id {})",
+                outcome.root, outcome.root_id
+            )];
+            if outcome.environments.is_empty() {
+                human.push("no engine environments to rebuild".to_owned());
+            }
+            for environment in &outcome.environments {
+                if environment.rebuilt {
+                    human.push(format!(
+                        "rebuilt environment {} from its recorded lock",
+                        environment.name
+                    ));
+                } else {
+                    human.push(format!(
+                        "FAILED to rebuild environment {}: {}",
+                        environment.name,
+                        environment.problem.as_deref().unwrap_or("unknown error")
+                    ));
+                }
+            }
+            if outcome.failed > 0 {
+                human.push(
+                    "the settings point at the new root; fix the reported problem and run `reinforce-kit root relocate <path>` again"
+                        .to_owned(),
+                );
+            }
+            let failed = outcome.failed > 0;
+            let mut json = serde_json::to_value(&outcome).unwrap_or(Value::Null);
+            if let Value::Object(map) = &mut json {
+                map.insert("command".to_owned(), json!("root relocate"));
+                map.insert("ok".to_owned(), json!(!failed));
+            }
+            Outcome {
+                exit: if failed { 1 } else { 0 },
+                json,
+                human,
+            }
+        }
+        Err(error) => error_outcome("root relocate", error),
+    }
+}
+
+fn tool_command(command: ToolCommand) -> Outcome {
+    match command {
+        ToolCommand::List => tool_list(),
+        ToolCommand::Install { name, yes } => tool_install(&name, yes),
+        ToolCommand::Verify { name } => tool_verify(name.as_deref()),
+        ToolCommand::Run {
+            name,
+            offline,
+            allow_redirected,
+            timeout,
+            args,
+        } => tool_run(&name, offline, allow_redirected, timeout, &args),
+    }
+}
+
+fn tool_list() -> Outcome {
+    let root = match Root::open() {
+        Ok(root) => root,
+        Err(error) => return error_outcome("tool list", error),
+    };
+    let states = tool::list(&root);
+    let mut human = Vec::new();
+    for state in &states {
+        if !state.installed {
+            human.push(format!(
+                "{} {}: not installed (license {}); install with `reinforce-kit tool install {}`",
+                state.tool, state.version, state.license, state.tool
+            ));
+            continue;
+        }
+        if state.verified {
+            human.push(format!(
+                "{} {}: installed and verified ({}; license {})",
+                state.tool,
+                state.version,
+                state.target.as_deref().unwrap_or("unknown target"),
+                state.license
+            ));
+        } else {
+            human.push(format!(
+                "{} {}: installed but verification failed; run `reinforce-kit tool verify {}`",
+                state.tool, state.version, state.tool
+            ));
+        }
+    }
+    for tool in &tool::TOOLS {
+        human.push(format!(
+            "{}: {} {} - source {} (license {})",
+            tool.name, tool.summary, tool.version, tool.releases, tool.license
+        ));
+    }
+    match serde_json::to_value(&states) {
+        Ok(value) => data_outcome("tool list", json!({ "tools": value }), human),
+        Err(error) => error_outcome(
+            "tool list",
+            Error::Environment(format!("cannot serialize the tool list: {error}")),
+        ),
+    }
+}
+
+fn tool_install(name: &str, yes: bool) -> Outcome {
+    let Some(tool) = tool::find(name) else {
+        return error_outcome(
+            "tool install",
+            Error::Usage(format!(
+                "unknown tool `{name}`; pinned tools: {}",
+                tool::TOOLS
+                    .iter()
+                    .map(|tool| tool.name)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )),
+        );
+    };
+    let source = match tool::platform_source(tool) {
+        Ok(source) => source,
+        Err(error) => return error_outcome("tool install", error),
+    };
+    let root = match Root::open() {
+        Ok(root) => root,
+        Err(error) => return error_outcome("tool install", error),
+    };
+    let details = vec![
+        format!("tool: {} {}", tool.name, tool.version),
+        format!("platform: {}", source.target),
+        format!("source: {}", source.url),
+        format!(
+            "size: {} bytes ({})",
+            source.size,
+            format_bytes(source.size)
+        ),
+        format!("license: {} ({})", tool.license, tool.license_url),
+        format!("releases: {}", tool.releases),
+    ];
+    let consent = match confirm(yes, &details) {
+        Ok(consent) => consent,
+        Err(error) => return error_outcome("tool install", error),
+    };
+    match tool::install(&root, tool, consent, &HttpPolicy::secure()) {
+        Ok(outcome) => {
+            let mut human = details;
+            if outcome.already_installed {
+                human.push(format!(
+                    "reinforce-kit tool install: {} {} is already installed and verified; nothing downloaded",
+                    outcome.tool, outcome.version
+                ));
+            } else {
+                if outcome.replaced_damaged {
+                    human.push(
+                        "the previous installation failed verification and was replaced".to_owned(),
+                    );
+                }
+                human.push(format!(
+                    "reinforce-kit tool install: installed {} {} at {} ({} file(s), {})",
+                    outcome.tool,
+                    outcome.version,
+                    root.path
+                        .join("runtimes")
+                        .join(&outcome.tool)
+                        .join(&outcome.version)
+                        .display(),
+                    outcome.files,
+                    format_bytes(outcome.bytes)
+                ));
+            }
+            match serde_json::to_value(&outcome) {
+                Ok(value) => data_outcome("tool install", value, human),
+                Err(error) => error_outcome(
+                    "tool install",
+                    Error::Environment(format!("cannot serialize the install result: {error}")),
+                ),
+            }
+        }
+        Err(error) => error_outcome("tool install", error),
+    }
+}
+
+fn tool_verify(name: Option<&str>) -> Outcome {
+    let root = match Root::open() {
+        Ok(root) => root,
+        Err(error) => return error_outcome("tool verify", error),
+    };
+    let selected: Vec<&tool::Tool> = match name {
+        Some(name) => match tool::find(name) {
+            Some(tool) => vec![tool],
+            None => {
+                return error_outcome(
+                    "tool verify",
+                    Error::Usage(format!(
+                        "unknown tool `{name}`; pinned tools: {}",
+                        tool::TOOLS
+                            .iter()
+                            .map(|tool| tool.name)
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )),
+                );
+            }
+        },
+        None => tool::TOOLS.iter().collect(),
+    };
+    let mut reports = Vec::new();
+    let mut problems = 0usize;
+    let mut human = Vec::new();
+    for tool in selected {
+        match tool::verify(&root, tool) {
+            Ok(report) => {
+                if report.ok() {
+                    human.push(format!(
+                        "{} {}: verified ({} file(s), {})",
+                        report.tool,
+                        report.version,
+                        report.files,
+                        format_bytes(report.bytes)
+                    ));
+                } else {
+                    human.push(format!(
+                        "{} {}: verification failed ({} problem(s))",
+                        report.tool,
+                        report.version,
+                        report.problems.len()
+                    ));
+                    for problem in &report.problems {
+                        human.push(format!("  - {problem}"));
+                    }
+                }
+                problems += report.problems.len();
+                if !report.installed {
+                    problems += 1;
+                }
+                reports.push(report);
+            }
+            Err(error) => return error_outcome("tool verify", error),
+        }
+    }
+    if problems > 0 {
+        human.push(
+            "reinstall with `reinforce-kit tool install <name> --yes` to replace a damaged tool"
+                .to_owned(),
+        );
+    }
+    match serde_json::to_value(&reports) {
+        Ok(value) => Outcome {
+            exit: if problems == 0 { 0 } else { 1 },
+            json: json!({
+                "command": "tool verify",
+                "ok": problems == 0,
+                "reports": value,
+                "problems": problems,
+            }),
+            human,
+        },
+        Err(error) => error_outcome(
+            "tool verify",
+            Error::Environment(format!("cannot serialize the verification: {error}")),
+        ),
+    }
+}
+
+fn tool_run(
+    name: &str,
+    offline: bool,
+    allow_redirected: bool,
+    timeout_seconds: u64,
+    args: &[String],
+) -> Outcome {
+    let Some(tool) = tool::find(name) else {
+        return error_outcome(
+            "tool run",
+            Error::Usage(format!(
+                "unknown tool `{name}`; pinned tools: {}",
+                tool::TOOLS
+                    .iter()
+                    .map(|tool| tool.name)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )),
+        );
+    };
+    if timeout_seconds == 0 {
+        return error_outcome(
+            "tool run",
+            Error::Usage("--timeout must be at least one second".to_owned()),
+        );
+    }
+    let root = match Root::open() {
+        Ok(root) => root,
+        Err(error) => return error_outcome("tool run", error),
+    };
+    let sandbox = Sandbox::detect(&root);
+    if offline && sandbox.isolation() != Isolation::Sandboxed && !allow_redirected {
+        return error_outcome(
+            "tool run",
+            Error::Environment(format!(
+                "offline runs require a working sandbox, but this machine is at isolation `{}`: {}. Install bubblewrap, or pass --allow-redirected to run with only the environment redirected",
+                sandbox.isolation().as_str(),
+                sandbox.reason()
+            )),
+        );
+    }
+    match tool::verify(&root, tool) {
+        Ok(report) if report.ok() => {}
+        // Let `runtime_binary` explain a missing installation.
+        Ok(report) if !report.installed => {}
+        Ok(report) => {
+            return error_outcome(
+                "tool run",
+                Error::Environment(format!(
+                    "{} {} failed verification and was not run: {}",
+                    report.tool,
+                    report.version,
+                    report.problems.join("; ")
+                )),
+            );
+        }
+        Err(error) => return error_outcome("tool run", error),
+    }
+    let program = match runner::runtime_binary(&root, tool.name, binary_name(tool.name)) {
+        Ok(program) => program,
+        Err(error) => return error_outcome("tool run", error),
+    };
+    let spec = runner::RunSpec {
+        program,
+        args: args.to_vec(),
+        label: format!("tool-{}", tool.name),
+        timeout: Duration::from_secs(timeout_seconds),
+        offline,
+    };
+    match runner::run(&root, &sandbox, &spec) {
+        Ok(outcome) => {
+            let redirected = outcome.isolation == Isolation::Redirected;
+            let mut human = Vec::new();
+            if redirected {
+                human.push(format!(
+                    "isolation: redirected (only the environment is isolated); {}",
+                    sandbox.reason()
+                ));
+            } else {
+                human.push(format!(
+                    "isolation: sandboxed via {}",
+                    sandbox.kind().as_str()
+                ));
+            }
+            if let Some(log) = &outcome.log {
+                human.push(format!("log: {}", log.display()));
+            }
+            human.extend(
+                outcome
+                    .stderr_tail
+                    .lines()
+                    .filter(|line| !line.is_empty())
+                    .map(|line| format!("stderr: {line}")),
+            );
+            human.extend(
+                outcome
+                    .stdout_tail
+                    .lines()
+                    .filter(|line| !line.is_empty())
+                    .map(|line| format!("stdout: {line}")),
+            );
+            if outcome.timed_out {
+                human.push(format!(
+                    "timed out after {timeout_seconds} seconds; the whole process tree was stopped"
+                ));
+            }
+            if outcome.cancelled {
+                human.push("interrupted; the whole process tree was stopped".to_owned());
+            }
+            if outcome.output_limit_exceeded {
+                human.push("output limit exceeded; the whole process tree was stopped".to_owned());
+            }
+            let exit = if outcome.timed_out || outcome.cancelled || outcome.output_limit_exceeded {
+                3
+            } else {
+                outcome.exit_code.unwrap_or(3)
+            };
+            Outcome {
+                exit,
+                json: json!({
+                    "command": "tool run",
+                    "ok": outcome.success,
+                    "tool": tool.name,
+                    "args": args,
+                    "exit_code": outcome.exit_code,
+                    "timed_out": outcome.timed_out,
+                    "cancelled": outcome.cancelled,
+                    "output_limit_exceeded": outcome.output_limit_exceeded,
+                    "stdout": outcome.stdout_tail,
+                    "stderr": outcome.stderr_tail,
+                    "duration_ms": outcome.duration_ms,
+                    "isolation": outcome.isolation,
+                    "sandboxed": outcome.isolation == Isolation::Sandboxed,
+                    "sandbox": sandbox.kind().as_str(),
+                    "sandbox_reason": sandbox.reason(),
+                    "log": outcome.log.as_ref().map(|path| path.display().to_string()),
+                }),
+                human,
+            }
+        }
+        Err(error) => error_outcome("tool run", error),
+    }
+}
+
+fn binary_name(tool: &str) -> &'static str {
+    match (tool, cfg!(windows)) {
+        ("uv", true) => "uv.exe",
+        ("uv", false) => "uv",
+        _ => "uv",
+    }
+}
+
+fn env_command(command: EnvCommand) -> Outcome {
+    match command {
+        EnvCommand::Install {
+            name,
+            lock,
+            python,
+            yes,
+        } => env_install(&name, &lock, &python, yes),
+        EnvCommand::List => env_list(),
+        EnvCommand::Remove { name } => env_remove(&name),
+    }
+}
+
+fn env_install(name: &str, lock: &Path, python_version: &str, yes: bool) -> Outcome {
+    let root = match Root::open() {
+        Ok(root) => root,
+        Err(error) => return error_outcome("env install", error),
+    };
+    let lock_text = match std::fs::read_to_string(lock) {
+        Ok(text) => text,
+        Err(error) => {
+            return error_outcome("env install", Error::io(lock.display(), error));
+        }
+    };
+    let mut hasher = <sha2::Sha256 as sha2::Digest>::new();
+    sha2::Digest::update(&mut hasher, lock_text.as_bytes());
+    let digest: String = sha2::Digest::finalize(hasher)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let details = vec![
+        format!("environment: {name} (engines/{name}/)"),
+        format!("python: {python_version} (managed, inside the root)"),
+        format!("lock: {} (sha256 {digest})", lock.display()),
+        "packages will be downloaded from the package index into the root; the user's python is never used"
+            .to_owned(),
+    ];
+    let consent = match confirm(yes, &details) {
+        Ok(consent) => consent,
+        Err(error) => return error_outcome("env install", error),
+    };
+    match python::install(&root, name, lock, python_version, consent) {
+        Ok(outcome) => {
+            let mut human = details;
+            human.push(format!(
+                "reinforce-kit env install: built {} with {} package(s) at {}",
+                outcome.name, outcome.packages, outcome.path
+            ));
+            match serde_json::to_value(&outcome) {
+                Ok(value) => data_outcome("env install", value, human),
+                Err(error) => error_outcome(
+                    "env install",
+                    Error::Environment(format!("cannot serialize the result: {error}")),
+                ),
+            }
+        }
+        Err(error) => error_outcome("env install", error),
+    }
+}
+
+fn env_list() -> Outcome {
+    let root = match Root::open() {
+        Ok(root) => root,
+        Err(error) => return error_outcome("env list", error),
+    };
+    let states = python::list(&root);
+    let mut human = Vec::new();
+    if states.is_empty() {
+        human.push("no engine environments are installed".to_owned());
+    }
+    for state in &states {
+        match &state.problem {
+            Some(problem) => human.push(format!("{}: damaged: {problem}", state.name)),
+            None => {
+                let python = if state.python_present {
+                    state.python.clone()
+                } else {
+                    format!("{} (missing interpreter)", state.python)
+                };
+                human.push(format!(
+                    "{}: python {python}, {} package(s), uv {}",
+                    state.name, state.packages, state.uv_version
+                ));
+            }
+        }
+    }
+    match serde_json::to_value(&states) {
+        Ok(value) => data_outcome("env list", json!({ "environments": value }), human),
+        Err(error) => error_outcome(
+            "env list",
+            Error::Environment(format!("cannot serialize the environments: {error}")),
+        ),
+    }
+}
+
+fn env_remove(name: &str) -> Outcome {
+    let root = match Root::open() {
+        Ok(root) => root,
+        Err(error) => return error_outcome("env remove", error),
+    };
+    match python::remove(&root, name) {
+        Ok(path) => data_outcome(
+            "env remove",
+            json!({ "name": name, "path": path.display().to_string() }),
+            vec![format!(
+                "reinforce-kit env remove: deleted {}",
+                path.display()
+            )],
+        ),
+        Err(error) => error_outcome("env remove", error),
+    }
+}
+
+/// Prints what a command is about to do and asks for confirmation. Without a
+/// terminal, `--yes` is the only way to proceed.
+fn confirm(yes: bool, details: &[String]) -> crate::Result<Consent> {
+    if yes {
+        return Ok(Consent::Granted);
+    }
+    let mut stderr = std::io::stderr();
+    for line in details {
+        let _ = writeln!(stderr, "{line}");
+    }
+    if !std::io::stdin().is_terminal() {
+        return Err(Error::Usage(
+            "confirmation required: standard input is not a terminal; pass --yes to proceed non-interactively"
+                .to_owned(),
+        ));
+    }
+    let _ = write!(stderr, "proceed? [y/N] ");
+    let _ = stderr.flush();
+    let mut answer = String::new();
+    std::io::stdin()
+        .read_line(&mut answer)
+        .map_err(|error| Error::Environment(format!("cannot read the confirmation: {error}")))?;
+    if answer.trim().eq_ignore_ascii_case("y") || answer.trim().eq_ignore_ascii_case("yes") {
+        Ok(Consent::Granted)
+    } else {
+        Ok(Consent::Refused)
+    }
+}
+
 fn doctor_command(facts: Option<PathBuf>) -> Outcome {
     let detected = match facts {
         Some(path) => doctor::read_facts(&path),
@@ -476,6 +1153,19 @@ fn doctor_lines(facts: &doctor::Facts, candidates: &[doctor::Candidate]) -> Vec<
             .unwrap_or_else(|| "unknown".to_owned())
     ));
     lines.push(format!("gpu: {}", gpu_label(&facts.gpu)));
+    match &facts.isolation {
+        None => lines.push("isolation: unknown (no root to probe)".to_owned()),
+        Some(isolation) => lines.push(format!(
+            "isolation: {} via {} ({})",
+            isolation.level.as_str(),
+            isolation.kind,
+            if isolation.measured {
+                "measured on this machine"
+            } else {
+                "platform default"
+            }
+        )),
+    }
     match &facts.root {
         None => lines.push("root: not configured".to_owned()),
         Some(root) => {

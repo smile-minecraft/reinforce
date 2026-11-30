@@ -21,6 +21,7 @@ use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::platform;
 use crate::root::{FilesystemReport, Root};
+use crate::sandbox::{Isolation, Sandbox};
 
 /// Candidate order is fixed and part of the output contract.
 pub const ENGINES: [&str; 6] = [
@@ -71,6 +72,18 @@ pub struct RootFacts {
     pub filesystem: Option<FilesystemReport>,
 }
 
+/// What the machine can guarantee for an offline run. `measured` is false when
+/// the platform has no sandbox at all, so a caller never mistakes a default for
+/// a verified result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IsolationFacts {
+    pub level: Isolation,
+    pub kind: String,
+    pub measured: bool,
+    pub reason: String,
+}
+
 /// The complete input of the engine decision. This is also the `--facts` file
 /// format; unknown fields are rejected so a typo cannot silently change a
 /// decision.
@@ -91,6 +104,8 @@ pub struct Facts {
     pub gpu: Gpu,
     #[serde(default)]
     pub root: Option<RootFacts>,
+    #[serde(default)]
+    pub isolation: Option<IsolationFacts>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -119,17 +134,45 @@ pub fn decide(facts: &Facts) -> Vec<Candidate> {
     let mineru = mineru_candidate(facts);
     let mut candidates = vec![text_layer_candidate(), mineru];
     for engine in &ENGINES[2..] {
-        candidates.push(Candidate {
-            engine: (*engine).to_owned(),
-            implemented: false,
-            tier: Tier::Possible,
-            reasons: vec![
-                "parsing is not implemented in this build of reinforce-kit yet".to_owned(),
-                "hardware requirements not verified".to_owned(),
-            ],
-        });
+        candidates.push(planned_candidate(engine, facts));
     }
     candidates
+}
+
+/// Engines whose requirements are not verified in this build. A root that
+/// cannot host engines makes them unavailable instead of merely possible, and
+/// that reason is the same one `mineru` reports.
+fn planned_candidate(engine: &str, facts: &Facts) -> Candidate {
+    let mut reasons =
+        vec!["parsing is not implemented in this build of reinforce-kit yet".to_owned()];
+    let mut blocked = false;
+    if let Some(root) = &facts.root {
+        if let Some(problem) = &root.problem {
+            blocked = true;
+            reasons.push(format!("the configured root is not usable: {problem}"));
+        }
+        if let Some(filesystem) = &root.filesystem {
+            if !filesystem.engines_usable {
+                blocked = true;
+                reasons.push(filesystem.note.clone().unwrap_or_else(|| {
+                    "engines and runtimes cannot live on the root filesystem".to_owned()
+                }));
+            }
+        }
+    }
+    if !blocked {
+        reasons.push("hardware requirements not verified".to_owned());
+    }
+    Candidate {
+        engine: engine.to_owned(),
+        implemented: false,
+        tier: if blocked {
+            Tier::Unavailable
+        } else {
+            Tier::Possible
+        },
+        reasons,
+    }
 }
 
 fn text_layer_candidate() -> Candidate {
@@ -269,6 +312,21 @@ pub fn detect() -> Result<Facts> {
         memory_bytes,
         gpu: detect_gpu(),
         root,
+        isolation: detect_isolation(),
+    })
+}
+
+/// Measures the sandbox on the configured root. No root means no place to run
+/// the probe, so the level stays unknown.
+fn detect_isolation() -> Option<IsolationFacts> {
+    let config = Config::load().ok()??;
+    let root = Root::open_at(&config.root, Some(config.root_id)).ok()?;
+    let sandbox = Sandbox::detect(&root);
+    Some(IsolationFacts {
+        level: sandbox.isolation(),
+        kind: sandbox.kind().as_str().to_owned(),
+        measured: sandbox.measured(),
+        reason: sandbox.reason().to_owned(),
     })
 }
 
@@ -382,6 +440,7 @@ mod tests {
             memory_bytes: memory,
             gpu: Gpu::default(),
             root: available.map(|bytes| root_facts(bytes, Some(usable_filesystem()))),
+            isolation: None,
         }
     }
 
@@ -486,7 +545,7 @@ mod tests {
             "{:?}",
             mineru.reasons
         );
-        assert_eq!(by_engine(&candidates, "docling").tier, Tier::Possible);
+        assert_eq!(by_engine(&candidates, "docling").tier, Tier::Unavailable);
     }
 
     #[test]
