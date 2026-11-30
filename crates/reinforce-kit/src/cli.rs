@@ -167,6 +167,84 @@ enum Command {
         #[arg(long)]
         allow_redirected: bool,
     },
+    /// Crop a rendered page image using a displayed-page bounding box.
+    Crop {
+        /// Unrotated page image, e.g. a render produced by a parsing engine.
+        #[arg(long)]
+        input: PathBuf,
+        /// Destination PNG.
+        #[arg(long)]
+        out: PathBuf,
+        /// 1-based physical page number recorded in the report.
+        #[arg(long)]
+        page: u32,
+        /// Four comma-separated coordinates in displayed page units or 0..=1.
+        #[arg(long)]
+        bbox: String,
+        /// Unrotated page size from the PDF MediaBox, as WxH.
+        #[arg(long)]
+        page_size: Option<String>,
+        /// PDF /Rotate value in degrees: 0, 90, 180 or 270.
+        #[arg(long, default_value_t = 0)]
+        rotate: u16,
+    },
+    /// Assemble cropped images into a labelled contact sheet.
+    Sheet {
+        /// Crop image to include; repeat the flag for more images.
+        #[arg(long, required = true)]
+        input: Vec<PathBuf>,
+        /// Destination PNG.
+        #[arg(long)]
+        out: PathBuf,
+        /// Number of cells per row.
+        #[arg(long, default_value_t = 3)]
+        columns: usize,
+        /// Cell width in pixels.
+        #[arg(long, default_value_t = 320)]
+        cell_width: u32,
+        /// Cell height in pixels.
+        #[arg(long, default_value_t = 240)]
+        cell_height: u32,
+        /// Padding around each cell in pixels.
+        #[arg(long, default_value_t = 8)]
+        padding: u32,
+    },
+    /// Build and core-validate an interactive_pins block from marker coordinates.
+    Pins {
+        /// JSON file holding a pin list, with pixel or normalised coordinates.
+        #[arg(long)]
+        markers: PathBuf,
+        /// Base page image.
+        #[arg(long)]
+        base_image: PathBuf,
+        /// Marker/overlay image; its pixel size must match the base.
+        #[arg(long)]
+        overlay_image: PathBuf,
+        /// UUIDv7 of the base image resource.
+        #[arg(long)]
+        base_id: String,
+        /// UUIDv7 of the overlay image resource.
+        #[arg(long)]
+        overlay_id: String,
+    },
+    /// Record content files and locked fields before a batch rewrite.
+    Snapshot {
+        /// Workspace directory.
+        #[arg(long)]
+        workspace: PathBuf,
+        /// Snapshot JSON file to write.
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Compare a workspace against a snapshot and fail on locked-field changes.
+    Compare {
+        /// Workspace directory.
+        #[arg(long)]
+        workspace: PathBuf,
+        /// Snapshot JSON file produced by `snapshot`.
+        #[arg(long)]
+        snapshot: PathBuf,
+    },
     /// Internal: read a PDF text layer and write one JSON report.
     #[command(hide = true, name = "internal-text-layer")]
     InternalTextLayer {
@@ -365,6 +443,56 @@ pub fn run() -> i32 {
             force,
             allow_redirected,
         ),
+        Command::Crop {
+            input,
+            out,
+            page,
+            bbox,
+            page_size,
+            rotate,
+        } => crate::cli_authoring::crop_command(
+            input,
+            out,
+            page,
+            &bbox,
+            page_size.as_deref(),
+            rotate,
+        ),
+        Command::Sheet {
+            input,
+            out,
+            columns,
+            cell_width,
+            cell_height,
+            padding,
+        } => crate::cli_authoring::sheet_command(
+            input,
+            out,
+            columns,
+            cell_width,
+            cell_height,
+            padding,
+        ),
+        Command::Pins {
+            markers,
+            base_image,
+            overlay_image,
+            base_id,
+            overlay_id,
+        } => crate::cli_authoring::pins_command(
+            markers,
+            base_image,
+            overlay_image,
+            &base_id,
+            &overlay_id,
+        ),
+        Command::Snapshot { workspace, out } => {
+            crate::cli_authoring::snapshot_command(&workspace, out)
+        }
+        Command::Compare {
+            workspace,
+            snapshot,
+        } => crate::cli_authoring::compare_command(&workspace, snapshot),
         Command::InternalTextLayer {
             input,
             output,
