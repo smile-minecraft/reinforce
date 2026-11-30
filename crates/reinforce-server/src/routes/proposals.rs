@@ -265,12 +265,17 @@ async fn submit(
     MaybeTokenPrincipal(token_principal): MaybeTokenPrincipal,
     JsonBody(request): JsonBody<SubmitBatch>,
 ) -> ApiResult<Json<Proposal>> {
-    let actor = if principal.policy.is_owner() {
-        Actor::Owner
-    } else {
-        Actor::Agent {
+    // A bearer token acts as its own named agent, so the stored provenance is
+    // `agent:<token name>` exactly like the MCP path. A browser session keeps
+    // the user-based name, and the owner keeps the owner actor.
+    let actor = match &token_principal {
+        Some(token) => Actor::Agent {
+            name: token.1.name.clone(),
+        },
+        None if principal.policy.is_owner() => Actor::Owner,
+        None => Actor::Agent {
             name: format!("user:{}", principal.user_id),
-        }
+        },
     };
     let submitter_id = principal.user_id.clone();
     let policy = principal.policy.clone();

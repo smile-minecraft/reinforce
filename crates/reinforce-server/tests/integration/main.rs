@@ -9,6 +9,7 @@ mod bundle_schema;
 mod export;
 mod import;
 mod mcp;
+mod mcp_tools;
 mod plugins;
 mod proposal_operations;
 mod rbac;

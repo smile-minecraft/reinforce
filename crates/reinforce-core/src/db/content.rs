@@ -1031,6 +1031,62 @@ pub fn list_edges_between_cards(
         .map_err(Error::from)
 }
 
+/// Whether any stored entity structurally references a resource: an anchor of
+/// it, an image block in a card or group stem, or an exam set's source PDF.
+/// Used by the content audit to find images that nothing links to.
+pub fn resource_is_referenced(connection: &Connection, resource_id: &ResourceId) -> Result<bool> {
+    let anchors: i64 = connection.query_row(
+        "SELECT COUNT(*) FROM anchors WHERE resource_id = ?1",
+        params![resource_id],
+        |row| row.get(0),
+    )?;
+    if anchors > 0 {
+        return Ok(true);
+    }
+    let exam_sets: i64 = connection.query_row(
+        "SELECT COUNT(*) FROM exam_sets WHERE source_resource_id = ?1",
+        params![resource_id],
+        |row| row.get(0),
+    )?;
+    if exam_sets > 0 {
+        return Ok(true);
+    }
+    for (table, columns) in [
+        ("knowledge_cards", &["blocks_json"][..]),
+        (
+            "question_cards",
+            &["stem_blocks_json", "explanation_blocks_json"][..],
+        ),
+        ("question_groups", &["shared_stem_blocks_json"][..]),
+    ] {
+        for column in columns {
+            let mut statement = connection.prepare(&format!("SELECT {column} FROM {table}"))?;
+            let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+            for row in rows {
+                let blocks: Vec<crate::content::ContentBlock> =
+                    serde_json::from_str(&row?).unwrap_or_default();
+                if blocks.iter().any(|block| match block {
+                    crate::content::ContentBlock::Image {
+                        resource_id: id, ..
+                    }
+                    | crate::content::ContentBlock::ImageOcclusion {
+                        resource_id: id, ..
+                    } => id == resource_id,
+                    crate::content::ContentBlock::InteractivePins {
+                        resource_id: id,
+                        overlay_resource_id,
+                        ..
+                    } => id == resource_id || overlay_resource_id.as_ref() == Some(resource_id),
+                    _ => false,
+                }) {
+                    return Ok(true);
+                }
+            }
+        }
+    }
+    Ok(false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

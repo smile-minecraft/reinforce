@@ -91,6 +91,46 @@ pub fn insert_upload_ticket(connection: &Connection, ticket: &UploadTicket) -> R
     Ok(())
 }
 
+/// Reads a ticket without consuming it, used to authorize a caller against the
+/// binding before the single-use row is deleted.
+pub fn peek_upload_ticket(
+    connection: &Connection,
+    ticket_hash: &str,
+    now: Timestamp,
+) -> Result<Option<UploadTicket>> {
+    connection
+        .query_row(
+            "SELECT ticket_hash, user_id, token_id, kind, title, mime, max_bytes,
+                    page_count, width, height, license, attribution_url,
+                    attribution_notice, sensitivity, export_policy, created_at, expires_at
+             FROM upload_tickets WHERE ticket_hash = ?1 AND expires_at > ?2",
+            params![ticket_hash, now],
+            |row| {
+                Ok(UploadTicket {
+                    ticket_hash: row.get(0)?,
+                    user_id: row.get(1)?,
+                    token_id: row.get(2)?,
+                    kind: row.get(3)?,
+                    title: row.get(4)?,
+                    mime: row.get(5)?,
+                    max_bytes: row.get(6)?,
+                    page_count: row.get(7)?,
+                    width: row.get(8)?,
+                    height: row.get(9)?,
+                    license: row.get(10)?,
+                    attribution_url: row.get(11)?,
+                    attribution_notice: row.get(12)?,
+                    sensitivity: row.get(13)?,
+                    export_policy: row.get(14)?,
+                    created_at: row.get(15)?,
+                    expires_at: row.get(16)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(Error::from)
+}
+
 /// Deletes the ticket and returns it, or `None` when it never existed, was
 /// already consumed, or has expired. The delete is the atomic consume step:
 /// exactly one concurrent caller can ever observe a row.

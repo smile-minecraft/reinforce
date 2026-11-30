@@ -13,6 +13,7 @@ pub mod plugins;
 pub mod routes;
 pub mod state;
 pub mod sync_content;
+pub mod upload;
 
 use axum::Router;
 use clap::Parser;
