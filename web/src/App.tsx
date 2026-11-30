@@ -24,6 +24,9 @@ const AgentsPage = lazy(() =>
   import('./pages/AgentsPage').then((m) => ({ default: m.AgentsPage })),
 )
 const LoginPage = lazy(() => import('./pages/LoginPage').then((m) => ({ default: m.LoginPage })))
+const OAuthConsentPage = lazy(() =>
+  import('./pages/OAuthConsentPage').then((m) => ({ default: m.OAuthConsentPage })),
+)
 const TriageListPage = lazy(() =>
   import('./pages/TriageListPage').then((m) => ({ default: m.TriageListPage })),
 )
@@ -61,6 +64,7 @@ export function App() {
           <WorkspaceProvider>
             <Suspense fallback={<PageFallback />}>
               <Routes>
+                <Route path="oauth/consent" element={<OAuthConsentPage />} />
                 <Route element={<AppShell />}>
                   <Route index element={<ReadingHomePage />} />
                   <Route path="notes/:id" element={<NotePage />} />
