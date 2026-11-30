@@ -114,6 +114,8 @@ pub struct SyncReport {
     pub status: String,
     pub unchanged: usize,
     pub uploaded: usize,
+    /// Changes that were planned but not sent in this run.
+    pub unsent: usize,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub changes: Vec<Change>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -177,7 +179,7 @@ impl SyncReport {
             )),
             "skipped" => lines.push(format!(
                 "reinforce-kit: {} change(s) were not sent; see the notes",
-                self.changes.len()
+                self.unsent
             )),
             _ => lines.push(format!(
                 "reinforce-kit: already in sync with {} ({} entity(s))",
@@ -319,6 +321,7 @@ pub fn sync(
         status: "up-to-date".to_owned(),
         unchanged: 0,
         uploaded: 0,
+        unsent: 0,
         changes: Vec::new(),
         remote_changes: Vec::new(),
         conflicts: Vec::new(),
@@ -364,6 +367,31 @@ pub fn sync(
     state.put_server(&server_origin, server.clone());
     state.save()?;
 
+    // A change counts as sent when it travelled in a proposal or its blob was
+    // uploaded; everything else was left out (for example a subject-less
+    // batch). Uploaded images are not "unsent" just because they never enter a
+    // proposal.
+    let sent_names: BTreeSet<&str> = report
+        .batches
+        .iter()
+        .flat_map(|batch| batch.entities.iter().map(String::as_str))
+        .collect();
+    report.unsent = if mode == Mode::Status {
+        report.changes.len()
+    } else {
+        plan.items
+            .iter()
+            .filter(|item| matches!(item.verdict, Verdict::New | Verdict::Update))
+            .filter(|item| !sent_names.contains(item.local.name.as_str()))
+            .filter(|item| {
+                !item
+                    .local
+                    .resource
+                    .as_ref()
+                    .is_some_and(|resource| resource.upload)
+            })
+            .count()
+    };
     report.pending = collect_pending_proposals(&server);
     report.rejected = collect_rejected(&server);
     report.proposals = collect_active(&server);
@@ -385,14 +413,12 @@ pub fn sync(
         "waiting".to_owned()
     } else if has_pending {
         "pending".to_owned()
-    } else if !report.changes.is_empty() {
-        if mode == Mode::Push {
-            "skipped".to_owned()
-        } else {
-            "changes".to_owned()
-        }
+    } else if mode == Mode::Push && report.unsent > 0 {
+        "skipped".to_owned()
     } else if mode == Mode::Push && (!report.batches.is_empty() || report.uploaded > 0) {
         "done".to_owned()
+    } else if mode == Mode::Status && !report.changes.is_empty() {
+        "changes".to_owned()
     } else {
         "up-to-date".to_owned()
     };
@@ -423,6 +449,7 @@ pub fn pull_status(
         status: "up-to-date".to_owned(),
         unchanged: 0,
         uploaded: 0,
+        unsent: 0,
         changes: Vec::new(),
         remote_changes: Vec::new(),
         conflicts: Vec::new(),
@@ -1739,17 +1766,11 @@ fn build_batches(
         } else {
             for group in dependency_order(&send, &nodes, component)? {
                 let bytes = encoded_len_of(&send, &group);
-                if bytes > MAX_BATCH_BYTES {
-                    return Err(Error::Environment(format!(
-                        "{} are mutually dependent and together need {bytes} bytes, above the {} byte request limit",
-                        group
-                            .iter()
-                            .map(|index| send[*index].local.name.clone())
-                            .collect::<Vec<_>>()
-                            .join(", "),
-                        MAX_BATCH_BYTES
-                    )));
-                }
+                let names: Vec<String> = group
+                    .iter()
+                    .map(|index| send[*index].local.name.clone())
+                    .collect();
+                check_group_limit(&names, bytes, MAX_BATCH_BYTES)?;
                 units.push(Unit {
                     ops: group,
                     bytes,
@@ -1806,11 +1827,48 @@ fn build_batches(
             packed.clear();
             break;
         }
-        let mut merged = false;
-        for candidate in 0..packed.len() {
-            if candidate == index {
-                continue;
+        // Never merge into a batch that comes before a dependency of this one:
+        // the merged batch would reference a later batch and both would wait
+        // forever. Prefer the batch holding the last dependency, then any
+        // later batch (the merged batch may wait, but the earlier dependency
+        // batches can still be approved).
+        let node_batch: BTreeMap<String, usize> = {
+            let mut map = BTreeMap::new();
+            for (batch_index, ops) in packed.iter().enumerate() {
+                for op in ops {
+                    map.insert(node_of(send[*op]), batch_index);
+                }
             }
+            map
+        };
+        let own: BTreeSet<usize> = packed[index].iter().copied().collect();
+        let mut last_dependency: Option<usize> = None;
+        for op in &packed[index] {
+            let mut refs = BTreeSet::new();
+            collect_references(&send[*op].local.data, &nodes, &mut refs);
+            for target in refs {
+                if own.contains(&target) {
+                    continue;
+                }
+                if let Some(batch) = node_batch.get(&node_of(send[target])) {
+                    last_dependency =
+                        Some(last_dependency.map_or(*batch, |known| known.max(*batch)));
+                }
+            }
+        }
+        let candidates: Vec<usize> = match last_dependency {
+            Some(last) => (last..packed.len())
+                .filter(|candidate| *candidate != index)
+                .collect(),
+            // No dependency: appending to the last proposal keeps the earlier
+            // ones untouched.
+            None => (0..packed.len())
+                .filter(|candidate| *candidate != index)
+                .rev()
+                .collect(),
+        };
+        let mut merged = false;
+        for candidate in candidates {
             let mut combined = packed[candidate].clone();
             combined.extend(packed[index].iter().copied());
             if encoded_len_of(&send, &combined) <= MAX_BATCH_BYTES {
@@ -1927,6 +1985,18 @@ fn build_batches(
         });
     }
     Ok(batches)
+}
+
+/// Rejects a group that cannot be sent even as one request: the members refer
+/// to each other, so splitting them would break the references.
+fn check_group_limit(names: &[String], bytes: usize, limit: usize) -> Result<()> {
+    if bytes <= limit {
+        return Ok(());
+    }
+    Err(Error::Environment(format!(
+        "{} are mutually dependent and together need {bytes} bytes, above the {limit} byte request limit",
+        names.join(", ")
+    )))
 }
 
 /// Splits a component larger than one request into strongly connected groups
@@ -2659,6 +2729,27 @@ mod tests {
         assert_eq!(normalized["source_resource_id"], "$r_abc");
         assert_eq!(normalized["resource_ids"][0], "$r_abc");
         assert_eq!(normalized["blocks"][0]["alt"], "a");
+    }
+
+    #[test]
+    fn a_cycle_above_the_request_limit_is_rejected_with_its_names() {
+        let names = vec!["card/a".to_owned(), "card/b".to_owned()];
+        let error = check_group_limit(&names, 500, 100).expect_err("must be rejected");
+        let message = error.to_string();
+        assert!(message.contains("mutually dependent"), "{message}");
+        assert!(message.contains("card/a, card/b"), "{message}");
+        assert!(message.contains("500 bytes"), "{message}");
+        assert!(message.contains("100 byte request limit"), "{message}");
+        assert!(check_group_limit(&names, 100, 100).is_ok());
+    }
+
+    #[test]
+    fn a_reference_cycle_is_one_strongly_connected_group() {
+        // 0 <-> 1, 1 -> 2, 2 independent.
+        let adjacency = vec![vec![1], vec![0, 2], vec![]];
+        let mut groups = strongly_connected(3, &adjacency);
+        groups.sort();
+        assert_eq!(groups, vec![vec![0, 1], vec![2]]);
     }
 
     #[test]

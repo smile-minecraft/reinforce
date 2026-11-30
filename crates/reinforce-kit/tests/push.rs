@@ -985,14 +985,15 @@ async fn a_direct_publish_token_publishes_without_review() {
         "\"Membrane basics\"",
         "\"Published edit\"",
     );
-    let edited = server.push(&workspace);
-    assert_eq!(edited.status.code(), Some(0), "edited push: {edited:?}");
-    let edited = push_json(&edited);
-    let batches = edited["batches"].as_array().expect("batches");
-    assert_eq!(batches.len(), 1, "one update: {edited}");
-    assert_eq!(batches[0]["operations"], 1);
-    assert_eq!(batches[0]["status"], "approved");
-    assert_eq!(push_json(&server.status(&workspace))["unchanged"], 20);
+    // The run that publishes the edit is `done`, in JSON and for a human: the
+    // change was sent, not skipped.
+    let human = server.kit(&workspace, &["push", ".", "--server", &server.origin]);
+    assert_eq!(human.status.code(), Some(0), "edited push: {human:?}");
+    let stderr = String::from_utf8_lossy(&human.stderr);
+    assert!(stderr.contains("pushed 1 change(s)"), "{stderr}");
+    assert!(!stderr.contains("were not sent"), "{stderr}");
+    let status = push_json(&server.status(&workspace));
+    assert_eq!(status["unchanged"], 20, "{status}");
 
     let again = server.push(&workspace);
     assert!(
@@ -1221,7 +1222,10 @@ async fn edges_rely_on_the_baseline_and_are_never_silently_reported_as_synced() 
     let human = server.kit(&workspace, &["push", ".", "--server", &server.origin]);
     let stderr = String::from_utf8_lossy(&human.stderr);
     assert!(!stderr.contains("already in sync"), "{stderr}");
-    assert!(stderr.contains("were not sent"), "{stderr}");
+    assert!(
+        stderr.contains("6 change(s) were not sent"),
+        "the two re-uploaded images are not counted as unsent: {stderr}"
+    );
     let notes = json["notes"].to_string();
     for edge in ["edge/figures-confusable", "edge/q1-tests-basics"] {
         assert!(notes.contains(edge), "the skipped edge is named: {json}");
@@ -1434,6 +1438,122 @@ async fn a_group_above_the_request_limit_is_sent_in_dependency_order() {
     );
     assert_eq!(json["status"], "up-to-date", "{json}");
     assert_eq!(json["unchanged"], 281, "{json}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_oversized_connected_group_converges_without_a_deadlock() {
+    let server = Harness::start(true).await;
+    let directory = tempdir("push-oversized-group");
+    let workspace = directory.path().join("ws");
+    init_workspace(&workspace, "physiology");
+    for relative in [
+        "assets",
+        "content/resources",
+        "content/anchors",
+        "content/cards",
+        "content/exam_sets",
+        "content/groups",
+        "content/questions",
+        "content/notes",
+        "content/edges",
+    ] {
+        fs::create_dir_all(workspace.join(relative)).expect("directory");
+    }
+    let image = image::RgbaImage::from_pixel(2, 2, image::Rgba([4, 5, 6, 255]));
+    image.save(workspace.join("assets/fig.png")).expect("png");
+    fs::write(
+        workspace.join("content/resources/fig.toml"),
+        "kind = \"image\"\nfile = \"assets/fig.png\"\ntitle = \"Figure\"\n",
+    )
+    .expect("resource");
+    fs::write(
+        workspace.join("content/anchors/a.toml"),
+        "resource_id = \"$resource/fig\"\nanchor_kind = \"rect\"\nrect = { x = 0.0, y = 0.0, w = 1.0, h = 1.0 }\n",
+    )
+    .expect("anchor");
+    let body = "z".repeat(8500);
+    for index in 0..250 {
+        fs::write(
+            workspace.join(format!("content/cards/c{index}.toml")),
+            format!(
+                "title = \"c{index}\"\ntopics = []\nanchor_ids = [\"$anchor/a\"]\nstatus = \"published\"\n\n[[blocks]]\ntype = \"markdown\"\ntext = \"{body}\"\n"
+            ),
+        )
+        .expect("card");
+    }
+    fs::write(
+        workspace.join("content/exam_sets/s.toml"),
+        "title = \"S\"\nsource_kind = \"original\"\n",
+    )
+    .expect("exam set");
+    fs::write(
+        workspace.join("content/groups/g.toml"),
+        "exam_set_id = \"$exam_set/s\"\ntitle = \"G\"\n\n[[shared_stem_blocks]]\ntype = \"markdown\"\ntext = \"shared\"\n",
+    )
+    .expect("group");
+    for index in 0..3 {
+        let image_block = if index == 0 {
+            "\n[[stem_blocks]]\ntype = \"image\"\nresource_id = \"$resource/fig\"\nalt = \"fig\"\n"
+        } else {
+            ""
+        };
+        fs::write(
+            workspace.join(format!("content/questions/q{index}.toml")),
+            format!(
+                "exam_set_id = \"$exam_set/s\"\nquestion_group_id = \"$group/g\"\nquestion_no = {}\nquestion_type = \"short_answer\"\ngrading_mode = \"any_accepted\"\nanswer = [\"x\"]\nanswer_source_kind = \"original_authored\"\nanswer_basis = \"authored\"\nstatus = \"published\"\n\n[[stem_blocks]]\ntype = \"markdown\"\ntext = \"question {index}\"\n{image_block}",
+                index + 1
+            ),
+        )
+        .expect("question");
+    }
+    let mut note = String::from("title = \"N\"\nstatus = \"published\"\n");
+    for index in 0..5 {
+        note.push_str(&format!(
+            "\n[[outline]]\ntype = \"card_ref\"\ncard_id = \"$card/c{index}\"\n"
+        ));
+    }
+    fs::write(workspace.join("content/notes/n.toml"), note).expect("note");
+    fs::write(
+        workspace.join("content/edges/e0.toml"),
+        "edge_type = \"tests\"\n\n[from]\nkind = \"question\"\nid = \"$question/q0\"\n\n[to]\nkind = \"card\"\nid = \"$card/c0\"\n",
+    )
+    .expect("edge");
+    fs::write(
+        workspace.join("content/edges/e1.toml"),
+        "edge_type = \"prerequisite\"\n\n[from]\nkind = \"card\"\nid = \"$card/c0\"\n\n[to]\nkind = \"card\"\nid = \"$card/c1\"\n",
+    )
+    .expect("edge");
+    fs::write(
+        workspace.join("content/edges/e2.toml"),
+        "edge_type = \"confusable_with\"\n\n[from]\nkind = \"card\"\nid = \"$card/c2\"\n\n[to]\nkind = \"question\"\nid = \"$question/q1\"\n",
+    )
+    .expect("edge");
+
+    // The group is larger than one request; every round must make progress
+    // until everything is published.
+    let mut rounds = 0;
+    loop {
+        let output = server.push(&workspace);
+        assert_eq!(output.status.code(), Some(0), "round {rounds}: {output:?}");
+        let json = push_json(&output);
+        if json["status"] == "up-to-date" {
+            assert_eq!(json["unchanged"], 261, "{json}");
+            break;
+        }
+        let batches = json["batches"].as_array().cloned().unwrap_or_default();
+        assert!(
+            !batches.is_empty(),
+            "round {rounds} sent nothing and is not up to date: {json}"
+        );
+        for batch in batches {
+            server
+                .approve(batch["proposal"].as_str().expect("id"))
+                .await;
+        }
+        rounds += 1;
+        assert!(rounds < 15, "did not converge after {rounds} rounds");
+    }
+    assert!(rounds >= 1);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
