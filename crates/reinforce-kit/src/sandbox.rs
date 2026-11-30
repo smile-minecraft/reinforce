@@ -73,7 +73,11 @@ impl SandboxKind {
 #[derive(Debug, Clone)]
 enum Plan {
     None,
+    /// Only macOS has `sandbox-exec`; the variant exists only there so an
+    /// unused plan can never be constructed elsewhere.
+    #[cfg(target_os = "macos")]
     SandboxExec(String),
+    #[cfg(target_os = "linux")]
     Bubblewrap(PathBuf),
 }
 
@@ -84,7 +88,9 @@ pub struct Sandbox {
     isolation: Isolation,
     reason: String,
     checked: bool,
-    /// The root the sandbox is bound to; bwrap mounts this path read-write.
+    /// The root the sandbox is bound to; only bwrap needs it to mount the
+    /// path read-write, so the other platforms keep it for construction symmetry.
+    #[allow(dead_code)]
     root: PathBuf,
 }
 
@@ -121,6 +127,9 @@ impl Sandbox {
     /// `internal-sandbox-probe`; the CLI is that program at runtime.
     pub fn detect_with(root: &Root, probe_program: &Path) -> Self {
         let (kind, path, mut reason) = candidate();
+        // The bubblewrap path is only used on Linux.
+        #[cfg(not(target_os = "linux"))]
+        let _ = path;
         if kind == SandboxKind::None {
             return Self {
                 plan: Plan::None,
@@ -131,24 +140,14 @@ impl Sandbox {
             };
         }
         let plan = match kind {
-            SandboxKind::SandboxExec => {
-                #[cfg(target_os = "macos")]
-                {
-                    Plan::SandboxExec(profile(root))
-                }
-                // Only macOS can report this kind; the arm keeps the match
-                // exhaustive on every platform.
-                #[cfg(not(target_os = "macos"))]
-                {
-                    let _ = root;
-                    Plan::None
-                }
-            }
+            #[cfg(target_os = "macos")]
+            SandboxKind::SandboxExec => Plan::SandboxExec(profile(root)),
+            #[cfg(target_os = "linux")]
             SandboxKind::Bubblewrap => match path {
                 Some(path) => Plan::Bubblewrap(path),
                 None => Plan::None,
             },
-            SandboxKind::None => Plan::None,
+            _ => Plan::None,
         };
         if let Some(cached) = read_cache(root, kind) {
             return Self {
@@ -197,7 +196,9 @@ impl Sandbox {
     pub fn kind(&self) -> SandboxKind {
         match self.plan {
             Plan::None => SandboxKind::None,
+            #[cfg(target_os = "macos")]
             Plan::SandboxExec(_) => SandboxKind::SandboxExec,
+            #[cfg(target_os = "linux")]
             Plan::Bubblewrap(_) => SandboxKind::Bubblewrap,
         }
     }
@@ -237,6 +238,7 @@ impl Sandbox {
     pub fn command(&self, program: &Path, args: &[String]) -> (PathBuf, Vec<String>) {
         match &self.plan {
             Plan::None => (program.to_path_buf(), args.to_vec()),
+            #[cfg(target_os = "macos")]
             Plan::SandboxExec(profile) => {
                 let mut wrapped = vec![
                     "-p".to_owned(),
@@ -247,6 +249,7 @@ impl Sandbox {
                 wrapped.extend(args.iter().cloned());
                 (PathBuf::from("/usr/bin/sandbox-exec"), wrapped)
             }
+            #[cfg(target_os = "linux")]
             Plan::Bubblewrap(bwrap) => {
                 let mut wrapped = vec![
                     "--ro-bind".to_owned(),

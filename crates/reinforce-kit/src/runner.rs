@@ -262,6 +262,9 @@ struct ChildTree {
     inner: std::process::Child,
     #[cfg(windows)]
     inner: Box<dyn process_wrap::std::ChildWrapper>,
+    /// Unix signals the process group by this id; Windows terminates the job
+    /// instead, so the field is only read there.
+    #[allow(dead_code)]
     pid: u32,
 }
 
