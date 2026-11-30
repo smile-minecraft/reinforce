@@ -16,6 +16,7 @@ pub mod settings;
 pub mod study;
 pub mod subject_groups;
 pub mod sync;
+pub mod uploads;
 
 pub struct Database {
     connection: Connection,

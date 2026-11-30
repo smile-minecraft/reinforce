@@ -1,4 +1,4 @@
-pub const SCHEMA_VERSION: u32 = 6;
+pub const SCHEMA_VERSION: u32 = 7;
 
 pub const SCHEMA: &str = r#"
 -- Content Store: shared, source-grounded entities.
@@ -199,6 +199,34 @@ CREATE TABLE IF NOT EXISTS resource_uploads (
 );
 
 CREATE INDEX IF NOT EXISTS resource_uploads_user ON resource_uploads (user_id);
+
+-- One-time upload tickets behind `resource_upload_begin`. The plaintext secret
+-- lives only in the returned URL; the row keeps its SHA-256 hash, the token and
+-- account it is bound to, the declared metadata and the enforced limits. A row
+-- is deleted atomically when an upload starts, so a replayed URL cannot store a
+-- second file, and `expires_at` bounds how long an unused URL stays valid.
+CREATE TABLE IF NOT EXISTS upload_tickets (
+    ticket_hash TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    token_id TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('pdf','image','audio','video','transcript','web')),
+    title TEXT NOT NULL,
+    mime TEXT NOT NULL,
+    max_bytes INTEGER NOT NULL CHECK (max_bytes > 0),
+    page_count INTEGER CHECK (page_count IS NULL OR page_count >= 0),
+    width INTEGER CHECK (width IS NULL OR width > 0),
+    height INTEGER CHECK (height IS NULL OR height > 0),
+    license TEXT,
+    attribution_url TEXT,
+    attribution_notice TEXT,
+    sensitivity TEXT NOT NULL CHECK (sensitivity IN ('normal','restricted')),
+    export_policy TEXT NOT NULL CHECK (export_policy IN ('allow','redact','owner_only')),
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS upload_tickets_user ON upload_tickets (user_id);
+CREATE INDEX IF NOT EXISTS upload_tickets_expiry ON upload_tickets (expires_at);
 
 -- Study Store: per-user, append-only and deterministically derivable.
 CREATE TABLE IF NOT EXISTS users (

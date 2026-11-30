@@ -191,6 +191,58 @@ impl AccessPolicy {
         }
     }
 
+    /// Whether the caller may see an exam set. A learner only sees a set that
+    /// already holds at least one readable question; a contributor or reviewer
+    /// on the subject sees every set of that subject.
+    pub fn can_view_exam_set_with_db(
+        &self,
+        connection: &Connection,
+        set: &crate::content::ExamSet,
+    ) -> Result<bool> {
+        if !self.can_read_subject(&set.subject) {
+            return Ok(false);
+        }
+        if self.effective_role_for_subject(&set.subject) >= Role::Contributor {
+            return Ok(true);
+        }
+        let mut statement = connection
+            .prepare("SELECT subject, status FROM question_cards WHERE exam_set_id = ?1")?;
+        let rows = statement.query_map(params![set.id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, CardStatus>(1)?))
+        })?;
+        for row in rows {
+            let (subject, status) = row?;
+            if self.can_read_card_status(&subject, status) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Whether the caller may see a question group: the owner always can, and
+    /// everyone else needs at least one readable question inside the group.
+    pub fn can_view_question_group_with_db(
+        &self,
+        connection: &Connection,
+        id: &QuestionGroupId,
+    ) -> Result<bool> {
+        if self.is_owner() {
+            return Ok(true);
+        }
+        let mut statement = connection
+            .prepare("SELECT subject, status FROM question_cards WHERE question_group_id = ?1")?;
+        let rows = statement.query_map(params![id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, CardStatus>(1)?))
+        })?;
+        for row in rows {
+            let (subject, status) = row?;
+            if self.can_read_card_status(&subject, status) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// Whether the caller has read access to every subject without filtering
     /// (true for `base_role >= Member` when not narrowed by a token group cap).
     pub fn has_unrestricted_subject_read(&self) -> bool {
