@@ -410,7 +410,7 @@ fn the_sandbox_blocks_writes_outside_the_root_and_all_network_access() {
 fn slow_script() -> Vec<u8> {
     br#"#!/bin/sh
 printf x > "$HOME/ready"
-sleep 30
+sleep 8
 "#
     .to_vec()
 }
@@ -431,7 +431,7 @@ fn slow_args(root: &Root) -> Vec<String> {
         let script = root.path.join("home").join("slow.bat");
         fs::write(
             &script,
-            "@echo off\r\necho x > \"%HOME%\\ready\"\r\nping -n 30 127.0.0.1 >nul\r\n",
+            "@echo off\r\necho x > \"%HOME%\\ready\"\r\nping -n 9 127.0.0.1 >nul\r\n",
         )
         .expect("write slow script");
         vec!["/C".to_owned(), script.display().to_string()]
@@ -480,8 +480,19 @@ fn a_running_tool_holds_a_shared_lock_against_gc() {
         "{json}"
     );
 
-    let _ = child.kill();
-    let _ = child.wait();
+    // Let the tool finish on its own: the lock must be released then, even
+    // while another process is waiting to delete.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        if child.try_wait().expect("wait for the tool").is_some() {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the fake tool did not exit in time"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
 
     let allowed = support::run_kit(&config, directory.path(), &["gc", "--yes", "--json"]);
     assert_eq!(allowed.status.code(), Some(0), "{allowed:?}");
