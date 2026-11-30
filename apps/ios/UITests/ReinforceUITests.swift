@@ -25,50 +25,37 @@ final class ReinforceUITests: XCTestCase {
         add(attachment)
     }
 
-    private func ensureSidebarVisibleIfPad(_ app: XCUIApplication) {
-        guard isPad else { return }
-        if !app.buttons["sidebar-study"].exists && !app.staticTexts["刷題室"].exists {
-            let toggle = app.navigationBars.buttons.element(boundBy: 0)
-            if toggle.exists {
+    private func openLeftSidebar(_ app: XCUIApplication) {
+        let studyRow = app.descendants(matching: .any)["sidebar-study"].firstMatch
+        if studyRow.exists { return }
+        if isPad {
+            let toggle = app.buttons["workspace-toggle-left"].firstMatch
+            if toggle.waitForExistence(timeout: 5) {
                 toggle.tap()
             }
+        } else {
+            // Compact width keeps the left column in a drawer.
+            let open = app.buttons["workspace-open-sidebar"].firstMatch
+            XCTAssertTrue(open.waitForExistence(timeout: 5))
+            open.tap()
         }
+        XCTAssertTrue(studyRow.waitForExistence(timeout: 6), "Left column did not appear")
     }
 
     private func openStudyTab(_ app: XCUIApplication) {
-        if isPad {
-            ensureSidebarVisibleIfPad(app)
-            let sidebarItem = app.descendants(matching: .any)["sidebar-study"].firstMatch
-            if sidebarItem.waitForExistence(timeout: 5) {
-                sidebarItem.tap()
-                return
-            }
-            let fallback = app.staticTexts["刷題室"].firstMatch
-            XCTAssertTrue(fallback.waitForExistence(timeout: 5))
-            fallback.tap()
-        } else {
-            let tab = app.tabBars.buttons["刷題室"]
-            XCTAssertTrue(tab.waitForExistence(timeout: 5))
-            tab.tap()
-        }
+        openLeftSidebar(app)
+        let item = app.descendants(matching: .any)["sidebar-study"].firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 5))
+        item.tap()
+        XCTAssertTrue(app.buttons["study-mode-daily_due"].firstMatch.waitForExistence(timeout: 6))
     }
 
     private func openPracticalTab(_ app: XCUIApplication) {
-        if isPad {
-            ensureSidebarVisibleIfPad(app)
-            let sidebarItem = app.descendants(matching: .any)["sidebar-practical"].firstMatch
-            if sidebarItem.waitForExistence(timeout: 5) {
-                sidebarItem.tap()
-                return
-            }
-            let fallback = app.staticTexts["實務跑考"].firstMatch
-            XCTAssertTrue(fallback.waitForExistence(timeout: 5))
-            fallback.tap()
-        } else {
-            let tab = app.tabBars.buttons["實務跑考"]
-            XCTAssertTrue(tab.waitForExistence(timeout: 5))
-            tab.tap()
-        }
+        openLeftSidebar(app)
+        let item = app.descendants(matching: .any)["sidebar-practical"].firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 5))
+        item.tap()
+        XCTAssertTrue(app.buttons["study-start-session-button"].firstMatch.waitForExistence(timeout: 6))
     }
 
     private func waitForImageLoaded(_ app: XCUIApplication, id: String, timeout: TimeInterval = 12) {
@@ -100,15 +87,14 @@ final class ReinforceUITests: XCTestCase {
         ]
         app.launch()
 
-        if isPad {
-            XCTAssertTrue(app.descendants(matching: .any)["ipad-sidebar"].firstMatch.waitForExistence(timeout: 6))
-        }
+        XCTAssertTrue(app.descendants(matching: .any)["workspace-tabs"].firstMatch.waitForExistence(timeout: 6))
 
         // 1. Import fixtures/demo
         tapButton(app, id: "empty-import-button", timeout: 8)
         XCTAssertTrue(app.descendants(matching: .any)["import-success-banner"].firstMatch.waitForExistence(timeout: 8))
 
         // 2. Open the note "相位變化入門" in Reading Room
+        openLeftSidebar(app)
         tapButton(app, id: "note-row-相位變化入門", timeout: 8)
 
         // Verify transcluded cards, interactive pins base diagram loaded, & overlay toggle
@@ -166,11 +152,14 @@ final class ReinforceUITests: XCTestCase {
                 }
             }
 
-            if app.buttons["quiz-submit-button"].firstMatch.exists && app.buttons["quiz-submit-button"].firstMatch.isEnabled {
-                tapButton(app, id: "quiz-submit-button")
+            let submitButton = app.buttons["quiz-submit-button"].firstMatch
+            if submitButton.waitForExistence(timeout: 3), submitButton.isEnabled {
+                submitButton.tap()
             }
             XCTAssertTrue(app.descendants(matching: .any)["quiz-feedback-banner"].firstMatch.waitForExistence(timeout: 6))
             tapButton(app, id: "quiz-next-button")
+            // Let the next question render before the loop picks its answer surface.
+            Thread.sleep(forTimeInterval: 1.0)
         }
 
         // Verify score summary
@@ -240,16 +229,21 @@ final class ReinforceUITests: XCTestCase {
             if app.textFields["quiz-text-answer-field"].firstMatch.waitForExistence(timeout: 3) {
                 let textField = app.textFields["quiz-text-answer-field"].firstMatch
                 textField.tap()
-                textField.typeText("triple point\n")
+                // Submitting from the footer keeps the assertion focus-free: the field
+                // disables itself once the answer is graded.
+                textField.typeText("triple point")
             } else {
                 XCTAssertTrue(canvas.waitForExistence(timeout: 4))
                 canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: 0.30)).tap()
             }
-            if app.buttons["quiz-submit-button"].firstMatch.exists && app.buttons["quiz-submit-button"].firstMatch.isEnabled {
-                tapButton(app, id: "quiz-submit-button")
+            let submitButton = app.buttons["quiz-submit-button"].firstMatch
+            if submitButton.waitForExistence(timeout: 3), submitButton.isEnabled {
+                submitButton.tap()
             }
             XCTAssertTrue(app.descendants(matching: .any)["quiz-feedback-banner"].firstMatch.waitForExistence(timeout: 6))
             tapButton(app, id: "quiz-next-button")
+            // Let the next question render before the loop picks its answer surface.
+            Thread.sleep(forTimeInterval: 1.0)
         }
 
         XCTAssertTrue(app.staticTexts["quiz-summary-score"].firstMatch.waitForExistence(timeout: 8))
@@ -269,24 +263,16 @@ final class ReinforceUITests: XCTestCase {
         tapButton(app, id: "empty-import-button", timeout: 8)
         XCTAssertTrue(app.descendants(matching: .any)["import-success-banner"].firstMatch.waitForExistence(timeout: 8))
 
-        // 2. Open Server & Sync sheet and verify inputs
-        if isPad {
-            ensureSidebarVisibleIfPad(app)
-            let sidebarSync = app.buttons["sidebar-sync-button"].firstMatch
-            if sidebarSync.waitForExistence(timeout: 5) {
-                sidebarSync.tap()
-            } else {
-                tapButton(app, id: "toolbar-sync-button", timeout: 6)
-            }
-        } else {
-            tapButton(app, id: "toolbar-sync-button", timeout: 6)
-        }
+        // 2. Open Server & Sync sheet from the left column and verify inputs
+        openLeftSidebar(app)
+        tapButton(app, id: "sidebar-sync-button", timeout: 6)
         XCTAssertTrue(app.textFields["sync-server-url-field"].firstMatch.waitForExistence(timeout: 6))
         XCTAssertTrue(app.buttons["sync-sign-in-button"].firstMatch.exists)
         attachScreenshot("server-sync-sheet")
         tapButton(app, id: "sync-sheet-done-button")
 
         // 3. Open note and verify PDF Export sheet shows all three presets
+        openLeftSidebar(app)
         tapButton(app, id: "note-row-相位變化入門", timeout: 8)
         tapButton(app, id: "note-export-pdf-button", timeout: 6)
         XCTAssertTrue(app.buttons["export-preset-standard"].firstMatch.waitForExistence(timeout: 6))

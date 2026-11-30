@@ -182,15 +182,48 @@ pub fn environment(
             env.insert(OsString::from("PATHEXT"), value);
         }
     }
-    // An engine's own variables come last: they describe where that engine
-    // reads its models and must not be overridable by anything above. They are
-    // inserted after the `set` closure above is done with `env`, so the closure
-    // cannot hold a second mutable borrow of it.
+    // An engine's own variables follow the whitelist: they describe where that
+    // engine reads its models and must not be overwritten by inherited ones.
+    // They are inserted after the `set` closure above is done with `env`, so the
+    // closure cannot hold a second mutable borrow of it.
     for (name, value) in &spec.extra_env {
         env.insert(OsString::from(name), OsString::from(value));
     }
     env.insert(OsString::from("PATH"), OsString::from(path_value(root)));
+    for (name, path) in &spec.env_paths {
+        env.insert(OsString::from(name), path.clone().into_os_string());
+    }
     env
+}
+
+/// Rejects an extra environment entry that could reach outside the root or
+/// change how the dynamic loader starts the child.
+fn validate_env_paths(root: &Root, env_paths: &[(String, PathBuf)]) -> Result<()> {
+    for (name, path) in env_paths {
+        let valid_name = !name.is_empty()
+            && name
+                .bytes()
+                .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_');
+        if !valid_name || name.starts_with("LD_") || name.starts_with("DYLD_") {
+            return Err(Error::Environment(format!(
+                "refusing to set the child environment variable `{name}`"
+            )));
+        }
+        if !workspace_inside(&root.path, path) {
+            return Err(Error::Environment(format!(
+                "refusing to set `{name}` to {}: it is outside the root {}",
+                path.display(),
+                root.path.display()
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Lexical containment: the path is absolute and, once `.` and `..` are folded
+/// away, never leaves the root.
+fn workspace_inside(root: &Path, path: &Path) -> bool {
+    path.is_absolute() && crate::workspace::is_inside(root, path)
 }
 
 /// Directories on the child's `PATH`: only the pinned tool versions and the
@@ -288,6 +321,12 @@ pub struct RunSpec {
     /// the root and the engine, never inherited ones, so the whitelist stays a
     /// whitelist: a token or proxy variable in the parent cannot ride in here.
     pub extra_env: Vec<(String, String)>,
+    /// Extra environment variables, each pointing at a directory the kit owns
+    /// inside the root. They are applied after the whitelisted environment, so
+    /// a tool cache that would otherwise live in the run directory (and be lost
+    /// afterwards) can point at the root instead. [`run_with`] rejects a name it
+    /// must not set and a path outside the root.
+    pub env_paths: Vec<(String, PathBuf)>,
 }
 
 impl RunSpec {
@@ -308,6 +347,7 @@ impl RunSpec {
             uv_cache: None,
             write_paths: Vec::new(),
             extra_env: Vec::new(),
+            env_paths: Vec::new(),
         }
     }
 
@@ -316,6 +356,12 @@ impl RunSpec {
     /// process.
     pub fn with_env(mut self, name: &str, value: impl Into<String>) -> Self {
         self.extra_env.push((name.to_owned(), value.into()));
+        self
+    }
+
+    /// Points one extra variable at a directory inside the root.
+    pub fn with_env_path(mut self, name: &str, path: PathBuf) -> Self {
+        self.env_paths.push((name.to_owned(), path));
         self
     }
 }
@@ -729,6 +775,7 @@ pub fn run_with(
     let write_paths = validate_write_paths(root, &write_paths)?;
 
     let (program, args) = sandbox.command(root, &write_paths, &spec.program, &spec.args);
+    validate_env_paths(root, &spec.env_paths)?;
     let mut command = Command::new(&program);
     command
         .args(&args)

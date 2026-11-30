@@ -34,6 +34,13 @@ url = "2"
 # Pure-Rust PDF reader for the text-layer engine. The parser is not trusted
 # with hostile input: it only ever runs inside the isolated child process.
 lopdf = { version = "0.42", default-features = false }
+# PDF page to SVG. Glyphs are drawn as filled paths, so a rendered TikZ figure
+# never depends on a font installed on the machine that displays it. Like the
+# text-layer parser it only runs inside the isolated child process.
+hayro-svg = { version = "0.9", default-features = false, features = [
+    "embed-cmaps",
+    "embed-fonts",
+] }
 # The .kit state file is replaced atomically; `persist` is the portable
 # replace-on-rename that std cannot express on Windows.
 tempfile = "3"

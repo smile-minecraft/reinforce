@@ -139,6 +139,11 @@ enum Command {
         #[command(subcommand)]
         command: EnvCommand,
     },
+    /// Typeset a TikZ figure body into an SVG inside the workspace.
+    Tikz {
+        #[command(subcommand)]
+        command: TikzCommand,
+    },
     /// List, install, verify or remove parsing engines.
     Engine {
         #[command(subcommand)]
@@ -166,6 +171,84 @@ enum Command {
         /// Permit parsing with only the environment redirected.
         #[arg(long)]
         allow_redirected: bool,
+    },
+    /// Crop a rendered page image using a displayed-page bounding box.
+    Crop {
+        /// Unrotated page image, e.g. a render produced by a parsing engine.
+        #[arg(long)]
+        input: PathBuf,
+        /// Destination PNG.
+        #[arg(long)]
+        out: PathBuf,
+        /// 1-based physical page number recorded in the report.
+        #[arg(long)]
+        page: u32,
+        /// Four comma-separated coordinates in displayed page units or 0..=1.
+        #[arg(long)]
+        bbox: String,
+        /// Unrotated page size from the PDF MediaBox, as WxH.
+        #[arg(long)]
+        page_size: Option<String>,
+        /// PDF /Rotate value in degrees: 0, 90, 180 or 270.
+        #[arg(long, default_value_t = 0)]
+        rotate: u16,
+    },
+    /// Assemble cropped images into a labelled contact sheet.
+    Sheet {
+        /// Crop image to include; repeat the flag for more images.
+        #[arg(long, required = true)]
+        input: Vec<PathBuf>,
+        /// Destination PNG.
+        #[arg(long)]
+        out: PathBuf,
+        /// Number of cells per row.
+        #[arg(long, default_value_t = 3)]
+        columns: usize,
+        /// Cell width in pixels.
+        #[arg(long, default_value_t = 320)]
+        cell_width: u32,
+        /// Cell height in pixels.
+        #[arg(long, default_value_t = 240)]
+        cell_height: u32,
+        /// Padding around each cell in pixels.
+        #[arg(long, default_value_t = 8)]
+        padding: u32,
+    },
+    /// Build and core-validate an interactive_pins block from marker coordinates.
+    Pins {
+        /// JSON file holding a pin list, with pixel or normalised coordinates.
+        #[arg(long)]
+        markers: PathBuf,
+        /// Base page image.
+        #[arg(long)]
+        base_image: PathBuf,
+        /// Marker/overlay image; its pixel size must match the base.
+        #[arg(long)]
+        overlay_image: PathBuf,
+        /// UUIDv7 of the base image resource.
+        #[arg(long)]
+        base_id: String,
+        /// UUIDv7 of the overlay image resource.
+        #[arg(long)]
+        overlay_id: String,
+    },
+    /// Record content files and locked fields before a batch rewrite.
+    Snapshot {
+        /// Workspace directory.
+        #[arg(long)]
+        workspace: PathBuf,
+        /// Snapshot JSON file to write.
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Compare a workspace against a snapshot and fail on locked-field changes.
+    Compare {
+        /// Workspace directory.
+        #[arg(long)]
+        workspace: PathBuf,
+        /// Snapshot JSON file produced by `snapshot`.
+        #[arg(long)]
+        snapshot: PathBuf,
     },
     /// Internal: read a PDF text layer and write one JSON report.
     #[command(hide = true, name = "internal-text-layer")]
@@ -198,6 +281,14 @@ enum Command {
         /// The parent's network namespace on Linux; proves bwrap isolation.
         #[arg(long)]
         parent_netns: Option<String>,
+    },
+    /// Internal: convert one page of a PDF into an SVG made of paths.
+    #[command(hide = true, name = "internal-pdf-svg")]
+    InternalPdfSvg {
+        #[arg(long)]
+        input: PathBuf,
+        #[arg(long)]
+        output: PathBuf,
     },
 }
 
@@ -290,6 +381,38 @@ pub(crate) enum EngineCommand {
 }
 
 #[derive(Debug, Subcommand)]
+pub(crate) enum TikzCommand {
+    /// Download the pinned TeX engine and CJK font and prime the offline bundle.
+    Install {
+        /// Confirm the download without an interactive prompt.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Report the engine, font, bundle and figure cache without starting anything.
+    Status,
+    /// Typeset one figure body into an SVG inside the workspace.
+    Render {
+        /// Figure body (.tex or .tikz) inside the workspace.
+        source: PathBuf,
+        /// Workspace directory (default: current directory).
+        #[arg(long)]
+        workspace: Option<PathBuf>,
+        /// SVG destination inside the workspace (default: assets/<stem>.svg).
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Render again even when the cache holds this figure.
+        #[arg(long)]
+        force: bool,
+        /// Permit a render with only the environment redirected.
+        #[arg(long)]
+        allow_redirected: bool,
+        /// Deadline for typesetting, in seconds.
+        #[arg(long, default_value_t = crate::tikz::DEFAULT_TIMEOUT_SECS)]
+        timeout: u64,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 enum RootCommand {
     /// Create a root directory and make it active.
     Init {
@@ -347,6 +470,7 @@ pub fn run() -> i32 {
         Command::Doctor { facts } => doctor_command(facts),
         Command::Tool { command } => tool_command(command),
         Command::Env { command } => env_command(command),
+        Command::Tikz { command } => tikz_command(command),
         Command::Engine { command } => cli_parse::engine_command(command),
         Command::Parse {
             source,
@@ -365,6 +489,56 @@ pub fn run() -> i32 {
             force,
             allow_redirected,
         ),
+        Command::Crop {
+            input,
+            out,
+            page,
+            bbox,
+            page_size,
+            rotate,
+        } => crate::cli_authoring::crop_command(
+            input,
+            out,
+            page,
+            &bbox,
+            page_size.as_deref(),
+            rotate,
+        ),
+        Command::Sheet {
+            input,
+            out,
+            columns,
+            cell_width,
+            cell_height,
+            padding,
+        } => crate::cli_authoring::sheet_command(
+            input,
+            out,
+            columns,
+            cell_width,
+            cell_height,
+            padding,
+        ),
+        Command::Pins {
+            markers,
+            base_image,
+            overlay_image,
+            base_id,
+            overlay_id,
+        } => crate::cli_authoring::pins_command(
+            markers,
+            base_image,
+            overlay_image,
+            &base_id,
+            &overlay_id,
+        ),
+        Command::Snapshot { workspace, out } => {
+            crate::cli_authoring::snapshot_command(&workspace, out)
+        }
+        Command::Compare {
+            workspace,
+            snapshot,
+        } => crate::cli_authoring::compare_command(&workspace, snapshot),
         Command::InternalTextLayer {
             input,
             output,
@@ -399,6 +573,15 @@ pub fn run() -> i32 {
                 Ok(()) => 0,
                 Err(message) => {
                     eprintln!("sandbox probe: {message}");
+                    1
+                }
+            };
+        }
+        Command::InternalPdfSvg { input, output } => {
+            return match crate::pdf_svg::convert_to_svg(&input, &output) {
+                Ok(()) => 0,
+                Err(error) => {
+                    eprintln!("pdf-svg: {error}");
                     1
                 }
             };
@@ -1175,6 +1358,22 @@ fn env_command(command: EnvCommand) -> Outcome {
         } => env_install(&name, &lock, &python, yes),
         EnvCommand::List => env_list(),
         EnvCommand::Remove { name } => env_remove(&name),
+    }
+}
+
+fn tikz_command(command: crate::cli::TikzCommand) -> Outcome {
+    use crate::cli::TikzCommand;
+    match command {
+        TikzCommand::Install { yes } => crate::cli_tikz::install(yes),
+        TikzCommand::Status => crate::cli_tikz::status(),
+        TikzCommand::Render {
+            source,
+            workspace,
+            out,
+            force,
+            allow_redirected,
+            timeout,
+        } => crate::cli_tikz::render(workspace, source, out, force, allow_redirected, timeout),
     }
 }
 

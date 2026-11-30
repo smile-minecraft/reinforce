@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use axum::http::{HeaderMap, header};
 use reinforce_core::auth::{
     create_user, delete_setting, get_setting, owner_exists, set_setting, user_by_id,
 };
@@ -18,6 +19,53 @@ use crate::error::{ApiError, ApiResult};
 const OWNER_SETTING: &str = "owner_user_id";
 const SETUP_TOKEN_SETTING: &str = "owner_setup_token_hash";
 pub const SESSION_IDLE_SECONDS: u64 = 30 * 60;
+
+/// Dynamic client registration is unauthenticated by design, so it is the one
+/// endpoint that needs a ceiling on how often a single address may call it.
+const REGISTRATION_LIMIT: u32 = 10;
+const REGISTRATION_WINDOW: Duration = Duration::from_secs(60);
+
+/// Fixed-window rate limiter keyed by caller address.
+///
+/// Every window is one counter with the instant it opened, so the map holds at
+/// most one entry per address seen in the current window and old entries are
+/// dropped as they are revisited.
+#[derive(Debug)]
+pub struct RateLimiter {
+    limit: u32,
+    window: Duration,
+    windows: Mutex<HashMap<String, (Instant, u32)>>,
+}
+
+impl RateLimiter {
+    pub fn new(limit: u32, window: Duration) -> Self {
+        Self {
+            limit,
+            window,
+            windows: Mutex::new(HashMap::new()),
+        }
+    }
+
+    pub fn registration() -> Self {
+        Self::new(REGISTRATION_LIMIT, REGISTRATION_WINDOW)
+    }
+
+    /// Counts one attempt against `key` and reports whether it stays within the
+    /// current window. A poisoned lock refuses the attempt instead of granting
+    /// an unbounded number of registrations.
+    pub fn check(&self, key: &str) -> bool {
+        let now = Instant::now();
+        let Ok(mut windows) = self.windows.lock() else {
+            return false;
+        };
+        let entry = windows.entry(key.to_owned()).or_insert((now, 0));
+        if now.duration_since(entry.0) >= self.window {
+            *entry = (now, 0);
+        }
+        entry.1 += 1;
+        entry.1 <= self.limit
+    }
+}
 
 #[derive(Clone)]
 pub struct Store {
@@ -68,6 +116,11 @@ pub struct AppState {
     /// The `--host` value, accepted as a `Host` header in single-auth mode.
     pub bind_host: String,
     pub owner_id: UserId,
+    /// Configured public base URL, or `None` to follow the request headers.
+    pub public_url: Option<String>,
+    /// Whether RFC 7591 dynamic client registration is open.
+    pub oauth_dcr: bool,
+    pub oauth_register_limit: Arc<RateLimiter>,
     pub sessions: Arc<Mutex<HashMap<String, SessionSlot>>>,
 }
 
@@ -116,8 +169,18 @@ impl AppState {
             auth_mode,
             bind_host: config.host.clone(),
             owner_id,
+            public_url: None,
+            oauth_dcr: true,
+            oauth_register_limit: Arc::new(RateLimiter::registration()),
             sessions: Arc::new(Mutex::new(HashMap::new())),
         })
+    }
+
+    /// Absolute base URL for links handed to a client: the configured public
+    /// URL when there is one, otherwise the scheme a proxy forwarded plus the
+    /// `Host` it forwarded to.
+    pub fn base_url(&self, headers: &HeaderMap) -> String {
+        request_base_url(self.public_url.as_deref(), &self.bind_host, headers)
     }
 
     pub async fn with_db<F, T>(&self, operation: F) -> ApiResult<T>
@@ -151,4 +214,109 @@ fn create_owner(connection: &mut rusqlite::Connection) -> ApiResult<UserId> {
     let id = create_user(connection, "owner", Timestamp::now())?;
     set_setting(connection, OWNER_SETTING, &id.as_str())?;
     Ok(id)
+}
+
+/// Resolves the origin an external client should use for this server.
+///
+/// A configured public URL wins outright: behind a proxy the forwarded headers
+/// are attacker-controlled, and the explicit value is the only trustworthy
+/// source. Without one the scheme comes from `X-Forwarded-Proto` (first value,
+/// as a proxy chain appends) and the authority from `Host`, falling back to
+/// plain HTTP on the configured bind address.
+pub fn request_base_url(configured: Option<&str>, bind_host: &str, headers: &HeaderMap) -> String {
+    if let Some(public) = configured {
+        return public.trim_end_matches('/').to_owned();
+    }
+    let host = headers
+        .get(header::HOST)
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|host| !host.is_empty());
+    let Some(host) = host else {
+        return format!("http://{bind_host}");
+    };
+    let scheme = headers
+        .get("x-forwarded-proto")
+        .and_then(|value| value.to_str().ok())
+        .map(|value| value.split(',').next().unwrap_or_default().trim())
+        .map(str::to_ascii_lowercase)
+        .filter(|scheme| matches!(scheme.as_str(), "http" | "https"))
+        .unwrap_or_else(|| "http".to_owned());
+    format!("{scheme}://{host}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::HeaderValue;
+
+    fn headers(host: Option<&str>, forwarded: Option<&str>) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        if let Some(host) = host {
+            headers.insert(header::HOST, HeaderValue::from_str(host).expect("host"));
+        }
+        if let Some(forwarded) = forwarded {
+            headers.insert(
+                "x-forwarded-proto",
+                HeaderValue::from_str(forwarded).expect("proto"),
+            );
+        }
+        headers
+    }
+
+    #[test]
+    fn configured_public_url_wins_over_forwarded_headers() {
+        assert_eq!(
+            request_base_url(
+                Some("https://reinforce.example.org/"),
+                "127.0.0.1",
+                &headers(Some("attacker.example"), Some("http"))
+            ),
+            "https://reinforce.example.org"
+        );
+    }
+
+    #[test]
+    fn base_url_follows_forwarded_proto_and_host() {
+        assert_eq!(
+            request_base_url(
+                None,
+                "127.0.0.1",
+                &headers(Some("cmu-learn.example"), Some("https"))
+            ),
+            "https://cmu-learn.example"
+        );
+        assert_eq!(
+            request_base_url(None, "127.0.0.1", &headers(Some("127.0.0.1:2486"), None)),
+            "http://127.0.0.1:2486"
+        );
+        // Only a known scheme is accepted, and a proxy list keeps its first hop.
+        assert_eq!(
+            request_base_url(None, "127.0.0.1", &headers(Some("host"), Some("gopher"))),
+            "http://host"
+        );
+        assert_eq!(
+            request_base_url(
+                None,
+                "127.0.0.1",
+                &headers(Some("host"), Some("https, http"))
+            ),
+            "https://host"
+        );
+        // No Host header at all falls back to the bind address.
+        assert_eq!(
+            request_base_url(None, "0.0.0.0", &HeaderMap::new()),
+            "http://0.0.0.0"
+        );
+    }
+
+    #[test]
+    fn registration_limiter_refuses_attempts_past_the_window_budget() {
+        let limiter = RateLimiter::new(2, Duration::from_secs(60));
+        assert!(limiter.check("203.0.113.7"));
+        assert!(limiter.check("203.0.113.7"));
+        assert!(!limiter.check("203.0.113.7"));
+        // Another address keeps its own budget.
+        assert!(limiter.check("203.0.113.8"));
+    }
 }

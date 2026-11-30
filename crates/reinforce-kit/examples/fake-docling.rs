@@ -133,10 +133,13 @@ fn run() -> Result<(), (u8, String)> {
             children.push(format!("{{\"$ref\":\"#/tables/{}\"}}", tables.len() - 1));
             let image = artifacts.join(format!("page_{page:06}_picture.png"));
             fs::write(&image, PNG).map_err(|error| (3, error.to_string()))?;
+            // Path separators are backslashes on Windows; let serde_json escape
+            // them so the report stays valid JSON and keeps the absolute path.
+            let uri = serde_json::to_string(&image.display().to_string())
+                .map_err(|error| (3, error.to_string()))?;
             pictures.push(format!(
-                "{{\"self_ref\":\"#/pictures/{}\",\"label\":\"picture\",\"prov\":[{{\"page_no\":{page},\"bbox\":{{\"l\":60.0,\"t\":400.0,\"r\":540.0,\"b\":250.0,\"coord_origin\":\"BOTTOMLEFT\"}}}}],\"image\":{{\"mimetype\":\"image/png\",\"uri\":\"{}\"}}}}",
-                pictures.len(),
-                image.display()
+                "{{\"self_ref\":\"#/pictures/{}\",\"label\":\"picture\",\"prov\":[{{\"page_no\":{page},\"bbox\":{{\"l\":60.0,\"t\":400.0,\"r\":540.0,\"b\":250.0,\"coord_origin\":\"BOTTOMLEFT\"}}}}],\"image\":{{\"mimetype\":\"image/png\",\"uri\":{uri}}}}}",
+                pictures.len()
             ));
             children.push(format!(
                 "{{\"$ref\":\"#/pictures/{}\"}}",

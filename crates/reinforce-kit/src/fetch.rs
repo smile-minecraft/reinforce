@@ -39,11 +39,13 @@ const MAX_REDIRECTS: usize = 5;
 /// whether the bytes are accepted). ModelScope is on the list because RapidOCR
 /// publishes its ONNX checkpoints only there, and `models.datalab.to` because
 /// Marker fetches its rendering font from there; both are the upstream hosts the
-/// libraries themselves use.
+/// libraries themselves use. Font downloads accept raw.githubusercontent.com,
+/// which serves one pinned file without a release archive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Hosts {
     Tools,
     Models,
+    Assets,
 }
 
 /// Transport rules. The secure value is the only one the CLI can construct.
@@ -70,8 +72,19 @@ impl HttpPolicy {
         }
     }
 
-    /// Model downloads: Hugging Face, ModelScope and Datalab hosts, pinned hashes
-    /// and a deadline that covers a multi-gigabyte file on a slow connection.
+    /// Font downloads: the tool hosts plus the raw content host of the
+    /// repository that publishes the font, for a single pinned file.
+    pub fn for_assets() -> Self {
+        Self {
+            allow_loopback_http: false,
+            timeout: Duration::from_secs(600),
+            hosts: Hosts::Assets,
+        }
+    }
+
+    /// Model downloads: Hugging Face, ModelScope and Datalab hosts, pinned
+    /// hashes and a deadline that covers a multi-gigabyte file on a slow
+    /// connection.
     pub fn for_models() -> Self {
         Self {
             allow_loopback_http: false,
@@ -347,6 +360,7 @@ fn check_url(raw: &str, policy: &HttpPolicy) -> Result<Url> {
                 "{} and huggingface.co, *.huggingface.co, hf.co, *.hf.co, modelscope.cn, *.modelscope.cn, models.datalab.to",
                 ALLOWED_HOSTS.join(", ")
             ),
+            Hosts::Assets => format!("{} and raw.githubusercontent.com", ALLOWED_HOSTS.join(", ")),
         };
         return Err(Error::Environment(format!(
             "{raw} points at `{host}`, which is not on the download allowlist ({list})"
@@ -364,6 +378,7 @@ fn allowed_host(host: &str, hosts: Hosts) -> bool {
     }
     match hosts {
         Hosts::Tools => false,
+        Hosts::Assets => host == "raw.githubusercontent.com",
         Hosts::Models => {
             host == "huggingface.co"
                 || host.ends_with(".huggingface.co")

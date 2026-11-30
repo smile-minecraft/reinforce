@@ -15,11 +15,14 @@
 
 pub mod archive;
 pub mod assets;
+pub mod authoring;
 pub mod bundle;
 pub mod check;
 pub mod cli;
+pub mod cli_authoring;
 pub mod cli_parse;
 pub mod cli_push;
+pub mod cli_tikz;
 pub mod compile;
 pub mod config;
 pub mod doctor;
@@ -32,6 +35,7 @@ pub mod id;
 pub mod lock;
 pub mod manifest;
 pub mod parse;
+pub mod pdf_svg;
 pub mod platform;
 pub mod push;
 pub mod python;
@@ -43,7 +47,9 @@ pub mod runner;
 pub mod sandbox;
 pub mod schema;
 pub mod secret;
+pub mod svg;
 pub mod sync_state;
+pub mod tikz;
 pub mod tool;
 pub mod workspace;
 
