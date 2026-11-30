@@ -569,7 +569,7 @@ fn remember(remembered: &mut Remembered, leader: u32) {
 fn process_alive(pid: u32, started: Option<u64>) -> bool {
     use sysinfo::{Pid, ProcessesToUpdate, System};
     let mut system = System::new();
-    system.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(pid)]), true);
+    system.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(pid)]));
     match system.process(Pid::from_u32(pid)) {
         Some(process) => started.is_none_or(|start| process.start_time() == start),
         None => false,
@@ -580,7 +580,7 @@ fn process_alive(pid: u32, started: Option<u64>) -> bool {
 fn process_start_time(pid: u32) -> Option<u64> {
     use sysinfo::{Pid, ProcessesToUpdate, System};
     let mut system = System::new();
-    system.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(pid)]), true);
+    system.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(pid)]));
     system
         .process(Pid::from_u32(pid))
         .map(sysinfo::Process::start_time)
