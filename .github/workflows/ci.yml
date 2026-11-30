@@ -137,3 +137,8 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get install -y bubblewrap
       - run: cargo test -p reinforce-kit --locked
+        env:
+          # Windows has no sandbox and must exercise the documented fallback.
+          # macOS and the bwrap-equipped Linux runner must prove the sandboxed
+          # path instead of accepting either branch.
+          REINFORCE_KIT_REQUIRE_SANDBOX: ${{ runner.os == 'Windows' && '0' || '1' }}
