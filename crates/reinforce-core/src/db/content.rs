@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -949,6 +951,29 @@ pub fn update_proposal(connection: &Connection, proposal: &Proposal) -> Result<(
     Ok(())
 }
 
+/// Replaces a pending proposal's payload after its submitter revised it.
+///
+/// A revision changes the target and the attributed token as well, so this is
+/// deliberately not part of [`update_proposal`], which only ever touches the
+/// review fields of an existing payload.
+pub fn update_proposal_revision(connection: &Connection, proposal: &Proposal) -> Result<()> {
+    connection.execute(
+        "UPDATE proposals SET target_kind = ?2, target_id = ?3, payload_json = ?4,
+             submitted_by = ?5, submitted_by_token_id = ?6, updated_at = ?7
+         WHERE id = ?1",
+        params![
+            proposal.id,
+            proposal.target.kind(),
+            proposal.target.id(),
+            to_json(&proposal.payload)?,
+            proposal.submitted_by,
+            proposal.submitted_by_token_id,
+            proposal.updated_at,
+        ],
+    )?;
+    Ok(())
+}
+
 /// Replaces a pending proposal's payload after a reviewer calibrates it.
 pub fn update_proposal_payload(
     connection: &Connection,
@@ -1029,6 +1054,71 @@ pub fn list_edges_between_cards(
     })?;
     rows.collect::<std::result::Result<Vec<_>, rusqlite::Error>>()
         .map_err(Error::from)
+}
+
+/// Collects every resource id a stored entity structurally references: an
+/// anchor of it, an exam set's source PDF, or an image block in a card, a
+/// question stem/explanation or a group stem.
+///
+/// The content audit compares one set against every image instead of scanning
+/// these tables (and decoding their JSON) once per image while holding the
+/// database lock.
+pub fn referenced_resource_ids(connection: &Connection) -> Result<HashSet<ResourceId>> {
+    let mut referenced = HashSet::new();
+    let mut statement = connection.prepare(
+        "SELECT resource_id FROM anchors
+         UNION
+         SELECT source_resource_id FROM exam_sets WHERE source_resource_id IS NOT NULL",
+    )?;
+    let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+    for row in rows {
+        referenced.insert(row?.parse::<ResourceId>()?);
+    }
+
+    for (table, columns) in [
+        ("knowledge_cards", &["blocks_json"][..]),
+        (
+            "question_cards",
+            &["stem_blocks_json", "explanation_blocks_json"][..],
+        ),
+        ("question_groups", &["shared_stem_blocks_json"][..]),
+    ] {
+        for column in columns {
+            let mut statement = connection.prepare(&format!("SELECT {column} FROM {table}"))?;
+            let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+            for row in rows {
+                let blocks: Vec<crate::content::ContentBlock> =
+                    serde_json::from_str(&row?).unwrap_or_default();
+                collect_block_resource_ids(&blocks, &mut referenced);
+            }
+        }
+    }
+    Ok(referenced)
+}
+
+fn collect_block_resource_ids(
+    blocks: &[crate::content::ContentBlock],
+    referenced: &mut HashSet<ResourceId>,
+) {
+    for block in blocks {
+        match block {
+            crate::content::ContentBlock::Image { resource_id, .. }
+            | crate::content::ContentBlock::ImageOcclusion { resource_id, .. } => {
+                referenced.insert(resource_id.clone());
+            }
+            crate::content::ContentBlock::InteractivePins {
+                resource_id,
+                overlay_resource_id,
+                ..
+            } => {
+                referenced.insert(resource_id.clone());
+                if let Some(overlay) = overlay_resource_id {
+                    referenced.insert(overlay.clone());
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 #[cfg(test)]

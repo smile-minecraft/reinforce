@@ -237,6 +237,110 @@ pub fn list_question_cards(
     Ok(cards)
 }
 
+/// SQL-level filters for [`list_question_filter_rows`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct QuestionFilters<'a> {
+    pub subject: Option<&'a str>,
+    pub status: Option<CardStatus>,
+    pub exam_set_id: Option<&'a ExamSetId>,
+    pub question_group_id: Option<&'a QuestionGroupId>,
+}
+
+/// One question row with only the columns a list view needs to decide whether
+/// a caller may see it: identity, subject, status and (when asked) topics.
+/// Everything else stays in the database until a row is actually returned.
+#[derive(Debug, Clone)]
+pub struct QuestionFilterRow {
+    pub id: QuestionCardId,
+    pub subject: String,
+    pub status: CardStatus,
+    pub topics: Option<Vec<String>>,
+}
+
+/// Lists every question card matching the SQL filters in display order without
+/// truncating. Visibility and topic checks happen per row afterwards, so a
+/// page never depends on how many earlier rows the caller may not read.
+pub fn list_question_filter_rows(
+    connection: &Connection,
+    filters: QuestionFilters<'_>,
+    with_topics: bool,
+) -> Result<Vec<QuestionFilterRow>> {
+    let columns = if with_topics {
+        "id, subject, status, topics_json"
+    } else {
+        "id, subject, status"
+    };
+    let mut statement = connection.prepare(&format!(
+        "SELECT {columns} FROM question_cards
+         WHERE (?1 IS NULL OR subject = ?1)
+           AND (?2 IS NULL OR status = ?2)
+           AND (?3 IS NULL OR exam_set_id = ?3)
+           AND (?4 IS NULL OR question_group_id = ?4)
+         ORDER BY question_no IS NULL, question_no, id"
+    ))?;
+    let rows = statement.query_map(
+        params![
+            filters.subject,
+            filters.status,
+            filters.exam_set_id,
+            filters.question_group_id
+        ],
+        |row| {
+            let topics = if with_topics {
+                let raw: String = row.get(3)?;
+                Some(serde_json::from_str(&raw).unwrap_or_default())
+            } else {
+                None
+            };
+            Ok(QuestionFilterRow {
+                id: row.get(0)?,
+                subject: row.get(1)?,
+                status: row.get(2)?,
+                topics,
+            })
+        },
+    )?;
+    rows.collect::<std::result::Result<Vec<_>, rusqlite::Error>>()
+        .map_err(Into::into)
+}
+
+/// One question row with the stored search text, used for similarity ranking
+/// without loading every card's blocks.
+#[derive(Debug, Clone)]
+pub struct QuestionSimilarityRow {
+    pub id: QuestionCardId,
+    pub subject: String,
+    pub status: CardStatus,
+    pub topics: Vec<String>,
+    pub search_text: String,
+}
+
+/// Lists every question card (optionally one subject) with its indexed search
+/// text. The similarity tool scores these rows in Rust, so visibility is
+/// decided per row and no candidate prefix is ever dropped.
+pub fn list_question_similarity_rows(
+    connection: &Connection,
+    subject: Option<&str>,
+) -> Result<Vec<QuestionSimilarityRow>> {
+    let mut statement = connection.prepare(
+        "SELECT id, subject, status, topics_json, search_text FROM question_cards
+         WHERE (?1 IS NULL OR subject = ?1)
+         ORDER BY question_no IS NULL, question_no, id",
+    )?;
+    let rows = statement.query_map(params![subject], |row| {
+        let topics: String = row.get(3)?;
+        Ok(QuestionSimilarityRow {
+            id: row.get(0)?,
+            subject: row.get(1)?,
+            status: row.get(2)?,
+            topics: serde_json::from_str(&topics).unwrap_or_default(),
+            search_text: row.get(4)?,
+        })
+    })?;
+    rows.collect::<std::result::Result<Vec<_>, rusqlite::Error>>()
+        .map_err(Into::into)
+}
+
 /// Collects the card ids an outline references, depth-first and deduplicated.
 pub fn outline_card_ids(outline: &[OutlineNode]) -> Vec<KnowledgeCardId> {
     fn walk(

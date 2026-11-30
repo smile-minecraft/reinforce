@@ -29,6 +29,8 @@ pub enum ValidationRule {
     VerificationLock,
     TempRef,
     OperationShape,
+    /// Image material referenced by an agent batch has no stored blob.
+    MediaBlob,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

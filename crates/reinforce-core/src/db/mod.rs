@@ -15,6 +15,7 @@ pub mod settings;
 pub mod study;
 pub mod subject_groups;
 pub mod sync;
+pub mod uploads;
 
 pub struct Database {
     connection: Connection,
@@ -831,12 +832,21 @@ mod tests {
         assert_eq!(before["plugin_jobs"].len(), 4);
 
         database.migrate().unwrap();
-        assert_eq!(database.schema_version().unwrap(), 7);
+        assert_eq!(database.schema_version().unwrap(), 8);
 
         let after = snapshot_tables(database.connection());
         assert!(
             !after.contains_key("plugin_jobs"),
             "v7 must drop the retired queue table"
+        );
+        let removed: Vec<&String> = before
+            .keys()
+            .filter(|table| !after.contains_key(*table))
+            .collect();
+        assert_eq!(
+            removed,
+            vec!["plugin_jobs"],
+            "the queue must be the only table removed"
         );
         assert_eq!(
             after.len(),
@@ -885,7 +895,7 @@ mod tests {
 
         // Running the migration again is a no-op: same rows, same version.
         database.migrate().unwrap();
-        assert_eq!(database.schema_version().unwrap(), 7);
+        assert_eq!(database.schema_version().unwrap(), 8);
         assert_eq!(snapshot_tables(database.connection()), after);
     }
 }

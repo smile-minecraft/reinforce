@@ -9,7 +9,8 @@ use reinforce_core::content_store;
 use reinforce_core::primitives::{ProposalId, ProposalStatus};
 use reinforce_core::proposal::batch::snapshot_from_payload;
 use reinforce_core::proposal::{
-    ApprovalOptions, BatchOperation, approve_batch, batch_from_proposal, reject_batch,
+    ApprovalOptions, AutoSubmitOutcome, BatchOperation, SubmitOptions, approve_batch,
+    batch_from_proposal, reject_batch, submit_batch_with_options,
 };
 use reinforce_core::validation::{
     Actor, ValidationError, ValidationReport, ValidationRule, validate_snapshot,
@@ -265,16 +266,25 @@ async fn submit(
     MaybeTokenPrincipal(token_principal): MaybeTokenPrincipal,
     JsonBody(request): JsonBody<SubmitBatch>,
 ) -> ApiResult<Json<Proposal>> {
-    let actor = if principal.policy.is_owner() {
-        Actor::Owner
-    } else {
-        Actor::Agent {
+    // A bearer token acts as its own named agent, so the stored provenance is
+    // `agent:<token name>` exactly like the MCP path. A browser session keeps
+    // the user-based name, and the owner keeps the owner actor.
+    let actor = match &token_principal {
+        Some(token) => Actor::Agent {
+            name: token.1.name.clone(),
+        },
+        None if principal.policy.is_owner() => Actor::Owner,
+        None => Actor::Agent {
             name: format!("user:{}", principal.user_id),
-        }
+        },
     };
     let submitter_id = principal.user_id.clone();
     let policy = principal.policy.clone();
     let token_identity = token_principal.as_ref().map(|token| token.1.clone());
+    // A bearer token submits as an agent, so it passes the same media gate as
+    // /mcp. A browser session keeps the old behaviour, where an offline bundle
+    // import or the upload endpoint registered the blob outside this path.
+    let blobs_root = token_identity.as_ref().map(|_| state.blobs.clone());
     let proposal = state
         .with_db(move |database| {
             if !policy
@@ -284,16 +294,20 @@ async fn submit(
                     "contributor access for all target subjects and referenced resources is required",
                 ));
             }
-            match reinforce_core::submit_batch_with_optional_publish(
+            let options = SubmitOptions {
+                actor: &actor,
+                submitted_by_user_id: Some(&submitter_id),
+                policy: Some(&policy),
+                token: token_identity.as_ref(),
+                blobs_root: blobs_root.as_deref(),
+            };
+            match submit_batch_with_options(
                 database.connection_mut(),
-                actor,
-                Some(submitter_id),
+                options,
                 request.operations,
-                Some(&policy),
-                token_identity.as_ref(),
             )? {
-                reinforce_core::AutoSubmitOutcome::Accepted { proposal, .. } => Ok(*proposal),
-                reinforce_core::AutoSubmitOutcome::Rejected { errors } => Err(ApiError::validation(errors)),
+                AutoSubmitOutcome::Accepted { proposal, .. } => Ok(*proposal),
+                AutoSubmitOutcome::Rejected { errors } => Err(ApiError::validation(errors)),
             }
         })
         .await?;

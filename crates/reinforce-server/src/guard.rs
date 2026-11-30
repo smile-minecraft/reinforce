@@ -17,7 +17,7 @@ use crate::error::ApiError;
 use crate::state::AppState;
 
 /// Hostname part of a `host[:port]` authority, keeping IPv6 brackets.
-fn hostname(authority: &str) -> &str {
+pub(crate) fn hostname(authority: &str) -> &str {
     if authority.starts_with('[') {
         return authority
             .find(']')
@@ -26,7 +26,7 @@ fn hostname(authority: &str) -> &str {
     authority.split(':').next().unwrap_or(authority)
 }
 
-fn is_local_hostname(name: &str) -> bool {
+pub(crate) fn is_local_hostname(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     name == "localhost"
         || name.ends_with(".localhost")
