@@ -53,6 +53,9 @@ import type {
   RawSessionState,
   RawTickOutcome,
   Resource,
+  ReviseEntityKind,
+  ReviseEntityRequest,
+  ReviseEntityResponse,
   ScoreResponse,
   SearchResult,
   SelectSessionQuestionResponse,
@@ -426,6 +429,14 @@ export const api = {
   // Proposals & Triage
   listProposals: (status?: ProposalStatus) =>
     apiFetch<Proposal[]>(`/api/proposals${buildQuery({ status })}`),
+  reviseEntity: (kind: ReviseEntityKind, id: string, body: ReviseEntityRequest) =>
+    apiFetch<ReviseEntityResponse>(
+      `/api/entities/${encodeURIComponent(kind)}/${encodeURIComponent(id)}/revise`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+    ),
   getProposal: (id: string) => apiFetch<Proposal>(`/api/proposals/${encodeURIComponent(id)}`),
   approveProposal: (id: string, body: { promote_verified: boolean }) =>
     apiFetch<Proposal>(`/api/proposals/${encodeURIComponent(id)}/approve`, {
