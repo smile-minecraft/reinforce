@@ -5,7 +5,9 @@
 //! against the returned value, so the coverage is the stored outcome.
 
 use reinforce_core::access::AccessPolicy;
-use reinforce_core::auth::{Role, create_user, insert_credential};
+use reinforce_core::auth::{
+    Role, ScopeKind, ScopeRole, create_user, insert_credential, upsert_user_grant,
+};
 use reinforce_core::content::{
     ContentBlock, Edge, EdgeEndpoint, ExamSet, KnowledgeCard, Note, QuestionCard, QuestionGroup,
     QuestionOption,
@@ -562,6 +564,114 @@ fn staging_needs_contributor_and_publishing_needs_review() {
             .expect("list proposals")
             .is_empty(),
         "a forbidden revision records no audit row"
+    );
+}
+
+#[test]
+fn permission_is_checked_before_conflict_and_decode() {
+    let mut fixture = Fixture::new();
+    let original = card(
+        ANATOMY,
+        "Guarded",
+        CardStatus::Published,
+        Verification::Unchecked,
+    );
+    let id = original.id.clone();
+    fixture.seed_card(&original);
+    let stale: Timestamp = "2020-05-05T00:00:00.000000Z"
+        .parse()
+        .expect("stale timestamp");
+
+    let outcome = fixture.revise(
+        fixture.member.clone(),
+        false,
+        Some(stale),
+        &PublishedEntityRef::KnowledgeCard(id.clone()),
+        json!({ "title": "Member edit" }),
+    );
+    assert!(
+        matches!(outcome, ReviseEntityOutcome::Forbidden),
+        "a member with a stale timestamp must be forbidden first, got {outcome:?}"
+    );
+
+    let outcome = fixture.revise(
+        fixture.member.clone(),
+        false,
+        Some(seeded_at()),
+        &PublishedEntityRef::KnowledgeCard(id.clone()),
+        json!({ "blocks": "not an array" }),
+    );
+    assert!(
+        matches!(outcome, ReviseEntityOutcome::Forbidden),
+        "a member with an undecodable patch must be forbidden first, got {outcome:?}"
+    );
+
+    let outcome = fixture.revise(
+        fixture.owner.clone(),
+        false,
+        Some(stale),
+        &PublishedEntityRef::KnowledgeCard(id.clone()),
+        json!({ "title": "Owner edit" }),
+    );
+    assert!(
+        matches!(
+            outcome,
+            ReviseEntityOutcome::Conflict {
+                current_updated_at
+            } if current_updated_at == seeded_at()
+        ),
+        "an allowed caller with a stale timestamp still conflicts, got {outcome:?}"
+    );
+    assert_eq!(fixture.card(&id).title, "Guarded");
+}
+
+#[test]
+fn a_patch_cannot_move_an_entity_into_an_unauthorized_subject() {
+    let mut fixture = Fixture::new();
+    let original = card(
+        ANATOMY,
+        "Scoped",
+        CardStatus::Published,
+        Verification::Unchecked,
+    );
+    let id = original.id.clone();
+    fixture.seed_card(&original);
+    let now = Timestamp::now();
+    let scoped = user(
+        &fixture.database,
+        "Scoped contributor",
+        "scoped-contributor",
+        Role::None,
+        now,
+    );
+    upsert_user_grant(
+        fixture.database.connection(),
+        &scoped,
+        ScopeKind::Subject,
+        ANATOMY,
+        ScopeRole::Contributor,
+        None,
+        now,
+    )
+    .expect("grant anatomy");
+
+    let outcome = fixture.revise(
+        scoped,
+        false,
+        Some(seeded_at()),
+        &PublishedEntityRef::KnowledgeCard(id.clone()),
+        json!({ "subject": LAW, "title": "Moved" }),
+    );
+    assert!(
+        matches!(outcome, ReviseEntityOutcome::Forbidden),
+        "a patch moving the card into another subject must be forbidden, got {outcome:?}"
+    );
+    assert_eq!(fixture.card(&id).subject, ANATOMY);
+    assert!(
+        content_store::list_proposals(fixture.database.connection(), ProposalStatus::Pending)
+            .expect("list proposals")
+            .is_empty(),
+        "a forbidden cross-subject patch records no audit row"
     );
 }
 

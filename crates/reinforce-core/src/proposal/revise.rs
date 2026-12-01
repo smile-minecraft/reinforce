@@ -430,12 +430,6 @@ pub fn revise_published_entity(
     let Some(current) = load_current(&transaction, options.policy, target)? else {
         return Ok(ReviseEntityOutcome::NotFound);
     };
-    if let Some(current_updated_at) = current.updated_at
-        && options.expected_updated_at != Some(current_updated_at)
-    {
-        return Ok(ReviseEntityOutcome::Conflict { current_updated_at });
-    }
-
     let now = Timestamp::now();
     let Value::Object(current_fields) = &current.json else {
         return Err(Error::InvalidValue(
@@ -443,6 +437,63 @@ pub fn revise_published_entity(
             "the stored row is not a JSON object".to_owned(),
         ));
     };
+
+    // Pre-flight permission check on the stored row. A caller who may neither
+    // stage nor publish this entity must not learn whether the timestamp is
+    // stale or the merged payload can be decoded.
+    let provisional_operation = StoredOperation {
+        op: kind.operation_kind(),
+        temp_ref: None,
+        id: target.as_str(),
+        data: current.json.clone(),
+    };
+    let provisional_payload = BatchPayload {
+        format: batch::BATCH_FORMAT.to_owned(),
+        actor: options.actor.clone(),
+        operations: vec![provisional_operation.clone()],
+    };
+    let published = options.publish_now;
+    let mut proposal = Proposal {
+        id: ProposalId::generate(),
+        target: target.target(),
+        payload: serde_json::to_value(&provisional_payload)?,
+        submitted_by: batch::submitted_by(options.actor),
+        submitted_by_user_id: Some(options.user_id.clone()),
+        submitted_by_token_id: None,
+        status: if published {
+            ProposalStatus::Approved
+        } else {
+            ProposalStatus::Pending
+        },
+        review_note: published.then(|| REVISED_NOTE.to_owned()),
+        reviewed_by_user_id: published.then(|| options.user_id.clone()),
+        reviewed_by_token_id: None,
+        reviewed_by_name: published.then(|| options.reviewer_name.to_owned()),
+        reviewed_at: published.then_some(now),
+        created_at: now,
+        updated_at: now,
+        sync_cursor: engine::next_sync_cursor(&transaction)?,
+    };
+    let allowed = if published {
+        options
+            .policy
+            .can_review_proposal_with_db(&transaction, &proposal)?
+    } else {
+        options.policy.can_submit_stored_operations_with_db(
+            &transaction,
+            std::slice::from_ref(&provisional_operation),
+        )?
+    };
+    if !allowed {
+        return Ok(ReviseEntityOutcome::Forbidden);
+    }
+
+    if let Some(current_updated_at) = current.updated_at
+        && options.expected_updated_at != Some(current_updated_at)
+    {
+        return Ok(ReviseEntityOutcome::Conflict { current_updated_at });
+    }
+
     let merged = merge_entity(current_fields, &patch, options.actor, now)?;
     let merged = Value::Object(merged);
 
@@ -467,32 +518,10 @@ pub fn revise_published_entity(
         actor: options.actor.clone(),
         operations: vec![operation.clone()],
     };
-    let published = options.publish_now;
-    let mut proposal = Proposal {
-        id: ProposalId::generate(),
-        target: target.target(),
-        payload: serde_json::to_value(&payload)?,
-        submitted_by: batch::submitted_by(options.actor),
-        submitted_by_user_id: Some(options.user_id.clone()),
-        submitted_by_token_id: None,
-        status: if published {
-            ProposalStatus::Approved
-        } else {
-            ProposalStatus::Pending
-        },
-        review_note: published.then(|| REVISED_NOTE.to_owned()),
-        reviewed_by_user_id: published.then(|| options.user_id.clone()),
-        reviewed_by_token_id: None,
-        reviewed_by_name: published.then(|| options.reviewer_name.to_owned()),
-        reviewed_at: published.then_some(now),
-        created_at: now,
-        updated_at: now,
-        sync_cursor: engine::next_sync_cursor(&transaction)?,
-    };
+    proposal.payload = serde_json::to_value(&payload)?;
 
-    // Permission first: a caller who may not publish must learn nothing about
-    // the validation outcome, and a caller who may not submit at all must not
-    // reach the write.
+    // The pre-flight check used the stored row; this one covers a patch that
+    // moves the entity into a subject the caller cannot write.
     let allowed = if published {
         options
             .policy
@@ -513,9 +542,7 @@ pub fn revise_published_entity(
 
     store::insert_proposal(&transaction, &proposal)?;
     let applied = if published {
-        let applied = engine::apply_snapshot(&transaction, &snapshot)?;
-        proposal.updated_at = now;
-        applied
+        engine::apply_snapshot(&transaction, &snapshot)?
     } else {
         0
     };

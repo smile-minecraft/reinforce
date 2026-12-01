@@ -218,19 +218,24 @@ pub fn serialize_editable_blocks(blocks: &[EditableMarkdownBlock]) -> String {
                     out.push(' ');
                     out.push_str(title);
                 }
-                for line in body.split('\n') {
-                    out.push('\n');
-                    push_quote_line(&mut out, line);
+                if !body.is_empty() {
+                    for line in body.split('\n') {
+                        out.push('\n');
+                        push_quote_line(&mut out, line);
+                    }
                 }
             }
             EditableMarkdownBlock::Code { language, code } => {
-                out.push_str("```");
+                let body = code.trim_end_matches('\n');
+                let fence = "`".repeat(longest_backtick_run(body).saturating_add(1).max(3));
+                out.push_str(&fence);
                 if let Some(language) = language {
                     out.push_str(language);
                 }
                 out.push('\n');
-                out.push_str(code.trim_end_matches('\n'));
-                out.push_str("\n```");
+                out.push_str(body);
+                out.push('\n');
+                out.push_str(&fence);
             }
             EditableMarkdownBlock::Quote { text } => {
                 for (position, line) in text.split('\n').enumerate() {
@@ -390,11 +395,27 @@ fn table_block(src: &str, parser: &mut pulldown_cmark::OffsetIter<'_>) -> Editab
     EditableMarkdownBlock::Table { headers, rows }
 }
 
+/// Longest consecutive run of backticks, used to pick a fence that cannot
+/// occur in the code body.
+fn longest_backtick_run(code: &str) -> usize {
+    code.split(|character| character != '`')
+        .map(str::len)
+        .max()
+        .unwrap_or(0)
+}
+
 fn table_row(cells: &[String]) -> String {
     let mut out = String::from("|");
     for cell in cells {
         out.push(' ');
-        out.push_str(&cell.replace('|', "\\|"));
+        let mut previous_was_backslash = false;
+        for character in cell.chars() {
+            if character == '|' && !previous_was_backslash {
+                out.push('\\');
+            }
+            out.push(character);
+            previous_was_backslash = character == '\\' && !previous_was_backslash;
+        }
         out.push_str(" |");
     }
     out
@@ -665,6 +686,28 @@ mod tests {
     }
 
     #[test]
+    fn table_cells_only_escape_unescaped_pipes() {
+        let blocks =
+            round_trip("| Term | **Meaning** |\n| --- | --- |\n| a \\| b | ATP `synthase` |\n");
+        assert_eq!(
+            blocks,
+            vec![EditableMarkdownBlock::Table {
+                headers: vec!["Term".to_owned(), "**Meaning**".to_owned()],
+                rows: vec![vec!["a \\| b".to_owned(), "ATP `synthase`".to_owned(),]],
+            }]
+        );
+
+        let serialized = serialize_editable_blocks(&[EditableMarkdownBlock::Table {
+            headers: vec!["a | b".to_owned(), "c".to_owned()],
+            rows: vec![vec!["x \\| y".to_owned(), "plain | pipe".to_owned()]],
+        }]);
+        assert_eq!(
+            serialized,
+            "| a \\| b | c |\n| --- | --- |\n| x \\| y | plain \\| pipe |\n"
+        );
+    }
+
+    #[test]
     fn callouts_round_trip_every_fold_state() {
         let blocks = round_trip(
             "> [!tip]+ Remember\n> Mitochondria make ATP.\n\n> [!warning]- Careful\n> Do not confuse the two membranes.\n\n> [!note] Plain\n> No fold sign.\n\n> [!question]\n> Title is optional.\n",
@@ -710,6 +753,31 @@ mod tests {
         .expect("serialize callout");
         assert_eq!(block["type"], "callout");
         assert_eq!(block["fold"], "open");
+    }
+
+    #[test]
+    fn an_empty_callout_body_adds_no_extra_quote_line() {
+        let blocks = round_trip("> [!note]\n");
+        assert_eq!(
+            blocks,
+            vec![EditableMarkdownBlock::Callout {
+                kind: "note".to_owned(),
+                fold: None,
+                title: String::new(),
+                body: String::new(),
+            }]
+        );
+
+        let blocks = round_trip("> [!tip]+ Remember\n");
+        assert_eq!(
+            blocks,
+            vec![EditableMarkdownBlock::Callout {
+                kind: "tip".to_owned(),
+                fold: Some(CalloutFold::Open),
+                title: "Remember".to_owned(),
+                body: String::new(),
+            }]
+        );
     }
 
     #[test]
@@ -765,6 +833,24 @@ mod tests {
             serialize_editable_blocks(&blocks),
             "```\nindented code\n```\n"
         );
+    }
+
+    #[test]
+    fn a_code_fence_grows_past_backticks_inside_the_body() {
+        let blocks = round_trip("````rust\nfn main() {\n    let s = \"```\";\n}\n````\n");
+        assert_eq!(
+            blocks,
+            vec![EditableMarkdownBlock::Code {
+                language: Some("rust".to_owned()),
+                code: "fn main() {\n    let s = \"```\";\n}".to_owned(),
+            }]
+        );
+
+        let serialized = serialize_editable_blocks(&[EditableMarkdownBlock::Code {
+            language: None,
+            code: "`` then ``` then ````".to_owned(),
+        }]);
+        assert_eq!(serialized, "`````\n`` then ``` then ````\n`````\n");
     }
 
     #[test]
