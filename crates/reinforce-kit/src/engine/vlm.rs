@@ -1096,19 +1096,35 @@ mod tests {
     fn the_arguments_are_a_whitelist_with_no_url() {
         let spec: &'static Spec = &super::super::glm_ocr::SPEC;
         let parameters = parse_parameters(spec, &BTreeMap::new()).expect("defaults");
+        // Absolute on every platform: the engine starts the driver from a run
+        // directory, so a relative path is refused before it is used.
+        let staging = std::env::temp_dir().join("kit-vlm-staging");
+        let driver = staging.join("vlm_driver.py");
+        let report = staging.join("report.json");
+        let models = std::env::temp_dir().join("kit-vlm-models");
+        let source = std::env::temp_dir()
+            .join("kit-vlm-sources")
+            .join("exam.pdf");
         let arguments = parse_arguments(
             spec,
-            Path::new("/root/models/glm-ocr"),
-            Path::new("/root/workspaces/x/sources/exam.pdf"),
-            Path::new("/root/tmp/.staging-glm-ocr-1-2/vlm_driver.py"),
-            Path::new("/root/tmp/.staging-glm-ocr-1-2/report.json"),
+            &models,
+            &source,
+            &driver,
+            &report,
             PageRange::new(2, 3).expect("range"),
             &parameters,
         )
         .expect("arguments");
-        assert_eq!(arguments[0], "/root/tmp/.staging-glm-ocr-1-2/vlm_driver.py");
+        assert_eq!(arguments[0], driver.display().to_string());
         let joined = arguments.join(" ");
-        assert!(joined.contains("--models /root/models/glm-ocr"), "{joined}");
+        assert!(
+            joined.contains(&format!("--models {}", models.display())),
+            "{joined}"
+        );
+        assert!(
+            joined.contains(&format!("--source {}", source.display())),
+            "{joined}"
+        );
         assert!(joined.contains("--family glm-ocr"), "{joined}");
         assert!(joined.contains("--pages 2-3"), "{joined}");
         assert!(joined.contains("--dpi 200"), "{joined}");
@@ -1119,11 +1135,37 @@ mod tests {
         assert!(
             parse_arguments(
                 spec,
-                Path::new("/root/models/glm-ocr"),
+                &models,
                 Path::new("sources/exam.pdf"),
-                Path::new("/root/tmp/d.py"),
-                Path::new("/root/tmp/report.json"),
+                &driver,
+                &report,
                 PageRange::new(1, 1).expect("range"),
+                &parameters
+            )
+            .is_err()
+        );
+        // Neither can a relative driver or model directory.
+        let range = PageRange::new(1, 1).expect("range");
+        assert!(
+            parse_arguments(
+                spec,
+                &models,
+                &source,
+                Path::new("vlm_driver.py"),
+                &report,
+                range,
+                &parameters
+            )
+            .is_err()
+        );
+        assert!(
+            parse_arguments(
+                spec,
+                Path::new("models"),
+                &source,
+                &driver,
+                &report,
+                range,
                 &parameters
             )
             .is_err()
