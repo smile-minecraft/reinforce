@@ -380,15 +380,15 @@ pub(crate) fn parse_command(
         return error_outcome("parse", Error::Usage(unknown_engine(&engine_name)));
     };
     let mut parameters: BTreeMap<String, String> = engine.default_parameters();
-    match (&ocr_mode, engine_name.as_str()) {
-        (Some(mode), "mineru") => {
+    match (&ocr_mode, parameters.contains_key("ocr_mode")) {
+        (Some(mode), true) => {
             parameters.insert("ocr_mode".to_owned(), mode.clone());
         }
-        (Some(_), _) => {
+        (Some(_), false) => {
             return error_outcome(
                 "parse",
                 Error::Usage(format!(
-                    "--ocr-mode only applies to mineru; `{engine_name}` accepts no parameters"
+                    "--ocr-mode only applies to engines that run OCR; `{engine_name}` accepts no parameters"
                 )),
             );
         }
@@ -437,7 +437,7 @@ fn parse_outcome(report: ParseReport) -> Outcome {
     }
     if !ok {
         human.push(
-            "no page produced text; the document is recorded but every page still needs OCR. Parse the source with `--engine mineru`"
+            "no page produced text; the document is recorded but every page still needs OCR. Parse the source with an OCR engine: `--engine mineru`, `--engine docling` or `--engine marker`"
                 .to_owned(),
         );
     }

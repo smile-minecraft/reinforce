@@ -182,6 +182,13 @@ pub fn environment(
             env.insert(OsString::from("PATHEXT"), value);
         }
     }
+    // An engine's own variables follow the whitelist: they describe where that
+    // engine reads its models and must not be overwritten by inherited ones.
+    // They are inserted after the `set` closure above is done with `env`, so the
+    // closure cannot hold a second mutable borrow of it.
+    for (name, value) in &spec.extra_env {
+        env.insert(OsString::from(name), OsString::from(value));
+    }
     env.insert(OsString::from("PATH"), OsString::from(path_value(root)));
     for (name, path) in &spec.env_paths {
         env.insert(OsString::from(name), path.clone().into_os_string());
@@ -310,6 +317,10 @@ pub struct RunSpec {
     pub uv_cache: Option<PathBuf>,
     /// Extra paths a sandboxed run may write, in addition to its run directory.
     pub write_paths: Vec<PathBuf>,
+    /// Extra variables for this run. They are values the caller computed from
+    /// the root and the engine, never inherited ones, so the whitelist stays a
+    /// whitelist: a token or proxy variable in the parent cannot ride in here.
+    pub extra_env: Vec<(String, String)>,
     /// Extra environment variables, each pointing at a directory the kit owns
     /// inside the root. They are applied after the whitelisted environment, so
     /// a tool cache that would otherwise live in the run directory (and be lost
@@ -335,8 +346,17 @@ impl RunSpec {
             isolated_home: offline,
             uv_cache: None,
             write_paths: Vec::new(),
+            extra_env: Vec::new(),
             env_paths: Vec::new(),
         }
+    }
+
+    /// Adds an engine-specific variable. Only names the engine's own module
+    /// names are accepted by its caller; nothing here is read from the parent
+    /// process.
+    pub fn with_env(mut self, name: &str, value: impl Into<String>) -> Self {
+        self.extra_env.push((name.to_owned(), value.into()));
+        self
     }
 
     /// Points one extra variable at a directory inside the root.

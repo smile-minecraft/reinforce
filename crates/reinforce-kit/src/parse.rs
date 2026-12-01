@@ -805,7 +805,16 @@ mod tests {
                 blocks: vec![document::Block {
                     kind: "image".to_owned(),
                     text: None,
-                    bbox: None,
+                    // A box normalised from PDF points carries more significant
+                    // digits than a naive float parse keeps; the payload hash
+                    // must survive the round trip or the cache re-parses every
+                    // run (`serde_json`'s `float_roundtrip`).
+                    bbox: Some([
+                        0.23745519713261642,
+                        0.1,
+                        0.9974238351254479,
+                        0.9745198706978513,
+                    ]),
                     images: vec!["images/page-0001-00.png".to_owned()],
                     confidence: None,
                 }],
@@ -830,6 +839,16 @@ mod tests {
         assert_eq!(read.images.len(), 1);
         assert_eq!(read.images[0].name, "page-0001-00.png");
         assert_eq!(read.warnings.len(), 1);
+        assert_eq!(
+            read.pages[0].blocks[0].bbox,
+            Some([
+                0.23745519713261642,
+                0.1,
+                0.9974238351254479,
+                0.9745198706978513
+            ]),
+            "a box with 17 significant digits must round-trip exactly"
+        );
         fs::write(
             cache.join(&key).join("images").join("page-0001-00.png"),
             b"not the image",

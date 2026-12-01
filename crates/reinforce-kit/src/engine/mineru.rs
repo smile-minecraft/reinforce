@@ -248,7 +248,7 @@ impl Engine for Mineru {
     }
 
     fn install_plan(&self, _root: &Root) -> Result<InstallPlan> {
-        engine::require_desktop_target(DESCRIPTOR.name)?;
+        engine::require_torch_target(DESCRIPTOR.name)?;
         let packages = crate::python::count_lock(LOCK.as_bytes())?;
         let mut steps = vec![
             InstallStep::Tool { name: "uv" },
@@ -392,7 +392,7 @@ fn environment_probe(root: &Root, full: bool) -> Probe {
         problems: Vec::new(),
         notes: Vec::new(),
     };
-    if let Err(error) = engine::require_desktop_target(DESCRIPTOR.name) {
+    if let Err(error) = engine::require_torch_target(DESCRIPTOR.name) {
         return Probe::missing(error.to_string());
     }
     let environment = engine::environment_dir(root, DESCRIPTOR.name);
