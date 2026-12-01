@@ -166,12 +166,16 @@ async fn mcp_call(app: &Router<()>, token: &str, body: Value) -> axum::response:
     app.clone().oneshot(request).await.expect("run mcp request")
 }
 
-async fn mcp_session_and_tool(
+/// Initializes the transport and calls one tool, returning the response status
+/// and body.
+async fn mcp_initialize_and_tool(
     app: &Router<()>,
     token: &str,
     tool_name: &str,
     arguments: Value,
 ) -> (StatusCode, Value) {
+    // A stateless transport answers every request on its own, so the handshake
+    // and the call share nothing but the bearer token.
     let init = mcp_call(
         app,
         token,
@@ -191,58 +195,21 @@ async fn mcp_session_and_tool(
         let status = init.status();
         return (status, read_json(init).await);
     }
-    let session_id = init
-        .headers()
-        .get("mcp-session-id")
-        .expect("mcp-session-id")
-        .to_str()
-        .expect("utf8")
-        .to_owned();
 
-    let initialized = Request::builder()
-        .method(Method::POST)
-        .uri("/mcp")
-        .header(header::HOST, "127.0.0.1")
-        .header(header::CONTENT_TYPE, "application/json")
-        .header(header::ACCEPT, "application/json, text/event-stream")
-        .header(header::AUTHORIZATION, format!("Bearer {token}"))
-        .header("mcp-session-id", &session_id)
-        .body(Body::from(
-            json!({
-                "jsonrpc": "2.0",
-                "method": "notifications/initialized"
-            })
-            .to_string(),
-        ))
-        .expect("build initialized");
-    let _ = app
-        .clone()
-        .oneshot(initialized)
-        .await
-        .expect("run initialized");
-
-    let call = Request::builder()
-        .method(Method::POST)
-        .uri("/mcp")
-        .header(header::HOST, "127.0.0.1")
-        .header(header::CONTENT_TYPE, "application/json")
-        .header(header::ACCEPT, "application/json, text/event-stream")
-        .header(header::AUTHORIZATION, format!("Bearer {token}"))
-        .header("mcp-session-id", session_id)
-        .body(Body::from(
-            json!({
-                "jsonrpc": "2.0",
-                "id": 2,
-                "method": "tools/call",
-                "params": {
-                    "name": tool_name,
-                    "arguments": arguments
-                }
-            })
-            .to_string(),
-        ))
-        .expect("build tool call");
-    let response = app.clone().oneshot(call).await.expect("run tool call");
+    let response = mcp_call(
+        app,
+        token,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+                "name": tool_name,
+                "arguments": arguments
+            }
+        }),
+    )
+    .await;
     let status = response.status();
     (status, read_json(response).await)
 }
@@ -692,7 +659,7 @@ async fn subject_scoped_roles_restricted_preview_and_bound_mcp_tokens() {
 
     // read_only token can search anatomy (Heart), cannot see law (Contract), and cannot submit proposals.
     let (status, search_res) =
-        mcp_session_and_tool(&app, &ro_token, "card_search", json!({ "q": "Heart" })).await;
+        mcp_initialize_and_tool(&app, &ro_token, "card_search", json!({ "q": "Heart" })).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         search_res["result"]["structuredContent"]["hits"]
@@ -702,14 +669,14 @@ async fn subject_scoped_roles_restricted_preview_and_bound_mcp_tokens() {
         1
     );
     let (_, law_search) =
-        mcp_session_and_tool(&app, &ro_token, "card_search", json!({ "q": "Contract" })).await;
+        mcp_initialize_and_tool(&app, &ro_token, "card_search", json!({ "q": "Contract" })).await;
     assert!(
         law_search["result"]["structuredContent"]["hits"]
             .as_array()
             .unwrap()
             .is_empty()
     );
-    let (_, ro_submit) = mcp_session_and_tool(
+    let (_, ro_submit) = mcp_initialize_and_tool(
         &app,
         &ro_token,
         "proposal_submit_batch",
@@ -719,7 +686,7 @@ async fn subject_scoped_roles_restricted_preview_and_bound_mcp_tokens() {
     assert!(ro_submit["error"].is_object());
 
     // propose token scoped to Clinical can submit cardiology, but NOT anatomy (outside Clinical) or law.
-    let (_, clinical_submit) = mcp_session_and_tool(
+    let (_, clinical_submit) = mcp_initialize_and_tool(
         &app,
         &propose_token,
         "proposal_submit_batch",
@@ -730,7 +697,7 @@ async fn subject_scoped_roles_restricted_preview_and_bound_mcp_tokens() {
         clinical_submit["result"]["structuredContent"]["proposal"]["submitted_by_user_id"],
         alice_id
     );
-    let (_, anatomy_submit) = mcp_session_and_tool(
+    let (_, anatomy_submit) = mcp_initialize_and_tool(
         &app,
         &propose_token,
         "proposal_submit_batch",
@@ -740,7 +707,7 @@ async fn subject_scoped_roles_restricted_preview_and_bound_mcp_tokens() {
     assert!(anatomy_submit["error"].is_object());
 
     // Non-owner token cannot read owner's study_weakness_report.
-    let (_, cross_weakness) = mcp_session_and_tool(
+    let (_, cross_weakness) = mcp_initialize_and_tool(
         &app,
         &ro_token,
         "study_weakness_report",
@@ -836,7 +803,7 @@ async fn subject_scoped_roles_restricted_preview_and_bound_mcp_tokens() {
         StatusCode::UNAUTHORIZED
     );
     let (mcp_status, _) =
-        mcp_session_and_tool(&app, &propose_token, "card_search", json!({ "q": "Heart" })).await;
+        mcp_initialize_and_tool(&app, &propose_token, "card_search", json!({ "q": "Heart" })).await;
     assert_eq!(mcp_status, StatusCode::UNAUTHORIZED);
 }
 
@@ -1002,7 +969,7 @@ async fn rbac_security_regressions() {
         .unwrap()
         .to_owned();
 
-    let (_, list_res) = mcp_session_and_tool(
+    let (_, list_res) = mcp_initialize_and_tool(
         &app,
         &owner_clinical_token,
         "proposal_list",
@@ -1015,7 +982,7 @@ async fn rbac_security_regressions() {
             .unwrap()
             .is_empty()
     );
-    let (_, get_res) = mcp_session_and_tool(
+    let (_, get_res) = mcp_initialize_and_tool(
         &app,
         &owner_clinical_token,
         "proposal_get",
@@ -1025,7 +992,7 @@ async fn rbac_security_regressions() {
     assert!(get_res["error"].is_object());
 
     // 3. Capped token cannot bypass its subject_group_id via an unscoped resource-only batch.
-    let (_, unscoped_submit) = mcp_session_and_tool(
+    let (_, unscoped_submit) = mcp_initialize_and_tool(
         &app,
         &owner_clinical_token,
         "proposal_submit_batch",
