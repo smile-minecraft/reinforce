@@ -6,7 +6,8 @@
 //! capability checks, and a token can never approve its own work. The stdio
 //! transport acts as the local owner, while every Streamable HTTP request is
 //! authorized against its own bearer token and carries that token's policy into
-//! each call.
+//! each call. The HTTP transport keeps no session: a request may land on any
+//! instance behind a load balancer, so every call is answered on its own.
 
 use std::path::PathBuf;
 use std::str::FromStr;
@@ -23,7 +24,7 @@ use rmcp::handler::server::tool::ToolRouter;
 use rmcp::model::{CallToolResult, ContentBlock, Extensions};
 use rmcp::service::ServiceExt;
 use rmcp::transport::streamable_http_server::{
-    StreamableHttpServerConfig, StreamableHttpService, session::local::LocalSessionManager,
+    StreamableHttpServerConfig, StreamableHttpService, session::never::NeverSessionManager,
 };
 use rmcp::{ErrorData, ServerHandler, tool_handler};
 use serde_json::{Value, json};
@@ -36,6 +37,7 @@ use crate::state::AppState;
 
 mod read;
 mod review;
+mod schema;
 mod write;
 
 /// Request body allowance for `/mcp`. An 8 MiB inline upload arrives as roughly
@@ -142,11 +144,17 @@ impl McpServer {
         Some(format!("{scheme}://{host}"))
     }
 
-    /// Combines every tool group into one router.
+    /// Combines every tool group into one router and rewrites each advertised
+    /// input schema for clients that cannot read the draft `schemars` emits.
     fn tools() -> ToolRouter<McpServer> {
-        McpServer::tool_router_read()
+        let mut router = McpServer::tool_router_read()
             + McpServer::tool_router_write()
-            + McpServer::tool_router_review()
+            + McpServer::tool_router_review();
+        for route in router.map.values_mut() {
+            let input_schema = Arc::make_mut(&mut route.attr.input_schema);
+            *input_schema = schema::normalize(std::mem::take(input_schema));
+        }
+        router
     }
 }
 
@@ -291,12 +299,16 @@ pub fn http_router(state: AppState) -> axum::Router<AppState> {
         "::1".to_owned(),
     ];
     let config = StreamableHttpServerConfig::default()
+        // The transport is stateless: every request carries its own bearer and
+        // is answered on its own, so no session state is kept between calls.
+        // A cloud proxy may reach a different instance per request, and a
+        // session-bound transport would answer 404 there.
+        .with_legacy_session_mode(false)
         .with_json_response(true)
-        // The legacy session transport still answers with SSE, but its priming
-        // event is an empty `data:` frame. Strict clients can mistake it for the
-        // response and stop before `notifications/initialized`; send the
-        // JSON-RPC reply as the first event instead. Keep-alive stays on for
-        // long tool calls behind the reverse proxy.
+        // With no session there is no standalone SSE stream to prime, but a
+        // handler that emits a notification before its reply still falls back
+        // to SSE; keep that fallback free of the empty priming frame strict
+        // clients mistake for the response.
         .with_sse_retry(None)
         .with_max_request_body_bytes(MAX_MCP_BODY_BYTES);
     // Single mode has no login, so DNS-rebinding protection stays on. Invite
@@ -308,7 +320,7 @@ pub fn http_router(state: AppState) -> axum::Router<AppState> {
     };
     let service = StreamableHttpService::new(
         move || Ok(server.clone()),
-        Arc::new(LocalSessionManager::default()),
+        Arc::new(NeverSessionManager::default()),
         config,
     );
 
@@ -331,9 +343,10 @@ async fn require_agent_token(
 
     // Session termination is a DELETE with the session id. Some clients,
     // including the Gemini custom MCP connector, omit the bearer token on this
-    // request even though every POST/GET carries it. The session id is already
-    // a secret and the DELETE only discards that session, so allow it here;
-    // tool calls still require a bearer below.
+    // request even though every POST carries it. A stateless transport answers
+    // DELETE with 405 because there is no session to end, so allowing it here
+    // keeps an unsolicited termination from turning into a 401; tool calls
+    // still require a bearer below.
     if request.method().as_str() == "DELETE" && request.headers().contains_key("mcp-session-id") {
         return next.run(request).await;
     }
@@ -396,6 +409,86 @@ mod tests {
             .get("required")
             .and_then(Value::as_array);
         assert!(required.is_some_and(|fields| fields.iter().any(|v| v == "operations")));
+    }
+
+    /// Fails on any node a client's schema reader would choke on: an array
+    /// `type`, a `format` naming a Rust number type, or a draft keyword such as
+    /// `$schema`, `$defs`, `$ref` and `additionalProperties`.
+    fn assert_schema_is_plain(tool: &str, path: &str, node: &Value) {
+        let Some(fields) = node.as_object() else {
+            panic!("{tool}{path} is not a schema object: {node}");
+        };
+        for keyword in ["$schema", "$defs", "$ref", "additionalProperties"] {
+            assert!(
+                fields.get(keyword).is_none(),
+                "{tool}{path} keeps {keyword}: {node}"
+            );
+        }
+        if let Some(format) = fields.get("format").and_then(Value::as_str) {
+            assert!(
+                !schema::NON_STANDARD_FORMATS.contains(&format),
+                "{tool}{path} uses the non-standard format {format}"
+            );
+        }
+        let Some(kind) = fields.get("type").and_then(Value::as_str) else {
+            panic!("{tool}{path} has no single string type: {node}");
+        };
+        assert!(!kind.is_empty(), "{tool}{path} has an empty type");
+        if let Some(properties) = fields.get("properties") {
+            let properties = properties
+                .as_object()
+                .unwrap_or_else(|| panic!("{tool}{path} properties is not an object"));
+            assert!(
+                !properties.is_empty(),
+                "{tool}{path} declares an empty property set"
+            );
+            for (name, property) in properties {
+                assert_schema_is_plain(tool, &format!("{path}.{name}"), property);
+            }
+        }
+        if let Some(items) = fields.get("items") {
+            assert_schema_is_plain(tool, &format!("{path}.items"), items);
+        }
+    }
+
+    #[test]
+    fn tool_input_schemas_are_plain_object_schemas() {
+        let tools = McpServer::tools().list_all();
+        assert_eq!(tools.len(), 32);
+        for tool in &tools {
+            let name = tool.name.as_ref();
+            assert_eq!(
+                tool.input_schema.get("type").and_then(Value::as_str),
+                Some("object"),
+                "{name} must declare an object root"
+            );
+            assert_schema_is_plain(name, "", &Value::Object(tool.input_schema.as_ref().clone()));
+        }
+    }
+
+    #[test]
+    fn free_form_payload_fields_declare_an_object_type() {
+        let tools = McpServer::tools().list_all();
+        let schema_of = |name: &str| {
+            tools
+                .iter()
+                .find(|tool| tool.name == name)
+                .unwrap_or_else(|| panic!("missing tool {name}"))
+        };
+
+        // entity_patch forwards the changed fields of a whole snapshot, so the
+        // field itself carries prose but no type of its own.
+        let patch = &schema_of("entity_patch").input_schema["properties"]["patch"];
+        assert_eq!(patch["type"], "object");
+        assert!(patch.get("description").is_some());
+
+        // The same applies to a batch line's entity snapshot.
+        let line =
+            &schema_of("proposal_submit_batch").input_schema["properties"]["operations"]["items"];
+        assert_eq!(line["type"], "object");
+        assert_eq!(line["properties"]["data"]["type"], "object");
+        assert_eq!(line["properties"]["op"]["type"], "string");
+        assert_eq!(line["properties"]["temp_ref"]["type"], "string");
     }
 
     #[test]

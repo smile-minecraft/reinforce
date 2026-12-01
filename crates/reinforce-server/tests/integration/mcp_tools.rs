@@ -24,6 +24,13 @@ static TEST_SEQUENCE: AtomicUsize = AtomicUsize::new(0);
 const OWNER_SETUP_TOKEN: &str = "mcp-tools-owner-token";
 const OWNER_PASSWORD: &str = "mcp-tools-owner-password";
 
+/// Session id every request after the handshake replays.
+///
+/// The transport is stateless: `initialize` issues no session, and a client
+/// holding an id from an earlier deployment must not be turned away with 404,
+/// so the suite sends a stale one on purpose.
+const STALE_SESSION: &str = "7f9c4f0e-0000-4000-8000-0123456789ab";
+
 /// A 1x1 PNG: only the magic bytes matter to the MIME check.
 const PNG_BYTES: &[u8] = &[
     0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, b'I', b'H', b'D', b'R',
@@ -381,6 +388,8 @@ impl Env {
             .expect("run request")
     }
 
+    /// Runs the handshake and returns the stale session id that every later
+    /// request replays.
     async fn session(&self, token: &str) -> String {
         let init = self
             .mcp_post(
@@ -399,11 +408,18 @@ impl Env {
             )
             .await;
         assert_eq!(init.status(), StatusCode::OK, "initialize failed");
-        init.headers()
-            .get("mcp-session-id")
-            .and_then(|value| value.to_str().ok())
-            .expect("session id")
-            .to_owned()
+        assert_eq!(
+            init.headers()
+                .get(header::CONTENT_TYPE)
+                .and_then(|value| value.to_str().ok()),
+            Some("application/json"),
+            "a stateless initialize answers with JSON, not an SSE stream"
+        );
+        assert!(
+            init.headers().get("mcp-session-id").is_none(),
+            "a stateless server issues no session id"
+        );
+        STALE_SESSION.to_owned()
     }
 
     /// Calls one tool and returns the whole JSON-RPC body so a test can assert
@@ -659,6 +675,62 @@ async fn tool_catalog_is_listed_over_http() {
         .await;
     assert!(schema["operations"]["question_card"].is_object());
     assert_eq!(schema["example_batch"].as_array().map(Vec::len), Some(8));
+}
+
+#[tokio::test]
+async fn a_sessionless_client_lists_and_calls_tools() {
+    let env = env().await;
+    let token = env.writer_token().await;
+
+    // Neither a handshake nor a session header is needed: each request carries
+    // its own bearer, so a distributed proxy can route every call to a
+    // different instance.
+    let listed = env
+        .mcp_post(
+            json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}),
+            Some(&token),
+            None,
+        )
+        .await;
+    assert_eq!(listed.status(), StatusCode::OK);
+    assert_eq!(
+        listed
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok()),
+        Some("application/json")
+    );
+    let listed = json_body(listed).await;
+    assert_eq!(listed["result"]["tools"].as_array().map(Vec::len), Some(32));
+
+    let validated = env
+        .mcp_post(
+            json!({
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {
+                    "name": "proposal_validate",
+                    "arguments": {
+                        "operations": [card_operation("$card_1", "physics", "Sessionless")]
+                    }
+                }
+            }),
+            Some(&token),
+            None,
+        )
+        .await;
+    assert_eq!(validated.status(), StatusCode::OK);
+    let validated = json_body(validated).await;
+    assert!(
+        validated.get("error").is_none(),
+        "validate failed: {validated}"
+    );
+    assert_ne!(
+        validated["result"]["isError"],
+        json!(true),
+        "validate was refused: {validated}"
+    );
 }
 
 /// Sha256 of the documented PNG bytes, as the store would compute it.

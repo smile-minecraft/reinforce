@@ -27,6 +27,10 @@ static TEST_SEQUENCE: AtomicUsize = AtomicUsize::new(0);
 
 const OWNER_SETUP_TOKEN: &str = "mcp-test-owner-token";
 
+/// A session id from an earlier deployment. The transport keeps no session, so
+/// replaying this one must behave exactly like sending none.
+const STALE_MCP_SESSION: &str = "7f9c4f0e-0000-4000-8000-0123456789ab";
+
 struct TestDir(std::path::PathBuf);
 
 impl TestDir {
@@ -241,38 +245,31 @@ async fn tools_list_at(
     token: Option<&str>,
     host: &str,
 ) -> axum::response::Response {
-    let init = mcp_post(
-        app,
-        json!({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "initialize",
-            "params": {
-                "protocolVersion": "2025-03-26",
-                "capabilities": {},
-                "clientInfo": {"name": "reinforce-test", "version": "1.0"}
-            }
-        }),
-        token,
-        None,
-        host,
-    )
-    .await;
+    // The transport keeps no session: the handshake and the listing are two
+    // independent requests that share nothing but the bearer token.
+    let init = mcp_post(app, initialize_request(), token, None, host).await;
     assert_eq!(init.status(), StatusCode::OK, "initialize failed");
-    let session = init
-        .headers()
-        .get("mcp-session-id")
-        .and_then(|value| value.to_str().ok())
-        .expect("session id")
-        .to_owned();
     mcp_post(
         app,
         json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}),
         token,
-        Some(&session),
+        None,
         host,
     )
     .await
+}
+
+fn initialize_request() -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-03-26",
+            "capabilities": {},
+            "clientInfo": {"name": "reinforce-test", "version": "1.0"}
+        }
+    })
 }
 
 #[tokio::test]
@@ -380,7 +377,7 @@ async fn mcp_http_requires_and_verifies_agent_tokens_in_invite_mode() {
 }
 
 #[tokio::test]
-async fn mcp_initialize_sends_the_json_rpc_result_without_an_sse_priming_event() {
+async fn mcp_initialize_answers_with_json_and_issues_no_session() {
     let dir = TestDir::new();
     let (app, state) = test_state(AuthMode::Invite, "127.0.0.1", &dir).await;
     let owner_cookie = setup_owner(&app, &state).await;
@@ -407,7 +404,7 @@ async fn mcp_initialize_sends_the_json_rpc_result_without_an_sse_priming_event()
             "params": {
                 "protocolVersion": "2025-11-25",
                 "capabilities": {},
-                "clientInfo": {"name": "priming-test", "version": "1"}
+                "clientInfo": {"name": "stateless-test", "version": "1"}
             }
         }),
         Some(token),
@@ -416,23 +413,34 @@ async fn mcp_initialize_sends_the_json_rpc_result_without_an_sse_priming_event()
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
+    // A stateless server answers each request with plain JSON and hands out no
+    // session for a later request to look up.
+    assert_eq!(
+        response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok()),
+        Some("application/json")
+    );
+    assert!(
+        response.headers().get("mcp-session-id").is_none(),
+        "a stateless transport never issues a session id"
+    );
     let bytes = to_bytes(response.into_body(), usize::MAX)
         .await
         .expect("read body");
     let text = String::from_utf8_lossy(&bytes);
-    let first = text
-        .lines()
-        .find(|line| line.starts_with("data:"))
-        .expect("initialize data event");
     assert!(
-        first.starts_with("data: {\"jsonrpc\""),
-        "the first SSE event must be the JSON-RPC result, got {first:?}"
+        !text.contains("data:") && !text.contains("retry:"),
+        "initialize must not answer with an SSE stream: {text}"
     );
-    assert!(!text.contains("retry:"), "no SSE priming event: {text}");
+    let body: Value = serde_json::from_str(&text).expect("initialize JSON body");
+    assert_eq!(body["id"], 1);
+    assert_eq!(body["result"]["serverInfo"]["name"], "reinforce");
 }
 
 #[tokio::test]
-async fn mcp_session_delete_with_a_session_id_does_not_require_a_bearer() {
+async fn mcp_serves_requests_without_a_session_and_ignores_a_stale_one() {
     let dir = TestDir::new();
     let (app, state) = test_state(AuthMode::Invite, "127.0.0.1", &dir).await;
     let owner_cookie = setup_owner(&app, &state).await;
@@ -449,30 +457,97 @@ async fn mcp_session_delete_with_a_session_id_does_not_require_a_bearer() {
     )
     .await;
     let token = created["token"].as_str().expect("agent token");
-    let init = mcp_post(
+    let call = json!({
+        "jsonrpc": "2.0",
+        "id": 4,
+        "method": "tools/call",
+        "params": {"name": "subject_group_list", "arguments": {}}
+    });
+
+    // A cloud proxy can deliver every request to a different instance, so a
+    // request may carry no session at all, and one carrying an id cached from an
+    // earlier deployment must not be looked up.
+    for session in [None, Some(STALE_MCP_SESSION)] {
+        let listed = mcp_post(
+            &app,
+            json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}),
+            Some(token),
+            session,
+            "127.0.0.1",
+        )
+        .await;
+        assert_eq!(
+            listed.status(),
+            StatusCode::OK,
+            "tools/list with {session:?}"
+        );
+        assert_eq!(
+            listed
+                .headers()
+                .get(header::CONTENT_TYPE)
+                .and_then(|value| value.to_str().ok()),
+            Some("application/json")
+        );
+        let listed = json_body(listed).await;
+        assert_eq!(
+            listed["result"]["tools"].as_array().map(Vec::len),
+            Some(32),
+            "tools/list with {session:?}"
+        );
+
+        let called = mcp_post(&app, call.clone(), Some(token), session, "127.0.0.1").await;
+        assert_eq!(
+            called.status(),
+            StatusCode::OK,
+            "tools/call with {session:?}"
+        );
+        let called = json_body(called).await;
+        assert!(
+            called.get("error").is_none(),
+            "tools/call with {session:?} failed: {called}"
+        );
+    }
+
+    // A notification has no reply body, which the transport reports as 202.
+    let notified = mcp_post(
         &app,
-        json!({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "initialize",
-            "params": {
-                "protocolVersion": "2025-11-25",
-                "capabilities": {},
-                "clientInfo": {"name": "delete-test", "version": "1"}
-            }
-        }),
+        json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
         Some(token),
-        None,
+        Some(STALE_MCP_SESSION),
         "127.0.0.1",
     )
     .await;
-    assert_eq!(init.status(), StatusCode::OK);
-    let session = init
-        .headers()
-        .get("mcp-session-id")
-        .and_then(|value| value.to_str().ok())
-        .expect("session id")
-        .to_owned();
+    assert_eq!(notified.status(), StatusCode::ACCEPTED);
+}
+
+#[tokio::test]
+async fn mcp_session_delete_is_rejected_without_a_session() {
+    let dir = TestDir::new();
+    let (app, state) = test_state(AuthMode::Invite, "127.0.0.1", &dir).await;
+    let owner_cookie = setup_owner(&app, &state).await;
+    let created = expect_json(
+        request(
+            &app,
+            Method::POST,
+            "/api/auth/agent-tokens",
+            json!({}),
+            &[(header::COOKIE.as_str(), owner_cookie)],
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let token = created["token"].as_str().expect("agent token");
+    assert_eq!(
+        mcp_post(&app, initialize_request(), Some(token), None, "127.0.0.1")
+            .await
+            .status(),
+        StatusCode::OK
+    );
+
+    // Some clients still send a best-effort termination for the id they had,
+    // without a bearer. The stateless transport has nothing to end and answers
+    // 405, which is neither an authorization failure nor a crash.
     let response = app
         .clone()
         .oneshot(
@@ -480,16 +555,19 @@ async fn mcp_session_delete_with_a_session_id_does_not_require_a_bearer() {
                 .method(Method::DELETE)
                 .uri("/mcp")
                 .header(header::HOST, "127.0.0.1")
-                .header("mcp-session-id", session)
+                .header("mcp-session-id", STALE_MCP_SESSION)
                 .body(Body::empty())
                 .expect("build delete"),
         )
         .await
         .expect("run delete");
-    assert!(
-        response.status().is_success(),
-        "session DELETE without a bearer must be accepted, got {}",
-        response.status()
+    assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(
+        response
+            .headers()
+            .get(header::ALLOW)
+            .and_then(|value| value.to_str().ok()),
+        Some("POST")
     );
 }
 
@@ -516,6 +594,111 @@ async fn mcp_http_rejects_foreign_host_in_single_mode() {
         listed["result"]["tools"].as_array().expect("tools").len(),
         32
     );
+}
+
+/// Fails on any schema node a strict client reader rejects: an array `type`, a
+/// `format` naming a Rust number type, or the draft keywords `$schema`, `$defs`,
+/// `$ref` and `additionalProperties`.
+fn assert_client_ready_schema(tool: &str, path: &str, node: &Value) {
+    let Some(fields) = node.as_object() else {
+        panic!("{tool}{path} is not a schema object: {node}");
+    };
+    for keyword in ["$schema", "$defs", "$ref", "additionalProperties"] {
+        assert!(
+            fields.get(keyword).is_none(),
+            "{tool}{path} keeps {keyword}: {node}"
+        );
+    }
+    if let Some(format) = fields.get("format").and_then(Value::as_str) {
+        for rejected in ["uint", "uint32", "uint64", "int64"] {
+            assert_ne!(format, rejected, "{tool}{path} uses the format {format}");
+        }
+    }
+    let Some(kind) = fields.get("type").and_then(Value::as_str) else {
+        panic!("{tool}{path} has no single string type: {node}");
+    };
+    assert!(!kind.is_empty(), "{tool}{path} has an empty type");
+    if let Some(properties) = fields.get("properties") {
+        let properties = properties
+            .as_object()
+            .unwrap_or_else(|| panic!("{tool}{path} properties is not an object"));
+        for (name, property) in properties {
+            assert_client_ready_schema(tool, &format!("{path}.{name}"), property);
+        }
+    }
+    if let Some(items) = fields.get("items") {
+        assert_client_ready_schema(tool, &format!("{path}.items"), items);
+    }
+}
+
+#[tokio::test]
+async fn mcp_tools_list_advertises_client_ready_schemas() {
+    let dir = TestDir::new();
+    let (app, state) = test_state(AuthMode::Invite, "127.0.0.1", &dir).await;
+    let owner_cookie = setup_owner(&app, &state).await;
+    let created = expect_json(
+        request(
+            &app,
+            Method::POST,
+            "/api/auth/agent-tokens",
+            json!({}),
+            &[(header::COOKIE.as_str(), owner_cookie)],
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let token = created["token"].as_str().expect("agent token");
+
+    let listed = expect_json(tools_list(&app, Some(token)).await, StatusCode::OK).await;
+    let tools = listed["result"]["tools"].as_array().expect("tools array");
+    assert_eq!(tools.len(), 32);
+    for tool in tools {
+        let name = tool["name"].as_str().expect("tool name");
+        let schema = &tool["inputSchema"];
+        assert_eq!(
+            schema["type"], "object",
+            "{name} must declare an object root"
+        );
+        assert_client_ready_schema(name, "", schema);
+        // The advertised document must still be a usable JSON Schema, not just
+        // a shape that happens to look flat.
+        jsonschema::validator_for(schema)
+            .unwrap_or_else(|error| panic!("{name} schema does not compile: {error}"));
+    }
+
+    let schema_of = |name: &str| {
+        &tools
+            .iter()
+            .find(|tool| tool["name"] == name)
+            .unwrap_or_else(|| panic!("missing tool {name}"))["inputSchema"]
+    };
+
+    // A free-form payload field states that it holds an object.
+    let patch = &schema_of("entity_patch")["properties"]["patch"];
+    assert_eq!(patch["type"], "object");
+    assert!(patch.get("description").is_some());
+    let line = &schema_of("proposal_submit_batch")["properties"]["operations"]["items"];
+    assert_eq!(line["type"], "object");
+    assert_eq!(line["properties"]["data"]["type"], "object");
+
+    // Inlining `$defs` must not loosen or tighten the contract: a batch line
+    // still requires `op` and `data`, and a nullable integer still accepts an
+    // integer while refusing a string.
+    let submit = jsonschema::validator_for(schema_of("proposal_submit_batch"))
+        .expect("submit schema compiles");
+    assert!(submit.is_valid(&json!({
+        "operations": [{"op": "knowledge_card", "data": {"id": "$card_1"}}]
+    })));
+    assert!(!submit.is_valid(&json!({"operations": [{"data": {"id": "$card_1"}}]})));
+    assert!(!submit.is_valid(&json!({"operations": [{"op": "knowledge_card"}]})));
+    let patch_schema =
+        jsonschema::validator_for(schema_of("entity_patch")).expect("patch schema compiles");
+    assert!(patch_schema.is_valid(&json!({ "kind": "note", "id": "x", "patch": {} })));
+    assert!(!patch_schema.is_valid(&json!({ "kind": "note", "id": "x", "patch": "nope" })));
+    let list = jsonschema::validator_for(schema_of("question_list")).expect("list schema compiles");
+    assert!(list.is_valid(&json!({ "limit": 10 })));
+    assert!(!list.is_valid(&json!({ "limit": "ten" })));
 }
 
 fn question_line(ref_name: &str, answer: Value) -> BatchLine {
@@ -792,30 +975,8 @@ async fn named_agent_tokens_list_revoke_by_id_and_attribute_http_proposals() {
     assert!(tokens[0].get("token").is_none());
     assert!(tokens[0].get("hash").is_none());
 
-    let init = mcp_post(
-        &app,
-        json!({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "initialize",
-            "params": {
-                "protocolVersion": "2025-03-26",
-                "capabilities": {},
-                "clientInfo": {"name": "claude-writer", "version": "1.0"}
-            }
-        }),
-        Some(&token),
-        None,
-        "127.0.0.1",
-    )
-    .await;
+    let init = mcp_post(&app, initialize_request(), Some(&token), None, "127.0.0.1").await;
     assert_eq!(init.status(), StatusCode::OK);
-    let session = init
-        .headers()
-        .get("mcp-session-id")
-        .and_then(|value| value.to_str().ok())
-        .expect("session id")
-        .to_owned();
     let init_body = json_body(init).await;
     let instructions = init_body["result"]["instructions"]
         .as_str()
@@ -841,7 +1002,7 @@ async fn named_agent_tokens_list_revoke_by_id_and_attribute_http_proposals() {
                 }
             }),
             Some(&token),
-            Some(&session),
+            None,
             "127.0.0.1",
         )
         .await,
