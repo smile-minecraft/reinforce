@@ -27,6 +27,63 @@
     "agents": "Agents and tokens",
     "access": "Access management"
   },
+  "editor": {
+    "editButton": "Edit",
+    "blockMode": "Blocks",
+    "textMode": "Plain text",
+    "moveUp": "Move up",
+    "moveDown": "Move down",
+    "deleteBlock": "Delete block",
+    "empty": "No content blocks yet. Add one above.",
+    "publishNow": "Publish immediately",
+    "saveRevision": "Save revision",
+    "savedStaged": "Revision staged for review.",
+    "savedPublished": "Revision published.",
+    "conflictError": "The entity changed since it was loaded. Reload and try again.",
+    "validationErrors": "{{count}} validation issue(s) found.",
+    "invalidKind": "This entity type cannot be edited here.",
+    "examSourceKind": "Source type",
+    "examYear": "Exam year",
+    "expectedQuestions": "Expected questions",
+    "linkedCardsKept": "{{count}} linked card(s) kept",
+    "pinsStaged": "Pin coordinates are kept in this draft",
+    "targets": {
+      "paragraph": "Paragraph",
+      "heading": "Heading",
+      "callout": "Callout",
+      "list": "List",
+      "table": "Table",
+      "code": "Code",
+      "quote": "Quote",
+      "rule": "Divider"
+    },
+    "fields": {
+      "headingLevel": "Heading level",
+      "text": "Text",
+      "calloutKind": "Callout kind",
+      "fold": "Fold state",
+      "title": "Title",
+      "body": "Body",
+      "language": "Language",
+      "code": "Code",
+      "ordered": "Numbered",
+      "start": "Start",
+      "items": "List item",
+      "removeItem": "Remove item",
+      "addItem": "Add item",
+      "headers": "Header",
+      "rows": "Cell",
+      "addRow": "Add row",
+      "addColumn": "Add column",
+      "removeRow": "Remove row",
+      "rawMarkdown": "Raw Markdown"
+    },
+    "fold": {
+      "none": "No fold",
+      "open": "Open",
+      "closed": "Closed"
+    }
+  },
   "workspace": {
     "tabs": {
       "home": "Home",
@@ -72,6 +129,13 @@
       "context": "On this page",
       "markDone": "Mark as read: {{title}}",
       "markDoneShort": "Mark as read"
+    },
+    "workbench": {
+      "list": "Review list",
+      "cards": "Knowledge cards",
+      "questions": "Questions",
+      "openList": "Show review list",
+      "empty": "Nothing to review here."
     },
     "confidence5": {
       "certain": "Certain",
@@ -426,6 +490,9 @@
     "emptyPending": "No pending proposals waiting for review.",
     "emptyApproved": "No approved proposals yet.",
     "emptyRejected": "No rejected proposals yet.",
+    "filterTitle": "Filter by content type",
+    "filterAll": "All types",
+    "noTypeMatches": "No proposals match this content type.",
     "status": {
       "pending": "Pending",
       "approved": "Approved",
@@ -489,6 +556,7 @@
       "any_accepted": "Any accepted",
       "voided": "Voided"
     },
+    "answerSourceKind": "Answer source",
     "answerKeys": "Answer",
     "acceptedAnswers": "Accepted alternatives",
     "answerBasis": "Answer basis",

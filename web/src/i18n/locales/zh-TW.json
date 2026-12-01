@@ -27,6 +27,63 @@
     "agents": "代理與權杖",
     "access": "存取權管理"
   },
+  "editor": {
+    "editButton": "編輯",
+    "blockMode": "積木模式",
+    "textMode": "純文字",
+    "moveUp": "往上移",
+    "moveDown": "往下移",
+    "deleteBlock": "刪除區塊",
+    "empty": "目前沒有內容區塊，請先新增。",
+    "publishNow": "立即發布",
+    "saveRevision": "儲存修訂",
+    "savedStaged": "修訂已暫存，等待審核。",
+    "savedPublished": "修訂已發布。",
+    "conflictError": "資料在載入後已有變更，請重新載入再試。",
+    "validationErrors": "驗證發現 {{count}} 項問題。",
+    "invalidKind": "這種資料類型無法在此編輯。",
+    "examSourceKind": "來源類型",
+    "examYear": "考試年份",
+    "expectedQuestions": "預期題數",
+    "linkedCardsKept": "保留 {{count}} 張關聯知識卡",
+    "pinsStaged": "圖釘座標保留在此草稿中",
+    "targets": {
+      "paragraph": "段落",
+      "heading": "標題",
+      "callout": "提示框",
+      "list": "清單",
+      "table": "表格",
+      "code": "程式碼",
+      "quote": "引文",
+      "rule": "分隔線"
+    },
+    "fields": {
+      "headingLevel": "標題層級",
+      "text": "文字",
+      "calloutKind": "提示框類型",
+      "fold": "折疊狀態",
+      "title": "標題",
+      "body": "內文",
+      "language": "語言",
+      "code": "程式碼",
+      "ordered": "有編號",
+      "start": "起始號",
+      "items": "清單項目",
+      "removeItem": "移除項目",
+      "addItem": "新增項目",
+      "headers": "欄位標題",
+      "rows": "儲存格",
+      "addRow": "新增列",
+      "addColumn": "新增欄",
+      "removeRow": "移除列",
+      "rawMarkdown": "原始 Markdown"
+    },
+    "fold": {
+      "none": "不折疊",
+      "open": "展開",
+      "closed": "收合"
+    }
+  },
   "workspace": {
     "tabs": {
       "home": "首頁",
@@ -72,6 +129,13 @@
       "context": "本頁內容",
       "markDone": "標記已讀：{{title}}",
       "markDoneShort": "標記已讀"
+    },
+    "workbench": {
+      "list": "審核清單",
+      "cards": "知識卡",
+      "questions": "考題",
+      "openList": "顯示審核清單",
+      "empty": "這裡沒有可審核的項目。"
     },
     "confidence5": {
       "certain": "確定",
@@ -426,6 +490,9 @@
     "emptyPending": "目前沒有待審提案。",
     "emptyApproved": "還沒有已放行的提案。",
     "emptyRejected": "還沒有已退回的提案。",
+    "filterTitle": "依內容類型篩選",
+    "filterAll": "全部類型",
+    "noTypeMatches": "沒有符合此內容類型的提案。",
     "status": {
       "pending": "待審",
       "approved": "已放行",
@@ -489,6 +556,7 @@
       "any_accepted": "申覆多解",
       "voided": "送分題"
     },
+    "answerSourceKind": "答案來源",
     "answerKeys": "參考答案",
     "acceptedAnswers": "其他可接受解",
     "answerBasis": "答案依據",

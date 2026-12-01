@@ -1,6 +1,7 @@
+import { Pencil } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useParams } from 'react-router'
+import { Link, useParams } from 'react-router'
 import { ApiError } from '../api/client'
 import {
   useGraphNeighbors,
@@ -87,6 +88,15 @@ export function CardPage() {
     <div className="rf-pane-scroll flex-1 overflow-y-auto">
       <div className="rf-page space-y-10">
         <div className="space-y-4">
+          <div className="flex justify-end">
+            <Link
+              to={`/edit/knowledge_card/${encodeURIComponent(card.id)}`}
+              className="rf-btn rf-btn-quiet rf-btn-sm"
+            >
+              <Pencil className="h-4 w-4" />
+              {t('editor.editButton')}
+            </Link>
+          </div>
           {drillError && <Notice tone="warn">{drillError}</Notice>}
           <KnowledgeCardView
             card={card}

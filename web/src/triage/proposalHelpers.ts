@@ -7,7 +7,7 @@ import type {
   ValidationErrorItem,
   ValidationReport,
 } from '../api/types'
-import { parseProposalTarget } from '../api/types'
+import { parseProposalTarget } from '../api/types.ts'
 
 export function getProposalOperations(proposal: Proposal): BatchOperation[] {
   return Array.isArray(proposal.payload?.operations) ? proposal.payload.operations : []
