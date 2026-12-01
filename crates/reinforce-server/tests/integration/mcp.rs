@@ -432,6 +432,68 @@ async fn mcp_initialize_sends_the_json_rpc_result_without_an_sse_priming_event()
 }
 
 #[tokio::test]
+async fn mcp_session_delete_with_a_session_id_does_not_require_a_bearer() {
+    let dir = TestDir::new();
+    let (app, state) = test_state(AuthMode::Invite, "127.0.0.1", &dir).await;
+    let owner_cookie = setup_owner(&app, &state).await;
+    let created = expect_json(
+        request(
+            &app,
+            Method::POST,
+            "/api/auth/agent-tokens",
+            json!({}),
+            &[(header::COOKIE.as_str(), owner_cookie)],
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let token = created["token"].as_str().expect("agent token");
+    let init = mcp_post(
+        &app,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-11-25",
+                "capabilities": {},
+                "clientInfo": {"name": "delete-test", "version": "1"}
+            }
+        }),
+        Some(token),
+        None,
+        "127.0.0.1",
+    )
+    .await;
+    assert_eq!(init.status(), StatusCode::OK);
+    let session = init
+        .headers()
+        .get("mcp-session-id")
+        .and_then(|value| value.to_str().ok())
+        .expect("session id")
+        .to_owned();
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::DELETE)
+                .uri("/mcp")
+                .header(header::HOST, "127.0.0.1")
+                .header("mcp-session-id", session)
+                .body(Body::empty())
+                .expect("build delete"),
+        )
+        .await
+        .expect("run delete");
+    assert!(
+        response.status().is_success(),
+        "session DELETE without a bearer must be accepted, got {}",
+        response.status()
+    );
+}
+
+#[tokio::test]
 async fn mcp_http_rejects_foreign_host_in_single_mode() {
     let dir = TestDir::new();
     let (app, _state) = test_state(AuthMode::Single, "127.0.0.1", &dir).await;

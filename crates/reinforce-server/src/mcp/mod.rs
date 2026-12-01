@@ -329,6 +329,15 @@ async fn require_agent_token(
         return next.run(request).await;
     }
 
+    // Session termination is a DELETE with the session id. Some clients,
+    // including the Gemini custom MCP connector, omit the bearer token on this
+    // request even though every POST/GET carries it. The session id is already
+    // a secret and the DELETE only discards that session, so allow it here;
+    // tool calls still require a bearer below.
+    if request.method().as_str() == "DELETE" && request.headers().contains_key("mcp-session-id") {
+        return next.run(request).await;
+    }
+
     let token = request
         .headers()
         .get(header::AUTHORIZATION)
