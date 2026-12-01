@@ -101,23 +101,18 @@ fn assert_candidate_order(json: &Value) {
         ],
         "candidate order is fixed"
     );
-    for engine in ["text-layer", "mineru", "docling", "marker"] {
+    for engine in [
+        "text-layer",
+        "mineru",
+        "docling",
+        "marker",
+        "paddleocr-vl",
+        "glm-ocr",
+    ] {
         assert_eq!(
             candidate(json, engine)["implemented"],
             true,
             "{engine} is implemented in this build: {json}"
-        );
-    }
-    for engine in ["paddleocr-vl", "glm-ocr"] {
-        assert_eq!(
-            candidate(json, engine)["implemented"],
-            false,
-            "{engine} is still a plan in this build: {json}"
-        );
-        assert_eq!(
-            candidate(json, engine)["tier"],
-            "possible",
-            "{engine} is listed as possible, not unavailable because it is unimplemented"
         );
     }
     assert!(
@@ -171,6 +166,14 @@ fn a_small_machine_without_a_gpu_keeps_mineru_possible() {
     assert_eq!(candidate(&json, "docling")["tier"], "possible");
     assert!(reasons(&json, "docling").contains("free space"), "{json}");
     assert_eq!(candidate(&json, "marker")["tier"], "recommended");
+    // The vision-language engines need 16 GiB of RAM, which this machine does
+    // not have, so they stay possible and name the gap.
+    for engine in ["paddleocr-vl", "glm-ocr"] {
+        assert_eq!(candidate(&json, engine)["tier"], "possible", "{json}");
+        let text = reasons(&json, engine);
+        assert!(text.contains("16 GiB of RAM"), "{engine}: {text}");
+        assert!(text.contains("free space"), "{engine}: {text}");
+    }
     assert_eq!(json["facts"]["gpu"]["vendor"], Value::Null);
 }
 
@@ -286,7 +289,7 @@ fn an_unusable_or_unknown_root_keeps_mineru_possible_with_reasons() {
 }
 
 #[test]
-fn human_output_marks_only_the_planned_engines_as_not_implemented() {
+fn human_output_marks_every_engine_as_implemented() {
     let directory = tempdir("doctor-human");
     let config = directory.path().join("config.toml");
     let facts = json!({
@@ -315,19 +318,25 @@ fn human_output_marks_only_the_planned_engines_as_not_implemented() {
                 || line.starts_with("  glm-ocr")
         })
         .collect();
+    assert_eq!(candidate_lines.len(), 6, "{stderr}");
     for line in &candidate_lines {
-        if line.starts_with("  paddleocr-vl") || line.starts_with("  glm-ocr") {
-            assert!(
-                line.contains("(not implemented yet)"),
-                "planned engines carry the marker: {line}"
-            );
-        } else {
-            assert!(
-                !line.contains("(not implemented yet)"),
-                "implemented engines must not be marked as planned: {line}"
-            );
-        }
+        assert!(
+            !line.contains("(not implemented yet)"),
+            "every engine has a parse command now: {line}"
+        );
     }
+    // The two vision-language engines are recommended on this machine, so the
+    // human output has to say so instead of listing them as plans.
+    let paddle = candidate_lines
+        .iter()
+        .find(|line| line.starts_with("  paddleocr-vl"))
+        .expect("paddleocr-vl line");
+    assert!(paddle.contains("recommended"), "{paddle}");
+    let glm = candidate_lines
+        .iter()
+        .find(|line| line.starts_with("  glm-ocr"))
+        .expect("glm-ocr line");
+    assert!(glm.contains("recommended"), "{glm}");
 }
 
 #[test]
@@ -442,6 +451,110 @@ fn fixed_facts_lock_the_docling_and_marker_tiers_and_reasons() {
     // The other two engines are unaffected by the Intel Mac limit.
     assert_eq!(candidate(&json, "mineru")["tier"], "recommended", "{json}");
     assert_eq!(candidate(&json, "text-layer")["tier"], "possible", "{json}");
+}
+
+#[test]
+fn fixed_facts_lock_the_paddleocr_vl_and_glm_ocr_tiers_and_reasons() {
+    let directory = tempdir("doctor-vlm-engines");
+    // The machine the models were measured on: both vision-language engines fit
+    // and say why.
+    let apple = json!({
+        "os": "macos",
+        "os_version": "26.1",
+        "arch": "aarch64",
+        "cpu": "Apple M4",
+        "cpu_cores": 10,
+        "memory_bytes": 32u64 * GIB,
+        "gpu": { "vendor": "apple", "name": null, "metal": true },
+        "root": root_facts("/Volumes/Study", 186 * GIB, true)
+    });
+    let json = doctor_from_facts(directory.path(), &apple);
+    assert_eq!(
+        candidate(&json, "paddleocr-vl")["tier"],
+        "recommended",
+        "{json}"
+    );
+    assert_eq!(
+        candidate(&json, "paddleocr-vl")["reasons"],
+        json!([
+            "reads whole pages with PaddleOCR-VL 0.9B, a compact multilingual vision-language model",
+            "runs the pinned transformers runtime offline: no Hub call and no hosted pipeline",
+            "install it with `reinforce-kit engine install paddleocr-vl --yes`",
+            "memory and free disk space meet the measured 16 GiB RAM and 8 GiB disk thresholds"
+        ]),
+        "{json}"
+    );
+    assert_eq!(candidate(&json, "glm-ocr")["tier"], "recommended", "{json}");
+    assert_eq!(
+        candidate(&json, "glm-ocr")["reasons"],
+        json!([
+            "reads whole pages with GLM-OCR 0.9B, whose output keeps tables and formulas as text",
+            "refuses the hosted GLM-OCR API: no key, no base URL and no remote option is ever accepted",
+            "install it with `reinforce-kit engine install glm-ocr --yes`",
+            "memory and free disk space meet the measured 16 GiB RAM and 8 GiB disk thresholds"
+        ]),
+        "{json}"
+    );
+
+    // An 8 GiB laptop is below the measured requirement of both, and 5 GiB free
+    // is below the disk threshold; each gap is named instead of guessed.
+    let small = json!({
+        "os": "linux",
+        "arch": "x86_64",
+        "memory_bytes": 8u64 * GIB,
+        "root": root_facts("/mnt/study", 5 * GIB, true)
+    });
+    let json = doctor_from_facts(directory.path(), &small);
+    for (engine, weights) in [("paddleocr-vl", "1.9 GB"), ("glm-ocr", "2.6 GB")] {
+        assert_eq!(
+            candidate(&json, engine)["tier"],
+            "possible",
+            "{engine}: {json}"
+        );
+        assert_eq!(
+            candidate(&json, engine)["reasons"],
+            json!([
+                "about 16 GiB of RAM is the measured requirement; this machine has 8 GiB",
+                format!(
+                    "about 8 GiB of free space is the measured requirement (a 780 MB environment plus {weights} of weights); the root has 5 GiB"
+                )
+            ]),
+            "{engine}: {json}"
+        );
+    }
+
+    // Intel macOS cannot build the runtime: the missing wheel is named instead
+    // of failing in the middle of an install.
+    let intel = json!({
+        "os": "macos",
+        "arch": "x86_64",
+        "memory_bytes": 32u64 * GIB,
+        "root": root_facts("/Volumes/Study", 186 * GIB, true)
+    });
+    let json = doctor_from_facts(directory.path(), &intel);
+    for engine in ["paddleocr-vl", "glm-ocr"] {
+        assert_eq!(candidate(&json, engine)["tier"], "unavailable", "{json}");
+        let text = reasons(&json, engine);
+        assert!(text.contains("torch 2.15.0"), "{engine}: {text}");
+        assert!(text.contains("macOS x86_64"), "{engine}: {text}");
+    }
+
+    // Windows ARM64 is outside the pinned wheel targets, so the doctor says so
+    // instead of recommending an engine the installer would refuse.
+    let arm_windows = json!({
+        "os": "windows",
+        "arch": "aarch64",
+        "memory_bytes": 32u64 * GIB,
+        "root": root_facts("D:\\library", 186 * GIB, true)
+    });
+    let json = doctor_from_facts(directory.path(), &arm_windows);
+    for engine in ["paddleocr-vl", "glm-ocr"] {
+        assert_eq!(candidate(&json, engine)["tier"], "unavailable", "{json}");
+        assert!(
+            reasons(&json, engine).contains("no pinned"),
+            "{engine}: {json}"
+        );
+    }
 }
 
 #[test]

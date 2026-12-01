@@ -309,7 +309,7 @@ fn engine_remove(name: &str, yes: bool) -> Outcome {
 
 fn unknown_engine(name: &str) -> String {
     format!(
-        "unknown engine `{name}`; engines in this build: {}. docling, marker, paddleocr-vl and glm-ocr are listed by doctor but are not implemented yet",
+        "unknown engine `{name}`; engines in this build: {}",
         engine::NAMES.join(", ")
     )
 }
@@ -388,7 +388,7 @@ pub(crate) fn parse_command(
             return error_outcome(
                 "parse",
                 Error::Usage(format!(
-                    "--ocr-mode only applies to engines that run OCR; `{engine_name}` accepts no parameters"
+                    "--ocr-mode only applies to engines with an OCR mode; `{engine_name}` always runs OCR and has no such parameter"
                 )),
             );
         }

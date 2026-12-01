@@ -364,10 +364,12 @@ cargo run -p reinforce-kit -- parse sources/exam.pdf        # default engine: mi
 cargo run -p reinforce-kit -- parse sources/exam.pdf --engine text-layer
 cargo run -p reinforce-kit -- parse sources/exam.pdf --engine docling --ocr-mode auto
 cargo run -p reinforce-kit -- parse sources/exam.pdf --engine marker --ocr-mode txt
+cargo run -p reinforce-kit -- parse sources/exam.pdf --engine paddleocr-vl
+cargo run -p reinforce-kit -- parse sources/exam.pdf --engine glm-ocr
 cargo run -p reinforce-kit -- engine remove mineru --yes
 ```
 
-Four engines are built in. `text-layer` is pure Rust and reads the text layer a
+Six engines are built in. `text-layer` is pure Rust and reads the text layer a
 PDF already contains; a page without one is recorded with `"needs_ocr": true`
 and no blocks, never as an empty success. A document in which every page needs
 OCR is written but the command exits 1.
@@ -389,10 +391,30 @@ pipeline. `--ocr-mode` is `auto` (`fast`, the default), `txt` (`no_ocr`) or `ocr
 (`fast` with full-page OCR forced). The `balanced` and `vllm` pipelines are not
 offered: they need Surya VLM weights that are not part of the pinned set.
 
-Docling needs `torch`, and Marker needs the `onnxruntime` and `cryptography`
-wheels; none of those publishes a macOS x86_64 build, so both engines are
-refused on Intel Macs before anything is installed (and `doctor` marks them
-unavailable with that reason). MinerU's `torch` lock has the same limit.
+`paddleocr-vl` and `glm-ocr` are vision-language engines: they rasterise a page
+with `pypdfium2` and read it with a pinned 0.9B model through transformers.
+PaddleOCR-VL 0.9B is Baidu's NaViT + ERNIE-4.5-0.3B model (Apache-2.0);
+GLM-OCR 0.9B is Z.ai's CogViT + GLM-0.5B model (MIT). They share one hashed
+runtime lock, so installing either builds exactly the same wheel set, and
+differ only in the pinned weights, the prompt and the transformers class. What
+is *not* pinned is the two-stage layout pipeline they are usually served with
+(PP-DocLayoutV2/V3 are Paddle inference programs and would mean a second
+runtime), so these two engines read whole pages and report no coordinates:
+every block of theirs has `"bbox": null`, split on the paragraph boundaries the
+model itself reports, and a `table` or `formula` block is whatever the model
+wrote as one. Both accept `dpi` (96–400, default 200) and `max_tokens`
+(128–8192, default 2048) as recorded parameters. Z.ai's hosted GLM-OCR API is
+refused rather than merely unused: no API key, base URL or remote option is
+ever passed, a variable from `GLM_API_KEY`, `GLM_BASE_URL`, `GLM_OCR_API_KEY`,
+`GLM_OCR_BASE_URL`, `ZAI_API_KEY`, `ZHIPUAI_API_KEY` or `ZHIPUAI_BASE_URL` is
+rejected before a child starts, and the driver re-checks its own environment
+before it loads a weight.
+
+Docling and the two vision-language engines need `torch`, and Marker needs the
+`onnxruntime` and `cryptography` wheels; none of those publishes a macOS x86_64
+build, so those engines are refused on Intel Macs before anything is installed
+(and `doctor` marks them unavailable with that reason). MinerU's `torch` lock
+has the same limit.
 
 `crates/reinforce-kit/fixtures/pdf/` holds four self-made Chinese samples (a
 scanned PDF, a text-layer PDF with a figure, a table page and a figure page)
@@ -455,7 +477,8 @@ and reports missing, extra or version-changed distributions (a wheel swapped by
 hand inside the environment is damage). The environment records that list when
 it is built; a manual `pip install` inside it makes verification fail.
 
-Docling and Marker follow the same rules with their own pinned sets. Docling's
+Docling, Marker, PaddleOCR-VL and GLM-OCR follow the same rules with their own
+pinned sets. Docling's
 lock (`crates/reinforce-kit/src/engine/docling.lock`) names `onnxruntime`
 explicitly because `docling[standard]` does not pull it and the RapidOCR backend
 needs it; its models are the layout model and the accurate TableFormer from
@@ -470,7 +493,15 @@ rendering font. The Indra weights are published under the AI Pubs Open RAIL-M
 licence (modified), which carries use restrictions; the font is SIL OFL 1.1.
 Marker's cloud services arrive as libraries and are never enabled: no
 `--llm_service` is ever passed, no API key reaches the child, and every URL in
-argv is refused.
+argv is refused. The two vision-language engines share one lock
+(`crates/reinforce-kit/src/engine/vlm.lock`): transformers 5.24.1 on torch
+2.15.0, with `torchvision` named explicitly because GLM-OCR's processor needs it
+and `pypdfium2` for rasterisation. Their models are the weight file, the
+configuration, the tokenizer and the chat template of one commit each — twelve
+files and 1.9 GB for `PaddlePaddle/PaddleOCR-VL`, eight files and 2.6 GB for
+`zai-org/GLM-OCR` — with every size and SHA-256 compiled in. No repository code
+is part of the pinned set: the runtime carries both model classes, so
+`trust_remote_code` is never passed.
 
 Every child runs through the runner and the offline sandbox: argv only, no
 shell, a deadline per chunk (30 minutes, 60 for Docling's CPU OCR), bounded
@@ -570,14 +601,15 @@ engine's tier. A root that is unavailable or whose filesystem cannot host
 engines is reported and reflected in the candidates; unknown capabilities lower
 MinerU to `possible` instead of guessing.
 
-Every candidate carries `implemented`: it is `true` for `text-layer` and
-`mineru`, which have parse and install commands, and `false` for docling,
-marker, paddleocr-vl and glm-ocr, which the human output marks
-`(not implemented yet)`. A tier only says whether the machine fits an engine.
-MinerU is recommended when memory and free space meet the conservative
-thresholds in `crates/reinforce-kit/src/doctor.rs` (a planning estimate for the
-measured installation, not a vendor minimum); engines without verified
-requirements are listed as `possible` with a `requirements not verified` reason.
+Every candidate carries `implemented`: it is `true` for all six engines, which
+have parse and install commands, and the human output marks any engine without
+one `(not implemented yet)` instead of listing it silently. A tier only says
+whether the machine fits an engine. MinerU is recommended when memory and free
+space meet the conservative thresholds in `crates/reinforce-kit/src/doctor.rs`
+(a planning estimate for the measured installation, not a vendor minimum);
+Docling, Marker, PaddleOCR-VL and GLM-OCR carry their own measured memory, disk
+and platform thresholds, and an engine whose facts are unknown is listed as
+`possible` with the reason it could not be measured.
 
 ## Development
 
