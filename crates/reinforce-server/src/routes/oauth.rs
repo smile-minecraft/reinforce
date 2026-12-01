@@ -1113,6 +1113,35 @@ fn issue_tokens(
     })
 }
 
+/// Issues only an access token, leaving an existing refresh token in place.
+/// Confidential clients keep one long-lived refresh token across exchanges, so
+/// concurrent or retried refreshes cannot invalidate the shared credential.
+fn issue_access_token(
+    connection: &rusqlite::Connection,
+    grant: &OAuthGrant,
+    refresh_token: &str,
+    now: Timestamp,
+) -> Result<IssuedTokens, OAuthError> {
+    let access_token = random_token(32);
+    let scope = permission_names(&grant.permissions).join(" ");
+    oauth_store::insert_oauth_token(
+        connection,
+        &NewOAuthToken {
+            token_hash: &hash_token(&access_token),
+            grant_id: &grant.id,
+            kind: ACCESS_TOKEN_KIND,
+            scope: &scope,
+            created_at: now,
+            expires_at: now.plus_days(ACCESS_TOKEN_TTL_SECONDS as f64 / 86_400.0),
+        },
+    )?;
+    Ok(IssuedTokens {
+        access_token,
+        refresh_token: refresh_token.to_owned(),
+        scope,
+    })
+}
+
 fn token_response(tokens: &IssuedTokens) -> Response {
     (
         [
@@ -1255,19 +1284,35 @@ fn exchange_refresh_token(
     if !grant.is_active() {
         return Err(OAuthError::invalid_grant("grant has been revoked"));
     }
-    // A token that was already rotated is either a replay or a stolen token:
-    // withdraw the whole grant so the leak cannot be used again. RFC 6749 asks
-    // for exactly this behaviour on reuse detection.
+    // A rotated or revoked token is a replay or a stolen credential: public
+    // clients withdraw the whole grant (RFC 6749 reuse detection). Confidential
+    // clients keep one persistent refresh token, so that state is an ordinary
+    // invalid grant and must never revoke the connection.
     if stored.rotated_at.is_some() || stored.revoked_at.is_some() {
-        oauth_store::revoke_oauth_grant(connection, &grant.id, now)?;
-        tracing::warn!(
-            grant = %grant.id,
-            "refresh token replay detected; grant revoked"
-        );
+        if !client.is_confidential {
+            oauth_store::revoke_oauth_grant(connection, &grant.id, now)?;
+            tracing::warn!(
+                grant = %grant.id,
+                "refresh token replay detected; grant revoked"
+            );
+        }
         return Err(OAuthError::invalid_grant("refresh token has been used"));
     }
     if stored.expires_at <= now {
         return Err(OAuthError::invalid_grant("refresh token has expired"));
+    }
+    if client.is_confidential {
+        let transaction = connection.unchecked_transaction()?;
+        if !oauth_store::extend_oauth_refresh_token(
+            &transaction,
+            &token_hash,
+            now.plus_days(REFRESH_TOKEN_TTL_SECONDS as f64 / 86_400.0),
+        )? {
+            return Err(OAuthError::invalid_grant("refresh token has been used"));
+        }
+        let issued = issue_access_token(&transaction, &grant, presented, now)?;
+        transaction.commit()?;
+        return Ok(issued);
     }
     let rotated: Option<IssuedTokens> = {
         let transaction = connection.unchecked_transaction()?;

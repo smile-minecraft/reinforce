@@ -238,6 +238,43 @@ async fn create_static_client(app: &Router<()>, cookie: &str, name: &str) -> (St
     )
 }
 
+async fn approve_for(
+    app: &Router<()>,
+    cookie: &str,
+    client_id: &str,
+    redirect_uri: &str,
+    challenge: &str,
+    state_pattern: &str,
+    permissions: Value,
+) -> String {
+    let approved = expect_json(
+        call(
+            app,
+            Method::POST,
+            "/oauth/authorize",
+            Some(json!({
+                "decision": "approve",
+                "client_id": client_id,
+                "redirect_uri": redirect_uri,
+                "state": state_pattern,
+                "code_challenge": challenge,
+                "code_challenge_method": "S256",
+                "resource": format!("{BASE}/mcp"),
+                "permissions": permissions,
+                "subject_group_id": null,
+            })),
+            &[cookie_header(cookie)],
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    approved["redirect_to"]
+        .as_str()
+        .expect("redirect_to")
+        .to_owned()
+}
+
 async fn approve(
     app: &Router<()>,
     cookie: &str,
@@ -640,9 +677,28 @@ async fn authorization_code_flow_issues_rotating_tokens() {
     let dir = TempDir::new();
     let (app, state) = app_with(&dir, AuthMode::Invite, None, true).await;
     let owner = session_cookie(&state, "owner-login", Role::Owner).await;
-    let (client_id, client_secret) = create_static_client(&app, &owner, "Gemini").await;
+    let registered = expect_json(
+        call(
+            &app,
+            Method::POST,
+            "/oauth/register",
+            Some(json!({
+                "client_name": "Inspector",
+                "redirect_uris": ["http://localhost:6274/oauth/callback"],
+            })),
+            &[],
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+    let client_id = registered["client_id"]
+        .as_str()
+        .expect("client id")
+        .to_owned();
+    let redirect_uri = "http://localhost:6274/oauth/callback";
     let (verifier, challenge) = pkce();
-    let query = authorize_query(&client_id, &challenge, "state-1");
+    let query = authorize_query_for(&client_id, redirect_uri, &challenge, "state-1");
 
     // Signed out: the browser is sent to the login page and back.
     let response = call(
@@ -706,10 +762,13 @@ async fn authorization_code_flow_issues_rotating_tokens() {
     )
     .await;
     assert_eq!(context["client"]["client_id"], client_id);
-    assert_eq!(context["client"]["name"], "Gemini");
-    assert_eq!(context["client"]["is_dynamic"], false);
-    assert_eq!(context["client"]["redirect_uri"], REDIRECT_URI);
-    assert_eq!(context["client"]["redirect_origin"], "https://example.org");
+    assert_eq!(context["client"]["name"], "Inspector");
+    assert_eq!(context["client"]["is_dynamic"], true);
+    assert_eq!(context["client"]["redirect_uri"], redirect_uri);
+    assert_eq!(
+        context["client"]["redirect_origin"],
+        "http://localhost:6274"
+    );
     assert_eq!(context["resource"], format!("{BASE}/mcp"));
     assert_eq!(context["state"], "state-1");
     assert_eq!(context["code_challenge"], challenge);
@@ -727,10 +786,11 @@ async fn authorization_code_flow_issues_rotating_tokens() {
 
     // A wrong verifier consumes the code, so a stolen code cannot be replayed.
     let first_code = grant_code(
-        &approve(
+        &approve_for(
             &app,
             &owner,
             &client_id,
+            redirect_uri,
             &challenge,
             "state-1",
             json!(["read", "study"]),
@@ -743,9 +803,8 @@ async fn authorization_code_flow_issues_rotating_tokens() {
         &[
             ("grant_type", "authorization_code"),
             ("code", &first_code),
-            ("redirect_uri", REDIRECT_URI),
+            ("redirect_uri", redirect_uri),
             ("client_id", &client_id),
-            ("client_secret", &client_secret),
             ("code_verifier", &"b".repeat(43)),
         ],
         &[],
@@ -760,9 +819,8 @@ async fn authorization_code_flow_issues_rotating_tokens() {
         &[
             ("grant_type", "authorization_code"),
             ("code", &first_code),
-            ("redirect_uri", REDIRECT_URI),
+            ("redirect_uri", redirect_uri),
             ("client_id", &client_id),
-            ("client_secret", &client_secret),
             ("code_verifier", &verifier),
         ],
         &[],
@@ -773,10 +831,11 @@ async fn authorization_code_flow_issues_rotating_tokens() {
 
     // A fresh consent issues a usable code.
     let code = grant_code(
-        &approve(
+        &approve_for(
             &app,
             &owner,
             &client_id,
+            redirect_uri,
             &challenge,
             "state-2",
             json!(["read", "study"]),
@@ -789,9 +848,8 @@ async fn authorization_code_flow_issues_rotating_tokens() {
         &[
             ("grant_type", "authorization_code"),
             ("code", &code),
-            ("redirect_uri", REDIRECT_URI),
+            ("redirect_uri", redirect_uri),
             ("client_id", &client_id),
-            ("client_secret", &client_secret),
             ("code_verifier", &verifier),
         ],
         &[],
@@ -832,14 +890,14 @@ async fn authorization_code_flow_issues_rotating_tokens() {
         .iter()
         .find(|grant| grant["client_id"] == client_id.as_str())
         .expect("grant for the client");
-    assert_eq!(grant["client_name"], "Gemini");
-    assert_eq!(grant["is_dynamic"], false);
+    assert_eq!(grant["client_name"], "Inspector");
+    assert_eq!(grant["is_dynamic"], true);
     assert_eq!(grant["permissions"], json!(["read", "study"]));
     assert!(grant["created_at"].is_string());
     assert!(grant["last_used_at"].is_string());
     assert!(grant["revoked_at"].is_null());
 
-    // Refreshing rotates the refresh token.
+    // Refreshing rotates the refresh token for a public client.
     let response = form_call(
         &app,
         "/oauth/token",
@@ -847,7 +905,6 @@ async fn authorization_code_flow_issues_rotating_tokens() {
             ("grant_type", "refresh_token"),
             ("refresh_token", &refresh),
             ("client_id", &client_id),
-            ("client_secret", &client_secret),
         ],
         &[],
     )
@@ -862,7 +919,7 @@ async fn authorization_code_flow_issues_rotating_tokens() {
     assert_ne!(rotated_access, access);
     assert_ne!(rotated_refresh, refresh);
 
-    // Reusing the spent refresh token revokes the whole grant.
+    // Reusing the spent refresh token revokes the whole public-client grant.
     let reuse = form_call(
         &app,
         "/oauth/token",
@@ -870,7 +927,6 @@ async fn authorization_code_flow_issues_rotating_tokens() {
             ("grant_type", "refresh_token"),
             ("refresh_token", &refresh),
             ("client_id", &client_id),
-            ("client_secret", &client_secret),
         ],
         &[],
     )
@@ -900,6 +956,189 @@ async fn authorization_code_flow_issues_rotating_tokens() {
         .find(|grant| grant["client_id"] == client_id.as_str())
         .expect("grant for the client");
     assert!(grant["revoked_at"].is_string());
+}
+
+#[tokio::test]
+async fn confidential_clients_keep_one_persistent_refresh_token() {
+    let dir = TempDir::new();
+    let (app, state) = app_with(&dir, AuthMode::Invite, None, true).await;
+    let owner = session_cookie(&state, "owner-login", Role::Owner).await;
+    let (verifier, challenge) = pkce();
+
+    // A DCR confidential client using client_secret_post.
+    let post_client = expect_json(
+        call(
+            &app,
+            Method::POST,
+            "/oauth/register",
+            Some(json!({
+                "client_name": "Gemini POST",
+                "redirect_uris": [REDIRECT_URI],
+                "token_endpoint_auth_method": "client_secret_post",
+            })),
+            &[],
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+    let post_id = post_client["client_id"]
+        .as_str()
+        .expect("client id")
+        .to_owned();
+    let post_secret = post_client["client_secret"]
+        .as_str()
+        .expect("client secret")
+        .to_owned();
+
+    // A DCR confidential client using client_secret_basic.
+    let basic_client = expect_json(
+        call(
+            &app,
+            Method::POST,
+            "/oauth/register",
+            Some(json!({
+                "client_name": "Gemini Basic",
+                "redirect_uris": [REDIRECT_URI],
+                "token_endpoint_auth_method": "client_secret_basic",
+            })),
+            &[],
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+    let basic_id = basic_client["client_id"]
+        .as_str()
+        .expect("client id")
+        .to_owned();
+    let basic_secret = basic_client["client_secret"]
+        .as_str()
+        .expect("client secret")
+        .to_owned();
+
+    // An owner pre-registered confidential client.
+    let (static_id, static_secret) = create_static_client(&app, &owner, "Gemini CLI").await;
+
+    for (case, client_id, secret, use_basic) in [
+        ("post", post_id.as_str(), post_secret.as_str(), false),
+        ("basic", basic_id.as_str(), basic_secret.as_str(), true),
+        ("static", static_id.as_str(), static_secret.as_str(), false),
+    ] {
+        let code = grant_code(
+            &approve(
+                &app,
+                &owner,
+                client_id,
+                &challenge,
+                &format!("state-{case}"),
+                json!(["read", "study"]),
+            )
+            .await,
+        );
+        let mut auth_pairs: Vec<(&str, &str)> = vec![
+            ("grant_type", "authorization_code"),
+            ("code", &code),
+            ("redirect_uri", REDIRECT_URI),
+            ("client_id", client_id),
+            ("code_verifier", &verifier),
+        ];
+        if !use_basic {
+            auth_pairs.push(("client_secret", secret));
+        }
+        let auth_headers = if use_basic {
+            let encoded =
+                base64::engine::general_purpose::STANDARD.encode(format!("{client_id}:{secret}"));
+            vec![(header::AUTHORIZATION.as_str(), format!("Basic {encoded}"))]
+        } else {
+            Vec::new()
+        };
+        let tokens = expect_json(
+            form_call(&app, "/oauth/token", &auth_pairs, &auth_headers).await,
+            StatusCode::OK,
+        )
+        .await;
+        let original_access = tokens["access_token"].as_str().expect("access").to_owned();
+        let refresh = tokens["refresh_token"]
+            .as_str()
+            .expect("refresh")
+            .to_owned();
+        assert_eq!(mcp_initialize(&app, &original_access).await, StatusCode::OK);
+
+        let mut previous_access = original_access.clone();
+        for exchange in 1..=3 {
+            let mut pairs: Vec<(&str, &str)> =
+                vec![("grant_type", "refresh_token"), ("refresh_token", &refresh)];
+            if !use_basic {
+                pairs.push(("client_id", client_id));
+                pairs.push(("client_secret", secret));
+            }
+            let response = expect_json(
+                form_call(&app, "/oauth/token", &pairs, &auth_headers).await,
+                StatusCode::OK,
+            )
+            .await;
+            assert_eq!(
+                response["refresh_token"],
+                refresh.as_str(),
+                "case {case} exchange {exchange}"
+            );
+            let access = response["access_token"]
+                .as_str()
+                .expect("access")
+                .to_owned();
+            assert_ne!(access, previous_access, "case {case} exchange {exchange}");
+            assert_eq!(mcp_initialize(&app, &access).await, StatusCode::OK);
+            previous_access = access;
+        }
+
+        // Repeated use of the same refresh token never withdraws the grant.
+        let grants = expect_json(
+            call(
+                &app,
+                Method::GET,
+                "/api/oauth/grants",
+                None,
+                &[cookie_header(&owner)],
+            )
+            .await,
+            StatusCode::OK,
+        )
+        .await;
+        let grant = grants["grants"]
+            .as_array()
+            .expect("grants")
+            .iter()
+            .find(|grant| grant["client_id"] == client_id)
+            .unwrap_or_else(|| panic!("grant for {case}"));
+        assert!(grant["revoked_at"].is_null(), "case {case} grant revoked");
+
+        // RFC 7009 revocation still ends both the refresh token and access tokens.
+        let mut revoke_pairs: Vec<(&str, &str)> = vec![("token", refresh.as_str())];
+        if !use_basic {
+            revoke_pairs.push(("client_id", client_id));
+            revoke_pairs.push(("client_secret", secret));
+        }
+        let response = form_call(&app, "/oauth/revoke", &revoke_pairs, &auth_headers).await;
+        assert_eq!(response.status(), StatusCode::OK, "case {case} revoke");
+        assert_eq!(
+            mcp_initialize(&app, &previous_access).await,
+            StatusCode::UNAUTHORIZED
+        );
+        let mut pairs: Vec<(&str, &str)> =
+            vec![("grant_type", "refresh_token"), ("refresh_token", &refresh)];
+        if !use_basic {
+            pairs.push(("client_id", client_id));
+            pairs.push(("client_secret", secret));
+        }
+        let rejected = form_call(&app, "/oauth/token", &pairs, &auth_headers).await;
+        assert_eq!(
+            rejected.status(),
+            StatusCode::BAD_REQUEST,
+            "case {case} revoked refresh"
+        );
+        assert_eq!(read_json(rejected).await["error"], "invalid_grant");
+    }
 }
 
 #[tokio::test]

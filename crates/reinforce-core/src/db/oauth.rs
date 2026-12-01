@@ -513,6 +513,24 @@ pub fn revoke_oauth_tokens_for_grant(
     )?)
 }
 
+/// Extends a persistent confidential-client refresh token without rotating it.
+/// Only an unrotated, unrevoked refresh row qualifies, so a spent or withdrawn
+/// token can never be revived by this path. Returns whether a row was updated.
+pub fn extend_oauth_refresh_token(
+    connection: &Connection,
+    token_hash: &str,
+    expires_at: Timestamp,
+) -> Result<bool> {
+    Ok(connection.execute(
+        &format!(
+            "UPDATE oauth_tokens SET expires_at = ?1
+             WHERE token_hash = ?2 AND kind = '{REFRESH_TOKEN_KIND}'
+               AND rotated_at IS NULL AND revoked_at IS NULL"
+        ),
+        params![expires_at, token_hash],
+    )? > 0)
+}
+
 /// An access token that passed every check, with the grant and client name the
 /// caller needs to build an `AccessPolicy` and an audit identity.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -764,6 +782,73 @@ mod tests {
                 .revoked_at
                 .is_some()
         );
+    }
+
+    #[test]
+    fn persistent_refresh_tokens_extend_only_while_unrotated_and_unrevoked() {
+        let (database, user) = setup();
+        let connection = database.connection();
+        grant(connection, &user);
+        let extended = now().plus_days(60.0);
+        for token_hash in ["refresh-hash", "rotated-hash", "revoked-hash"] {
+            insert_oauth_token(
+                connection,
+                &NewOAuthToken {
+                    token_hash,
+                    grant_id: "grant-1",
+                    kind: REFRESH_TOKEN_KIND,
+                    scope: "read study",
+                    created_at: now(),
+                    expires_at: now().plus_days(30.0),
+                },
+            )
+            .expect("refresh token");
+        }
+        insert_oauth_token(
+            connection,
+            &NewOAuthToken {
+                token_hash: "access-hash",
+                grant_id: "grant-1",
+                kind: ACCESS_TOKEN_KIND,
+                scope: "read study",
+                created_at: now(),
+                expires_at: now().plus_days(1.0 / 24.0),
+            },
+        )
+        .expect("access token");
+        rotate_oauth_refresh_token(connection, "rotated-hash", now()).expect("rotate");
+        connection
+            .execute(
+                "UPDATE oauth_tokens SET revoked_at = ?1 WHERE token_hash = ?2",
+                params![now(), "revoked-hash"],
+            )
+            .expect("revoke token row");
+
+        assert!(extend_oauth_refresh_token(connection, "refresh-hash", extended).expect("extend"));
+        assert_eq!(
+            get_oauth_token(connection, "refresh-hash")
+                .expect("read refresh")
+                .expect("exists")
+                .expires_at,
+            extended
+        );
+        for token_hash in [
+            "rotated-hash",
+            "revoked-hash",
+            "access-hash",
+            "missing-hash",
+        ] {
+            assert!(
+                !extend_oauth_refresh_token(connection, token_hash, extended).expect("no extend"),
+                "{token_hash} must not be extended"
+            );
+        }
+        for token_hash in ["rotated-hash", "revoked-hash", "access-hash"] {
+            let token = get_oauth_token(connection, token_hash)
+                .expect("read token")
+                .expect("exists");
+            assert_ne!(token.expires_at, extended, "{token_hash} expiry changed");
+        }
     }
 
     #[test]
