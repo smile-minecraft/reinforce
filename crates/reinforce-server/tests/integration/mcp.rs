@@ -380,6 +380,58 @@ async fn mcp_http_requires_and_verifies_agent_tokens_in_invite_mode() {
 }
 
 #[tokio::test]
+async fn mcp_initialize_sends_the_json_rpc_result_without_an_sse_priming_event() {
+    let dir = TestDir::new();
+    let (app, state) = test_state(AuthMode::Invite, "127.0.0.1", &dir).await;
+    let owner_cookie = setup_owner(&app, &state).await;
+    let created = expect_json(
+        request(
+            &app,
+            Method::POST,
+            "/api/auth/agent-tokens",
+            json!({}),
+            &[(header::COOKIE.as_str(), owner_cookie)],
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let token = created["token"].as_str().expect("agent token");
+
+    let response = mcp_post(
+        &app,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-11-25",
+                "capabilities": {},
+                "clientInfo": {"name": "priming-test", "version": "1"}
+            }
+        }),
+        Some(token),
+        None,
+        "127.0.0.1",
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("read body");
+    let text = String::from_utf8_lossy(&bytes);
+    let first = text
+        .lines()
+        .find(|line| line.starts_with("data:"))
+        .expect("initialize data event");
+    assert!(
+        first.starts_with("data: {\"jsonrpc\""),
+        "the first SSE event must be the JSON-RPC result, got {first:?}"
+    );
+    assert!(!text.contains("retry:"), "no SSE priming event: {text}");
+}
+
+#[tokio::test]
 async fn mcp_http_rejects_foreign_host_in_single_mode() {
     let dir = TestDir::new();
     let (app, _state) = test_state(AuthMode::Single, "127.0.0.1", &dir).await;
