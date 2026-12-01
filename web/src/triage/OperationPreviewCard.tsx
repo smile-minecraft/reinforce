@@ -1,4 +1,4 @@
-import { ArrowRight, BookOpen, FileText, GitBranch, Layers } from 'lucide-react'
+import { BookOpen, FileText, Layers } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import type {
@@ -85,21 +85,21 @@ function VerificationLabel({ verified }: { verified: boolean }) {
 export function OperationPreviewCard({
   op,
   index,
+  ordinal = index + 1,
   opErrors,
   canEdit,
   isEditing,
   onToggleEdit,
-  onSelectAnchor,
   renderInteractivePins,
   editorNode,
 }: {
   op: BatchOperation
   index: number
+  ordinal?: number
   opErrors: ValidationErrorItem[]
   canEdit: boolean
   isEditing: boolean
   onToggleEdit?: () => void
-  onSelectAnchor: (anchorId: string) => void
   renderInteractivePins?: (
     block: Extract<ContentBlock, { type: 'interactive_pins' }>,
     target: { field: PinField; blockIndex: number },
@@ -131,7 +131,7 @@ export function OperationPreviewCard({
     >
       <header className="mb-3 flex min-h-11 items-center justify-between gap-2 border-b border-border">
         <h2 className="text-sm font-semibold text-ink">
-          {index + 1}. {t(`triage.ops.${op.op}`)}
+          {ordinal}. {t(`triage.ops.${op.op}`)}
         </h2>
         {canEdit && isEditableKind && onToggleEdit && (
           <button
@@ -172,21 +172,6 @@ export function OperationPreviewCard({
                   <FieldErrorList errors={getFieldValidationErrors(opErrors, ['blocks'])} />
                 </div>
 
-                {op.data.anchor_ids.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-2 pt-1">
-                    {op.data.anchor_ids.map((aid, idx) => (
-                      <button
-                        key={aid}
-                        type="button"
-                        onClick={() => onSelectAnchor(aid)}
-                        className="rf-btn rf-btn-quiet rf-btn-sm"
-                      >
-                        <FileText className="h-3.5 w-3.5" />
-                        {t('reading.sourceAnchorNo', { no: idx + 1 })}
-                      </button>
-                    ))}
-                  </div>
-                )}
                 <FieldErrorList errors={getFieldValidationErrors(opErrors, ['anchor_ids'])} />
               </div>
             )}
@@ -248,7 +233,6 @@ export function OperationPreviewCard({
                               {opt.linked_card_ids.length > 0 && (
                                 <OptionLinkedCards
                                   cardIds={opt.linked_card_ids}
-                                  onOpenAnchor={onSelectAnchor}
                                 />
                               )}
                             </div>
@@ -323,21 +307,6 @@ export function OperationPreviewCard({
                   </div>
                 )}
 
-                {op.data.anchor_ids.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-2 pt-1">
-                    {op.data.anchor_ids.map((aid, idx) => (
-                      <button
-                        key={aid}
-                        type="button"
-                        onClick={() => onSelectAnchor(aid)}
-                        className="rf-btn rf-btn-quiet rf-btn-sm"
-                      >
-                        <FileText className="h-3.5 w-3.5" />
-                        {t('reading.sourceAnchorNo', { no: idx + 1 })}
-                      </button>
-                    ))}
-                  </div>
-                )}
                 <FieldErrorList errors={getFieldValidationErrors(opErrors, ['anchor_ids'])} />
               </div>
             )}
@@ -400,22 +369,6 @@ export function OperationPreviewCard({
               </div>
             )}
 
-            {op.op === 'edge' && (
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                <GitBranch className="h-4 w-4 text-accent" />
-                <span className="rounded bg-accent-soft px-2 py-0.5 font-mono font-medium text-accent">
-                  {op.data.edge_type}
-                </span>
-                <span className="font-mono text-ink">
-                  {op.data.from.kind}:{op.data.from.id.slice(0, 8)}
-                </span>
-                <ArrowRight className="h-3.5 w-3.5 text-ink-muted" />
-                <span className="font-mono text-ink">
-                  {op.data.to.kind}:{op.data.to.id.slice(0, 8)}
-                </span>
-              </div>
-            )}
-
             {op.op === 'resource' && (
               <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
                 <FileText className="h-4 w-4 text-accent" />
@@ -425,29 +378,6 @@ export function OperationPreviewCard({
               </div>
             )}
 
-            {op.op === 'anchor' && (
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <div className="flex flex-wrap items-center gap-2 text-ink-muted">
-                  <span className="rounded bg-subtle px-2 py-0.5 font-mono text-ink">
-                    {op.data.anchor_kind}
-                  </span>
-                  {op.data.pdf_page !== null && (
-                    <span>{t('anchor.pdfPage', { page: op.data.pdf_page })}</span>
-                  )}
-                  {op.data.printed_page !== null && (
-                    <span>{t('anchor.printedPage', { page: op.data.printed_page })}</span>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onSelectAnchor(op.data.id)}
-                  className="rf-btn rf-btn-quiet rf-btn-sm"
-                >
-                  <FileText className="h-3.5 w-3.5" />
-                  <span>{t('triage.viewInSource')}</span>
-                </button>
-              </div>
-            )}
           </>
         )}
       </div>

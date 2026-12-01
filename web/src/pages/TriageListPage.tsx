@@ -1,17 +1,17 @@
 import { CheckCircle2, ChevronRight, Clock, Lock, Play, XCircle } from 'lucide-react'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useLocation, useNavigate } from 'react-router'
 import { ApiError } from '../api/client'
 import { useProposals } from '../api/hooks/useProposals'
 import { PageHeader } from '../components/PageHeader'
-import type { ProposalStatus } from '../api/types'
+import type { OperationKind, ProposalStatus } from '../api/types'
 import {
   formatShortTimestamp,
-  getProposalOpCounts,
   getProposalSummaryTitle,
   proposalHasInteractivePins,
 } from '../triage/proposalHelpers'
+import { getVisibleOpCounts } from '../workspace/workbenchModel.ts'
 
 const STATUS_TABS: ProposalStatus[] = ['pending', 'approved', 'rejected']
 
@@ -21,8 +21,27 @@ export function TriageListPage() {
   const location = useLocation()
   const navState = location.state as { notice?: string } | null
   const [status, setStatus] = useState<ProposalStatus>('pending')
+  const [kindFilter, setKindFilter] = useState<OperationKind | 'all'>('all')
 
   const { data: proposals = [], isLoading, error, refetch } = useProposals(status)
+
+  const visibleKinds = useMemo(() => {
+    const kinds = new Set<OperationKind>()
+    for (const proposal of proposals) {
+      for (const { op } of getVisibleOpCounts(proposal)) kinds.add(op)
+    }
+    return Array.from(kinds)
+  }, [proposals])
+
+  const filteredProposals = useMemo(
+    () =>
+      kindFilter === 'all'
+        ? proposals
+        : proposals.filter((proposal) =>
+            getVisibleOpCounts(proposal).some(({ op }) => op === kindFilter),
+          ),
+    [proposals, kindFilter],
+  )
 
   const forbidden = error instanceof ApiError && error.status === 403
 
@@ -45,10 +64,10 @@ export function TriageListPage() {
         description={t('triage.subtitle')}
         actions={
           status === 'pending' &&
-          proposals.length > 0 && (
+          filteredProposals.length > 0 && (
             <button
               type="button"
-              onClick={() => void navigate(`/triage/${encodeURIComponent(proposals[0].id)}`)}
+              onClick={() => void navigate(`/triage/${encodeURIComponent(filteredProposals[0].id)}`)}
               className="rf-btn rf-btn-primary"
             >
               <Play className="h-4 w-4 fill-current" />
@@ -82,12 +101,33 @@ export function TriageListPage() {
               <span>{t(`triage.status.${tab}`)}</span>
               {active && !isLoading && (
                 <span className="text-ink-muted tabular-nums">
-                  {proposals.length}
+                  {filteredProposals.length}
                 </span>
               )}
             </button>
           )
         })}
+      </div>
+
+      {/* Content type filter */}
+      <div className="rf-segments" role="group" aria-label={t('triage.filterTitle')}>
+        <button
+          type="button"
+          aria-pressed={kindFilter === 'all'}
+          onClick={() => setKindFilter('all')}
+        >
+          <span>{t('triage.filterAll')}</span>
+        </button>
+        {visibleKinds.map((kind) => (
+          <button
+            key={kind}
+            type="button"
+            aria-pressed={kindFilter === kind}
+            onClick={() => setKindFilter(kind)}
+          >
+            <span>{t(`triage.ops.${kind}`)}</span>
+          </button>
+        ))}
       </div>
 
       {/* Proposal list */}
@@ -104,19 +144,21 @@ export function TriageListPage() {
             {t('common.retry')}
           </button>
         </div>
-      ) : proposals.length === 0 ? (
+      ) : filteredProposals.length === 0 ? (
         <div className="rounded-xl border border-border bg-surface p-10 text-center text-sm text-ink-muted">
-          {status === 'pending'
-            ? t('triage.emptyPending')
-            : status === 'approved'
-              ? t('triage.emptyApproved')
-              : t('triage.emptyRejected')}
+          {proposals.length === 0
+            ? status === 'pending'
+              ? t('triage.emptyPending')
+              : status === 'approved'
+                ? t('triage.emptyApproved')
+                : t('triage.emptyRejected')
+            : t('triage.noTypeMatches')}
         </div>
       ) : (
         <ul className="divide-y divide-border border-y border-border">
-          {proposals.map((proposal) => {
+          {filteredProposals.map((proposal) => {
             const title = getProposalSummaryTitle(proposal)
-            const opCounts = getProposalOpCounts(proposal)
+            const opCounts = getVisibleOpCounts(proposal)
             const hasPins = proposalHasInteractivePins(proposal)
 
             return (

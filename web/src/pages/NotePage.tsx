@@ -1,7 +1,7 @@
-import { FileOutput } from 'lucide-react'
+import { FileOutput, Pencil } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useParams } from 'react-router'
+import { Link, useParams } from 'react-router'
 import { isCardCollapsed, isChapterCollapsed } from '../anim/collapse'
 import { ApiError } from '../api/client'
 import { useKnowledgeCardsByIds } from '../api/hooks/useKnowledgeCards'
@@ -373,21 +373,30 @@ function NotePageContent({ id }: { id: string | undefined }) {
                 {allTags.join(t('common.listSeparator'))}
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() =>
-                openTab({
-                  id: 'export',
-                  kind: 'export',
-                  path: '/export',
-                  title: t('workspace.tabs.export'),
-                })
-              }
-              className="rf-btn rf-btn-quiet rf-btn-sm"
-            >
-              <FileOutput className="h-4 w-4" />
-              {t('nav.exportShort')}
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Link
+                to={`/edit/note/${encodeURIComponent(note.id)}`}
+                className="rf-btn rf-btn-quiet rf-btn-sm"
+              >
+                <Pencil className="h-4 w-4" />
+                {t('editor.editButton')}
+              </Link>
+              <button
+                type="button"
+                onClick={() =>
+                  openTab({
+                    id: 'export',
+                    kind: 'export',
+                    path: '/export',
+                    title: t('workspace.tabs.export'),
+                  })
+                }
+                className="rf-btn rf-btn-quiet rf-btn-sm"
+              >
+                <FileOutput className="h-4 w-4" />
+                {t('nav.exportShort')}
+              </button>
+            </div>
           </header>
 
           {reviewError && (

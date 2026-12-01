@@ -1,4 +1,10 @@
-import { ArrowLeft, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Lock, XCircle } from 'lucide-react'
+import {
+  ArrowLeft,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  XCircle,
+} from 'lucide-react'
 import {
   useCallback,
   useEffect,
@@ -17,22 +23,27 @@ import {
   useProposals,
   useRejectProposal,
 } from '../api/hooks/useProposals'
-import type { ValidationReport } from '../api/types'
-import { AnchorSourceViewer } from '../components/AnchorSourceViewer'
+import type {
+  ContentBlock,
+  ValidationReport,
+} from '../api/types'
 import { EmptyState, Notice } from '../components/Notice'
-import { OperationPreviewCard } from '../triage/OperationPreviewCard'
-import { OperationTextEditor } from '../triage/OperationTextEditor'
-import { PinCalibrationBlock } from '../triage/PinCalibrationBlock'
+import type { ContentPinField } from '../editor/KnowledgeFieldsEditor.tsx'
+import { OperationPreviewCard } from '../triage/OperationPreviewCard.tsx'
+import { OperationTextEditor } from '../triage/OperationTextEditor.tsx'
+import { PinCalibrationBlock } from '../triage/PinCalibrationBlock.tsx'
 import {
-  extractProposalAnchors,
   formatShortTimestamp,
   getOperationValidationErrors,
-  getProposalOperations,
   getProposalSummaryTitle,
-  type ProposalAnchorContext,
-} from '../triage/proposalHelpers'
-import { RejectModal } from '../triage/RejectModal'
-import { ValidationBanner } from '../triage/ValidationBanner'
+} from '../triage/proposalHelpers.ts'
+import { RejectModal } from '../triage/RejectModal.tsx'
+import { ValidationBanner } from '../triage/ValidationBanner.tsx'
+import { ReviewWorkbench } from '../workspace/ReviewWorkbench.tsx'
+import {
+  getVisibleProposalOperations,
+  proposalWorkbenchEntries,
+} from '../workspace/workbenchModel.ts'
 
 const SWIPE_COMMIT_PX = 110
 
@@ -72,12 +83,11 @@ function TriageDetailWorkspace({
   const approveMutation = useApproveProposal()
   const rejectMutation = useRejectProposal()
 
-  const [selectedAnchorId, setSelectedAnchorId] = useState<string | null>(null)
-  const [mobileSourceOpen, setMobileSourceOpen] = useState(true)
   const [rejectOpen, setRejectOpen] = useState(false)
   const [validationReport, setValidationReport] = useState<ValidationReport | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [editingOpIndex, setEditingOpIndex] = useState<number | null>(null)
+  const [activeOperationIndex, setActiveOperationIndex] = useState<number | null>(null)
 
   const [swipeDx, setSwipeDx] = useState(0)
   const swipeRef = useRef<{
@@ -87,25 +97,22 @@ function TriageDetailWorkspace({
     locked: 'none' | 'horizontal' | 'vertical'
   } | null>(null)
 
-  const operations = useMemo(
-    () => (proposal ? getProposalOperations(proposal) : []),
+  const visibleOperations = useMemo(
+    () => (proposal ? getVisibleProposalOperations(proposal) : []),
     [proposal],
   )
-  const anchorCtx = useMemo<ProposalAnchorContext>(
-    () =>
-      proposal
-        ? extractProposalAnchors(proposal)
-        : { anchorIds: [], stagedAnchors: new Map(), stagedResources: new Map() },
-    [proposal],
-  )
+  const entries = useMemo(() => (proposal ? proposalWorkbenchEntries(proposal) : []), [proposal])
 
-  const activeAnchorId =
-    selectedAnchorId && anchorCtx.anchorIds.includes(selectedAnchorId)
-      ? selectedAnchorId
-      : (anchorCtx.anchorIds[0] ?? null)
+  const activeIndex =
+    activeOperationIndex !== null &&
+    visibleOperations.some(({ index }) => index === activeOperationIndex)
+      ? activeOperationIndex
+      : (visibleOperations[0]?.index ?? null)
+  const activePosition = visibleOperations.findIndex(({ index }) => index === activeIndex)
+  const activeOperation = activeIndex === null ? null : visibleOperations[activePosition]
 
   const pendingIndex = useMemo(
-    () => pendingList.findIndex((p) => p.id === id),
+    () => pendingList.findIndex((item) => item.id === id),
     [pendingList, id],
   )
 
@@ -117,7 +124,7 @@ function TriageDetailWorkspace({
       if (pendingIndex - 1 >= 0) return pendingList[pendingIndex - 1].id
       return null
     }
-    const other = pendingList.find((p) => p.id !== id)
+    const other = pendingList.find((item) => item.id !== id)
     return other?.id ?? null
   }, [pendingList, pendingIndex, id])
 
@@ -144,10 +151,7 @@ function TriageDetailWorkspace({
     setActionError(null)
     setValidationReport(null)
     try {
-      await approveMutation.mutateAsync({
-        id: proposal.id,
-        promoteVerified,
-      })
+      await approveMutation.mutateAsync({ id: proposal.id, promoteVerified })
       advanceAfterDecision(t('triage.approvedToast'))
     } catch (err) {
       const report = extractValidationReport(err)
@@ -164,10 +168,7 @@ function TriageDetailWorkspace({
       if (!proposal || !canReview || !isPendingProposal || isBusy) return
       setActionError(null)
       try {
-        await rejectMutation.mutateAsync({
-          id: proposal.id,
-          reviewNote,
-        })
+        await rejectMutation.mutateAsync({ id: proposal.id, reviewNote })
         setRejectOpen(false)
         advanceAfterDecision(t('triage.rejectedToast'))
       } catch (err) {
@@ -177,62 +178,56 @@ function TriageDetailWorkspace({
     [advanceAfterDecision, canReview, isBusy, isPendingProposal, proposal, rejectMutation, t],
   )
 
-  // Spacebar quick-approve shortcut (ignored while typing, editing, or in modal)
   useEffect(() => {
-    if (!canReview || !isPendingProposal || rejectOpen || editingOpIndex !== null) return
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.code !== 'Space' && e.key !== ' ') return
-      if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
-      if (isInteractiveTarget(e.target)) return
-      e.preventDefault()
+    if (!canReview || !isPendingProposal || rejectOpen || editingOpIndex === activeIndex) return
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.code !== 'Space' && event.key !== ' ') return
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
+      if (isInteractiveTarget(event.target)) return
+      event.preventDefault()
       void handleApprove()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [canReview, editingOpIndex, handleApprove, isPendingProposal, rejectOpen])
+  }, [activeIndex, canReview, editingOpIndex, handleApprove, isPendingProposal, rejectOpen])
 
-  function handleSwipePointerDown(e: ReactPointerEvent<HTMLDivElement>) {
-    if (!canReview || !isPendingProposal || isBusy || rejectOpen || editingOpIndex !== null) return
-    const target = e.target as HTMLElement | null
-    if (
-      target?.closest(
-        '[data-no-swipe="true"], .rf-table-wrap, input, textarea, select, button, a',
-      )
-    ) {
+  function handleSwipePointerDown(event: ReactPointerEvent<HTMLDivElement>) {
+    if (!canReview || !isPendingProposal || isBusy || rejectOpen || editingOpIndex === activeIndex) return
+    const target = event.target as HTMLElement | null
+    if (target?.closest('[data-no-swipe="true"], .rf-table-wrap, input, textarea, select, button, a')) {
       return
     }
     swipeRef.current = {
-      pointerId: e.pointerId,
-      startX: e.clientX,
-      startY: e.clientY,
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
       locked: 'none',
     }
   }
 
-  function handleSwipePointerMove(e: ReactPointerEvent<HTMLDivElement>) {
-    const st = swipeRef.current
-    if (!st || st.pointerId !== e.pointerId) return
-    const dx = e.clientX - st.startX
-    const dy = e.clientY - st.startY
-    if (st.locked === 'none') {
+  function handleSwipePointerMove(event: ReactPointerEvent<HTMLDivElement>) {
+    const state = swipeRef.current
+    if (!state || state.pointerId !== event.pointerId) return
+    const dx = event.clientX - state.startX
+    const dy = event.clientY - state.startY
+    if (state.locked === 'none') {
       if (Math.abs(dx) > 22 && Math.abs(dx) > Math.abs(dy) * 1.5) {
-        st.locked = 'horizontal'
+        state.locked = 'horizontal'
       } else if (Math.abs(dy) > 16) {
-        st.locked = 'vertical'
         return
       } else {
         return
       }
     }
-    if (st.locked === 'horizontal') {
+    if (state.locked === 'horizontal') {
       setSwipeDx(Math.max(-160, Math.min(160, dx)))
     }
   }
 
-  function handleSwipePointerEnd(e: ReactPointerEvent<HTMLDivElement>) {
-    const st = swipeRef.current
-    if (!st || st.pointerId !== e.pointerId) return
-    const dx = st.locked === 'horizontal' ? e.clientX - st.startX : 0
+  function handleSwipePointerEnd(event: ReactPointerEvent<HTMLDivElement>) {
+    const state = swipeRef.current
+    if (!state || state.pointerId !== event.pointerId) return
+    const dx = state.locked === 'horizontal' ? event.clientX - state.startX : 0
     swipeRef.current = null
     setSwipeDx(0)
     if (dx >= SWIPE_COMMIT_PX) {
@@ -243,19 +238,45 @@ function TriageDetailWorkspace({
   }
 
   function jumpToOperation(opIndex: number) {
-    const el = document.getElementById(`triage-op-${opIndex}`)
-    el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    const found = visibleOperations.find(({ index }) => index === opIndex)
+    if (!found) return
+    setEditingOpIndex(null)
+    setActiveOperationIndex(opIndex)
+    window.requestAnimationFrame(() => {
+      document.getElementById(`triage-op-${opIndex}`)?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'center',
+      })
+    })
   }
 
-  const forbidden =
-    error instanceof ApiError && error.status === 403
+  function renderPins(
+    block: Extract<ContentBlock, { type: 'interactive_pins' }>,
+    target: { field: ContentPinField; blockIndex: number },
+  ) {
+    if (activeIndex === null) return null
+    return (
+      <PinCalibrationBlock
+        proposalId={proposal!.id}
+        target={{
+          operation_index: activeIndex,
+          field: target.field,
+          block_index: target.blockIndex,
+        }}
+        resourceId={block.resource_id}
+        overlayResourceId={block.overlay_resource_id}
+        pins={block.pins}
+        readOnly={!isPendingProposal}
+        onValidationError={setValidationReport}
+      />
+    )
+  }
 
-  if (forbidden) {
+  if (error instanceof ApiError && error.status === 403) {
     return (
       <div className="mx-auto max-w-3xl px-4 py-10 sm:px-6">
         <div className="rounded-xl border border-warn/40 bg-warn-soft p-6 text-center">
-          <Lock className="mx-auto h-8 w-8 text-warn" />
-          <h1 className="mt-3 text-base font-semibold text-ink">{t('triage.ownerOnlyTitle')}</h1>
+          <h1 className="text-base font-semibold text-ink">{t('triage.ownerOnlyTitle')}</h1>
           <p className="mt-1 text-sm text-ink-muted">{t('triage.ownerOnlyDesc')}</p>
         </div>
       </div>
@@ -269,10 +290,7 @@ function TriageDetailWorkspace({
   if (error || !proposal) {
     return (
       <div className="mx-auto max-w-3xl space-y-4 px-4 py-10 sm:px-6">
-        <Link
-          to="/triage"
-          className="inline-flex min-h-11 items-center gap-1.5 text-sm font-medium text-accent hover:underline"
-        >
+        <Link to="/triage" className="inline-flex min-h-11 items-center gap-1.5 text-sm font-medium text-accent hover:underline">
           <ArrowLeft className="h-4 w-4" />
           <span>{t('common.back')}</span>
         </Link>
@@ -290,252 +308,157 @@ function TriageDetailWorkspace({
     )
   }
 
-  const activeAnchor = activeAnchorId
-    ? anchorCtx.stagedAnchors.get(activeAnchorId) ?? null
-    : null
-  const activeInlineResource = activeAnchor
-    ? anchorCtx.stagedResources.get(activeAnchor.resource_id) ?? null
-    : null
+  const queueActions = pendingList.length > 1 && (
+    <div className="flex shrink-0 items-center">
+      <button
+        type="button"
+        disabled={!prevPendingId}
+        onClick={() => prevPendingId && void navigate(`/triage/${encodeURIComponent(prevPendingId)}`)}
+        aria-label={t('triage.prevProposal')}
+        className="rf-icon-btn"
+      >
+        <ChevronLeft className="h-5 w-5" />
+      </button>
+      {pendingIndex >= 0 && (
+        <span className="text-sm text-ink-muted tabular-nums">
+          <span className="sr-only">
+            {t('triage.queueProgress', { current: pendingIndex + 1, total: pendingList.length })}
+          </span>
+          <span aria-hidden="true">{pendingIndex + 1} / {pendingList.length}</span>
+        </span>
+      )}
+      <button
+        type="button"
+        disabled={!nextPendingId}
+        onClick={() => nextPendingId && void navigate(`/triage/${encodeURIComponent(nextPendingId)}`)}
+        aria-label={t('triage.nextProposal')}
+        className="rf-icon-btn"
+      >
+        <ChevronRight className="h-5 w-5" />
+      </button>
+    </div>
+  )
 
   return (
-    <div className="mx-auto max-w-7xl space-y-5 px-4 pt-5 sm:px-6 lg:pt-8">
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex min-w-0 items-start gap-1">
-          <Link to="/triage" className="rf-icon-btn -ml-2" aria-label={t('common.back')}>
-            <ArrowLeft className="h-5 w-5" />
-          </Link>
-          <div className="min-w-0">
-            <h1 className="text-xl font-semibold tracking-tight text-ink">
-              {getProposalSummaryTitle(proposal)}
-            </h1>
-            <p className="rf-meta mt-0.5">
-              <span
-                className={`font-medium ${
-                  proposal.status === 'pending'
-                    ? 'text-warn'
-                    : proposal.status === 'approved'
-                      ? 'text-ok'
-                      : 'text-bad'
-                }`}
-              >
-                {t(`triage.status.${proposal.status}`)}
-              </span>
-              <span>{t('triage.submittedBy', { actor: proposal.submitted_by })}</span>
-              <span>{formatShortTimestamp(proposal.updated_at)}</span>
-            </p>
-          </div>
-        </div>
-
-        {pendingList.length > 1 && (
-          <div className="flex shrink-0 items-center">
-            <button
-              type="button"
-              disabled={!prevPendingId}
-              onClick={() =>
-                prevPendingId && void navigate(`/triage/${encodeURIComponent(prevPendingId)}`)
-              }
-              aria-label={t('triage.prevProposal')}
-              className="rf-icon-btn"
-            >
-              <ChevronLeft className="h-5 w-5" />
-            </button>
-            {pendingIndex >= 0 && (
-              <span className="text-sm text-ink-muted tabular-nums">
-                <span className="sr-only">
-                  {t('triage.queueProgress', {
-                    current: pendingIndex + 1,
-                    total: pendingList.length,
-                  })}
-                </span>
-                <span aria-hidden="true">
-                  {pendingIndex + 1} / {pendingList.length}
-                </span>
-              </span>
-            )}
-            <button
-              type="button"
-              disabled={!nextPendingId}
-              onClick={() =>
-                nextPendingId && void navigate(`/triage/${encodeURIComponent(nextPendingId)}`)
-              }
-              aria-label={t('triage.nextProposal')}
-              className="rf-icon-btn"
-            >
-              <ChevronRight className="h-5 w-5" />
-            </button>
-          </div>
-        )}
-      </div>
-
+    <ReviewWorkbench
+      entries={entries}
+      activeKey={entries[activePosition]?.key ?? null}
+      onSelect={(entry) => {
+        setEditingOpIndex(null)
+        setActiveOperationIndex(entry.operationIndex)
+      }}
+      heading={getProposalSummaryTitle(proposal)}
+      description={
+        <span className="rf-meta">
+          <span
+            className={`font-medium ${
+              proposal.status === 'pending'
+                ? 'text-warn'
+                : proposal.status === 'approved'
+                  ? 'text-ok'
+                  : 'text-bad'
+            }`}
+          >
+            {t(`triage.status.${proposal.status}`)}
+          </span>
+          <span>{t('triage.submittedBy', { actor: proposal.submitted_by })}</span>
+          <span>{formatShortTimestamp(proposal.updated_at)}</span>
+        </span>
+      }
+      actions={queueActions}
+    >
       {toast && <Notice tone="ok">{toast}</Notice>}
       {actionError && !rejectOpen && <Notice tone="bad">{actionError}</Notice>}
 
       <ValidationBanner report={validationReport} onSelectOperation={jumpToOperation} />
 
-      {/* Split-pane Workbench: Stacked on mobile, Side-by-side on lg+ */}
-      <div className="grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] lg:items-start">
-        <section
-          className={`lg:sticky lg:top-6 lg:flex lg:flex-col ${
-            // Leaves room for the top bar and, while pending, the decision bar.
-            isPendingProposal && canReview
-              ? 'lg:max-h-[calc(100dvh-13rem)]'
-              : 'lg:max-h-[calc(100dvh-6.5rem)]'
-          }`}
+      {!isPendingProposal && (
+        <Notice tone={proposal.status === 'rejected' ? 'bad' : 'info'}>
+          {t('triage.alreadyReviewed', { status: t(`triage.status.${proposal.status}`) })}
+          {proposal.review_note && (
+            <p className="mt-1">{t('triage.reviewNote')}：{proposal.review_note}</p>
+          )}
+        </Notice>
+      )}
+
+      {activeOperation ? (
+        <div
+          onPointerDown={handleSwipePointerDown}
+          onPointerMove={handleSwipePointerMove}
+          onPointerUp={handleSwipePointerEnd}
+          onPointerCancel={handleSwipePointerEnd}
+          className="relative space-y-6"
+          style={{
+            transform: swipeDx !== 0 ? `translate3d(${swipeDx}px, 0, 0)` : undefined,
+            transition: swipeDx === 0 ? 'transform 180ms ease-out' : undefined,
+          }}
         >
-          <div className="flex min-h-11 items-center justify-between gap-2">
-            <h2 className="text-base font-semibold text-ink">{t('triage.sourcePane')}</h2>
-            <button
-              type="button"
-              aria-expanded={mobileSourceOpen}
-              onClick={() => setMobileSourceOpen((v) => !v)}
-              className="rf-btn rf-btn-ghost lg:hidden"
-            >
-              {t('triage.toggleSourcePane')}
-              {mobileSourceOpen ? (
-                <ChevronUp className="h-4 w-4" />
-              ) : (
-                <ChevronDown className="h-4 w-4" />
-              )}
-            </button>
-          </div>
-
-          <div
-            className={`${mobileSourceOpen ? 'block' : 'hidden'} rf-pane-scroll min-h-0 overflow-y-auto pt-2 lg:block`}
-          >
-            {anchorCtx.anchorIds.length === 0 ? (
-              <EmptyState>{t('triage.noAnchorInProposal')}</EmptyState>
-            ) : (
-              <div className="space-y-4">
-                {anchorCtx.anchorIds.length > 1 && (
-                  <div className="flex flex-wrap gap-1.5">
-                    {anchorCtx.anchorIds.map((aid, idx) => (
-                      <button
-                        key={aid}
-                        type="button"
-                        aria-pressed={activeAnchorId === aid}
-                        onClick={() => setSelectedAnchorId(aid)}
-                        className="rf-chip"
-                      >
-                        {t('reading.sourceAnchorNo', { no: idx + 1 })}
-                      </button>
-                    ))}
-                  </div>
-                )}
-                <AnchorSourceViewer
-                  anchorId={activeAnchorId}
-                  inlineAnchor={activeAnchor}
-                  inlineResource={activeInlineResource}
-                  compact
-                  showTitle
-                />
-              </div>
-            )}
-          </div>
-        </section>
-
-        {/* RIGHT / BOTTOM: Staged Draft & Review Actions */}
-        <section className="space-y-4">
-          {!isPendingProposal && (
-            <Notice tone={proposal.status === 'rejected' ? 'bad' : 'info'}>
-              {t('triage.alreadyReviewed', { status: t(`triage.status.${proposal.status}`) })}
-              {proposal.review_note && (
-                <p className="mt-1">
-                  {t('triage.reviewNote')}：{proposal.review_note}
-                </p>
-              )}
-            </Notice>
+          {swipeDx >= 40 && (
+            <div className="pointer-events-none sticky top-4 z-20 flex items-center justify-center rounded-xl border-2 border-ok bg-ok-soft px-4 py-2 text-sm font-semibold text-ok shadow-md">
+              <Check className="mr-1.5 h-4 w-4" />
+              {t('triage.swipeApproveHint')}
+            </div>
+          )}
+          {swipeDx <= -40 && (
+            <div className="pointer-events-none sticky top-4 z-20 flex items-center justify-center rounded-xl border-2 border-bad bg-bad-soft px-4 py-2 text-sm font-semibold text-bad shadow-md">
+              <XCircle className="mr-1.5 h-4 w-4" />
+              {t('triage.swipeRejectHint')}
+            </div>
           )}
 
-          {/* Swipeable draft container */}
-          <div
-            onPointerDown={handleSwipePointerDown}
-            onPointerMove={handleSwipePointerMove}
-            onPointerUp={handleSwipePointerEnd}
-            onPointerCancel={handleSwipePointerEnd}
-            className="relative space-y-10"
-            style={{
-              transform: swipeDx !== 0 ? `translate3d(${swipeDx}px, 0, 0)` : undefined,
-              transition: swipeDx === 0 ? 'transform 180ms ease-out' : undefined,
-            }}
-          >
-            {swipeDx >= 40 && (
-              <div className="pointer-events-none sticky top-4 z-20 flex items-center justify-center rounded-xl border-2 border-ok bg-ok-soft px-4 py-2 text-sm font-semibold text-ok shadow-md">
-                <Check className="mr-1.5 h-4 w-4" />
-                {t('triage.swipeApproveHint')}
-              </div>
+          <OperationPreviewCard
+            op={activeOperation.op}
+            index={activeOperation.index}
+            ordinal={activePosition + 1}
+            opErrors={getOperationValidationErrors(
+              validationReport,
+              activeOperation.index,
+              activeOperation.op.temp_ref,
             )}
-            {swipeDx <= -40 && (
-              <div className="pointer-events-none sticky top-4 z-20 flex items-center justify-center rounded-xl border-2 border-bad bg-bad-soft px-4 py-2 text-sm font-semibold text-bad shadow-md">
-                <XCircle className="mr-1.5 h-4 w-4" />
-                {t('triage.swipeRejectHint')}
-              </div>
-            )}
-
-            {operations.map((op, index) => {
-              const opErrors = getOperationValidationErrors(validationReport, index, op.temp_ref)
-              return (
-                <OperationPreviewCard
-                  key={`${op.op}-${op.id ?? index}`}
-                  op={op}
-                  index={index}
-                  opErrors={opErrors}
-                  canEdit={isPendingProposal}
-                  isEditing={editingOpIndex === index}
-                  onToggleEdit={() =>
-                    setEditingOpIndex((prev) => (prev === index ? null : index))
-                  }
-                  onSelectAnchor={(aid) => {
-                    setSelectedAnchorId(aid)
-                    setMobileSourceOpen(true)
-                  }}
-                  renderInteractivePins={(block, { field, blockIndex }) => (
-                    <PinCalibrationBlock
-                      proposalId={proposal.id}
-                      target={{ operation_index: index, field, block_index: blockIndex }}
-                      resourceId={block.resource_id}
-                      overlayResourceId={block.overlay_resource_id}
-                      pins={block.pins}
-                      readOnly={!isPendingProposal}
-                      onValidationError={(report) => setValidationReport(report)}
-                    />
-                  )}
-                  editorNode={
-                    <OperationTextEditor
-                      proposalId={proposal.id}
-                      op={op}
-                      opIndex={index}
-                      opErrors={opErrors}
-                      onSaved={() => {
-                        setEditingOpIndex(null)
-                        setValidationReport(null)
-                        onToast(t('triage.saved'))
-                      }}
-                      onCancel={() => setEditingOpIndex(null)}
-                      onValidationError={(report) => setValidationReport(report)}
-                    />
-                  }
-                />
-              )
-            })}
-          </div>
-        </section>
-      </div>
+            canEdit={Boolean(isPendingProposal)}
+            isEditing={editingOpIndex === activeOperation.index}
+            onToggleEdit={() =>
+              setEditingOpIndex((prev) => (prev === activeOperation.index ? null : activeOperation.index))
+            }
+            renderInteractivePins={renderPins}
+            editorNode={
+              <OperationTextEditor
+                proposalId={proposal.id}
+                op={activeOperation.op}
+                opIndex={activeOperation.index}
+                opErrors={getOperationValidationErrors(
+                  validationReport,
+                  activeOperation.index,
+                  activeOperation.op.temp_ref,
+                )}
+                renderPins={renderPins}
+                onSaved={() => {
+                  setEditingOpIndex(null)
+                  setValidationReport(null)
+                  onToast(t('triage.saved'))
+                }}
+                onCancel={() => setEditingOpIndex(null)}
+                onValidationError={setValidationReport}
+              />
+            }
+          />
+        </div>
+      ) : (
+        <EmptyState>{t('workspace.workbench.empty')}</EmptyState>
+      )}
 
       {isPendingProposal && canReview && (
-        <div
-                    className="pb-safe sticky bottom-0 z-20 -mx-4 border-t border-border bg-surface px-4 pt-3 sm:-mx-6 sm:px-6"
-        >
+        <div className="pb-safe sticky bottom-0 z-20 -mx-4 border-t border-border bg-surface px-4 pt-3 sm:-mx-6 sm:px-6">
           <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
             <label className="inline-flex min-h-11 cursor-pointer items-center gap-2.5 text-sm text-ink select-none">
               <input
                 type="checkbox"
                 checked={promoteVerified}
-                onChange={(e) => onPromoteVerifiedChange(e.target.checked)}
+                onChange={(event) => onPromoteVerifiedChange(event.target.checked)}
                 className="h-4 w-4 accent-accent"
               />
               {t('triage.promoteVerified')}
             </label>
-
             <div className="flex gap-2">
               <button
                 type="button"
@@ -570,7 +493,7 @@ function TriageDetailWorkspace({
         onClose={() => setRejectOpen(false)}
         onConfirm={(note) => void handleRejectConfirm(note)}
       />
-    </div>
+    </ReviewWorkbench>
   )
 }
 
