@@ -34,10 +34,13 @@ pub const ALLOWED_HOSTS: [&str; 4] = [
 const MAX_REDIRECTS: usize = 5;
 
 /// Which hosts a download may reach. The tool list is the narrow one; model
-/// downloads additionally accept Hugging Face and its regional CDN hosts, and
-/// font downloads accept raw.githubusercontent.com, which serves one pinned file
-/// without a release archive (the pinned SHA-256 is what actually decides
-/// whether the bytes are accepted).
+/// downloads additionally accept Hugging Face, ModelScope and Datalab's artifact
+/// host, with their CDN hosts (the pinned SHA-256 is what actually decides
+/// whether the bytes are accepted). ModelScope is on the list because RapidOCR
+/// publishes its ONNX checkpoints only there, and `models.datalab.to` because
+/// Marker fetches its rendering font from there; both are the upstream hosts the
+/// libraries themselves use. Font downloads accept raw.githubusercontent.com,
+/// which serves one pinned file without a release archive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Hosts {
     Tools,
@@ -79,8 +82,9 @@ impl HttpPolicy {
         }
     }
 
-    /// Model downloads: Hugging Face hosts, pinned hashes and a deadline that
-    /// covers a multi-gigabyte file on a slow connection.
+    /// Model downloads: Hugging Face, ModelScope and Datalab hosts, pinned
+    /// hashes and a deadline that covers a multi-gigabyte file on a slow
+    /// connection.
     pub fn for_models() -> Self {
         Self {
             allow_loopback_http: false,
@@ -353,7 +357,7 @@ fn check_url(raw: &str, policy: &HttpPolicy) -> Result<Url> {
         let list = match policy.hosts {
             Hosts::Tools => ALLOWED_HOSTS.join(", "),
             Hosts::Models => format!(
-                "{} and huggingface.co, *.huggingface.co, hf.co, *.hf.co",
+                "{} and huggingface.co, *.huggingface.co, hf.co, *.hf.co, modelscope.cn, *.modelscope.cn, models.datalab.to",
                 ALLOWED_HOSTS.join(", ")
             ),
             Hosts::Assets => format!("{} and raw.githubusercontent.com", ALLOWED_HOSTS.join(", ")),
@@ -380,6 +384,9 @@ fn allowed_host(host: &str, hosts: Hosts) -> bool {
                 || host.ends_with(".huggingface.co")
                 || host == "hf.co"
                 || host.ends_with(".hf.co")
+                || host == "modelscope.cn"
+                || host.ends_with(".modelscope.cn")
+                || host == "models.datalab.to"
         }
     }
 }
@@ -403,6 +410,32 @@ mod tests {
         assert!(check_url("https://github.com:x@evil.example/a", &policy).is_err());
         assert!(check_url("https://github.com:8443/a", &policy).is_err());
         assert!(check_url("https://127.0.0.1/a", &policy).is_err());
+        // Model downloads reach both registries, and nothing else new.
+        let models = HttpPolicy::for_models();
+        for good in [
+            "https://huggingface.co/docling-project/docling-models/resolve/abc/config.json",
+            "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/a.onnx",
+            "https://modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/a.onnx",
+            "https://models.datalab.to/artifacts/GoNotoCurrent-Regular.ttf",
+        ] {
+            assert!(check_url(good, &models).is_ok(), "{good}");
+        }
+        for bad in [
+            "https://modelscope.cn.evil.example/a",
+            "https://evilmodelscope.cn/a",
+            "https://models.datalab.to.evil.example/a",
+            "https://example.com/a",
+        ] {
+            assert!(check_url(bad, &models).is_err(), "{bad}");
+        }
+        assert!(
+            check_url(
+                "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/a.onnx",
+                &policy
+            )
+            .is_err(),
+            "tool downloads must not reach a model registry"
+        );
         let tests = HttpPolicy::loopback_for_tests();
         assert!(check_url("http://127.0.0.1:8080/a", &tests).is_ok());
         assert!(check_url("http://localhost:8080/a", &tests).is_ok());

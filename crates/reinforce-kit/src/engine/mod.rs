@@ -1,12 +1,17 @@
 //! Parsing engines: descriptors, probes, install plans and the parse interface.
 //!
 //! An engine turns a PDF inside a workspace's `sources/` directory into pages of
-//! the intermediate format. Two engines are built in:
+//! the intermediate format. Four engines are built in:
 //!
 //! * `text-layer` reads an existing PDF text layer with a pure Rust parser and
 //!   marks every page without one as needing OCR.
 //! * `mineru` runs the pinned MinerU 4.0.10 environment in `engines/mineru`
 //!   completely offline against models in `models/mineru`.
+//! * `docling` runs the pinned Docling 2.154.0 environment in `engines/docling`
+//!   against the layout, TableFormer and RapidOCR artifacts in
+//!   `models/docling/artifacts`.
+//! * `marker` runs the pinned Marker 2.2.1 environment in `engines/marker`
+//!   against the Indra ONNX models in `models/marker`.
 //!
 //! Every engine runs through [`crate::runner`] and [`crate::sandbox`]: argv
 //! only, no shell, a deadline, bounded output, a killed process tree, a cleared
@@ -32,11 +37,14 @@ use crate::root::Root;
 use crate::sandbox::Sandbox;
 use crate::tool::{self, Consent};
 
+pub mod convert;
+pub mod docling;
+pub mod marker;
 pub mod mineru;
 pub mod text_layer;
 
 /// Fixed candidate order, shared with `doctor`.
-pub const NAMES: [&str; 2] = ["text-layer", "mineru"];
+pub const NAMES: [&str; 4] = ["text-layer", "mineru", "docling", "marker"];
 
 #[derive(Debug, Clone, Copy, Serialize)]
 pub struct Descriptor {
@@ -244,6 +252,8 @@ pub fn find(name: &str) -> Option<Box<dyn Engine>> {
     match name {
         "text-layer" => Some(Box::new(text_layer::TextLayer)),
         "mineru" => Some(Box::new(mineru::Mineru)),
+        "docling" => Some(Box::new(docling::Docling)),
+        "marker" => Some(Box::new(marker::Marker)),
         _ => None,
     }
 }
@@ -253,6 +263,8 @@ pub fn descriptor(name: &str) -> Option<&'static Descriptor> {
     match name {
         "text-layer" => Some(&text_layer::DESCRIPTOR),
         "mineru" => Some(&mineru::DESCRIPTOR),
+        "docling" => Some(&docling::DESCRIPTOR),
+        "marker" => Some(&marker::DESCRIPTOR),
         _ => None,
     }
 }
@@ -329,6 +341,8 @@ pub fn execute(
 fn lock_bytes(name: &str) -> Result<Vec<u8>> {
     match name {
         "mineru" => Ok(mineru::LOCK.as_bytes().to_vec()),
+        "docling" => Ok(docling::LOCK.as_bytes().to_vec()),
+        "marker" => Ok(marker::LOCK.as_bytes().to_vec()),
         other => Err(Error::Environment(format!(
             "the install plan names an environment `{other}` with no embedded lock"
         ))),
@@ -659,26 +673,115 @@ pub fn environment_dir(root: &Root, name: &str) -> PathBuf {
     root.path.join("engines").join(name)
 }
 
-/// The platform gate every non-built-in engine must pass. The models and the
-/// universal lock cover these targets only; anything else is refused instead of
-/// attempting a build that cannot succeed.
-pub fn require_desktop_target(engine: &str) -> Result<()> {
-    let supported = matches!(
-        (std::env::consts::OS, std::env::consts::ARCH),
-        ("macos", "aarch64")
-            | ("macos", "x86_64")
-            | ("linux", "x86_64")
-            | ("linux", "aarch64")
-            | ("windows", "x86_64")
-    );
-    if supported {
-        Ok(())
-    } else {
-        Err(Error::Environment(format!(
-            "no pinned {engine} build exists for {} {}; supported platforms: macOS (arm64, x86_64), Linux (x86_64, aarch64) and Windows (x86_64). Nothing was installed",
-            std::env::consts::OS,
-            std::env::consts::ARCH
-        )))
+/// Every target the pinned locks resolve for, written the way `std::env::consts`
+/// spells it. Anywhere else is refused before an install starts.
+const DESKTOP_TARGETS: &[(&str, &str)] = &[
+    ("macos", "aarch64"),
+    ("macos", "x86_64"),
+    ("linux", "x86_64"),
+    ("linux", "aarch64"),
+    ("windows", "x86_64"),
+];
+
+/// One target a pinned lock cannot resolve for, and the wheel it lacks there.
+///
+/// An engine that declares a gap refuses that target in both its install plan
+/// and its probe, so the doctor's verdict for that machine and the installer's
+/// behaviour come from the same rule.
+#[derive(Debug, Clone, Copy)]
+pub struct MissingWheel {
+    /// `(os, arch)` as `std::env::consts` spells them.
+    pub target: (&'static str, &'static str),
+    /// Why no environment can be built there, in the user's terms.
+    pub reason: &'static str,
+}
+
+/// `torch` 2.15.0 (Docling 2.154.0) and 2.14.1 (MinerU 4.0.10) publish no macOS
+/// x86_64 wheel, so an Intel Mac cannot build those environments at all.
+pub const TORCH_WHEEL_GAP: MissingWheel = MissingWheel {
+    target: ("macos", "x86_64"),
+    reason: "torch publishes no macOS x86_64 wheel, and the environment cannot be built without it",
+};
+
+/// The platform gate every non-built-in engine must pass: `gaps` names the
+/// targets the engine's pinned wheels leave uncovered, and an empty list admits
+/// every target in [`DESKTOP_TARGETS`]. Anything outside that list is refused
+/// instead of attempting a build that cannot succeed.
+pub fn require_wheel_target(engine: &str, gaps: &[MissingWheel]) -> Result<()> {
+    wheel_gate(engine, std::env::consts::OS, std::env::consts::ARCH, gaps)
+}
+
+/// Whether the pinned locks resolve for this `(os, arch)` target at all. The
+/// doctor asks the same question before recommending an engine it could never
+/// install.
+pub fn supports_desktop_target(os: &str, arch: &str) -> bool {
+    DESKTOP_TARGETS.contains(&(os, arch))
+}
+
+/// The supported targets as prose, for diagnostics that do not install.
+pub fn supported_desktop_targets() -> String {
+    supported_targets(&[])
+}
+
+/// The platform gate for the engines whose environment needs `torch`.
+pub fn require_torch_target(engine: &str) -> Result<()> {
+    require_wheel_target(engine, &[TORCH_WHEEL_GAP])
+}
+
+/// [`require_wheel_target`] with the target passed in, so the rule can be
+/// checked from a host that is not the target it describes.
+pub(crate) fn wheel_gate(engine: &str, os: &str, arch: &str, gaps: &[MissingWheel]) -> Result<()> {
+    if let Some(gap) = gaps.iter().find(|gap| gap.target == (os, arch)) {
+        return Err(Error::Environment(format!(
+            "no pinned {engine} build exists for {os} {arch}: {reason}. Supported platforms: {supported}. Nothing was installed",
+            reason = gap.reason,
+            supported = supported_targets(gaps)
+        )));
+    }
+    if supports_desktop_target(os, arch) {
+        return Ok(());
+    }
+    Err(Error::Environment(format!(
+        "no pinned {engine} build exists for {os} {arch}; supported platforms: {supported}. Nothing was installed",
+        supported = supported_targets(gaps)
+    )))
+}
+
+/// The supported targets as prose, leaving out the gaps: `macOS (arm64), Linux
+/// (x86_64, aarch64) and Windows (x86_64)`.
+fn supported_targets(gaps: &[MissingWheel]) -> String {
+    let mut grouped: Vec<(&str, Vec<&str>)> = Vec::new();
+    for &(os, arch) in DESKTOP_TARGETS {
+        if gaps.iter().any(|gap| gap.target == (os, arch)) {
+            continue;
+        }
+        // Only the macOS prose says "arm64"; Linux keeps the target's own name.
+        let arch = if os == "macos" && arch == "aarch64" {
+            "arm64"
+        } else {
+            arch
+        };
+        match grouped.iter_mut().find(|group| group.0 == os) {
+            Some(group) => group.1.push(arch),
+            None => grouped.push((os, vec![arch])),
+        }
+    }
+    let names: Vec<String> = grouped
+        .into_iter()
+        .map(|(os, arches)| {
+            let os = match os {
+                "macos" => "macOS",
+                "linux" => "Linux",
+                "windows" => "Windows",
+                other => other,
+            };
+            format!("{os} ({})", arches.join(", "))
+        })
+        .collect();
+    match names.split_last() {
+        None => "no target".to_owned(),
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
     }
 }
 
@@ -752,6 +855,63 @@ mod tests {
     }
 
     #[test]
+    fn a_wheel_gap_refuses_only_the_target_it_names() {
+        // Intel Macs have no torch wheel, which is why Docling and MinerU refuse
+        // that target; Marker's gap names its own wheels instead.
+        let error = wheel_gate("docling", "macos", "x86_64", &[TORCH_WHEEL_GAP])
+            .expect_err("torch publishes no macOS x86_64 wheel");
+        let message = error.to_string();
+        assert!(
+            message.contains("no pinned docling build exists for macos x86_64: torch publishes no macOS x86_64 wheel"),
+            "{message}"
+        );
+        assert!(
+            message.contains(
+                "Supported platforms: macOS (arm64), Linux (x86_64, aarch64) and Windows (x86_64)"
+            ),
+            "{message}"
+        );
+        assert!(message.contains("Nothing was installed"), "{message}");
+
+        // The gap is a single target: every other desktop target still passes.
+        for &(os, arch) in DESKTOP_TARGETS {
+            let expected = (os, arch) != ("macos", "x86_64");
+            assert_eq!(
+                wheel_gate("docling", os, arch, &[TORCH_WHEEL_GAP]).is_ok(),
+                expected,
+                "{os} {arch}"
+            );
+        }
+
+        // A target outside the list is refused for every engine, and the message
+        // still names what is supported instead of only what is not.
+        let error = wheel_gate("marker", "freebsd", "x86_64", &[]).expect_err("unsupported");
+        let message = error.to_string();
+        assert!(
+            message.contains("no pinned marker build exists for freebsd x86_64;"),
+            "{message}"
+        );
+        assert!(
+            message.contains("Windows (x86_64)"),
+            "an engine without gaps still lists macOS x86_64: {message}"
+        );
+
+        // Windows ARM64 is not among the pinned targets either, even though
+        // Windows x86_64 and Linux aarch64 are both supported.
+        let error = wheel_gate("marker", "windows", "aarch64", &[])
+            .expect_err("no pinned build for Windows ARM64");
+        assert!(!supports_desktop_target("windows", "aarch64"));
+        assert!(supports_desktop_target("windows", "x86_64"));
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "no pinned marker build exists for windows aarch64; supported platforms: {}. Nothing was installed",
+                supported_desktop_targets()
+            )
+        );
+    }
+
+    #[test]
     fn remote_options_and_urls_are_refused() {
         for bad in [
             vec!["parse".to_owned(), "--remote".to_owned()],
@@ -773,6 +933,20 @@ mod tests {
                 "zip".to_owned()
             ])
             .is_ok()
+        );
+    }
+
+    #[test]
+    fn the_desktop_targets_are_listed_once() {
+        // The message derives its supported list from the gate's own table, so a
+        // target can never be admitted and omitted from the prose at once.
+        assert_eq!(
+            supported_targets(&[]),
+            "macOS (arm64, x86_64), Linux (x86_64, aarch64) and Windows (x86_64)"
+        );
+        assert_eq!(
+            supported_targets(&[TORCH_WHEEL_GAP]),
+            "macOS (arm64), Linux (x86_64, aarch64) and Windows (x86_64)"
         );
     }
 
@@ -874,12 +1048,21 @@ mod tests {
 
     #[test]
     fn engine_names_match_doctor() {
-        assert_eq!(crate::doctor::ENGINES[..2], NAMES);
+        assert_eq!(crate::doctor::ENGINES[..4], NAMES);
         for name in NAMES {
             assert!(descriptor(name).is_some(), "{name}");
             assert!(find(name).is_some(), "{name}");
         }
-        assert!(find("docling").is_none());
+        assert!(find("paddleocr-vl").is_none());
+        assert!(find("glm-ocr").is_none());
+        assert_eq!(
+            find("docling").expect("docling").descriptor().version,
+            "2.154.0"
+        );
+        assert_eq!(
+            find("marker").expect("marker").descriptor().version,
+            "2.2.1"
+        );
     }
 
     #[test]
