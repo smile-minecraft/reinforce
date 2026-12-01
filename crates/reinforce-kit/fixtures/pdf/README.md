@@ -38,3 +38,13 @@ sandboxed and fully offline):
   `藥物\t症狀\t處置 / 氯化鈣\t組織壞死\t立即停止輸注 / 化療藥\t紅腫疼痛\t冷敷並抬高`.
 * `chinese-figure.pdf` with `docling`: one `picture` block with
   `images/page-0001-00.png` written next to the document.
+* `chinese-scanned.pdf` with `paddleocr-vl`: two pages, `ok = true`, page 1's
+  whole text in reading order (title, stem, four options, the figure caption and
+  the footer) as one `text` block with `bbox: null`, about 80 seconds per page on
+  CPU with a 5.9 GB peak resident set.
+* `chinese-table.pdf` with `glm-ocr`: one page, `ok = true`, the table reported as
+  as text in the model's own layout, about 2.5 minutes for the page on CPU with
+  an 8.2 GB peak resident set.
+
+Both vision-language engines read whole pages, so neither reports coordinates:
+the fixtures only check text, block kinds and the exit code for them.

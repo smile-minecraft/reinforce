@@ -37,8 +37,7 @@ pub const ENGINES: [&str; 6] = [
 /// Conservative planning thresholds for the MinerU recommendation. They are not
 /// vendor-published minimums: they cover the installation measured for the
 /// design note (about 1.3 GB of environment plus 2 GB of models) with working
-/// space. The requirements of the other engines are not verified, so no numbers
-/// are given for them.
+/// space. The other engines carry their own measured thresholds below.
 pub const MINERU_MEMORY_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 pub const MINERU_DISK_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 
@@ -53,6 +52,15 @@ pub const DOCLING_DISK_BYTES: u64 = 6 * 1024 * 1024 * 1024;
 /// 123 MB of pinned models and a 0.95 GB peak resident set.
 pub const MARKER_MEMORY_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 pub const MARKER_DISK_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+
+/// Thresholds for `paddleocr-vl` and `glm-ocr`, measured the same way at the
+/// default 200 dpi with float32 weights: a 780 MB environment on macOS arm64
+/// (about 3.5 GB on Linux, where the PyPI torch wheel carries the CUDA runtime),
+/// 1.9 GB or 2.6 GB of pinned weights and a peak resident set of about 8 GB while
+/// one A4 page is read. These two numbers are shared because the runtime and the
+/// model size are: only the pinned weight files differ.
+pub const VLM_MEMORY_BYTES: u64 = 16 * 1024 * 1024 * 1024;
+pub const VLM_DISK_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 
 pub const GIB: u64 = 1024 * 1024 * 1024;
 
@@ -176,9 +184,36 @@ pub fn decide(facts: &Facts) -> Vec<Candidate> {
             install_size: "a 383 MB environment plus 123 MB of models",
         },
     ));
-    for engine in &ENGINES[4..] {
-        candidates.push(planned_candidate(engine, facts));
-    }
+    candidates.push(python_engine_candidate(
+        facts,
+        &PythonEnginePolicy {
+            engine: "paddleocr-vl",
+            memory: VLM_MEMORY_BYTES,
+            disk: VLM_DISK_BYTES,
+            strengths: &[
+                "reads whole pages with PaddleOCR-VL 0.9B, a compact multilingual vision-language model",
+                "runs the pinned transformers runtime offline: no Hub call and no hosted pipeline",
+            ],
+            install_hint: "reinforce-kit engine install paddleocr-vl --yes",
+            intel_mac_reason: "PaddleOCR-VL builds an environment with torch 2.15.0, which publishes no macOS x86_64 wheel",
+            install_size: "a 780 MB environment plus 1.9 GB of weights",
+        },
+    ));
+    candidates.push(python_engine_candidate(
+        facts,
+        &PythonEnginePolicy {
+            engine: "glm-ocr",
+            memory: VLM_MEMORY_BYTES,
+            disk: VLM_DISK_BYTES,
+            strengths: &[
+                "reads whole pages with GLM-OCR 0.9B, whose output keeps tables and formulas as text",
+                "refuses the hosted GLM-OCR API: no key, no base URL and no remote option is ever accepted",
+            ],
+            install_hint: "reinforce-kit engine install glm-ocr --yes",
+            intel_mac_reason: "GLM-OCR builds an environment with torch 2.15.0, which publishes no macOS x86_64 wheel",
+            install_size: "a 780 MB environment plus 2.6 GB of weights",
+        },
+    ));
     candidates
 }
 
@@ -317,42 +352,6 @@ fn python_engine_candidate(facts: &Facts, policy: &PythonEnginePolicy) -> Candid
         engine,
         implemented: true,
         tier: Tier::Possible,
-        reasons,
-    }
-}
-
-/// Engines whose requirements are not verified in this build. A root that
-/// cannot host engines makes them unavailable instead of merely possible, and
-/// that reason is the same one `mineru` reports.
-fn planned_candidate(engine: &str, facts: &Facts) -> Candidate {
-    let mut reasons =
-        vec!["parsing is not implemented in this build of reinforce-kit yet".to_owned()];
-    let mut blocked = false;
-    if let Some(root) = &facts.root {
-        if let Some(problem) = &root.problem {
-            blocked = true;
-            reasons.push(format!("the configured root is not usable: {problem}"));
-        }
-        if let Some(filesystem) = &root.filesystem {
-            if !filesystem.engines_usable {
-                blocked = true;
-                reasons.push(filesystem.note.clone().unwrap_or_else(|| {
-                    "engines and runtimes cannot live on the root filesystem".to_owned()
-                }));
-            }
-        }
-    }
-    if !blocked {
-        reasons.push("hardware requirements not verified".to_owned());
-    }
-    Candidate {
-        engine: engine.to_owned(),
-        implemented: false,
-        tier: if blocked {
-            Tier::Unavailable
-        } else {
-            Tier::Possible
-        },
         reasons,
     }
 }
@@ -636,7 +635,7 @@ mod tests {
     }
 
     #[test]
-    fn candidate_order_is_fixed_and_only_two_engines_are_planned() {
+    fn candidate_order_is_fixed_and_every_engine_is_implemented() {
         let candidates = decide(&facts("linux", "x86_64", None, None));
         let engines: Vec<&str> = candidates
             .iter()
@@ -648,13 +647,26 @@ mod tests {
                 .iter()
                 .all(|candidate| !candidate.reasons.is_empty())
         );
-        for engine in ["text-layer", "mineru", "docling", "marker"] {
+        // Every candidate has a parse command, so `implemented` is true even on
+        // a machine whose facts cannot be read: the flag describes the build.
+        for engine in ENGINES {
             assert!(by_engine(&candidates, engine).implemented, "{engine}");
         }
-        for engine in &ENGINES[4..] {
-            assert!(!by_engine(&candidates, engine).implemented);
-            assert_eq!(by_engine(&candidates, engine).tier, Tier::Possible);
+        for engine in ["docling", "marker", "paddleocr-vl", "glm-ocr"] {
+            assert_eq!(
+                by_engine(&candidates, engine).tier,
+                Tier::Possible,
+                "{engine} on unknown facts"
+            );
         }
+        assert!(
+            by_engine(&candidates, "paddleocr-vl")
+                .reasons
+                .iter()
+                .any(|reason| reason.contains("unknown") || reason.contains("unconfirmed")),
+            "{:?}",
+            by_engine(&candidates, "paddleocr-vl").reasons
+        );
     }
 
     #[test]

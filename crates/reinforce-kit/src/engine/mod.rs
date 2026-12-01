@@ -1,7 +1,7 @@
 //! Parsing engines: descriptors, probes, install plans and the parse interface.
 //!
 //! An engine turns a PDF inside a workspace's `sources/` directory into pages of
-//! the intermediate format. Four engines are built in:
+//! the intermediate format. Six engines are built in:
 //!
 //! * `text-layer` reads an existing PDF text layer with a pure Rust parser and
 //!   marks every page without one as needing OCR.
@@ -12,6 +12,12 @@
 //!   `models/docling/artifacts`.
 //! * `marker` runs the pinned Marker 2.2.1 environment in `engines/marker`
 //!   against the Indra ONNX models in `models/marker`.
+//! * `paddleocr-vl` reads whole pages with PaddleOCR-VL 0.9B from the pinned
+//!   transformers environment in `engines/paddleocr-vl` and the weights in
+//!   `models/paddleocr-vl`.
+//! * `glm-ocr` reads whole pages with GLM-OCR 0.9B from the pinned transformers
+//!   environment in `engines/glm-ocr` and the weights in `models/glm-ocr`. Its
+//!   hosted API is refused rather than merely unused.
 //!
 //! Every engine runs through [`crate::runner`] and [`crate::sandbox`]: argv
 //! only, no shell, a deadline, bounded output, a killed process tree, a cleared
@@ -39,12 +45,22 @@ use crate::tool::{self, Consent};
 
 pub mod convert;
 pub mod docling;
+pub mod glm_ocr;
 pub mod marker;
 pub mod mineru;
+pub mod paddleocr_vl;
 pub mod text_layer;
+pub mod vlm;
 
 /// Fixed candidate order, shared with `doctor`.
-pub const NAMES: [&str; 4] = ["text-layer", "mineru", "docling", "marker"];
+pub const NAMES: [&str; 6] = [
+    "text-layer",
+    "mineru",
+    "docling",
+    "marker",
+    "paddleocr-vl",
+    "glm-ocr",
+];
 
 #[derive(Debug, Clone, Copy, Serialize)]
 pub struct Descriptor {
@@ -254,6 +270,8 @@ pub fn find(name: &str) -> Option<Box<dyn Engine>> {
         "mineru" => Some(Box::new(mineru::Mineru)),
         "docling" => Some(Box::new(docling::Docling)),
         "marker" => Some(Box::new(marker::Marker)),
+        "paddleocr-vl" => Some(Box::new(paddleocr_vl::PaddleOcrVl)),
+        "glm-ocr" => Some(Box::new(glm_ocr::GlmOcr)),
         _ => None,
     }
 }
@@ -265,6 +283,8 @@ pub fn descriptor(name: &str) -> Option<&'static Descriptor> {
         "mineru" => Some(&mineru::DESCRIPTOR),
         "docling" => Some(&docling::DESCRIPTOR),
         "marker" => Some(&marker::DESCRIPTOR),
+        "paddleocr-vl" => Some(&paddleocr_vl::DESCRIPTOR),
+        "glm-ocr" => Some(&glm_ocr::DESCRIPTOR),
         _ => None,
     }
 }
@@ -343,6 +363,7 @@ fn lock_bytes(name: &str) -> Result<Vec<u8>> {
         "mineru" => Ok(mineru::LOCK.as_bytes().to_vec()),
         "docling" => Ok(docling::LOCK.as_bytes().to_vec()),
         "marker" => Ok(marker::LOCK.as_bytes().to_vec()),
+        "paddleocr-vl" | "glm-ocr" => Ok(vlm::LOCK.as_bytes().to_vec()),
         other => Err(Error::Environment(format!(
             "the install plan names an environment `{other}` with no embedded lock"
         ))),
@@ -1048,13 +1069,11 @@ mod tests {
 
     #[test]
     fn engine_names_match_doctor() {
-        assert_eq!(crate::doctor::ENGINES[..4], NAMES);
+        assert_eq!(crate::doctor::ENGINES, NAMES);
         for name in NAMES {
             assert!(descriptor(name).is_some(), "{name}");
             assert!(find(name).is_some(), "{name}");
         }
-        assert!(find("paddleocr-vl").is_none());
-        assert!(find("glm-ocr").is_none());
         assert_eq!(
             find("docling").expect("docling").descriptor().version,
             "2.154.0"
@@ -1063,6 +1082,24 @@ mod tests {
             find("marker").expect("marker").descriptor().version,
             "2.2.1"
         );
+        assert_eq!(
+            find("paddleocr-vl")
+                .expect("paddleocr-vl")
+                .descriptor()
+                .version,
+            "0.9B"
+        );
+        assert_eq!(
+            find("glm-ocr").expect("glm-ocr").descriptor().version,
+            "0.9B"
+        );
+        // Both vision-language engines share one runtime lock, so an install of
+        // either can only ever build the pinned transformers stack.
+        assert_eq!(
+            lock_bytes("paddleocr-vl").expect("paddleocr-vl lock"),
+            lock_bytes("glm-ocr").expect("glm-ocr lock")
+        );
+        assert!(find("nothing").is_none());
     }
 
     #[test]

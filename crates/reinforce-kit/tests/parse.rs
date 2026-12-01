@@ -14,12 +14,14 @@ use std::process::Output;
 
 use reinforce_kit::document::FORMAT;
 use reinforce_kit::engine::docling::Docling;
+use reinforce_kit::engine::glm_ocr::GlmOcr;
 use reinforce_kit::engine::marker::Marker;
 use reinforce_kit::engine::mineru::{self, MODEL_REVISION, MODEL_ROOT, MODELS, Mineru};
+use reinforce_kit::engine::paddleocr_vl::PaddleOcrVl;
 use reinforce_kit::engine::{
     self, Engine, MODEL_RECORD_FORMAT, ModelFile, ModelRecord, PageRange, ParseJob,
 };
-use reinforce_kit::engine::{docling, marker};
+use reinforce_kit::engine::{docling, glm_ocr, marker, paddleocr_vl};
 use reinforce_kit::root::Root;
 use reinforce_kit::sandbox::Sandbox;
 use serde_json::{Value, json};
@@ -605,7 +607,7 @@ fn engine_list_install_and_verify_agree_with_doctor() {
     assert_eq!(list.status.code(), Some(0), "{list:?}");
     let report = stdout_json(&list);
     let engines = report["engines"].as_array().expect("engines");
-    assert_eq!(engines.len(), 4, "{report}");
+    assert_eq!(engines.len(), 6, "{report}");
     assert_eq!(engines[0]["name"], "text-layer");
     assert_eq!(engines[0]["builtin"], true);
     assert_eq!(engines[0]["ready"], true);
@@ -652,6 +654,46 @@ fn engine_list_install_and_verify_agree_with_doctor() {
     );
     assert!(
         engines[3]["model_bytes"].as_u64().expect("model bytes") > 100 * 1024 * 1024,
+        "{report}"
+    );
+    assert_eq!(engines[4]["name"], "paddleocr-vl");
+    assert_eq!(engines[4]["version"], "0.9B");
+    assert_eq!(engines[4]["ready"], false);
+    assert_eq!(engines[4]["license"], "Apache-2.0");
+    assert_eq!(engines[4]["model_license"], "Apache-2.0");
+    assert_eq!(
+        engines[4]["model_dir"].as_str().expect("model directory"),
+        "models/paddleocr-vl"
+    );
+    assert_eq!(
+        engines[4]["model_bytes"].as_u64().expect("model bytes"),
+        paddleocr_vl::MODEL_BYTES
+    );
+    assert!(
+        engines[4]["summary"]
+            .as_str()
+            .expect("summary")
+            .contains("PaddleOCR-VL 0.9B"),
+        "{report}"
+    );
+    assert_eq!(engines[5]["name"], "glm-ocr");
+    assert_eq!(engines[5]["version"], "0.9B");
+    assert_eq!(engines[5]["ready"], false);
+    assert_eq!(engines[5]["license"], "MIT");
+    assert_eq!(engines[5]["model_license"], "MIT");
+    assert_eq!(
+        engines[5]["model_dir"].as_str().expect("model directory"),
+        "models/glm-ocr"
+    );
+    assert_eq!(
+        engines[5]["model_bytes"].as_u64().expect("model bytes"),
+        glm_ocr::MODEL_BYTES
+    );
+    assert!(
+        engines[5]["summary"]
+            .as_str()
+            .expect("summary")
+            .contains("GLM-OCR 0.9B"),
         "{report}"
     );
 
@@ -865,6 +907,40 @@ fn install_fake_marker(root: &Root) {
         extra_dirs: &[],
         stand_in: "fake-marker",
         program: marker::program(root),
+    });
+}
+
+fn install_fake_paddleocr_vl(root: &Root) {
+    install_fake_engine(FakeEngine {
+        name: "paddleocr-vl",
+        version: "0.9B",
+        revision: paddleocr_vl::MODEL_REVISION,
+        source: paddleocr_vl::MODEL_SOURCE,
+        license: paddleocr_vl::MODEL_LICENSE,
+        lock: paddleocr_vl::LOCK,
+        packages: &[("transformers", "5.24.1"), ("torch", "2.15.0")],
+        record_dir: paddleocr_vl::models_dir(root),
+        files: paddleocr_vl::pinned_files(),
+        extra_dirs: &[],
+        stand_in: "fake-vlm",
+        program: paddleocr_vl::program(root),
+    });
+}
+
+fn install_fake_glm_ocr(root: &Root) {
+    install_fake_engine(FakeEngine {
+        name: "glm-ocr",
+        version: "0.9B",
+        revision: glm_ocr::MODEL_REVISION,
+        source: glm_ocr::MODEL_SOURCE,
+        license: glm_ocr::MODEL_LICENSE,
+        lock: glm_ocr::LOCK,
+        packages: &[("transformers", "5.24.1"), ("torch", "2.15.0")],
+        record_dir: glm_ocr::models_dir(root),
+        files: glm_ocr::pinned_files(),
+        extra_dirs: &[],
+        stand_in: "fake-vlm",
+        program: glm_ocr::program(root),
     });
 }
 
@@ -1454,5 +1530,164 @@ fn a_document_directory_belongs_to_exactly_one_source() {
     assert_eq!(
         document(&fixture, "first")["source"]["path"],
         "sources/first.pdf"
+    );
+}
+
+#[test]
+fn the_glm_ocr_engine_parses_a_page_without_a_layout_model() {
+    let fixture = fixture("parse-glm-ocr", "exam.pdf", &[Some("scanned")]);
+    install_fake_glm_ocr(&fixture.root);
+    let parameters = GlmOcr.default_parameters();
+    assert_eq!(parameters["dpi"], "200");
+    assert_eq!(parameters["max_tokens"], "2048");
+    let source = fixture.workspace.join("sources").join("exam.pdf");
+    let sandbox = Sandbox::detect(&fixture.root);
+    let record = engine::read_model_record(&glm_ocr::models_dir(&fixture.root))
+        .expect("record read")
+        .expect("record");
+    let job = ParseJob {
+        root: &fixture.root,
+        source: &source,
+        parameters: &parameters,
+        sandbox: &sandbox,
+        inputs_sha256: &record.inputs_sha256,
+    };
+    let chunk = GlmOcr
+        .parse(&job, PageRange::new(1, 1).expect("range"))
+        .expect("the stand-in parses");
+    assert_eq!(chunk.isolation, sandbox.isolation());
+    assert!(chunk.images.is_empty());
+    assert_eq!(chunk.pages.len(), 1);
+    let page = &chunk.pages[0];
+    assert_eq!(page.page, 1);
+    assert_eq!(page.width, Some(595.2));
+    assert_eq!(page.height, Some(841.44));
+    assert!(!page.needs_ocr);
+    assert_eq!(page.blocks.len(), 2, "{:?}", page.blocks);
+    assert_eq!(page.blocks[0].kind, "text");
+    assert!(
+        page.blocks[0]
+            .text
+            .as_deref()
+            .expect("text")
+            .contains("第 1 頁題幹"),
+        "{:?}",
+        page.blocks[0]
+    );
+    assert_eq!(page.blocks[1].kind, "table");
+    assert!(page.blocks.iter().all(|block| block.bbox.is_none()));
+    assert!(page.blocks.iter().all(|block| block.confidence.is_none()));
+    assert!(chunk.warnings.is_empty(), "{:?}", chunk.warnings);
+
+    // A page the model read nothing from is reported as such instead of turning
+    // into an empty success with no explanation.
+    fs::write(source.with_extension("pdf.empty-page-1"), b"").expect("control file");
+    let chunk = GlmOcr
+        .parse(&job, PageRange::new(1, 1).expect("range"))
+        .expect("the stand-in parses");
+    assert!(chunk.pages[0].blocks.is_empty());
+    assert!(!chunk.pages[0].needs_ocr, "OCR already ran on this page");
+    assert_eq!(chunk.warnings.len(), 1, "{:?}", chunk.warnings);
+    assert!(
+        chunk.warnings[0].reason.contains("returned no text"),
+        "{:?}",
+        chunk.warnings
+    );
+}
+
+#[test]
+fn a_report_for_the_other_engine_is_not_accepted() {
+    // The stand-in can write a report for the wrong family: the engine must
+    // refuse it instead of caching another engine's text under its own name.
+    let fixture = fixture("parse-vlm-family", "exam.pdf", &[Some("scanned")]);
+    install_fake_paddleocr_vl(&fixture.root);
+    let source = fixture.workspace.join("sources").join("exam.pdf");
+    fs::write(source.with_extension("pdf.wrong-family"), b"").expect("control file");
+    let sandbox = Sandbox::detect(&fixture.root);
+    let record = engine::read_model_record(&paddleocr_vl::models_dir(&fixture.root))
+        .expect("record read")
+        .expect("record");
+    let parameters = PaddleOcrVl.default_parameters();
+    let job = ParseJob {
+        root: &fixture.root,
+        source: &source,
+        parameters: &parameters,
+        sandbox: &sandbox,
+        inputs_sha256: &record.inputs_sha256,
+    };
+    let error = PaddleOcrVl
+        .parse(&job, PageRange::new(1, 1).expect("range"))
+        .expect_err("a report for glm-ocr cannot be used by paddleocr-vl");
+    assert!(error.to_string().contains("family"), "{error}");
+}
+
+#[test]
+fn a_cloud_option_in_a_parameter_is_a_usage_error_and_nothing_runs() {
+    // None of the vision-language engines has an OCR mode, and the other
+    // engines' `--ocr-mode` handling must not silently reach them.
+    let fixture = fixture("parse-vlm-parameters", "exam.pdf", &[Some("scanned")]);
+    install_fake_glm_ocr(&fixture.root);
+    let output = parse(
+        &fixture,
+        &[
+            "sources/exam.pdf",
+            "--engine",
+            "glm-ocr",
+            "--ocr-mode",
+            "ocr",
+            "--allow-redirected",
+            "--json",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let report = stdout_json(&output);
+    let message = report["errors"][0]["message"].as_str().expect("message");
+    assert!(message.contains("--ocr-mode"), "{message}");
+    assert!(!fixture.workspace.join("parsed/exam").exists());
+}
+
+/// The driver's own guard, run with the system Python: it stops before it
+/// imports a model framework, so no environment is needed to prove it.
+#[test]
+#[cfg(unix)]
+fn the_driver_refuses_a_cloud_variable_before_it_loads_a_model() {
+    let driver = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src")
+        .join("engine")
+        .join("vlm_driver.py");
+    let arguments = [
+        driver.to_str().expect("driver path"),
+        "--family",
+        "glm-ocr",
+        "--models",
+        "/nonexistent/models",
+        "--source",
+        "/nonexistent/source.pdf",
+        "--output",
+        "/nonexistent/report.json",
+        "--pages",
+        "1",
+        "--dpi",
+        "200",
+        "--max-tokens",
+        "2048",
+        "--prompt",
+        "Text Recognition:",
+    ];
+    let Ok(output) = std::process::Command::new("python3")
+        .args(arguments)
+        .env("ZAI_API_KEY", "not-a-real-key")
+        .output()
+    else {
+        // No interpreter on this machine: the unit tests still check the list
+        // and the child spec.
+        return;
+    };
+    assert!(!output.status.success(), "the guard must stop the run");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("ZAI_API_KEY"), "{stderr}");
+    assert!(
+        stderr.contains("would point the model at a hosted service"),
+        "{stderr}"
     );
 }
