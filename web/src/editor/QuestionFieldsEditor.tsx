@@ -6,9 +6,15 @@ import type {
   Pin,
   QuestionCard,
 } from '../api/types'
-import { applyVisibleEntityPatch } from '../workspace/workbenchModel.ts'
+import {
+  applyVisibleEntityPatch,
+  formatAcceptedAnswersInput,
+  formatTopicsInput,
+  parseAcceptedAnswersInput,
+  parseTopicsInput,
+} from '../workspace/workbenchModel.ts'
 import { BlockWysiwygEditor } from './BlockWysiwygEditor.tsx'
-import { PinTermFields, type ContentPinField } from './KnowledgeFieldsEditor.tsx'
+import { DelimitedInput, PinTermFields, type ContentPinField } from './KnowledgeFieldsEditor.tsx'
 import { updateContentBlockText } from './markdownEditorState.ts'
 
 const ANSWER_SOURCES: AnswerSourceKind[] = [
@@ -141,18 +147,12 @@ export function QuestionFieldsEditor({
         </label>
         <label className="block text-xs font-medium text-ink">
           {t('triage.fieldTopics')}
-          <input
-            type="text"
-            value={question.topics.join(', ')}
+          <DelimitedInput
+            value={question.topics}
+            serialize={formatTopicsInput}
+            parse={parseTopicsInput}
             disabled={readOnly}
-            onChange={(e) =>
-              patch({
-                topics: e.target.value
-                  .split(',')
-                  .map((topic) => topic.trim())
-                  .filter(Boolean),
-              })
-            }
+            onCommit={(topics) => patch({ topics })}
             className={inputClass}
           />
         </label>
@@ -249,23 +249,12 @@ export function QuestionFieldsEditor({
         </label>
         <label className="block text-xs font-medium text-ink">
           {t('triage.acceptedAnswers')}
-          <input
-            type="text"
-            value={(question.accepted_answers ?? []).map((group) => group.join('+')).join(' / ')}
+          <DelimitedInput
+            value={question.accepted_answers}
+            serialize={formatAcceptedAnswersInput}
+            parse={parseAcceptedAnswersInput}
             disabled={readOnly}
-            onChange={(e) =>
-              patch({
-                accepted_answers: e.target.value
-                  .split('/')
-                  .map((group) =>
-                    group
-                      .split('+')
-                      .map((key) => key.trim())
-                      .filter(Boolean),
-                  )
-                  .filter((group) => group.length > 0),
-              })
-            }
+            onCommit={(accepted_answers) => patch({ accepted_answers })}
             className={inputClass}
           />
         </label>

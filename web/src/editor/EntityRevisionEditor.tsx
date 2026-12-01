@@ -19,6 +19,7 @@ import { BlockWysiwygEditor } from './BlockWysiwygEditor.tsx'
 import { KnowledgeFieldsEditor } from './KnowledgeFieldsEditor.tsx'
 import { QuestionFieldsEditor } from './QuestionFieldsEditor.tsx'
 import { updateContentBlockText } from './markdownEditorState.ts'
+import { ValidationBanner } from '../triage/ValidationBanner.tsx'
 import { buildRevisePatch, needsExpectedUpdatedAt } from '../workspace/workbenchModel.ts'
 
 const SOURCE_KINDS: SourceKind[] = ['past_exam', 'question_bank', 'original', 'custom']
@@ -309,11 +310,7 @@ export function EntityRevisionEditor({
           <span>{errorMessage}</span>
         </div>
       )}
-      {report && report.errors.length > 0 && (
-        <div role="alert" className="rounded-lg border border-bad/40 bg-bad-soft p-3 text-xs text-bad">
-          {t('editor.validationErrors', { count: report.errors.length })}
-        </div>
-      )}
+      <ValidationBanner report={report} />
 
       {renderFields()}
 

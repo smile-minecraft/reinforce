@@ -5,9 +5,14 @@ import {
   applyVisibleEntityPatch,
   buildRevisePatch,
   entityKindGroup,
+  formatAcceptedAnswersInput,
+  formatTopicsInput,
   getVisibleOpCounts,
   getVisibleProposalOperations,
   groupWorkbenchEntries,
+  mergeLatestPinCoords,
+  parseAcceptedAnswersInput,
+  parseTopicsInput,
   proposalWorkbenchEntries,
 } from './workbenchModel.ts'
 
@@ -129,5 +134,80 @@ describe('workbenchModel: visible proposal operations', () => {
     })
 
     assert.deepEqual(patch, { title: 'After' })
+  })
+
+  it('merges updated server pin coordinates onto draft terms without clobbering edits', () => {
+    const draft = {
+      id: 'c1',
+      title: 'Edited title',
+      anchor_ids: ['a1'],
+      blocks: [
+        {
+          type: 'interactive_pins',
+          resource_id: 'r1',
+          overlay_resource_id: null,
+          pins: [
+            {
+              no: 1,
+              term_primary: 'Edited term',
+              term_secondary: null,
+              detail: 'Edited detail',
+              x: 0.1,
+              y: 0.1,
+              label_x: 0.2,
+              label_y: 0.2,
+            },
+          ],
+        },
+      ],
+    } as unknown as BatchOperation['data']
+
+    const latest = {
+      id: 'c1',
+      title: 'Original title',
+      anchor_ids: ['a1'],
+      blocks: [
+        {
+          type: 'interactive_pins',
+          resource_id: 'r1',
+          overlay_resource_id: null,
+          pins: [
+            {
+              no: 1,
+              term_primary: 'Old term',
+              term_secondary: null,
+              detail: 'Old detail',
+              x: 0.75,
+              y: 0.42,
+              label_x: 0.85,
+              label_y: 0.52,
+            },
+          ],
+        },
+      ],
+    } as unknown as BatchOperation['data']
+
+    const merged = mergeLatestPinCoords(draft, latest) as unknown as {
+      title: string
+      anchor_ids: string[]
+      blocks: Array<{ pins: Array<Record<string, unknown>> }>
+    }
+
+    assert.equal(merged.title, 'Edited title')
+    assert.deepEqual(merged.anchor_ids, ['a1'])
+    assert.equal(merged.blocks[0].pins[0].term_primary, 'Edited term')
+    assert.equal(merged.blocks[0].pins[0].detail, 'Edited detail')
+    assert.equal(merged.blocks[0].pins[0].x, 0.75)
+    assert.equal(merged.blocks[0].pins[0].y, 0.42)
+    assert.equal(merged.blocks[0].pins[0].label_x, 0.85)
+    assert.equal(merged.blocks[0].pins[0].label_y, 0.52)
+  })
+
+  it('round-trips delimited topics and accepted answers without dropping items', () => {
+    assert.deepEqual(parseTopicsInput('anatomy,  cell biology , '), ['anatomy', 'cell biology'])
+    assert.equal(formatTopicsInput(['anatomy', 'cell biology']), 'anatomy, cell biology')
+
+    assert.deepEqual(parseAcceptedAnswersInput('A / B+C / '), [['A'], ['B', 'C']])
+    assert.equal(formatAcceptedAnswersInput([['A'], ['B', 'C']]), 'A / B+C')
   })
 })

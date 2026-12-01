@@ -2,6 +2,7 @@ import type {
   BatchOperation,
   ContentBlock,
   OperationKind,
+  Pin,
   Proposal,
   ReviseEntityKind,
 } from '../api/types'
@@ -173,4 +174,98 @@ export function buildRevisePatch(entity: object): Record<string, unknown> {
 
 export function needsExpectedUpdatedAt(kind: ReviseEntityKind): boolean {
   return kind === 'knowledge_card' || kind === 'question_card' || kind === 'note'
+}
+
+export function parseTopicsInput(raw: string): string[] {
+  return raw
+    .split(',')
+    .map((topic) => topic.trim())
+    .filter(Boolean)
+}
+
+export function formatTopicsInput(topics: string[]): string {
+  return topics.join(', ')
+}
+
+export function parseAcceptedAnswersInput(raw: string): string[][] {
+  return raw
+    .split('/')
+    .map((group) =>
+      group
+        .split('+')
+        .map((key) => key.trim())
+        .filter(Boolean),
+    )
+    .filter((group) => group.length > 0)
+}
+
+export function formatAcceptedAnswersInput(answers: string[][] | undefined): string {
+  return (answers ?? []).map((group) => group.join('+')).join(' / ')
+}
+
+const PIN_BLOCK_FIELDS = ['blocks', 'stem_blocks', 'explanation_blocks', 'shared_stem_blocks'] as const
+
+function mergeBlockPins(draftBlocks: unknown, latestBlocks: unknown): unknown {
+  if (!Array.isArray(draftBlocks) || !Array.isArray(latestBlocks)) return draftBlocks
+  let changed = false
+  const next = draftBlocks.map((block, index) => {
+    const draftBlock = block as ContentBlock | undefined
+    const latestBlock = latestBlocks[index] as ContentBlock | undefined
+    if (
+      !draftBlock ||
+      !latestBlock ||
+      draftBlock.type !== 'interactive_pins' ||
+      latestBlock.type !== 'interactive_pins' ||
+      draftBlock.resource_id !== latestBlock.resource_id
+    ) {
+      return block
+    }
+    const latestByNo = new Map<number, Pin>(latestBlock.pins.map((pin) => [pin.no, pin]))
+    let blockChanged = false
+    const pins = draftBlock.pins.map((pin) => {
+      const latestPin = latestByNo.get(pin.no)
+      if (!latestPin) return pin
+      if (
+        pin.x === latestPin.x &&
+        pin.y === latestPin.y &&
+        pin.label_x === latestPin.label_x &&
+        pin.label_y === latestPin.label_y
+      ) {
+        return pin
+      }
+      blockChanged = true
+      return {
+        ...pin,
+        x: latestPin.x,
+        y: latestPin.y,
+        label_x: latestPin.label_x,
+        label_y: latestPin.label_y,
+      }
+    })
+    if (!blockChanged) return block
+    changed = true
+    return { ...draftBlock, pins }
+  })
+  return changed ? next : draftBlocks
+}
+
+/** Merges server-saved pin coordinates onto a draft without clobbering edited terms or text. */
+export function mergeLatestPinCoords<T extends BatchOperation['data']>(
+  draftData: T,
+  latestData: BatchOperation['data'],
+): T {
+  const draftRecord = recordOf(draftData)
+  const latestRecord = recordOf(latestData)
+  if (!draftRecord || !latestRecord) return draftData
+
+  let next: Record<string, unknown> | null = null
+  for (const field of PIN_BLOCK_FIELDS) {
+    if (!Object.hasOwn(draftRecord, field) || !Object.hasOwn(latestRecord, field)) continue
+    const merged = mergeBlockPins(draftRecord[field], latestRecord[field])
+    if (merged !== draftRecord[field]) {
+      next ??= { ...draftRecord }
+      next[field] = merged
+    }
+  }
+  return (next ?? draftData) as T
 }

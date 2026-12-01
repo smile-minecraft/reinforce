@@ -133,7 +133,7 @@ export function applyBlockAction(
       return replace(convertBlock(blocks[index] ?? defaultBlock('paragraph'), action.target))
 
     case 'add': {
-      const at = action.position === 'before' ? index : index + 1
+      const at = blocks.length === 0 ? 0 : action.position === 'before' ? index : index + 1
       const next = [...blocks]
       next.splice(at, 0, defaultBlock(action.target))
       return { blocks: next, activeIndex: at }

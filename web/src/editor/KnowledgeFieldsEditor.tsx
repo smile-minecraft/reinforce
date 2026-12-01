@@ -1,7 +1,11 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { ContentBlock, KnowledgeCard, Pin } from '../api/types'
-import { applyVisibleEntityPatch } from '../workspace/workbenchModel.ts'
+import {
+  applyVisibleEntityPatch,
+  formatTopicsInput,
+  parseTopicsInput,
+} from '../workspace/workbenchModel.ts'
 import { BlockWysiwygEditor } from './BlockWysiwygEditor.tsx'
 import { updateContentBlockText } from './markdownEditorState.ts'
 
@@ -12,6 +16,49 @@ function patchFields<T extends object>(value: T, fields: Partial<T>): T {
     value as unknown as Record<string, unknown>,
     fields as Record<string, unknown>,
   ) as unknown as T
+}
+
+/** Keeps raw separator typing intact while propagating parsed list items immediately. */
+export function DelimitedInput<T>({
+  value,
+  serialize,
+  parse,
+  onCommit,
+  disabled,
+  className,
+}: {
+  value: T
+  serialize: (value: T) => string
+  parse: (raw: string) => T
+  onCommit: (next: T) => void
+  disabled?: boolean
+  className: string
+}) {
+  const serialized = serialize(value)
+  const [text, setText] = useState(serialized)
+  const [synced, setSynced] = useState(serialized)
+
+  if (serialized !== synced) {
+    setSynced(serialized)
+    setText(serialized)
+  }
+
+  return (
+    <input
+      type="text"
+      value={text}
+      disabled={disabled}
+      onChange={(e) => {
+        const raw = e.target.value
+        const parsed = parse(raw)
+        setText(raw)
+        setSynced(serialize(parsed))
+        onCommit(parsed)
+      }}
+      onBlur={() => setText(serialized)}
+      className={className}
+    />
+  )
 }
 
 export function PinTermFields({
@@ -117,20 +164,12 @@ export function KnowledgeFieldsEditor({
         </label>
         <label className="block text-xs font-medium text-ink">
           {t('triage.fieldTopics')}
-          <input
-            type="text"
-            value={card.topics.join(', ')}
+          <DelimitedInput
+            value={card.topics}
+            serialize={formatTopicsInput}
+            parse={parseTopicsInput}
             disabled={readOnly}
-            onChange={(e) =>
-              onChange(
-                patchFields(card, {
-                  topics: e.target.value
-                    .split(',')
-                    .map((topic) => topic.trim())
-                    .filter(Boolean),
-                }),
-              )
-            }
+            onCommit={(topics) => onChange(patchFields(card, { topics }))}
             className={inputClass}
           />
         </label>

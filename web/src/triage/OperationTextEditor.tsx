@@ -19,6 +19,7 @@ import { BlockWysiwygEditor } from '../editor/BlockWysiwygEditor.tsx'
 import { KnowledgeFieldsEditor, type ContentPinField } from '../editor/KnowledgeFieldsEditor.tsx'
 import { QuestionFieldsEditor } from '../editor/QuestionFieldsEditor.tsx'
 import { updateContentBlockText } from '../editor/markdownEditorState.ts'
+import { mergeLatestPinCoords } from '../workspace/workbenchModel.ts'
 import { PinCalibrationBlock } from './PinCalibrationBlock.tsx'
 import { getFieldValidationErrors } from './proposalHelpers.ts'
 import { FieldErrorList } from './ValidationBanner.tsx'
@@ -80,6 +81,7 @@ export function OperationTextEditor({
   const updateOp = useUpdateProposalOperation()
   const [draft, setDraft] = useState<BatchOperation['data']>(() => structuredClone(op.data))
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const liveDraft = mergeLatestPinCoords(draft, op.data)
   const inputClass = 'mt-1 min-h-11 w-full rounded-lg border border-border bg-canvas px-3 text-sm text-ink'
 
   async function handleSave() {
@@ -88,7 +90,7 @@ export function OperationTextEditor({
       await updateOp.mutateAsync({
         id: proposalId,
         index: opIndex,
-        body: { data: draft },
+        body: { data: mergeLatestPinCoords(draft, op.data) },
       })
       onSaved()
     } catch (error) {
@@ -130,7 +132,7 @@ export function OperationTextEditor({
 
   function renderFields() {
     if (op.op === 'knowledge_card') {
-      const card = draft as KnowledgeCard
+      const card = liveDraft as KnowledgeCard
       return (
         <div className="space-y-3">
           <KnowledgeFieldsEditor card={card} onChange={(next) => setDraft(next)} renderPins={pinRenderer()} />
@@ -140,7 +142,7 @@ export function OperationTextEditor({
     }
 
     if (op.op === 'question_card') {
-      const question = draft as QuestionCard
+      const question = liveDraft as QuestionCard
       return (
         <div className="space-y-3">
           <QuestionFieldsEditor question={question} onChange={(next) => setDraft(next)} renderPins={pinRenderer()} />
@@ -159,7 +161,7 @@ export function OperationTextEditor({
     }
 
     if (op.op === 'note') {
-      const note = draft as Note
+      const note = liveDraft as Note
       return (
         <div className="space-y-3">
           <label className="block text-xs font-medium text-ink">
@@ -222,7 +224,7 @@ export function OperationTextEditor({
     }
 
     if (op.op === 'exam_set') {
-      const examSet = draft as ExamSet
+      const examSet = liveDraft as ExamSet
       return (
         <div className="space-y-3">
           <label className="block text-xs font-medium text-ink">
@@ -248,7 +250,7 @@ export function OperationTextEditor({
       )
     }
 
-    const group = draft as QuestionGroup
+    const group = liveDraft as QuestionGroup
     return (
       <div className="space-y-3">
         <label className="block text-xs font-medium text-ink">

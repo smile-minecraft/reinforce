@@ -372,7 +372,9 @@ export function BlockWysiwygEditor({
     setBlocks(parsed)
     setActiveIndex(0)
     setMode('blocks')
-    onChange(markdown)
+    if (!readOnly && markdown !== value) {
+      onChange(markdown)
+    }
   }
 
   const blockPreview = (block: EditableMarkdownBlock, index: number) => (

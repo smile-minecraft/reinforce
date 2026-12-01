@@ -94,6 +94,22 @@ describe('markdownEditorState: block state', () => {
     assert.equal(next, '# Heading\n\nNew')
   })
 
+  it('inserts at index 0 with activeIndex 0 when adding to empty blocks', () => {
+    const afterEmpty = applyBlockAction([], 0, { type: 'add', target: 'paragraph' })
+    assert.equal(afterEmpty.blocks.length, 1)
+    assert.equal(afterEmpty.blocks[0].type, 'paragraph')
+    assert.equal(afterEmpty.activeIndex, 0)
+
+    const beforeEmpty = applyBlockAction([], 0, {
+      type: 'add',
+      target: 'heading',
+      position: 'before',
+    })
+    assert.equal(beforeEmpty.blocks.length, 1)
+    assert.equal(beforeEmpty.blocks[0].type, 'heading')
+    assert.equal(beforeEmpty.activeIndex, 0)
+  })
+
   it('drops frozen fields from a published entity revision', () => {
     const patch = buildRevisePatch({
       id: 'q1',
