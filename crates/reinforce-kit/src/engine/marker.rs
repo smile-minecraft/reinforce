@@ -449,7 +449,7 @@ impl Engine for Marker {
         if !report.is_file() {
             return Err(run_error(&outcome, range, Some(&report)));
         }
-        let (pages, images, warnings) = convert_report(&report, range)?;
+        let (pages, images, warnings) = convert_report(&report, range, &parameters)?;
         Ok(Chunk {
             pages,
             images,
@@ -800,8 +800,9 @@ fn run_error(outcome: &RunOutcome, range: PageRange, report: Option<&Path>) -> E
 pub fn convert_report(
     report: &Path,
     range: PageRange,
+    parameters: &ParseParameters,
 ) -> Result<(Vec<Page>, Vec<ImageFile>, Vec<Warning>)> {
-    convert_report_with_budget(report, range, MAX_CHUNK_IMAGE_BYTES)
+    convert_report_with_budget(report, range, parameters, MAX_CHUNK_IMAGE_BYTES)
 }
 
 /// [`convert_report`] with the chunk's image budget passed in, so a test can
@@ -810,6 +811,7 @@ pub fn convert_report(
 fn convert_report_with_budget(
     report: &Path,
     range: PageRange,
+    parameters: &ParseParameters,
     image_budget: u64,
 ) -> Result<(Vec<Page>, Vec<ImageFile>, Vec<Warning>)> {
     let value = convert::read_json(report, MAX_REPORT_BYTES, "Marker")?;
@@ -860,10 +862,11 @@ fn convert_report_with_budget(
     let mut image_bytes = 0u64;
     for (position, page) in pages.iter().enumerate() {
         let number = numbers[position];
-        let (width, height) = page_size(page)?;
+        let (origin, size) = page_box(page)?;
         let mut walker = PageWalker::new(
             number,
-            (width, height),
+            origin,
+            size,
             range,
             image_budget,
             &mut image_bytes,
@@ -880,16 +883,17 @@ fn convert_report_with_budget(
         }
         let blocks = std::mem::take(&mut walker.blocks);
         images.extend(walker.images);
-        // Marker reported the page but found nothing on it: only another engine
-        // can do better, so the page is marked as needing OCR.
-        let needs_ocr = blocks.is_empty();
+        // Only `txt` mode skipped OCR: an empty page there needs another
+        // engine. In `auto` and `ocr` modes OCR already ran, so an empty page
+        // is a result rather than a gap.
+        let needs_ocr = blocks.is_empty() && parameters.ocr_mode == "txt";
         if converted
             .insert(
                 number,
                 Page {
                     page: number,
-                    width: Some(width),
-                    height: Some(height),
+                    width: Some(size.0),
+                    height: Some(size.1),
                     needs_ocr,
                     blocks,
                 },
@@ -931,7 +935,9 @@ fn page_number(page: &Value) -> Result<u32> {
     Ok(index + 1)
 }
 
-fn page_size(page: &Value) -> Result<(f64, f64)> {
+/// The page box as `(origin, size)`: Marker's points are measured from the
+/// page box's top-left corner, which is not always `(0, 0)`.
+fn page_box(page: &Value) -> Result<((f64, f64), (f64, f64))> {
     let bbox = page
         .get("bbox")
         .and_then(Value::as_array)
@@ -950,7 +956,7 @@ fn page_size(page: &Value) -> Result<(f64, f64)> {
             "Marker reported an unusable page box {numbers:?}"
         )));
     }
-    Ok((width, height))
+    Ok(((numbers[0], numbers[1]), (width, height)))
 }
 
 /// Adds one decoded image to the chunk's total and refuses the chunk once it
@@ -971,6 +977,8 @@ fn account_image_bytes(total: &mut u64, bytes: u64, budget: u64, range: PageRang
 /// counters that name them.
 struct PageWalker<'a> {
     page: u32,
+    /// The page box's top-left corner, in the same units as block boxes.
+    origin: (f64, f64),
     size: (f64, f64),
     /// The chunk being converted; the image budget and its messages name it.
     range: PageRange,
@@ -989,6 +997,7 @@ struct PageWalker<'a> {
 impl PageWalker<'_> {
     fn new<'a>(
         page: u32,
+        origin: (f64, f64),
         size: (f64, f64),
         range: PageRange,
         image_budget: u64,
@@ -997,6 +1006,7 @@ impl PageWalker<'_> {
     ) -> PageWalker<'a> {
         PageWalker {
             page,
+            origin,
             size,
             range,
             image_budget,
@@ -1080,12 +1090,13 @@ impl PageWalker<'_> {
                     ))
                 })?,
         };
+        let (x0, y0) = self.origin;
         let (width, height) = self.size;
         let normalised = [
-            raw[0] / width,
-            raw[1] / height,
-            raw[2] / width,
-            raw[3] / height,
+            (raw[0] - x0) / width,
+            (raw[1] - y0) / height,
+            (raw[2] - x0) / width,
+            (raw[3] - y0) / height,
         ];
         let (bbox, warning) = document::normalize_bbox(
             normalised,
@@ -1135,7 +1146,8 @@ impl PageWalker<'_> {
                 self.image_budget,
                 self.range,
             )?;
-            let name = document::image_file_name(self.page, self.image_index, "jpg")?;
+            let extension = image_extension(&bytes);
+            let name = document::image_file_name(self.page, self.image_index, extension)?;
             self.image_index += 1;
             referenced.push(format!("{}/{}", document::IMAGE_DIR, name));
             self.images.push(ImageFile { name, bytes });
@@ -1172,6 +1184,23 @@ fn decode_image(encoded: &str, page: u32, index: usize) -> Result<Vec<u8>> {
         })
 }
 
+/// The file extension of a decoded image, read from its magic bytes. The
+/// report's key is not a file name, so it cannot name the format; payloads
+/// Marker historically named `.jpg` stay that way when unrecognised.
+fn image_extension(bytes: &[u8]) -> &'static str {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        "png"
+    } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        "jpg"
+    } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(&b"WEBP"[..]) {
+        "webp"
+    } else if bytes.starts_with(b"GIF8") {
+        "gif"
+    } else {
+        "jpg"
+    }
+}
+
 /// A Marker table's `<tr>`/`<td>` markup as tab-separated rows.
 fn table_text(html: &str) -> Option<String> {
     let rows = table_rows(html);
@@ -1200,15 +1229,9 @@ fn table_rows(html: &str) -> Vec<Vec<String>> {
                 Some(offset) => cell_start + offset + 1,
                 None => break,
             };
-            let close = row_lowered[open_end..]
-                .find("</td>")
-                .map(|offset| open_end + offset)
-                .or_else(|| {
-                    row_lowered[open_end..]
-                        .find("</th>")
-                        .map(|offset| open_end + offset)
-                })
-                .unwrap_or(row_html.len());
+            // A row can mix header and data cells: whichever closer comes
+            // first ends this cell, regardless of the opener that began it.
+            let close = find_cell_close(row_lowered, open_end).unwrap_or(row_html.len());
             let cell = convert::html_text(&row_html[open_end..close]).unwrap_or_default();
             cells.push(cell);
             cell_cursor = (close + 5).min(row_html.len());
@@ -1233,9 +1256,28 @@ fn find_cell(lowered: &str, from: usize) -> Option<usize> {
     }
 }
 
+/// The byte offset of the earlier `</td>` or `</th>` at or after `from`.
+fn find_cell_close(lowered: &str, from: usize) -> Option<usize> {
+    let td = lowered[from..].find("</td>").map(|offset| from + offset);
+    let th = lowered[from..].find("</th>").map(|offset| from + offset);
+    match (td, th) {
+        (Some(left), Some(right)) => Some(left.min(right)),
+        (Some(left), None) => Some(left),
+        (None, Some(right)) => Some(right),
+        (None, None) => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The PNG signature: the smallest stand-in image with a real format.
+    const PNG_MAGIC: &[u8] = b"\x89PNG\r\n\x1a\n";
+
+    fn auto_parameters() -> ParseParameters {
+        parse_parameters(&BTreeMap::new()).expect("default parameters")
+    }
 
     #[test]
     fn the_embedded_lock_is_complete_and_documents_its_generation() {
@@ -1326,7 +1368,7 @@ mod tests {
                             "block_type": "Figure",
                             "bbox": [60.0, 420.0, 540.0, 600.0],
                             "html": "",
-                            "images": {"figure": "UE5H"}
+                            "images": {"figure": "iVBORw0KGgo="}
                         }
                     ]
                 },
@@ -1374,8 +1416,12 @@ mod tests {
     fn the_report_is_converted_without_inventing_fields() {
         let directory = tempfile::tempdir().expect("temp dir");
         let report = write_report(directory.path(), &sample());
-        let (pages, images, warnings) =
-            convert_report(&report, PageRange::new(1, 2).expect("range")).expect("converted");
+        let (pages, images, warnings) = convert_report(
+            &report,
+            PageRange::new(1, 2).expect("range"),
+            &auto_parameters(),
+        )
+        .expect("converted");
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(pages.len(), 2);
         let first = &pages[0];
@@ -1401,26 +1447,81 @@ mod tests {
         assert_eq!(first.blocks[3].text, None);
         assert_eq!(
             first.blocks[3].images,
-            vec!["images/page-0001-00.jpg".to_owned()]
+            vec!["images/page-0001-00.png".to_owned()]
         );
         assert_eq!(images.len(), 1);
-        assert_eq!(images[0].name, "page-0001-00.jpg");
-        assert_eq!(images[0].bytes, b"PNG");
-        // Marker reported an empty page: it produced no text, so it needs OCR.
+        assert_eq!(images[0].name, "page-0001-00.png");
+        assert_eq!(images[0].bytes, PNG_MAGIC);
+        // `auto` already ran OCR: an empty page is not a gap for another engine.
         assert_eq!(pages[1].blocks.len(), 0);
-        assert!(pages[1].needs_ocr);
+        assert!(!pages[1].needs_ocr);
+    }
+
+    #[test]
+    fn an_empty_page_needs_ocr_only_when_marker_skipped_ocr() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let report = write_report(directory.path(), &sample());
+        let range = PageRange::new(1, 2).expect("range");
+        let txt = parse_parameters(&BTreeMap::from([("ocr_mode".to_owned(), "txt".to_owned())]))
+            .expect("parameters");
+        let (txt_pages, _, _) = convert_report(&report, range, &txt).expect("converted");
+        assert!(!txt_pages[0].needs_ocr);
+        assert!(txt_pages[1].needs_ocr, "txt skipped OCR on page 2");
+        let (auto_pages, _, _) =
+            convert_report(&report, range, &auto_parameters()).expect("converted");
+        assert!(
+            auto_pages.iter().all(|page| !page.needs_ocr),
+            "auto already ran OCR: {:?}",
+            auto_pages
+        );
+    }
+
+    #[test]
+    fn bboxes_are_relative_to_the_page_box_origin() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let mut value = pages_report(&[1]);
+        value["children"][0]["bbox"] = serde_json::json!([100.0, 50.0, 700.0, 850.0]);
+        value["children"][0]["children"][0]["bbox"] =
+            serde_json::json!([160.0, 130.0, 460.0, 290.0]);
+        let report = write_report(directory.path(), &value);
+        let (pages, _, warnings) = convert_report(
+            &report,
+            PageRange::new(1, 1).expect("range"),
+            &auto_parameters(),
+        )
+        .expect("converted");
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(pages[0].blocks[0].bbox, Some([0.1, 0.1, 0.6, 0.3]));
+    }
+
+    #[test]
+    fn image_extensions_come_from_the_decoded_bytes() {
+        assert_eq!(image_extension(PNG_MAGIC), "png");
+        assert_eq!(image_extension(&[0xff, 0xd8, 0xff, 0xe0]), "jpg");
+        assert_eq!(image_extension(b"RIFF\0\0\0\0WEBP"), "webp");
+        assert_eq!(image_extension(b"GIF89a"), "gif");
+        assert_eq!(image_extension(b"unknown"), "jpg");
+        assert_eq!(image_extension(b""), "jpg");
     }
 
     #[test]
     fn pages_outside_the_requested_range_are_refused() {
         let directory = tempfile::tempdir().expect("temp dir");
         let report = write_report(directory.path(), &sample());
-        let error = convert_report(&report, PageRange::new(1, 1).expect("range"))
-            .expect_err("page 2 must be refused");
+        let error = convert_report(
+            &report,
+            PageRange::new(1, 1).expect("range"),
+            &auto_parameters(),
+        )
+        .expect_err("page 2 must be refused");
         assert!(error.to_string().contains("outside range 1"), "{error}");
         let report = write_report(directory.path(), &pages_report(&[2]));
-        let error = convert_report(&report, PageRange::new(2, 3).expect("range"))
-            .expect_err("page 3 was never reported");
+        let error = convert_report(
+            &report,
+            PageRange::new(2, 3).expect("range"),
+            &auto_parameters(),
+        )
+        .expect_err("page 3 was never reported");
         assert!(error.to_string().contains("no page 3"), "{error}");
     }
 
@@ -1431,8 +1532,12 @@ mod tests {
         // so the order check must start at `range.first` and not at page one.
         let directory = tempfile::tempdir().expect("temp dir");
         let report = write_report(directory.path(), &pages_report(&[2]));
-        let (pages, images, warnings) =
-            convert_report(&report, PageRange::new(2, 2).expect("range")).expect("converted");
+        let (pages, images, warnings) = convert_report(
+            &report,
+            PageRange::new(2, 2).expect("range"),
+            &auto_parameters(),
+        )
+        .expect("converted");
         assert!(warnings.is_empty(), "{warnings:?}");
         assert!(images.is_empty());
         assert_eq!(pages.len(), 1);
@@ -1440,8 +1545,12 @@ mod tests {
         assert_eq!(pages[0].blocks[0].text.as_deref(), Some("第 2 頁"));
         // A later chunk reports pages 41-80, again with nothing at position one.
         let report = write_report(directory.path(), &pages_report(&[41, 42]));
-        let (pages, _, _) = convert_report(&report, PageRange::new(41, 42).expect("range"))
-            .expect("the second forty-page chunk converts");
+        let (pages, _, _) = convert_report(
+            &report,
+            PageRange::new(41, 42).expect("range"),
+            &auto_parameters(),
+        )
+        .expect("the second forty-page chunk converts");
         assert_eq!(
             pages.iter().map(|page| page.page).collect::<Vec<u32>>(),
             vec![41, 42]
@@ -1452,8 +1561,12 @@ mod tests {
     fn a_report_that_starts_on_the_wrong_page_is_refused() {
         let directory = tempfile::tempdir().expect("temp dir");
         let report = write_report(directory.path(), &pages_report(&[1]));
-        let error = convert_report(&report, PageRange::new(2, 2).expect("range"))
-            .expect_err("page 1 is not the requested chunk");
+        let error = convert_report(
+            &report,
+            PageRange::new(2, 2).expect("range"),
+            &auto_parameters(),
+        )
+        .expect_err("page 1 is not the requested chunk");
         assert!(
             error
                 .to_string()
@@ -1464,9 +1577,10 @@ mod tests {
 
     #[test]
     fn the_image_budget_belongs_to_the_whole_chunk() {
-        // Each stand-in image decodes to three bytes. A four-byte budget fits one
-        // page and is exceeded by the second, which only happens if the total is
-        // carried across pages instead of restarted on every page.
+        // Each stand-in image decodes to the eight-byte PNG signature. An
+        // eight-byte budget fits one page and is exceeded by the second, which
+        // only happens if the total is carried across pages instead of restarted
+        // on every page.
         let directory = tempfile::tempdir().expect("temp dir");
         let mut value = pages_report(&[1, 2]);
         for page in 0..2 {
@@ -1478,30 +1592,44 @@ mod tests {
                     "block_type": "Figure",
                     "bbox": [60.0, 420.0, 540.0, 600.0],
                     "html": "",
-                    "images": {"figure": "UE5H"}
+                    "images": {"figure": "iVBORw0KGgo="}
                 }));
         }
         let report = write_report(directory.path(), &value);
-        let error = convert_report_with_budget(&report, PageRange::new(1, 2).expect("range"), 4)
-            .expect_err("two three-byte images do not fit a four-byte chunk budget");
+        let error = convert_report_with_budget(
+            &report,
+            PageRange::new(1, 2).expect("range"),
+            &auto_parameters(),
+            8,
+        )
+        .expect_err("two eight-byte images do not fit an eight-byte chunk budget");
         let message = error.to_string();
         assert!(
-            message.contains("exceed the 4-byte chunk limit"),
+            message.contains("exceed the 8-byte chunk limit"),
             "{message}"
         );
         assert!(
             message.contains("pages 1-2"),
             "the failure names the chunk, not one page: {message}"
         );
-        // Four bytes is exactly enough for one page, so the first page alone is
+        // Eight bytes is exactly enough for one page, so the first page alone is
         // accepted under the same budget.
         let single_directory = tempfile::tempdir().expect("temp dir");
         let single = write_report(single_directory.path(), &pages_report(&[1]));
-        convert_report_with_budget(&single, PageRange::new(1, 1).expect("range"), 3)
-            .expect("one three-byte image fits exactly");
+        convert_report_with_budget(
+            &single,
+            PageRange::new(1, 1).expect("range"),
+            &auto_parameters(),
+            8,
+        )
+        .expect("one eight-byte image fits exactly");
         // The real budget still admits the whole two-page report.
-        convert_report(&report, PageRange::new(1, 2).expect("range"))
-            .expect("two tiny images are far below the real chunk limit");
+        convert_report(
+            &report,
+            PageRange::new(1, 2).expect("range"),
+            &auto_parameters(),
+        )
+        .expect("two tiny images are far below the real chunk limit");
     }
 
     #[test]
@@ -1541,8 +1669,12 @@ mod tests {
         value["children"][0]["children"][3]["images"] =
             serde_json::json!({"figure": "not base64 !!"});
         let report = write_report(directory.path(), &value);
-        let error = convert_report(&report, PageRange::new(1, 2).expect("range"))
-            .expect_err("undecodable base64 is an error, not a silent drop");
+        let error = convert_report(
+            &report,
+            PageRange::new(1, 2).expect("range"),
+            &auto_parameters(),
+        )
+        .expect_err("undecodable base64 is an error, not a silent drop");
         assert!(error.to_string().contains("base64"), "{error}");
     }
 
@@ -1617,6 +1749,16 @@ mod tests {
                     <tr><td>1 &amp; 2</td><td>   </td></tr></table>";
         assert_eq!(table_text(html).as_deref(), Some("a\tb\n1 & 2"));
         assert_eq!(table_text("<p>no table</p>").as_deref(), Some("no table"));
+    }
+
+    #[test]
+    fn a_row_mixing_header_and_data_cells_keeps_both() {
+        let html = "<table><tr><th>藥物</th><td>劑量</td></tr>\
+                    <tr><td>氯化鈣</td><th>10 mg</th></tr></table>";
+        assert_eq!(
+            table_text(html).as_deref(),
+            Some("藥物\t劑量\n氯化鈣\t10 mg")
+        );
     }
 
     #[test]

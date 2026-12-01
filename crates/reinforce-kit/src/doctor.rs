@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use sysinfo::{CpuRefreshKind, MemoryRefreshKind, RefreshKind, System};
 
 use crate::config::Config;
+use crate::engine;
 use crate::error::{Error, Result};
 use crate::platform;
 use crate::root::{FilesystemReport, Root};
@@ -204,6 +205,23 @@ fn python_engine_candidate(facts: &Facts, policy: &PythonEnginePolicy) -> Candid
             reasons: vec![format!(
                 "{} needs a 64-bit x86 or ARM platform; this is `{}`",
                 policy.engine, facts.arch
+            )],
+        };
+    }
+    // The install gate refuses any target the pinned locks do not resolve.
+    // Ask it directly so the doctor cannot recommend an engine the installer
+    // would reject, as it did for Windows ARM64.
+    if !engine::supports_desktop_target(&facts.os, &facts.arch) {
+        return Candidate {
+            engine,
+            implemented: true,
+            tier: Tier::Unavailable,
+            reasons: vec![format!(
+                "no pinned {} build exists for {} {}; supported platforms: {}",
+                policy.engine,
+                facts.os,
+                facts.arch,
+                engine::supported_desktop_targets()
             )],
         };
     }
@@ -739,6 +757,26 @@ mod tests {
                     .any(|reason| reason.contains("64-bit x86 or ARM")),
                 "{engine}: {:?}",
                 candidate.reasons
+            );
+        }
+    }
+
+    #[test]
+    fn windows_arm64_is_unavailable_to_the_pinned_engines() {
+        let candidates = decide(&facts("windows", "aarch64", Some(64 * GIB), Some(64 * GIB)));
+        for engine in ["docling", "marker"] {
+            let candidate = by_engine(&candidates, engine);
+            assert_eq!(candidate.tier, Tier::Unavailable, "{engine}");
+            assert!(
+                candidate.reasons.iter().any(|reason| {
+                    reason.contains("windows aarch64") && reason.contains("Windows (x86_64)")
+                }),
+                "{engine}: {:?}",
+                candidate.reasons
+            );
+            assert!(
+                crate::engine::wheel_gate(engine, "windows", "aarch64", &[]).is_err(),
+                "{engine}: the installer must refuse the same target"
             );
         }
     }

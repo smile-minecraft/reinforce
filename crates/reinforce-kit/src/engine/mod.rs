@@ -711,6 +711,18 @@ pub fn require_wheel_target(engine: &str, gaps: &[MissingWheel]) -> Result<()> {
     wheel_gate(engine, std::env::consts::OS, std::env::consts::ARCH, gaps)
 }
 
+/// Whether the pinned locks resolve for this `(os, arch)` target at all. The
+/// doctor asks the same question before recommending an engine it could never
+/// install.
+pub fn supports_desktop_target(os: &str, arch: &str) -> bool {
+    DESKTOP_TARGETS.contains(&(os, arch))
+}
+
+/// The supported targets as prose, for diagnostics that do not install.
+pub fn supported_desktop_targets() -> String {
+    supported_targets(&[])
+}
+
 /// The platform gate for the engines whose environment needs `torch`.
 pub fn require_torch_target(engine: &str) -> Result<()> {
     require_wheel_target(engine, &[TORCH_WHEEL_GAP])
@@ -726,7 +738,7 @@ pub(crate) fn wheel_gate(engine: &str, os: &str, arch: &str, gaps: &[MissingWhee
             supported = supported_targets(gaps)
         )));
     }
-    if DESKTOP_TARGETS.contains(&(os, arch)) {
+    if supports_desktop_target(os, arch) {
         return Ok(());
     }
     Err(Error::Environment(format!(
@@ -882,6 +894,20 @@ mod tests {
         assert!(
             message.contains("Windows (x86_64)"),
             "an engine without gaps still lists macOS x86_64: {message}"
+        );
+
+        // Windows ARM64 is not among the pinned targets either, even though
+        // Windows x86_64 and Linux aarch64 are both supported.
+        let error = wheel_gate("marker", "windows", "aarch64", &[])
+            .expect_err("no pinned build for Windows ARM64");
+        assert!(!supports_desktop_target("windows", "aarch64"));
+        assert!(supports_desktop_target("windows", "x86_64"));
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "no pinned marker build exists for windows aarch64; supported platforms: {}. Nothing was installed",
+                supported_desktop_targets()
+            )
         );
     }
 

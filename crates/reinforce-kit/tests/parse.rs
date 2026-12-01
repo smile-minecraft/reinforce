@@ -1126,10 +1126,10 @@ fn the_marker_engine_converts_figures_and_honours_ocr_mode() {
     assert_eq!(first.blocks[2].text.as_deref(), Some("圖 1"));
     assert_eq!(
         first.blocks[2].images,
-        vec!["images/page-0001-00.jpg".to_owned()]
+        vec!["images/page-0001-00.png".to_owned()]
     );
     assert_eq!(chunk.images.len(), 1);
-    assert_eq!(chunk.images[0].bytes, b"PNG");
+    assert_eq!(chunk.images[0].bytes, b"\x89PNG\r\n\x1a\n");
     assert_eq!(chunk.isolation, sandbox.isolation());
 
     // Without OCR the stand-in reports pages with no text at all, and the

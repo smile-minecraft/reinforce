@@ -19,8 +19,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-/// `PNG` in base64, so a decoded image spells the format back in a test.
-const IMAGE: &str = "UE5H";
+/// The PNG signature in base64, so a decoded image carries its real format.
+const IMAGE: &str = "iVBORw0KGgo=";
 
 fn main() -> ExitCode {
     match run() {
