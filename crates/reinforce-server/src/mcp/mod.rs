@@ -292,6 +292,12 @@ pub fn http_router(state: AppState) -> axum::Router<AppState> {
     ];
     let config = StreamableHttpServerConfig::default()
         .with_json_response(true)
+        // The legacy session transport still answers with SSE, but its priming
+        // event is an empty `data:` frame. Strict clients can mistake it for the
+        // response and stop before `notifications/initialized`; send the
+        // JSON-RPC reply as the first event instead. Keep-alive stays on for
+        // long tool calls behind the reverse proxy.
+        .with_sse_retry(None)
         .with_max_request_body_bytes(MAX_MCP_BODY_BYTES);
     // Single mode has no login, so DNS-rebinding protection stays on. Invite
     // mode authorizes every call with a bearer token and is usually served
