@@ -128,9 +128,53 @@ describe('parseEditableBlocks', () => {
         title: '小提示',
         body: '第一行 **bold**\n\n第三行 `code`',
       },
-      { type: 'callout', kind: 'warning', fold: 'closed', title: '注意', body: '內容' },
+      { type: 'callout', kind: 'WARNING', fold: 'closed', title: '注意', body: '內容' },
       { type: 'callout', kind: 'note', fold: null, title: '一般', body: '內文' },
     ])
+  })
+
+  it('preserves callout kind case and rejects a title without whitespace', () => {
+    assert.deepStrictEqual(parseEditableBlocks('> [!Tip-X]+ Title\n> body'), [
+      { type: 'callout', kind: 'Tip-X', fold: 'open', title: 'Title', body: 'body' },
+    ])
+    assert.deepStrictEqual(parseEditableBlocks('> [!tip]Title'), [
+      { type: 'quote', text: '[!tip]Title' },
+    ])
+    assert.deepStrictEqual(parseEditableBlocks('> [!bad kind] Title'), [
+      { type: 'quote', text: '[!bad kind] Title' },
+    ])
+  })
+
+  it('keeps nested list lines inside the parent item with relative indentation', () => {
+    assert.deepStrictEqual(
+      parseEditableBlocks('- parent\n  - child\n    - grandchild\n- next'),
+      [
+        {
+          type: 'list',
+          ordered: false,
+          start: 1,
+          items: ['parent\n- child\n  - grandchild', 'next'],
+        },
+      ],
+    )
+    assert.deepStrictEqual(parseEditableBlocks('3. parent\n   - child'), [
+      { type: 'list', ordered: true, start: 3, items: ['parent\n- child'] },
+    ])
+    assert.equal(
+      serializeEditableBlocks(parseEditableBlocks('- parent\n  - child\n    - grandchild')),
+      '- parent\n  - child\n    - grandchild\n',
+    )
+    assert.equal(
+      serializeEditableBlocks(parseEditableBlocks('3. parent\n   - child')),
+      '3. parent\n   - child\n',
+    )
+  })
+
+  it('keeps soft line breaks inside a paragraph', () => {
+    assert.deepStrictEqual(parseEditableBlocks('soft\nbreak'), [
+      { type: 'paragraph', text: 'soft\nbreak' },
+    ])
+    assert.equal(serializeEditableBlocks(parseEditableBlocks('soft\nbreak')), 'soft\nbreak\n')
   })
 
   it('ignores blank lines and returns no blocks for empty input', () => {
@@ -166,7 +210,7 @@ describe('serializeEditableBlocks', () => {
         '',
         '2. one',
         '3. two',
-        '  detail',
+        '   detail',
         '',
         '- first',
         '- second',
@@ -189,8 +233,33 @@ describe('serializeEditableBlocks', () => {
         '> after blank',
         '',
         '---',
+        '',
       ].join('\n'),
     )
+  })
+
+  it('ends a non-empty document with exactly one newline', () => {
+    assert.equal(serializeEditableBlocks([]), '')
+    assert.equal(serializeEditableBlocks([{ type: 'paragraph', text: 'x' }]), 'x\n')
+    assert.equal(
+      serializeEditableBlocks([
+        { type: 'paragraph', text: 'x' },
+        { type: 'paragraph', text: 'y' },
+      ]),
+      'x\n\ny\n',
+    )
+  })
+
+  it('does not emit an extra quote line for an empty callout body', () => {
+    const callout: EditableMarkdownBlock = {
+      type: 'callout',
+      kind: 'note',
+      fold: null,
+      title: '',
+      body: '',
+    }
+    assert.equal(serializeEditableBlocks([callout]), '> [!note]\n')
+    assert.deepStrictEqual(parseEditableBlocks('> [!note]\n'), [callout])
   })
 
   it('escapes unescaped table pipes but preserves existing escapes', () => {
@@ -198,8 +267,15 @@ describe('serializeEditableBlocks', () => {
     const blocks = parseEditableBlocks(src)
     assert.equal(
       serializeEditableBlocks(blocks),
-      '| a \\| b | c |\n| --- | --- |\n| raw | pipe |',
+      '| a \\| b | c |\n| --- | --- |\n| raw | pipe |\n',
     )
+  })
+
+  it('does not lengthen already escaped table pipes', () => {
+    const src = '| a \\| b |\n| --- |\n| c \\| d |\n'
+    const serialized = serializeEditableBlocks(parseEditableBlocks(src))
+    assert.equal(serialized, src)
+    assert.equal(serialized.length, src.length)
   })
 
   it('widens the fence when code contains backticks', () => {
@@ -207,7 +283,7 @@ describe('serializeEditableBlocks', () => {
       { type: 'code', language: 'md', code: '```js\nconst x = 1\n```' },
     ]
     const serialized = serializeEditableBlocks(source)
-    assert.equal(serialized, '~~~md\n```js\nconst x = 1\n```\n~~~')
+    assert.equal(serialized, '~~~md\n```js\nconst x = 1\n```\n~~~\n')
     assert.deepStrictEqual(parseEditableBlocks(serialized), source)
   })
 })

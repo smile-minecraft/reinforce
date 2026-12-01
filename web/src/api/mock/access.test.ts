@@ -124,6 +124,8 @@ describe('mock entity revise handlers', () => {
           id: 'tampered-id',
           created_at: '1970-01-01T00:00:00.000000Z',
           anchor_ids: ['tampered-anchor'],
+          verification: 'verified',
+          unsure_count: 99,
           title: 'Published revision',
         },
       }),
@@ -136,6 +138,8 @@ describe('mock entity revise handlers', () => {
     assert.equal(result.entity.id, CARD_ID)
     assert.equal(result.entity.created_at, before.created_at)
     assert.deepEqual(result.entity.anchor_ids, before.anchor_ids)
+    assert.equal(result.entity.verification, 'unchecked')
+    assert.equal(result.entity.unsure_count, before.unsure_count)
     assert.equal(result.entity.title, 'Published revision')
     assert.notEqual(result.entity.updated_at, before.updated_at)
 
@@ -144,7 +148,48 @@ describe('mock entity revise handlers', () => {
     assert.deepEqual(after.anchor_ids, before.anchor_ids)
   })
 
-  it('rejects a stale expected_updated_at with 409', async () => {
+  it('freezes verification and unsure_count and downgrades verification for non-owners', async () => {
+    const cards = body(await handleMockRequest('/api/knowledge_cards'))
+    const target = cards.find((card: any) => card.id !== CARD_ID && card.verification === 'verified')
+    assert.ok(target)
+    const url = `/api/entities/knowledge_card/${target.id}/revise`
+    const before = body(await handleMockRequest(`/api/knowledge_cards/${target.id}`))
+
+    const reviewer = await handleMockRequest(url, {
+      method: 'POST',
+      headers: { 'x-mock-role': 'reviewer' },
+      body: JSON.stringify({
+        expected_updated_at: before.updated_at,
+        publish_now: true,
+        data: { verification: 'verified', unsure_count: 99, id: 'tampered-id' },
+      }),
+    })
+    assert.equal(reviewer.status, 200)
+    assert.equal(body(reviewer).entity.verification, 'unchecked')
+    assert.notEqual(before.verification, 'unchecked')
+    assert.equal(body(reviewer).entity.unsure_count, before.unsure_count)
+    assert.equal(body(reviewer).entity.id, target.id)
+
+    const afterReviewer = body(await handleMockRequest(`/api/knowledge_cards/${target.id}`))
+    assert.equal(afterReviewer.verification, 'unchecked')
+    assert.equal(afterReviewer.unsure_count, before.unsure_count)
+
+    const owner = await handleMockRequest(url, {
+      method: 'POST',
+      headers: { 'x-mock-role': 'owner' },
+      body: JSON.stringify({
+        expected_updated_at: afterReviewer.updated_at,
+        publish_now: true,
+        data: { verification: 'verified', unsure_count: 42 },
+      }),
+    })
+    assert.equal(owner.status, 200)
+    assert.equal(body(owner).entity.verification, afterReviewer.verification)
+    assert.equal(body(owner).entity.unsure_count, afterReviewer.unsure_count)
+  })
+
+  it('rejects a stale expected_updated_at with 409 and reports the current timestamp', async () => {
+    const before = body(await handleMockRequest(`/api/knowledge_cards/${CARD_ID}`))
     const conflict = await handleMockRequest(reviseUrl, {
       method: 'POST',
       headers: { 'x-mock-role': 'reviewer' },
@@ -155,6 +200,18 @@ describe('mock entity revise handlers', () => {
     })
     assert.equal(conflict.status, 409)
     assert.equal(body(conflict).error.code, 'conflict')
+    assert.equal(body(conflict).error.details.current_updated_at, before.updated_at)
+
+    const ownerConflict = await handleMockRequest(reviseUrl, {
+      method: 'POST',
+      headers: { 'x-mock-role': 'owner' },
+      body: JSON.stringify({
+        expected_updated_at: '1970-01-01T00:00:00.000000Z',
+        data: { title: 'Stale owner revision' },
+      }),
+    })
+    assert.equal(ownerConflict.status, 409)
+    assert.equal(body(ownerConflict).error.details.current_updated_at, before.updated_at)
   })
 
   it('creates a pending proposal for contributors without changing the entity', async () => {
@@ -243,7 +300,36 @@ describe('mock entity revise handlers', () => {
     }
   })
 
-  it('checks expected_updated_at shape, entity existence and conflict before permission', async () => {
+  it('rejects unknown entity kinds with 400 and non-object data with 422', async () => {
+    const unknownKind = await handleMockRequest('/api/entities/unknown_kind/some-id/revise', {
+      method: 'POST',
+      body: JSON.stringify({ data: { title: 'Unknown' } }),
+    })
+    assert.equal(unknownKind.status, 400)
+    assert.equal(body(unknownKind).error.code, 'invalid_request')
+
+    const before = body(await handleMockRequest(`/api/knowledge_cards/${CARD_ID}`))
+    for (const data of [[], 'not-an-object', 42]) {
+      const invalid = await handleMockRequest(reviseUrl, {
+        method: 'POST',
+        headers: { 'x-mock-role': 'owner' },
+        body: JSON.stringify({ expected_updated_at: before.updated_at, data }),
+      })
+      assert.equal(invalid.status, 422)
+      assert.equal(body(invalid).error.code, 'validation_failed')
+      assert.deepEqual(body(invalid).error.details.errors, [
+        {
+          op_index: null,
+          temp_ref: null,
+          field_path: 'data',
+          rule: 'operation_shape',
+          message: 'data must be an object',
+        },
+      ])
+    }
+  })
+
+  it('checks shape and existence before permission, and hides conflicts from members', async () => {
     const badShape = await handleMockRequest(reviseUrl, {
       method: 'POST',
       headers: { 'x-mock-role': 'member' },
@@ -265,7 +351,7 @@ describe('mock entity revise handlers', () => {
     assert.equal(missingEntity.status, 404)
     assert.equal(body(missingEntity).error.code, 'not_found')
 
-    const stale = await handleMockRequest(reviseUrl, {
+    const memberStale = await handleMockRequest(reviseUrl, {
       method: 'POST',
       headers: { 'x-mock-role': 'member' },
       body: JSON.stringify({
@@ -273,8 +359,20 @@ describe('mock entity revise handlers', () => {
         data: { title: 'Stale' },
       }),
     })
-    assert.equal(stale.status, 409)
-    assert.equal(body(stale).error.code, 'conflict')
+    assert.equal(memberStale.status, 403)
+    assert.equal(body(memberStale).error.code, 'forbidden')
+
+    const ownerStale = await handleMockRequest(reviseUrl, {
+      method: 'POST',
+      headers: { 'x-mock-role': 'owner' },
+      body: JSON.stringify({
+        expected_updated_at: '1970-01-01T00:00:00.000000Z',
+        data: { title: 'Stale' },
+      }),
+    })
+    assert.equal(ownerStale.status, 409)
+    assert.equal(body(ownerStale).error.code, 'conflict')
+    assert.ok(body(ownerStale).error.details.current_updated_at)
   })
 
   it('counts one applied entity when publishing without field changes', async () => {

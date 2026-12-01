@@ -23,7 +23,7 @@ const FENCE_RE = /^(`{3,}|~{3,})[ \t]*([^\s`~]+)?[ \t]*$/
 const CLOSING_FENCE_RE = /^(`{3,}|~{3,})[ \t]*$/
 const BULLET_RE = /^[-*+][ \t]+(.*)$/
 const ORDERED_RE = /^(\d+)[.)][ \t]+(.*)$/
-const CALLOUT_RE = /^\[!([^\]\s]+)\]([+-]?)[ \t]*(.*)$/
+const CALLOUT_RE = /^\[!([A-Za-z0-9_-]+)\]([+-]?)(?:[ \t]+(.*))?$/
 const TABLE_CELL_RE = /^:?-+:?$/
 
 function splitLines(src: string): string[] {
@@ -135,19 +135,24 @@ function parseListBlock(
   firstMatch: RegExpExecArray,
 ): { block: EditableMarkdownBlock; next: number } {
   const items: string[] = []
+  const markerWidths: number[] = []
   let index = start
 
   while (index < lines.length) {
     const line = lines[index]
+    const leading = /^[ \t]+/.exec(line)?.[0].length ?? 0
+    if (items.length > 0 && leading > 0) {
+      const width = markerWidths[markerWidths.length - 1]
+      const continuation = line.slice(Math.min(leading, width)).trimEnd()
+      if (continuation) items[items.length - 1] += `\n${continuation}`
+      index += 1
+      continue
+    }
     const trimmed = line.trim()
     const match = ordered ? ORDERED_RE.exec(trimmed) : BULLET_RE.exec(trimmed)
     if (match) {
       items.push(ordered ? match[2] : match[1])
-      index += 1
-      continue
-    }
-    if (items.length > 0 && trimmed && /^[ \t]+/.test(line)) {
-      items[items.length - 1] += `\n${trimmed}`
+      markerWidths.push(match[0].length - (ordered ? match[2].length : match[1].length))
       index += 1
       continue
     }
@@ -189,9 +194,9 @@ function parseQuoteBlock(
   return {
     block: {
       type: 'callout',
-      kind: header[1].toLowerCase(),
+      kind: header[1],
       fold: marker === '+' ? 'open' : marker === '-' ? 'closed' : null,
-      title: header[3].trim(),
+      title: (header[3] ?? '').trim(),
       body: content.slice(1).join('\n'),
     },
     next: index,
@@ -282,7 +287,7 @@ export function parseEditableBlocks(src: string): EditableMarkdownBlock[] {
       index += 1
     }
     if (paragraph.length > 0) {
-      blocks.push({ type: 'paragraph', text: paragraph.join(' ') })
+      blocks.push({ type: 'paragraph', text: paragraph.join('\n') })
     } else {
       index += 1
     }
@@ -321,10 +326,11 @@ function serializeList(block: Extract<EditableMarkdownBlock, { type: 'list' }>):
     .map((item, index) => {
       const lines = item.split('\n')
       const marker = block.ordered ? `${block.start + index}.` : '-'
+      const padding = ' '.repeat(marker.length + 1)
       const first = lines[0].trim()
       const rest = lines
         .slice(1)
-        .map((line) => `  ${line.trim()}`)
+        .map((line) => (line ? `${padding}${line}` : ''))
         .join('\n')
       return rest ? `${marker} ${first}\n${rest}` : `${marker} ${first}`
     })
@@ -379,8 +385,9 @@ function serializeBlock(block: EditableMarkdownBlock): string {
 
 /** Serializes editable blocks into canonical Markdown with one blank line between blocks. */
 export function serializeEditableBlocks(blocks: EditableMarkdownBlock[]): string {
-  return blocks
+  const output = blocks
     .map(serializeBlock)
     .filter((block) => block.length > 0)
     .join('\n\n')
+  return output ? `${output}\n` : ''
 }

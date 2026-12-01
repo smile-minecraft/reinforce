@@ -463,13 +463,15 @@ function storeMockEntity(kind: ReviseEntityKind, entity: ReviseableEntity): void
 function applyRevisionData(
   existing: ReviseableEntity,
   data: Record<string, unknown>,
+  role: UserRole,
 ): ReviseableEntity {
   const base = existing as unknown as Record<string, unknown>
   const merged: Record<string, unknown> = { ...base, ...data, id: base.id }
-  for (const key of ['created_at', 'anchor_ids']) {
+  for (const key of ['created_at', 'anchor_ids', 'verification', 'unsure_count']) {
     if (key in base) merged[key] = structuredClone(base[key])
     else delete merged[key]
   }
+  if (role !== 'owner' && 'verification' in merged) merged.verification = 'unchecked'
   return merged as unknown as ReviseableEntity
 }
 
@@ -582,17 +584,32 @@ function handleMockReviseEntity(
 
   const data = body.data
   if (!data || typeof data !== 'object' || Array.isArray(data)) {
-    return errorBody('invalid_request', 'data must be an object', 400)
+    return {
+      status: 422,
+      body: {
+        error: {
+          code: 'validation_failed',
+          message: 'revised entity failed validation',
+          details: {
+            errors: [
+              {
+                op_index: null,
+                temp_ref: null,
+                field_path: 'data',
+                rule: 'operation_shape',
+                message: 'data must be an object',
+              },
+            ],
+          },
+        },
+      },
+    }
   }
 
   const existing = findMockEntity(kind, id)
   if (!existing) return errorBody('not_found', `${kind} not found`, 404)
 
   const base = existing as unknown as Record<string, unknown>
-  if (hasUpdatedAt(kind) && expected !== base.updated_at) {
-    return errorBody('conflict', 'expected_updated_at does not match entity', 409)
-  }
-
   const role = mockRequestRole(init)
   const publish = body.publish_now === true
   if (publish && !canPublishRevision(role)) {
@@ -602,7 +619,20 @@ function handleMockReviseEntity(
     return errorBody('forbidden', 'contributor permission is required to submit a revision', 403)
   }
 
-  const next = applyRevisionData(existing, data)
+  if (hasUpdatedAt(kind) && expected !== base.updated_at) {
+    return {
+      status: 409,
+      body: {
+        error: {
+          code: 'conflict',
+          message: 'expected_updated_at does not match entity',
+          details: { current_updated_at: base.updated_at },
+        },
+      },
+    }
+  }
+
+  const next = applyRevisionData(existing, data, role)
   const errors = validateRevisedEntity(kind, next)
   if (errors.length > 0) {
     return {
@@ -778,7 +808,7 @@ export async function handleMockRequest(
   if (reviseMatch && method === 'POST') {
     const kind = decodeURIComponent(reviseMatch[1])
     if (!isReviseEntityKind(kind)) {
-      return errorBody('not_found', 'unknown entity kind', 404)
+      return errorBody('invalid_request', 'unknown entity kind', 400)
     }
     return handleMockReviseEntity(kind, decodeURIComponent(reviseMatch[2]), init)
   }
