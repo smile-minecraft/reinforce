@@ -151,6 +151,29 @@
       "sectionMoveDown": "下移章節",
       "partEdit": "就地編輯此區塊的第 {{index}} 段",
       "emptyBlock": "開始輸入…"
+    },
+    "upload": {
+      "title": {
+        "image": "新增圖片",
+        "interactive_pins": "新增圖釘圖",
+        "image_occlusion": "新增遮罩圖"
+      },
+      "choose": "選擇圖片",
+      "hint": "拖放圖片到這裡，或從剪貼簿貼上。",
+      "types": "支援 PNG、JPEG、GIF 與 WebP。",
+      "cancel": "取消上傳",
+      "close": "關閉上傳",
+      "progress": "正在上傳 {{percent}}%",
+      "progressLabel": "上傳進度",
+      "busy": "上傳完成前請留在本頁。",
+      "retry": "再試一次",
+      "noPermission": "你的帳號目前不能上傳檔案。需要在此加入圖片時，請聯絡審查者開通協作者權限。",
+      "errorTooLarge": "這張圖片超過 {{limit}}，請改用較小的檔案。",
+      "errorMime": "只能上傳 PNG、JPEG、GIF 或 WebP 圖片。",
+      "errorNetwork": "圖片沒有送達伺服器，請確認網路後再試一次。",
+      "errorExpired": "上傳連結在完成前就過期了，請再試一次。",
+      "errorPermission": "你的帳號已沒有上傳權限，請聯絡審查者開通。",
+      "errorUnknown": "伺服器暫時無法存入這張圖片，請稍後再試一次。"
     }
   },
   "workspace": {
