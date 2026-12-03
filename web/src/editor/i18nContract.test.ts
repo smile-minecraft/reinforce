@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 
 function load(locale: string): Record<string, unknown> {
@@ -67,6 +67,71 @@ const EDITOR_KEYS = [
   'editor.fold.none',
   'editor.fold.open',
   'editor.fold.closed',
+  'editor.inline.badge',
+  'editor.inline.editButton',
+  'editor.inline.done',
+  'editor.inline.discard',
+  'editor.inline.unsaved',
+  'editor.inline.leaveConfirm',
+  'editor.inline.conflictTitle',
+  'editor.inline.conflictBody',
+  'editor.inline.reload',
+  'editor.inline.save',
+  'editor.inline.saveHint',
+  'editor.inline.insert',
+  'editor.inline.add',
+  'editor.inline.blockType',
+  'editor.inline.bold',
+  'editor.inline.italic',
+  'editor.inline.link',
+  'editor.inline.linkPrompt',
+  'editor.inline.moveUp',
+  'editor.inline.moveDown',
+  'editor.inline.delete',
+  'editor.inline.empty',
+  'editor.inline.editSource',
+  'editor.inline.preview',
+  'editor.inline.latex',
+  'editor.inline.displayMath',
+  'editor.inline.diagramSource',
+  'editor.inline.syntax',
+  'editor.inline.caption',
+  'editor.inline.alt',
+  'editor.inline.pinAdd',
+  'editor.inline.pinDelete',
+  'editor.inline.pinTerm',
+  'editor.inline.pinSecondary',
+  'editor.inline.pinDetail',
+  'editor.inline.maskAdd',
+  'editor.inline.maskDelete',
+  'editor.inline.maskGroup',
+  'editor.inline.maskX',
+  'editor.inline.maskY',
+  'editor.inline.maskW',
+  'editor.inline.maskH',
+  'editor.inline.maskResize',
+  'editor.inline.blockEdit',
+  'editor.inline.blockDone',
+  'editor.inline.partEdit',
+  'editor.inline.emptyBlock',
+  'editor.inline.sectionMoveUp',
+  'editor.inline.sectionMoveDown',
+  'editor.inline.sectionHeading',
+  'editor.inline.sectionIntro',
+  'editor.inline.sectionAdd',
+  'editor.inline.sectionDelete',
+  'editor.inline.cardRefs',
+  'editor.inline.cardRefAdd',
+  'editor.inline.cardRefDelete',
+  'editor.inline.chooseCard',
+  'editor.inline.noCards',
+  'editor.inline.title',
+  'editor.inline.saved',
+  'editor.inline.math',
+  'editor.inline.diagram',
+  'editor.inline.image',
+  'editor.inline.pins',
+  'editor.inline.occlusion',
   'workspace.workbench.list',
   'workspace.workbench.cards',
   'workspace.workbench.questions',
@@ -77,6 +142,19 @@ const EDITOR_KEYS = [
   'triage.noTypeMatches',
   'triage.answerSourceKind',
 ]
+
+function sourceFiles(dir: URL): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const child = new URL(`${entry.name}${entry.isDirectory() ? '/' : ''}`, dir)
+    if (entry.isDirectory()) return sourceFiles(child)
+    return /\.tsx?$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name) ? [child.pathname] : []
+  })
+}
+
+/** Literal `t('key')` calls; template keys are dynamic and stay out of the contract. */
+function literalTranslationKeys(source: string): string[] {
+  return [...source.matchAll(/\bt\(\s*'([a-zA-Z0-9_.]+)'/g)].map((match) => match[1])
+}
 
 describe('workbench translations', () => {
   const en = flatten(load('en'))
@@ -95,5 +173,22 @@ describe('workbench translations', () => {
     for (const key of EDITOR_KEYS) {
       assert.deepEqual(placeholders(zhTW[key]), placeholders(en[key]), key)
     }
+  })
+
+  it('keeps every literal t() key in both locales', () => {
+    const missing: string[] = []
+    for (const file of sourceFiles(new URL('../', import.meta.url))) {
+      for (const key of literalTranslationKeys(readFileSync(file, 'utf8'))) {
+        const present = (messages: Record<string, string>) =>
+          Boolean(
+            messages[key]?.trim() ??
+              messages[`${key}_other`]?.trim() ??
+              messages[`${key}_one`]?.trim(),
+          )
+        if (!present(en)) missing.push(`en: ${key} (${file})`)
+        if (!present(zhTW)) missing.push(`zh-TW: ${key} (${file})`)
+      }
+    }
+    assert.deepEqual(missing, [])
   })
 })

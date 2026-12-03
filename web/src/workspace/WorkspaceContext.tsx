@@ -23,6 +23,7 @@ import {
   type WorkspaceTab,
   type WorkspaceTabKind,
 } from './workspaceLogic'
+import { canLeaveCurrentPage } from './unsavedGuard'
 
 const STORAGE_LAYOUT_KEY = 'reinforce:workspace:layout:v1'
 const STORAGE_TABS_KEY = 'reinforce:workspace:tabs:v1'
@@ -181,6 +182,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       title: string
       navState?: unknown
     }) => {
+      if (!canLeaveCurrentPage()) return
       pendingTabTitleRef.current.set(tab.id, tab.title)
       setTabState((prev) => {
         const result = openOrFocusTab(prev.tabs, {
@@ -206,6 +208,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     (tabId: string) => {
       const target = tabState.tabs.find((item) => item.id === tabId)
       if (!target) return
+      if (!canLeaveCurrentPage()) return
       setTabState((prev) => ({ ...prev, activeTabId: target.id }))
       if (location.pathname !== target.path) {
         void navigate(target.path)
@@ -216,6 +219,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
   const closeTab = useCallback(
     (tabId: string) => {
+      if (!canLeaveCurrentPage()) return
       const result = closeWorkspaceTab(tabState.tabs, tabState.activeTabId, tabId, homeFallback)
       setTabState({ tabs: result.tabs, activeTabId: result.activeId })
       if (location.pathname !== result.activePath) {
