@@ -8,6 +8,15 @@ import { WorkspaceProvider } from './workspace/WorkspaceContext'
 
 const NotePage = lazy(() => import('./pages/NotePage').then((m) => ({ default: m.NotePage })))
 const CardPage = lazy(() => import('./pages/CardPage').then((m) => ({ default: m.CardPage })))
+const QuestionPage = lazy(() =>
+  import('./pages/QuestionPage').then((m) => ({ default: m.QuestionPage })),
+)
+const QuestionGroupPage = lazy(() =>
+  import('./pages/QuestionGroupPage').then((m) => ({ default: m.QuestionGroupPage })),
+)
+const ExamSetPage = lazy(() =>
+  import('./pages/ExamSetPage').then((m) => ({ default: m.ExamSetPage })),
+)
 const StudyHubPage = lazy(() =>
   import('./pages/StudyHubPage').then((m) => ({ default: m.StudyHubPage })),
 )
@@ -75,6 +84,9 @@ export function App() {
                   <Route index element={<ReadingHomePage />} />
                   <Route path="notes/:id" element={<NotePage />} />
                   <Route path="cards/:id" element={<CardPage />} />
+                  <Route path="questions/:id" element={<QuestionPage />} />
+                  <Route path="question-groups/:id" element={<QuestionGroupPage />} />
+                  <Route path="exam-sets/:id" element={<ExamSetPage />} />
                   <Route path="study" element={<StudyHubPage key="study" />} />
                   <Route
                     path="practical"

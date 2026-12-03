@@ -7,11 +7,16 @@ export const questionKeys = {
   list: (params?: { subject?: string; status?: string; limit?: number }) =>
     ['questions', 'list', params ?? {}] as const,
   detail: (id: string) => ['questions', 'detail', id] as const,
+  group: (id: string) => ['question_groups', 'detail', id] as const,
+  groups: (examSetId?: string) => ['question_groups', 'list', examSetId ?? ''] as const,
   examSets: (params?: { subject?: string; limit?: number }) =>
     ['exam_sets', 'list', params ?? {}] as const,
   examSet: (id: string) => ['exam_sets', 'detail', id] as const,
   search: (q: string, limit?: number) => ['search', q, limit ?? 50] as const,
 }
+
+/** The list endpoint's own cap; one exam or group still fits in a single page. */
+export const QUESTION_LIST_LIMIT = 200
 
 export function useQuestions(params?: { subject?: string; status?: string; limit?: number }) {
   return useQuery({
@@ -40,6 +45,36 @@ export function useExamSet(id: string | undefined) {
     queryKey: questionKeys.examSet(id ?? ''),
     queryFn: () => api.getExamSet(id!),
     enabled: Boolean(id),
+  })
+}
+
+export function useQuestionGroup(id: string | undefined) {
+  return useQuery({
+    queryKey: questionKeys.group(id ?? ''),
+    queryFn: () => api.getQuestionGroup(id!),
+    enabled: Boolean(id),
+  })
+}
+
+/** Question groups of one exam set. */
+export function useQuestionGroups(examSetId: string | undefined) {
+  return useQuery({
+    queryKey: questionKeys.groups(examSetId),
+    queryFn: () => api.listQuestionGroups(examSetId),
+    enabled: Boolean(examSetId),
+  })
+}
+
+/**
+ * Questions narrowed by subject on the server. The list endpoint cannot filter
+ * by exam set or group, so a reader narrows the rest itself; a subject-less call
+ * asks for the first page of every question.
+ */
+export function useQuestionsBySubject(subject: string | undefined, enabled = true) {
+  return useQuery({
+    queryKey: questionKeys.list({ subject, limit: QUESTION_LIST_LIMIT }),
+    queryFn: () => api.listQuestions({ subject, limit: QUESTION_LIST_LIMIT }),
+    enabled,
   })
 }
 

@@ -12,6 +12,7 @@ import {
   localizedBuiltinTitle,
   mapConfidence5ToCore,
   openOrFocusTab,
+  questionTitle,
   resolveGroupSubjects,
   routeIdHint,
   routeToTabDescriptor,
@@ -115,6 +116,47 @@ describe('workspace route descriptors', () => {
   it('keeps a short entity id as the whole hint', () => {
     assert.equal(routeIdHint('abc123'), 'abc123')
     assert.equal(routeIdHint('  01a21714-c98d-7000-8000-000000001001  '), '00001001')
+  })
+
+  it('opens the three question routes as their own tabs', () => {
+    const question = routeToTabDescriptor('/questions/01a21714-c98d-70f7-90ba-1bced11dd072', t)
+    const group = routeToTabDescriptor('/question-groups/01a21714-c98d-7931-a48a-6a1d5cd39901', t)
+    const examSet = routeToTabDescriptor('/exam-sets/01a21714-c98d-7931-a48a-6a1d5cd348bd', t)
+
+    assert.deepEqual(question, {
+      id: 'question:01a21714-c98d-70f7-90ba-1bced11dd072',
+      kind: 'question',
+      path: '/questions/01a21714-c98d-70f7-90ba-1bced11dd072',
+      title: 'workspace.tabs.question · d11dd072',
+    })
+    assert.equal(group.kind, 'questionGroup')
+    assert.equal(group.title, 'workspace.tabs.questionGroup · 5cd39901')
+    assert.equal(examSet.kind, 'examSet')
+    assert.equal(examSet.title, 'workspace.tabs.examSet · 5cd348bd')
+  })
+
+  it('names a question tab after its stem once the question is loaded', () => {
+    assert.equal(questionTitle(makeQuestion('q-1')), 'Stem')
+    assert.equal(
+      questionTitle(
+        makeQuestion('q-2', {
+          question_no: 7,
+          stem_blocks: [{ type: 'markdown', text: '**沸點**是什麼？' }],
+        }),
+      ),
+      '沸點是什麼？',
+    )
+    assert.equal(questionTitle(makeQuestion('q-3', { stem_blocks: [], question_no: 3 })), '#3')
+    assert.equal(
+      questionTitle(makeQuestion('q-4', { stem_blocks: [], question_no: null })),
+      'q-4',
+    )
+    assert.equal(
+      questionTitle(
+        makeQuestion('q-5', { stem_blocks: [{ type: 'markdown', text: '長'.repeat(90) }] }),
+      ).length,
+      73,
+    )
   })
 })
 
