@@ -11,7 +11,7 @@ import {
 import { useCreateSession } from '../api/hooks/useStudySession'
 import { AnchorDrawer } from '../components/AnchorDrawer'
 import { KnowledgeCardView } from '../components/KnowledgeCardView'
-import { Notice } from '../components/Notice'
+import { ErrorNotice, Notice } from '../components/Notice'
 import { saveSessionConfig } from '../study/sessionConfig'
 import { useWorkspace } from '../workspace/workspaceContextValue'
 
@@ -19,7 +19,7 @@ export function CardPage() {
   const { id } = useParams()
   const { t } = useTranslation()
   const { openTab, setTabTitle } = useWorkspace()
-  const { data: card, isLoading, error } = useKnowledgeCard(id)
+  const { data: card, isLoading, error, refetch } = useKnowledgeCard(id)
   const { data: neighbors = [] } = useGraphNeighbors('card', id, 1)
   const createSession = useCreateSession()
 
@@ -69,9 +69,7 @@ export function CardPage() {
   if (error || !card) {
     return (
       <div className="p-6">
-        <Notice tone="bad">
-          {error instanceof Error ? error.message : t('common.errorGeneric')}
-        </Notice>
+        <ErrorNotice error={error} onRetry={() => void refetch()} backTo="/" />
       </div>
     )
   }

@@ -1,5 +1,8 @@
-import { AlertTriangle, CheckCircle2, Info } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, CheckCircle2, FileQuestion, Info } from 'lucide-react'
 import type { ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
+import { Link } from 'react-router'
+import { isNotFoundError } from '../api/client'
 
 const TONES = {
   bad: { box: 'bg-bad-soft text-bad', icon: AlertTriangle },
@@ -36,6 +39,58 @@ export function EmptyState({ children, action }: { children: ReactNode; action?:
     <div className="space-y-3 rounded-xl bg-canvas px-5 py-6 text-sm text-ink-muted">
       <p className="max-w-[60ch]">{children}</p>
       {action}
+    </div>
+  )
+}
+
+/**
+ * Failure state for a single record. A record the server no longer has cannot be
+ * retried, so it says so in the reader's language and offers the way back;
+ * anything else keeps a retry button. The backend message is never shown.
+ */
+export function ErrorNotice({
+  error,
+  onRetry,
+  backTo,
+}: {
+  error: unknown
+  onRetry?: () => void
+  backTo?: string
+}) {
+  const { t } = useTranslation()
+  return (
+    <div className="space-y-3">
+      {isNotFoundError(error) ? (
+        <div className="flex items-start gap-3 rounded-xl bg-canvas px-4 py-3 text-sm">
+          <FileQuestion className="mt-0.5 h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
+          <div className="min-w-0 space-y-1">
+            <p className="font-medium text-ink">{t('common.notFoundTitle')}</p>
+            <p className="max-w-[60ch] text-ink-muted">{t('common.notFoundDesc')}</p>
+          </div>
+        </div>
+      ) : (
+        <Notice
+          tone="bad"
+          action={
+            onRetry && (
+              <button type="button" onClick={onRetry} className="rf-btn rf-btn-quiet">
+                {t('common.retry')}
+              </button>
+            )
+          }
+        >
+          {t('common.errorGeneric')}
+        </Notice>
+      )}
+      {backTo && (
+        <Link
+          to={backTo}
+          className="inline-flex min-h-11 items-center gap-1.5 text-sm font-medium text-accent hover:underline"
+        >
+          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+          <span>{t('common.back')}</span>
+        </Link>
+      )}
     </div>
   )
 }

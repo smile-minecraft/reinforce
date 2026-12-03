@@ -218,7 +218,7 @@ export function StudyHubPage({ defaultMode }: { defaultMode?: SessionMode }) {
           />
 
           <fieldset>
-            <legend className="sr-only">{t('study.modeLabel')}</legend>
+            <legend className="pb-2 text-sm font-semibold text-ink">{t('study.modeLabel')}</legend>
             <div className="divide-y divide-border border-y border-border">
               {MODES.map(({ id, icon: Icon }) => {
                 const active = mode === id
