@@ -315,11 +315,23 @@
     "pinsOverlayOff": "構造遮罩：關",
     "pinsLabelsOn": "標籤：開",
     "pinsLabelsOff": "標籤：關",
+    "pinsOn": "圖釘：顯示",
+    "pinsOff": "已隱藏圖釘",
     "pinSelected": "圖釘 #{{no}}",
     "pinHint": "記憶提示",
     "pinDetail": "詳細說明",
     "pinLinkedCard": "關聯知識卡",
     "pinTapPrompt": "點擊任一編號圖釘查看名詞與說明。"
+  },
+  "imageViewer": {
+    "open": "放大檢視",
+    "openNamed": "放大檢視：{{name}}",
+    "title": "圖片放大檢視",
+    "zoomIn": "放大",
+    "zoomOut": "縮小",
+    "zoomReset": "重設縮放",
+    "zoomLevel": "{{percent}}%",
+    "hint": "雙指縮放或滾輪縮放，拖曳可移動圖片。按 Esc 關閉放大檢視。"
   },
   "anchor": {
     "title": "原檔檢視",

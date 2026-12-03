@@ -315,11 +315,23 @@
     "pinsOverlayOff": "Overlay off",
     "pinsLabelsOn": "Labels on",
     "pinsLabelsOff": "Labels off",
+    "pinsOn": "Pins on",
+    "pinsOff": "Pins hidden",
     "pinSelected": "Pin #{{no}}",
     "pinHint": "Hint",
     "pinDetail": "Detail",
     "pinLinkedCard": "Linked card",
     "pinTapPrompt": "Tap a numbered pin to inspect its term and notes."
+  },
+  "imageViewer": {
+    "open": "Expand image",
+    "openNamed": "Expand image: {{name}}",
+    "title": "Image viewer",
+    "zoomIn": "Zoom in",
+    "zoomOut": "Zoom out",
+    "zoomReset": "Reset zoom",
+    "zoomLevel": "{{percent}}%",
+    "hint": "Pinch or scroll to zoom, drag to move the picture. Esc closes the viewer."
   },
   "anchor": {
     "title": "Source viewer",
