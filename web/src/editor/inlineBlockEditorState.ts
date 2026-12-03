@@ -31,6 +31,15 @@ export function selectBlock(state: InlineEditorState, index: number): InlineEdit
   return { ...state, activeIndex: index, activeItemIndex: null }
 }
 
+/**
+ * In-place editing always needs a concrete active leaf: without one every text
+ * edit would be a no-op, so opening a block starts on its first leaf.
+ */
+export function activated(state: InlineEditorState): InlineEditorState {
+  if (state.activeIndex !== null) return state
+  return selectBlock(state, 0)
+}
+
 export function deactivateBlock(state: InlineEditorState): InlineEditorState {
   return { ...state, activeIndex: null, activeItemIndex: null }
 }

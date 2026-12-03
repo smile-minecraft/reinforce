@@ -59,14 +59,14 @@ function SectionEditor({
           />
         </div>
         <EditIconButton
-          label={t('editor.inline.moveUp')}
+          label={t('editor.inline.sectionMoveUp')}
           onClick={() => onChange(moveSection(note, path, -1))}
           disabled={path[path.length - 1] === 0}
         >
           ↑
         </EditIconButton>
         <EditIconButton
-          label={t('editor.inline.moveDown')}
+          label={t('editor.inline.sectionMoveDown')}
           onClick={() => onChange(moveSection(note, path, 1))}
         >
           ↓
@@ -92,6 +92,7 @@ function SectionEditor({
           onDelete={() => onChange(setSectionIntro(note, path, ''))}
           canMoveUp={false}
           canMoveDown={false}
+          showArrange={false}
         />
       </div>
 

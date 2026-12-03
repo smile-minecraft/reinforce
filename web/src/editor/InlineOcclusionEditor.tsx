@@ -148,7 +148,7 @@ export function InlineOcclusionEditor({
             </button>
             <button
               type="button"
-              aria-label={`${t('editor.inline.maskW')} ${mask.group_id}`}
+              aria-label={t('editor.inline.maskResize', { group: mask.group_id })}
               onPointerDown={(event) => handleDown(event, index, 'resize')}
               onPointerMove={handleMove}
               onPointerUp={handleUp}

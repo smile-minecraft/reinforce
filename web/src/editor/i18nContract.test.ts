@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 
 function load(locale: string): Record<string, unknown> {
@@ -109,6 +109,13 @@ const EDITOR_KEYS = [
   'editor.inline.maskY',
   'editor.inline.maskW',
   'editor.inline.maskH',
+  'editor.inline.maskResize',
+  'editor.inline.blockEdit',
+  'editor.inline.blockDone',
+  'editor.inline.partEdit',
+  'editor.inline.emptyBlock',
+  'editor.inline.sectionMoveUp',
+  'editor.inline.sectionMoveDown',
   'editor.inline.sectionHeading',
   'editor.inline.sectionIntro',
   'editor.inline.sectionAdd',
@@ -136,6 +143,19 @@ const EDITOR_KEYS = [
   'triage.answerSourceKind',
 ]
 
+function sourceFiles(dir: URL): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const child = new URL(`${entry.name}${entry.isDirectory() ? '/' : ''}`, dir)
+    if (entry.isDirectory()) return sourceFiles(child)
+    return /\.tsx?$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name) ? [child.pathname] : []
+  })
+}
+
+/** Literal `t('key')` calls; template keys are dynamic and stay out of the contract. */
+function literalTranslationKeys(source: string): string[] {
+  return [...source.matchAll(/\bt\(\s*'([a-zA-Z0-9_.]+)'/g)].map((match) => match[1])
+}
+
 describe('workbench translations', () => {
   const en = flatten(load('en'))
   const zhTW = flatten(load('zh-TW'))
@@ -153,5 +173,22 @@ describe('workbench translations', () => {
     for (const key of EDITOR_KEYS) {
       assert.deepEqual(placeholders(zhTW[key]), placeholders(en[key]), key)
     }
+  })
+
+  it('keeps every literal t() key in both locales', () => {
+    const missing: string[] = []
+    for (const file of sourceFiles(new URL('../', import.meta.url))) {
+      for (const key of literalTranslationKeys(readFileSync(file, 'utf8'))) {
+        const present = (messages: Record<string, string>) =>
+          Boolean(
+            messages[key]?.trim() ??
+              messages[`${key}_other`]?.trim() ??
+              messages[`${key}_one`]?.trim(),
+          )
+        if (!present(en)) missing.push(`en: ${key} (${file})`)
+        if (!present(zhTW)) missing.push(`zh-TW: ${key} (${file})`)
+      }
+    }
+    assert.deepEqual(missing, [])
   })
 })

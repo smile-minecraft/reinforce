@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { parseEditableBlocks, serializeEditableBlocks } from './markdownBlocks.ts'
 import {
+  activated,
   addListItem,
   deactivateBlock,
   editBlockText,
@@ -80,6 +81,17 @@ describe('inline block editor: load -> state -> save', () => {
     )
     state = deactivateBlock(state)
     assert.equal(state.activeIndex, null)
+  })
+
+  it('activates the first leaf so the first keystroke is never dropped', () => {
+    const loaded = stateFromMarkdown('# Title\n\nBody.\n')
+    assert.equal(loaded.activeIndex, null)
+    const ready = activated(loaded)
+    assert.equal(ready.activeIndex, 0)
+    // Without an active leaf every text edit would silently no-op.
+    assert.equal(editBlockText(loaded, 'dropped'), loaded)
+    assert.equal(markdownFromState(editBlockText(ready, 'Typed')), '# Typed\n\nBody.\n')
+    assert.deepEqual(activated(ready), ready)
   })
 
   it('edits a heading while keeping its level and inline syntax', () => {

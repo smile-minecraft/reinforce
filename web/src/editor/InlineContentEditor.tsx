@@ -144,6 +144,7 @@ export function InlineContentEditor({
           <InlineMarkdownEditor
             text={block.text}
             label={label ?? t('editor.fields.text')}
+            blockLabel={t('editor.inline.blockEdit', { index: index + 1 })}
             active
             onActivate={() => setActiveIndex(index)}
             onDeactivate={done}
@@ -182,7 +183,11 @@ export function InlineContentEditor({
               {block.type !== 'markdown' && blockControls(index)}
             </>
           ) : (
-            <BlockShell active={false} onActivate={() => setActiveIndex(index)} label={t('editor.inline.editButton')}>
+            <BlockShell
+              active={false}
+              onActivate={() => setActiveIndex(index)}
+              label={t('editor.inline.blockEdit', { index: index + 1 })}
+            >
               <BlockRenderer block={block} />
             </BlockShell>
           )}

@@ -145,7 +145,14 @@
       "diagram": "Diagram",
       "image": "Image",
       "pins": "Pins",
-      "occlusion": "Masks"
+      "occlusion": "Masks",
+      "blockEdit": "Edit block {{index}}",
+      "blockDone": "Done with this block",
+      "maskResize": "Resize mask {{group}}",
+      "sectionMoveUp": "Move section up",
+      "sectionMoveDown": "Move section down",
+      "partEdit": "Edit part {{index}} of this block",
+      "emptyBlock": "Start typing…"
     }
   },
   "workspace": {
@@ -289,7 +296,8 @@
     "notFoundTitle": "This item does not exist",
     "notFoundDesc": "It may have been removed, or the link may be out of date.",
     "listSeparator": ", ",
-    "clearSearch": "Clear search"
+    "clearSearch": "Clear search",
+    "saving": "Saving…"
   },
   "auth": {
     "titleSignIn": "Sign in to Reinforce",

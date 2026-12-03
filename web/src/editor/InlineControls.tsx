@@ -3,7 +3,6 @@ import {
   useRef,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
-  type RefObject,
 } from 'react'
 
 /** Textarea that keeps the reading typography and grows with its content. */
@@ -14,7 +13,6 @@ export function AutoGrowTextarea({
   label,
   placeholder,
   className = '',
-  textareaRef,
 }: {
   value: string
   onChange: (value: string) => void
@@ -22,10 +20,8 @@ export function AutoGrowTextarea({
   label: string
   placeholder?: string
   className?: string
-  textareaRef?: RefObject<HTMLTextAreaElement | null>
 }) {
-  const localRef = useRef<HTMLTextAreaElement | null>(null)
-  const ref = textareaRef ?? localRef
+  const ref = useRef<HTMLTextAreaElement | null>(null)
 
   useLayoutEffect(() => {
     const element = ref.current

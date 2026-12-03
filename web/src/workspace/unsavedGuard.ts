@@ -75,12 +75,10 @@ export function canLeaveCurrentPage(): boolean {
 let nextGuardId = 0
 
 export function useUnsavedGuard(active: boolean, dirty: boolean): void {
-  const [dirtyBox] = useState({ current: dirty })
-  dirtyBox.current = dirty
   const [id] = useState(() => `inline-edit-${++nextGuardId}`)
 
   useEffect(() => {
     if (!active) return
-    return registerUnsavedGuard(id, () => dirtyBox.current)
-  }, [active, id, dirtyBox])
+    return registerUnsavedGuard(id, () => dirty)
+  }, [active, dirty, id])
 }

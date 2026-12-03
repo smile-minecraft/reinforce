@@ -4,16 +4,18 @@ import type { EditableMarkdownBlock } from './markdownBlocks.ts'
 import { MarkdownBlock } from '../blocks/MarkdownBlock.tsx'
 import { AutoGrowTextarea, BlockShell, EditIconButton, FloatingToolbar } from './InlineControls.tsx'
 import {
+  activated,
   addListItem,
   addListItemAt,
   convertActive,
   editBlockText,
   insertMarkdownLink,
-  isComposingKey,
   markdownFromState,
   removeListItem,
   replaceBlock,
   runBlockAction,
+  selectBlock,
+  shouldCreateBlockOnEnter,
   stateFromMarkdown,
   wrapInlineSelection,
   type InlineEditorState,
@@ -51,6 +53,8 @@ export function InlineMarkdownEditor({
   canMoveUp,
   canMoveDown,
   label,
+  blockLabel,
+  showArrange = true,
 }: {
   text: string
   active: boolean
@@ -62,20 +66,32 @@ export function InlineMarkdownEditor({
   canMoveUp: boolean
   canMoveDown: boolean
   label: string
+  /** Accessible name of the read-only shell that opens this editor. */
+  blockLabel?: string
+  /** Sections and intros have no sibling order of their own. */
+  showArrange?: boolean
 }) {
   const { t } = useTranslation()
-  const [state, setState] = useState<InlineEditorState>(() =>
-    text ? stateFromMarkdown(text) : emptyState(),
-  )
+  const [state, setState] = useState<InlineEditorState>(() => {
+    const initial = text ? stateFromMarkdown(text) : emptyState()
+    // Editing always starts on a concrete leaf, so the first keystroke lands.
+    return active ? activated(initial) : initial
+  })
   const [syncedValue, setSyncedValue] = useState(text)
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null)
-  const inputRef = useRef<HTMLInputElement | null>(null)
+  const [syncedActive, setSyncedActive] = useState(active)
+  const containerRef = useRef<HTMLDivElement | null>(null)
 
   if (syncedValue !== text) {
     setSyncedValue(text)
     if (markdownFromState(state) !== text) {
       setState(text ? { ...stateFromMarkdown(text), activeIndex: 0 } : emptyState())
     }
+  }
+
+  // Same adjustment as above for the read -> edit transition of a mounted leaf.
+  if (syncedActive !== active) {
+    setSyncedActive(active)
+    if (active && state.activeIndex === null) setState(activated(state))
   }
 
   function commit(next: InlineEditorState) {
@@ -88,10 +104,23 @@ export function InlineMarkdownEditor({
   const activeIndex = state.activeIndex ?? 0
   const current = state.blocks[activeIndex]
 
+  /** The active leaf is the only one holding a field, so the first field wins. */
+  function activeField(): HTMLTextAreaElement | HTMLInputElement | null {
+    const container = containerRef.current
+    if (!container) return null
+    const focused = document.activeElement
+    if (
+      (focused instanceof HTMLTextAreaElement || focused instanceof HTMLInputElement) &&
+      container.contains(focused)
+    ) {
+      return focused
+    }
+    return container.querySelector('textarea, input')
+  }
+
   useEffect(() => {
     if (!active) return
-    const field = textareaRef.current ?? inputRef.current
-    field?.focus()
+    activeField()?.focus()
   }, [active, state.activeIndex, state.activeItemIndex])
 
   function commitField(
@@ -116,7 +145,7 @@ export function InlineMarkdownEditor({
   }
 
   function applyFormat(format: InlineFormat) {
-    const field = textareaRef.current ?? inputRef.current
+    const field = activeField()
     if (!field) return
     const value = field.value
     const from = field.selectionStart ?? value.length
@@ -138,7 +167,8 @@ export function InlineMarkdownEditor({
     event: ReactKeyboardEvent<HTMLTextAreaElement | HTMLInputElement>,
     options: { itemIndex?: number; field?: 'title' | 'body' } = {},
   ) {
-    if (isComposingKey(event.nativeEvent)) return
+    // While an IME composes, Enter commits the candidate instead of a block.
+    if (!shouldCreateBlockOnEnter(event.nativeEvent)) return
     const key = event.key.toLowerCase()
     if ((event.ctrlKey || event.metaKey) && (key === 'b' || key === 'i' || key === 'k')) {
       event.preventDefault()
@@ -164,7 +194,7 @@ export function InlineMarkdownEditor({
 
   if (!active) {
     return (
-      <BlockShell active={false} onActivate={onActivate} label={label}>
+      <BlockShell active={false} onActivate={onActivate} label={blockLabel ?? label}>
         {text.trim() ? (
           <MarkdownBlock text={text} />
         ) : (
@@ -225,23 +255,29 @@ export function InlineMarkdownEditor({
       <EditIconButton label={t('editor.inline.link')} onClick={() => applyFormat('link')}>
         <span className="underline">K</span>
       </EditIconButton>
-      <EditIconButton
-        label={t('editor.inline.moveUp')}
-        onClick={() => onMove(-1)}
-        disabled={!canMoveUp}
-      >
-        ↑
-      </EditIconButton>
-      <EditIconButton
-        label={t('editor.inline.moveDown')}
-        onClick={() => onMove(1)}
-        disabled={!canMoveDown}
-      >
-        ↓
-      </EditIconButton>
-      <EditIconButton label={t('editor.inline.delete')} onClick={onDelete} danger>
-        ×
-      </EditIconButton>
+      {showArrange && (
+        <EditIconButton
+          label={t('editor.inline.moveUp')}
+          onClick={() => onMove(-1)}
+          disabled={!canMoveUp}
+        >
+          ↑
+        </EditIconButton>
+      )}
+      {showArrange && (
+        <EditIconButton
+          label={t('editor.inline.moveDown')}
+          onClick={() => onMove(1)}
+          disabled={!canMoveDown}
+        >
+          ↓
+        </EditIconButton>
+      )}
+      {showArrange && (
+        <EditIconButton label={t('editor.inline.delete')} onClick={onDelete} danger>
+          ×
+        </EditIconButton>
+      )}
       <button
         type="button"
         onClick={() => commit(runBlockAction(state, { type: 'add', target: 'paragraph' }))}
@@ -254,8 +290,22 @@ export function InlineMarkdownEditor({
 
   function renderLeaf(block: EditableMarkdownBlock, index: number) {
     if (state.activeIndex !== null && index !== state.activeIndex) {
+      // A Markdown block holds several leaves; the inactive ones stay readable
+      // and switch the active leaf instead of showing raw Markdown.
       return (
-        <div key={`read-${index}`} className="rounded-lg px-2 py-1" aria-hidden="true">
+        <div
+          key={`read-${index}`}
+          role="button"
+          tabIndex={0}
+          aria-label={t('editor.inline.partEdit', { index: index + 1 })}
+          onClick={() => setState(selectBlock(state, index))}
+          onKeyDown={(event) => {
+            if (event.key !== 'Enter' && event.key !== ' ') return
+            event.preventDefault()
+            setState(selectBlock(state, index))
+          }}
+          className="cursor-text rounded-lg px-2 py-1 hover:border-border"
+        >
           <MarkdownBlock text={markdownFromState({ ...state, blocks: [block], activeIndex: null })} />
         </div>
       )
@@ -267,8 +317,8 @@ export function InlineMarkdownEditor({
         return (
           <div key={`edit-${index}`} className="px-2 py-1">
             <AutoGrowTextarea
-              textareaRef={textareaRef}
               label={`${label} ${index + 1}`}
+              placeholder={t('editor.inline.emptyBlock')}
               value={block.text}
               onChange={(value) => commit(editBlockText(state, value))}
               onKeyDown={handleKeyDown}
@@ -280,8 +330,8 @@ export function InlineMarkdownEditor({
         return (
           <blockquote key={`edit-${index}`} className="rounded-lg bg-subtle px-3 py-2">
             <AutoGrowTextarea
-              textareaRef={textareaRef}
               label={`${label} ${index + 1}`}
+              placeholder={t('editor.inline.emptyBlock')}
               value={block.text}
               onChange={(value) => commit(editBlockText(state, value))}
               onKeyDown={handleKeyDown}
@@ -293,7 +343,6 @@ export function InlineMarkdownEditor({
         return (
           <div key={`edit-${index}`} className="rounded-lg border border-border bg-subtle p-3">
             <AutoGrowTextarea
-              textareaRef={textareaRef}
               label={t('editor.fields.code')}
               value={block.code}
               onChange={(value) => commit(editBlockText(state, value))}
@@ -307,7 +356,6 @@ export function InlineMarkdownEditor({
           <details key={`edit-${index}`} open className="rf-callout rounded-lg border border-border bg-subtle">
             <summary className="flex min-h-11 items-center gap-2 px-3 py-2 font-semibold">
               <AutoGrowTextarea
-                textareaRef={textareaRef}
                 label={t('editor.fields.title')}
                 value={block.title}
                 onChange={(value) => commit(editBlockText(state, value))}
@@ -316,7 +364,6 @@ export function InlineMarkdownEditor({
             </summary>
             <div className="px-3 pb-3">
               <AutoGrowTextarea
-                textareaRef={textareaRef}
                 label={t('editor.fields.body')}
                 value={block.body}
                 onChange={(value) => commitField(value, { field: 'body' })}
@@ -337,8 +384,7 @@ export function InlineMarkdownEditor({
                 </span>
                 <div className="min-w-0 flex-1">
                   <AutoGrowTextarea
-                    textareaRef={textareaRef}
-                    label={`${t('editor.fields.items')} ${itemIndex + 1}`}
+                        label={`${t('editor.fields.items')} ${itemIndex + 1}`}
                     value={item}
                     onChange={(value) => commit(editBlockText(state, value, itemIndex))}
                     onKeyDown={(event) => handleKeyDown(event, { itemIndex })}
@@ -375,7 +421,6 @@ export function InlineMarkdownEditor({
                   {block.headers.map((header, col) => (
                     <th key={`h-${col}`}>
                       <input
-                        ref={inputRef}
                         aria-label={`${t('editor.fields.headers')} ${col + 1}`}
                         value={header}
                         onChange={(event) => {
@@ -396,8 +441,7 @@ export function InlineMarkdownEditor({
                     {Array.from({ length: columns }, (_, col) => (
                       <td key={`c-${rowIndex}-${col}`}>
                         <input
-                          ref={inputRef}
-                          aria-label={`${t('editor.fields.rows')} ${rowIndex + 1}, ${col + 1}`}
+                            aria-label={`${t('editor.fields.rows')} ${rowIndex + 1}, ${col + 1}`}
                           value={row[col] ?? ''}
                           onChange={(event) => {
                             const rows = block.rows.map((cells, r) =>
@@ -448,7 +492,7 @@ export function InlineMarkdownEditor({
   }
 
   return (
-    <div className="rf-prose max-w-none">
+    <div ref={containerRef} className="rf-prose max-w-none">
       {toolbar}
       {blocks.map((block, index) => renderLeaf(block, index))}
       <button
@@ -456,7 +500,7 @@ export function InlineMarkdownEditor({
         onClick={onDeactivate}
         className="rf-inline-icon-btn mt-2 min-h-11 rounded-lg border border-accent bg-accent-soft px-3 text-xs font-medium text-accent"
       >
-        {t('editor.inline.done')}
+        {t('editor.inline.blockDone')}
       </button>
     </div>
   )

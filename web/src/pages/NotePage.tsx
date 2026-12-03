@@ -485,47 +485,47 @@ function NotePageContent({ id }: { id: string | undefined }) {
               }}
             />
           ) : (
-          chapters.map((chapter) => {
-            const visibleCards = chapter.cards.filter(
-              (entry) => showChecked || !checkedKeys.has(entry.key),
-            )
-            const chapterHidden = isChapterCollapsed(
-              chapter.cards.length,
-              visibleCards.length,
-              showChecked,
-            )
+            chapters.map((chapter) => {
+              const visibleCards = chapter.cards.filter(
+                (entry) => showChecked || !checkedKeys.has(entry.key),
+              )
+              const chapterHidden = isChapterCollapsed(
+                chapter.cards.length,
+                visibleCards.length,
+                showChecked,
+              )
 
-            return (
-              <section
-                key={chapter.id}
-                id={chapter.id}
-                className="rf-collapse-item"
-                data-collapsed={chapterHidden}
-                inert={chapterHidden}
-              >
-                <div className="rf-collapse-inner">
-                  <div className={chapter.depth === 0 ? 'pt-12' : 'pt-8'}>
-                    {chapter.depth === 0 ? (
-                      <h2 className="text-xl font-semibold tracking-tight text-ink">
-                        {chapter.heading}
-                      </h2>
-                    ) : (
-                      <h3 className="text-lg font-semibold text-ink">{chapter.heading}</h3>
-                    )}
-                    {chapter.introMarkdown && (
-                      <div className="mt-1.5 max-w-[65ch]">
-                        <MarkdownBlock text={chapter.introMarkdown} />
-                      </div>
+              return (
+                <section
+                  key={chapter.id}
+                  id={chapter.id}
+                  className="rf-collapse-item"
+                  data-collapsed={chapterHidden}
+                  inert={chapterHidden}
+                >
+                  <div className="rf-collapse-inner">
+                    <div className={chapter.depth === 0 ? 'pt-12' : 'pt-8'}>
+                      {chapter.depth === 0 ? (
+                        <h2 className="text-xl font-semibold tracking-tight text-ink">
+                          {chapter.heading}
+                        </h2>
+                      ) : (
+                        <h3 className="text-lg font-semibold text-ink">{chapter.heading}</h3>
+                      )}
+                      {chapter.introMarkdown && (
+                        <div className="mt-1.5 max-w-[65ch]">
+                          <MarkdownBlock text={chapter.introMarkdown} />
+                        </div>
+                      )}
+                    </div>
+
+                    {chapter.cards.map((entry) =>
+                      renderCardView(entry, chapter.depth === 0 ? 3 : 4),
                     )}
                   </div>
-
-                  {chapter.cards.map((entry) =>
-                    renderCardView(entry, chapter.depth === 0 ? 3 : 4),
-                  )}
-                </div>
-              </section>
-            )
-          })
+                </section>
+              )
+            })
           )}
         </div>
       </div>
