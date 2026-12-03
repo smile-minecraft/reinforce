@@ -4,16 +4,13 @@ import type { BatchOperation, Proposal } from '../api/types'
 import {
   applyVisibleEntityPatch,
   buildRevisePatch,
-  entityKindGroup,
   formatAcceptedAnswersInput,
   formatTopicsInput,
   getVisibleOpCounts,
   getVisibleProposalOperations,
-  groupWorkbenchEntries,
   mergeLatestPinCoords,
   parseAcceptedAnswersInput,
   parseTopicsInput,
-  proposalWorkbenchEntries,
 } from './workbenchModel.ts'
 
 function proposalWith(operations: BatchOperation[]): Proposal {
@@ -93,25 +90,6 @@ describe('workbenchModel: visible proposal operations', () => {
       { op: 'knowledge_card', count: 2 },
       { op: 'question_card', count: 1 },
     ])
-  })
-
-  it('groups knowledge and question workbench entries separately', () => {
-    const entries = proposalWorkbenchEntries(
-      proposalWith([{ op: 'anchor', data: { id: 'a1' } }, cardOp, questionOp] as BatchOperation[]),
-    )
-    const groups = groupWorkbenchEntries(entries)
-
-    assert.deepEqual(
-      groups.cards.map((entry) => entry.operationIndex),
-      [1],
-    )
-    assert.deepEqual(
-      groups.questions.map((entry) => entry.operationIndex),
-      [2],
-    )
-    assert.equal(entries[0].hiddenAnchorCount, 1)
-    assert.equal(entityKindGroup('note'), 'cards')
-    assert.equal(entityKindGroup('question_group'), 'questions')
   })
 
   it('keeps anchor_ids when applying a visible entity patch', () => {

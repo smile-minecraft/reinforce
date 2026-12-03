@@ -152,7 +152,8 @@
       "sectionMoveUp": "Move section up",
       "sectionMoveDown": "Move section down",
       "partEdit": "Edit part {{index}} of this block",
-      "emptyBlock": "Start typing…"
+      "emptyBlock": "Start typing…",
+      "noChanges": "Nothing to save yet"
     },
     "upload": {
       "title": {
@@ -186,7 +187,7 @@
       "question": "Question",
       "questionGroup": "Question group",
       "examSet": "Exam",
-      "edit": "Edit",
+      "draft": "Draft",
       "study": "Practice",
       "review": "Review",
       "reviewWithTitle": "Review {{title}}",
@@ -231,10 +232,6 @@
       "markDoneShort": "Mark as read"
     },
     "workbench": {
-      "list": "Review list",
-      "cards": "Knowledge cards",
-      "questions": "Questions",
-      "openList": "Show review list",
       "empty": "Nothing to review here."
     },
     "confidence5": {
@@ -624,6 +621,8 @@
   },
   "triage": {
     "title": "Triage Workbench",
+    "openDraft": "Open draft",
+    "operationList": "Contents",
     "subtitle": "Check drafts against their source, then approve or return them.",
     "ownerOnlyTitle": "Owner access required",
     "ownerOnlyDesc": "Only the workspace owner can inspect, edit, and approve staged proposals.",
@@ -694,44 +693,25 @@
       "original_authored": "Original authored",
       "unanswered": "Unanswered"
     },
-    "gradingMode": {
-      "exact": "Exact",
-      "any_accepted": "Any accepted",
-      "voided": "Voided"
-    },
     "answerSourceKind": "Answer source",
     "answerKeys": "Answer",
     "acceptedAnswers": "Accepted alternatives",
-    "answerBasis": "Answer basis",
-    "noAnswerBasis": "No answer basis provided.",
     "optionsHeading": "Options",
     "explanationHeading": "Explanation",
-    "outlineHeading": "Note outline",
     "edgeHeading": "Relation",
     "validationHeading_one": "{{count}} validation issue found",
     "validationHeading_other": "{{count}} validation issues found",
     "validationOpRef": "Op #{{index}}",
-    "serverUpdateRequired": "This feature requires a newer server version.",
-    "editText": "Edit text",
-    "saveChanges": "Save changes",
-    "saving": "Saving…",
-    "saved": "Saved",
-    "discardChanges": "Cancel",
     "fieldTitle": "Title",
     "fieldSubject": "Subject",
     "fieldTopics": "Topics (comma-separated)",
     "fieldMarkdown": "Markdown block #{{index}}",
-    "fieldStemMarkdown": "Stem block #{{index}}",
-    "fieldExplanationMarkdown": "Explanation block #{{index}}",
     "fieldOptionContent": "Option {{key}} content",
     "fieldOptionExplanation": "Option {{key}} explanation",
     "fieldAnswerBasis": "Answer basis",
-    "fieldSectionHeading": "Section heading",
-    "fieldSectionIntro": "Section intro",
     "fieldPinTerm": "Pin #{{no}} primary term",
     "fieldPinSecondary": "Secondary term",
     "fieldPinDetail": "Detail",
-    "fieldPinHint": "Hint",
     "pins": {
       "calibrateHint": "Drag numbered pin tips or label pills to calibrate coordinates. Saves on release.",
       "saving": "Saving pin coordinates…",
@@ -1081,5 +1061,12 @@
         "custom": "Custom"
       }
     }
+  },
+  "drafts": {
+    "badge": "Draft",
+    "tabTitle": "Draft",
+    "reviewHint": "Content edits happen here. Approving or rejecting happens on the triage page.",
+    "backToReview": "Back to triage",
+    "empty": "This proposal has no readable content."
   }
 }

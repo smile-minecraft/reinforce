@@ -4,19 +4,22 @@ import { useUnsavedGuard } from '../workspace/unsavedGuard.ts'
 import { AutoGrowTextarea } from './InlineControls.tsx'
 import { InlineContentEditor } from './InlineContentEditor.tsx'
 import { InlineRevisionBar } from './InlineRevision.tsx'
-import { useInlineRevision } from './inlineRevisionState.ts'
+import { useInlineRevision, type InlineSaveAdapter } from './inlineRevisionState.ts'
 import { setQuestionGroupTitle, setSharedStemBlocks } from './questionEntityModel.ts'
 
 /** Edits a question group's title and the stem its questions share. */
 export function InlineQuestionGroupEditor({
   group,
   onDone,
+  saveAdapter,
 }: {
   group: QuestionGroup
   onDone: () => void
+  /** Writes into a proposal draft instead of the group itself. */
+  saveAdapter?: InlineSaveAdapter<QuestionGroup>
 }) {
   const { t } = useTranslation()
-  const revision = useInlineRevision(group, 'question_group')
+  const revision = useInlineRevision(group, 'question_group', saveAdapter)
   useUnsavedGuard(true, revision.dirty)
   const draft = revision.draft
 
@@ -47,6 +50,7 @@ export function InlineQuestionGroupEditor({
 
       <InlineRevisionBar
         dirty={revision.dirty}
+        canPublish={revision.canPublish}
         publishNow={revision.publishNow}
         setPublishNow={revision.setPublishNow}
         saving={revision.saving}

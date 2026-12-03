@@ -1,8 +1,8 @@
 import { Check, FileSearch } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import type { ReactNode } from 'react'
+import { Fragment, type ReactNode } from 'react'
 import { useCardQuestions } from '../api/hooks/useKnowledgeCards'
-import type { KnowledgeCard } from '../api/types'
+import type { ContentBlock, KnowledgeCard } from '../api/types'
 import { BlockRenderer } from '../blocks/BlockRenderer'
 import { useWorkspace } from '../workspace/workspaceContextValue'
 
@@ -18,6 +18,7 @@ export function KnowledgeCardView({
   size = 'normal',
   titleEditor,
   blocksEditor,
+  renderBlock,
 }: {
   card: KnowledgeCard
   onOpenAnchor?: (anchorId: string) => void
@@ -33,6 +34,8 @@ export function KnowledgeCardView({
   titleEditor?: ReactNode
   /** Replaces the read-only block list in inline editing mode. */
   blocksEditor?: ReactNode
+  /** Renders one block in read mode; proposal drafts keep pins adjustable. */
+  renderBlock?: (block: ContentBlock, index: number) => ReactNode
 }) {
   const { t } = useTranslation()
   const { openTab } = useWorkspace()
@@ -84,7 +87,9 @@ export function KnowledgeCardView({
       <div className="mt-4 space-y-4">
         {blocksEditor ??
           card.blocks.map((block, idx) => (
-            <BlockRenderer key={`${card.id}-block-${idx}`} block={block} />
+            <Fragment key={`${card.id}-block-${idx}`}>
+              {renderBlock ? renderBlock(block, idx) : <BlockRenderer block={block} />}
+            </Fragment>
           ))}
       </div>
 

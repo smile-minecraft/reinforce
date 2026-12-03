@@ -3,7 +3,7 @@ import type { QuestionCard } from '../api/types.ts'
 import { useUnsavedGuard } from '../workspace/unsavedGuard.ts'
 import { InlineContentEditor } from './InlineContentEditor.tsx'
 import { InlineRevisionBar } from './InlineRevision.tsx'
-import { useInlineRevision } from './inlineRevisionState.ts'
+import { useInlineRevision, type InlineSaveAdapter } from './inlineRevisionState.ts'
 import {
   formatAnswerList,
   setAnswerList,
@@ -23,12 +23,15 @@ const FIELD_CLASS =
 export function InlineQuestionEditor({
   question,
   onDone,
+  saveAdapter,
 }: {
   question: QuestionCard
   onDone: () => void
+  /** Writes into a proposal draft instead of the question itself. */
+  saveAdapter?: InlineSaveAdapter<QuestionCard>
 }) {
   const { t } = useTranslation()
-  const revision = useInlineRevision(question, 'question_card')
+  const revision = useInlineRevision(question, 'question_card', saveAdapter)
   useUnsavedGuard(true, revision.dirty)
   const draft = revision.draft
   const answer = draft.answer ?? []
@@ -143,6 +146,7 @@ export function InlineQuestionEditor({
 
       <InlineRevisionBar
         dirty={revision.dirty}
+        canPublish={revision.canPublish}
         publishNow={revision.publishNow}
         setPublishNow={revision.setPublishNow}
         saving={revision.saving}

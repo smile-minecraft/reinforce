@@ -18,7 +18,6 @@ export type WorkspaceTabKind =
   | 'question'
   | 'questionGroup'
   | 'examSet'
-  | 'edit'
   | 'study'
   | 'session'
   | 'analytics'
@@ -28,21 +27,6 @@ export type WorkspaceTabKind =
   | 'access'
   | 'settings'
   | 'login'
-
-/** Entity kinds that can be revised through /edit/:kind/:id. */
-const EDITABLE_ENTITY_KINDS = [
-  'knowledge_card',
-  'question_card',
-  'note',
-  'exam_set',
-  'question_group',
-] as const
-
-type EditableEntityKind = (typeof EDITABLE_ENTITY_KINDS)[number]
-
-function isEditableEntityKind(value: string): value is EditableEntityKind {
-  return (EDITABLE_ENTITY_KINDS as readonly string[]).includes(value)
-}
 
 /** Separator used when a short identity hint is appended to a tab or page title. */
 const TITLE_JOINER = ' · '
@@ -102,8 +86,6 @@ export function localizedBuiltinTitle(
   switch (tabId) {
     case 'home':
       return t('workspace.tabs.home')
-    case 'edit':
-      return t('workspace.tabs.edit')
     case 'study':
       return t('workspace.tabs.study')
     case 'analytics':
@@ -208,18 +190,14 @@ export function routeToTabDescriptor(
       title: entityTabTitle(t('workspace.tabs.triage'), id),
     }
   }
-  if (pathname === '/edit' || pathname.startsWith('/edit/')) {
-    const [, , rawKind = '', rawId = ''] = pathname.split('/')
-    const entityKind = decodeURIComponent(rawKind)
-    const id = decodeURIComponent(rawId)
-    const label = isEditableEntityKind(entityKind)
-      ? t(`triage.ops.${entityKind}`)
-      : t('workspace.tabs.edit')
+  const draftMatch = pathname.match(/^\/drafts\/([^/]+)$/)
+  if (draftMatch) {
+    const id = decodeURIComponent(draftMatch[1])
     return {
-      id: id ? `edit:${entityKind}:${id}` : 'edit',
-      kind: 'edit',
+      id: `draft:${id}`,
+      kind: 'triage',
       path: pathname,
-      title: entityTabTitle(label, id),
+      title: entityTabTitle(t('workspace.tabs.draft'), id),
     }
   }
   if (pathname === '/export') {

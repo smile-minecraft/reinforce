@@ -1,5 +1,5 @@
 import { Pencil } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useParams } from 'react-router'
 import { useExamSet, useQuestionGroups, useQuestionsBySubject } from '../api/hooks/useQuestions'
@@ -8,6 +8,8 @@ import { InlineExamSetEditor } from '../editor/InlineExamSetEditor.tsx'
 import { useWorkspace } from '../workspace/workspaceContextValue'
 import { canLeaveCurrentPage } from '../workspace/unsavedGuard.ts'
 import { QuestionRow } from './QuestionGroupPage'
+import { useEditingMode } from '../workspace/editQuery.ts'
+import { ExamSetInfo } from './readers/ExamSetReading'
 
 export function ExamSetPage() {
   const { id } = useParams()
@@ -20,7 +22,7 @@ function ExamSetPageContent({ id }: { id: string | undefined }) {
   const { data: examSet, isLoading, error, refetch } = useExamSet(id)
   const groupsQuery = useQuestionGroups(examSet?.id)
   const questionsQuery = useQuestionsBySubject(examSet?.subject, Boolean(examSet))
-  const [editing, setEditing] = useState(false)
+  const [editing, setEditing] = useEditingMode()
 
   const groups = useMemo(() => groupsQuery.data ?? [], [groupsQuery.data])
   const questions = useMemo(
@@ -88,30 +90,29 @@ function ExamSetPageContent({ id }: { id: string | undefined }) {
             <h2 className="mb-2 text-base font-semibold text-ink">
               {t('questionPages.examSet.infoHeading')}
             </h2>
-            <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 rounded-xl bg-canvas p-5 text-sm">
-              <dt className="text-ink-muted">{t('editor.examSourceKind')}</dt>
-              <dd className="text-ink">
-                {t(`questionPages.examSet.sourceKinds.${examSet.source_kind}`)}
-              </dd>
-              <dt className="text-ink-muted">{t('editor.examYear')}</dt>
-              <dd className="text-ink tabular-nums">{examSet.exam_year ?? '—'}</dd>
-              <dt className="text-ink-muted">{t('editor.expectedQuestions')}</dt>
-              <dd className="text-ink tabular-nums">{examSet.expected_questions ?? '—'}</dd>
-              <dt className="text-ink-muted">{t('questionPages.examSet.questionsHeading')}</dt>
-              <dd className="text-ink tabular-nums">
-                {t('questionPages.examSet.questionCount', { count: questions.length })}
-              </dd>
-              <dt className="text-ink-muted">{t('questionPages.examSet.groupsHeading')}</dt>
-              <dd className="text-ink tabular-nums">
-                {t('questionPages.examSet.groupCount', { count: groups.length })}
-              </dd>
-              <dt className="text-ink-muted">{t('questionPages.examSet.stateLabel')}</dt>
-              <dd className={examSet.is_complete ? 'text-ok' : 'text-warn'}>
-                {examSet.is_complete
-                  ? t('questionPages.examSet.complete')
-                  : t('questionPages.examSet.incomplete')}
-              </dd>
-            </dl>
+            <ExamSetInfo
+              examSet={examSet}
+              extraRows={
+                <>
+                  <dt className="text-ink-muted">
+                    {t('questionPages.examSet.questionsHeading')}
+                  </dt>
+                  <dd className="text-ink tabular-nums">
+                    {t('questionPages.examSet.questionCount', { count: questions.length })}
+                  </dd>
+                  <dt className="text-ink-muted">{t('questionPages.examSet.groupsHeading')}</dt>
+                  <dd className="text-ink tabular-nums">
+                    {t('questionPages.examSet.groupCount', { count: groups.length })}
+                  </dd>
+                  <dt className="text-ink-muted">{t('questionPages.examSet.stateLabel')}</dt>
+                  <dd className={examSet.is_complete ? 'text-ok' : 'text-warn'}>
+                    {examSet.is_complete
+                      ? t('questionPages.examSet.complete')
+                      : t('questionPages.examSet.incomplete')}
+                  </dd>
+                </>
+              }
+            />
           </section>
         )}
 

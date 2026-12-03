@@ -13,7 +13,6 @@ import {
   ListOrdered,
   PanelLeft,
   PanelRight,
-  Pencil,
   Settings,
   ShieldCheck,
   User,
@@ -42,8 +41,6 @@ function tabIcon(kind: WorkspaceTabKind): ComponentType<{ className?: string }> 
       return ListOrdered
     case 'examSet':
       return ClipboardList
-    case 'edit':
-      return Pencil
     case 'study':
     case 'session':
       return GraduationCap

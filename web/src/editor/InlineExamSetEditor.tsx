@@ -3,7 +3,7 @@ import type { ExamSet, SourceKind } from '../api/types.ts'
 import { useUnsavedGuard } from '../workspace/unsavedGuard.ts'
 import { AutoGrowTextarea, EditTextField } from './InlineControls.tsx'
 import { InlineRevisionBar } from './InlineRevision.tsx'
-import { useInlineRevision } from './inlineRevisionState.ts'
+import { useInlineRevision, type InlineSaveAdapter } from './inlineRevisionState.ts'
 import {
   EXAM_SOURCE_KINDS,
   formatNumberField,
@@ -18,12 +18,15 @@ const FIELD_CLASS =
 export function InlineExamSetEditor({
   examSet,
   onDone,
+  saveAdapter,
 }: {
   examSet: ExamSet
   onDone: () => void
+  /** Writes into a proposal draft instead of the exam itself. */
+  saveAdapter?: InlineSaveAdapter<ExamSet>
 }) {
   const { t } = useTranslation()
-  const revision = useInlineRevision(examSet, 'exam_set')
+  const revision = useInlineRevision(examSet, 'exam_set', saveAdapter)
   useUnsavedGuard(true, revision.dirty)
   const draft = revision.draft
 
@@ -99,6 +102,7 @@ export function InlineExamSetEditor({
 
       <InlineRevisionBar
         dirty={revision.dirty}
+        canPublish={revision.canPublish}
         publishNow={revision.publishNow}
         setPublishNow={revision.setPublishNow}
         saving={revision.saving}

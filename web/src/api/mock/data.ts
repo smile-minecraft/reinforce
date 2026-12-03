@@ -915,6 +915,156 @@ export const MOCK_PROPOSALS: Proposal[] = [
     updated_at: '2026-11-25T12:30:00.000000Z',
     sync_cursor: 91,
   },
+  {
+    id: '01a21714-d100-7000-8000-000000000106',
+    target: { exam_set: '01a21714-d100-7000-8000-000000000206' },
+    payload: {
+      format: 'reinforce_batch_v1',
+      actor: 'agent:batch-compiler',
+      operations: [
+        {
+          op: 'exam_set',
+          temp_ref: '$exam_phase_quiz',
+          id: '01a21714-d100-7000-8000-000000000206',
+          data: {
+            id: '01a21714-d100-7000-8000-000000000206',
+            subject: 'physics',
+            title: '相變與潛熱隨堂測驗（草稿）',
+            source_kind: 'original',
+            exam_year: 2026,
+            source_resource_id: '01a21714-c98c-7bfe-8cf8-a60b84573f56',
+            expected_questions: 6,
+            metadata: {},
+            is_complete: false,
+          },
+        },
+        {
+          op: 'question_group',
+          temp_ref: '$group_melting',
+          id: '01a21714-d100-7000-8000-000000000207',
+          data: {
+            id: '01a21714-d100-7000-8000-000000000207',
+            exam_set_id: '01a21714-d100-7000-8000-000000000206',
+            title: '熔化與汽化的能量比較（草稿）',
+            shared_stem_blocks: [
+              {
+                type: 'markdown',
+                text: '同質量的冰與水在相同加熱功率下升溫，熔化階段與汽化階段的溫度變化不同。請依此情境回答第 1–2 題。',
+              },
+            ],
+          },
+        },
+        {
+          op: 'question_card',
+          temp_ref: '$q_latent_heat',
+          id: '01a21714-d100-7000-8000-000000000208',
+          data: {
+            id: '01a21714-d100-7000-8000-000000000208',
+            exam_set_id: '01a21714-d100-7000-8000-000000000206',
+            question_group_id: '01a21714-d100-7000-8000-000000000207',
+            question_no: 1,
+            subject: 'physics',
+            topics: ['latent heat'],
+            stem_blocks: [
+              {
+                type: 'markdown',
+                text: '定壓下加熱冰塊時，熔化階段溫度維持不變，主要原因是什麼？',
+              },
+            ],
+            explanation_blocks: [
+              {
+                type: 'markdown',
+                text: '熔化期間吸收的熱全部用於破壞晶格，稱為熔化潛熱，因此溫度不變。',
+              },
+            ],
+            anchor_ids: ['01a21714-c98d-7814-a2c2-b8efc8433c2c'],
+            question_type: 'single_choice',
+            grading_mode: 'exact',
+            options: [
+              {
+                key: 'A',
+                content: '吸收的熱全部用於破壞晶格鍵結',
+                explanation: '正確：即熔化潛熱。',
+                linked_card_ids: ['01a21714-c98d-716e-9b53-ead7c8ee810f'],
+              },
+              {
+                key: 'B',
+                content: '系統壓力下降使沸點降低',
+                explanation: '與熔化階段的定溫現象無關。',
+                linked_card_ids: [],
+              },
+            ],
+            answer: ['A'],
+            accepted_answers: [],
+            answer_source_kind: 'inferred',
+            answer_basis: '依潛熱定義與題組情境推得，熔化階段溫度不變。',
+            duplicate_question_id: null,
+            status: 'staging',
+            verification: 'unchecked',
+            unsure_count: 1,
+            metadata: {},
+            created_at: '2026-12-02T10:10:00.000000Z',
+            updated_at: '2026-12-02T10:10:00.000000Z',
+          },
+        },
+        {
+          op: 'knowledge_card',
+          temp_ref: '$card_latent_heat',
+          id: '01a21714-d100-7000-8000-000000000209',
+          data: {
+            id: '01a21714-d100-7000-8000-000000000209',
+            subject: 'physics',
+            topics: ['latent heat', 'phase change'],
+            title: '潛熱（latent heat）的兩種形式（草稿）',
+            blocks: [
+              {
+                type: 'markdown',
+                text: '熔化潛熱讓固體變液體，汽化潛熱讓液體變氣體；兩者都在定溫下吸收大量能量而不升溫。',
+              },
+            ],
+            anchor_ids: ['01a21714-c98d-7814-a2c2-b8efc8433c2c'],
+            status: 'staging',
+            verification: 'unchecked',
+            unsure_count: 0,
+            metadata: {},
+            created_at: '2026-12-02T10:12:00.000000Z',
+            updated_at: '2026-12-02T10:12:00.000000Z',
+          },
+        },
+        {
+          op: 'note',
+          temp_ref: '$note_latent_heat',
+          id: '01a21714-d100-7000-8000-000000000210',
+          data: {
+            id: '01a21714-d100-7000-8000-000000000210',
+            subject: 'physics',
+            title: '潛熱與相變能量整理（草稿）',
+            outline: [
+              {
+                type: 'section',
+                heading: '熔化與汽化',
+                intro_markdown: '兩段潛熱都發生在定溫階段。',
+                children: [
+                  { type: 'card_ref', card_id: '01a21714-d100-7000-8000-000000000209' },
+                  { type: 'card_ref', card_id: '01a21714-c98d-716e-9b53-ead7c8ee810f' },
+                ],
+              },
+            ],
+            view_settings: {},
+            status: 'staging',
+            created_at: '2026-12-02T10:14:00.000000Z',
+            updated_at: '2026-12-02T10:14:00.000000Z',
+          },
+        },
+      ],
+    },
+    submitted_by: 'agent:batch-compiler',
+    status: 'pending',
+    review_note: null,
+    created_at: '2026-12-02T10:14:00.000000Z',
+    updated_at: '2026-12-02T10:14:00.000000Z',
+    sync_cursor: 106,
+  },
 ]
 
 export const MOCK_INVITES: InviteSummary[] = [

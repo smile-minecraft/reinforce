@@ -150,7 +150,8 @@
       "sectionMoveUp": "上移章節",
       "sectionMoveDown": "下移章節",
       "partEdit": "就地編輯此區塊的第 {{index}} 段",
-      "emptyBlock": "開始輸入…"
+      "emptyBlock": "開始輸入…",
+      "noChanges": "目前沒有需要儲存的變更"
     },
     "upload": {
       "title": {
@@ -184,7 +185,7 @@
       "question": "題目",
       "questionGroup": "題組",
       "examSet": "考卷",
-      "edit": "編輯",
+      "draft": "草稿",
       "study": "練習",
       "review": "複習",
       "reviewWithTitle": "複習 {{title}}",
@@ -227,10 +228,6 @@
       "markDoneShort": "標記已讀"
     },
     "workbench": {
-      "list": "審核清單",
-      "cards": "知識卡",
-      "questions": "考題",
-      "openList": "顯示審核清單",
       "empty": "這裡沒有可審核的項目。"
     },
     "confidence5": {
@@ -606,6 +603,8 @@
   },
   "triage": {
     "title": "審核",
+    "openDraft": "開啟草稿",
+    "operationList": "內容項目",
     "subtitle": "對照原檔檢查待審內容，放行或退回修正。",
     "ownerOnlyTitle": "僅限擁有者存取",
     "ownerOnlyDesc": "只有工作區擁有者可以檢視、微調並審核待審提案。",
@@ -675,43 +674,24 @@
       "original_authored": "原創命題",
       "unanswered": "尚無解答"
     },
-    "gradingMode": {
-      "exact": "標準判分",
-      "any_accepted": "申覆多解",
-      "voided": "送分題"
-    },
     "answerSourceKind": "答案來源",
     "answerKeys": "參考答案",
     "acceptedAnswers": "其他可接受解",
-    "answerBasis": "答案依據",
-    "noAnswerBasis": "尚未填寫答案依據。",
     "optionsHeading": "選項與關聯知識卡",
     "explanationHeading": "詳解",
-    "outlineHeading": "筆記大綱",
     "edgeHeading": "語意關聯邊",
     "validationHeading_other": "驗證發現 {{count}} 項問題",
     "validationOpRef": "操作 #{{index}}",
-    "serverUpdateRequired": "此功能需要更新伺服器版本。",
-    "editText": "微調文字",
-    "saveChanges": "儲存修改",
-    "saving": "儲存中…",
-    "saved": "已儲存",
-    "discardChanges": "取消",
     "fieldTitle": "標題",
     "fieldSubject": "科目",
     "fieldTopics": "主題標籤（以逗號分隔）",
     "fieldMarkdown": "Markdown 區塊 #{{index}}",
-    "fieldStemMarkdown": "題幹文字 #{{index}}",
-    "fieldExplanationMarkdown": "詳解文字 #{{index}}",
     "fieldOptionContent": "選項 {{key}} 內容",
     "fieldOptionExplanation": "選項 {{key}} 解析",
     "fieldAnswerBasis": "答案依據",
-    "fieldSectionHeading": "章節標題",
-    "fieldSectionIntro": "章節導言",
     "fieldPinTerm": "圖釘 #{{no}} 主要名詞",
     "fieldPinSecondary": "次要名詞",
     "fieldPinDetail": "詳細說明",
-    "fieldPinHint": "記憶提示",
     "pins": {
       "calibrateHint": "直接拖拉編號針尖或標籤膠囊校正座標，放開即即時存回草稿。",
       "saving": "正在儲存圖釘座標…",
@@ -1056,5 +1036,12 @@
         "custom": "自訂"
       }
     }
+  },
+  "drafts": {
+    "badge": "草稿",
+    "tabTitle": "草稿",
+    "reviewHint": "內容修改在這裡完成；通過或退回請回審核頁。",
+    "backToReview": "回審核頁處理",
+    "empty": "這份提案沒有可閱讀的內容。"
   }
 }

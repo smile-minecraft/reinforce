@@ -77,21 +77,20 @@ describe('workspace route descriptors', () => {
     assert.equal(localizedBuiltinTitle('access', t), 'nav.access')
   })
 
-  it('describes /edit/:kind/:id as the entity being edited', () => {
+  it('describes /drafts/:id as the proposal draft being read', () => {
     const tab = routeToTabDescriptor(
-      '/edit/knowledge_card/01a21714-d100-7000-8000-000000000201',
+      '/drafts/01a21714-d100-7000-8000-000000000101',
       t,
     )
-    assert.equal(tab.kind, 'edit')
-    assert.equal(tab.id, 'edit:knowledge_card:01a21714-d100-7000-8000-000000000201')
-    assert.equal(tab.title, 'triage.ops.knowledge_card · 00000201')
-    assert.notEqual(tab.title, 'workspace.tabs.home')
+    assert.equal(tab.kind, 'triage')
+    assert.equal(tab.id, 'draft:01a21714-d100-7000-8000-000000000101')
+    assert.equal(tab.title, 'workspace.tabs.draft · 00000101')
   })
 
-  it('keeps /edit with an unknown entity kind readable', () => {
-    const tab = routeToTabDescriptor('/edit/mystery/abc123', t)
-    assert.equal(tab.kind, 'edit')
-    assert.equal(tab.title, 'workspace.tabs.edit · abc123')
+  it('does not keep an /edit tab for the retired editor route', () => {
+    const tab = routeToTabDescriptor('/edit/knowledge_card/01a21714-d100-7000-8000-000000000201', t)
+    assert.equal(tab.id, 'route:/edit/knowledge_card/01a21714-d100-7000-8000-000000000201')
+    assert.equal(tab.kind, 'home')
   })
 
   it('keeps several /triage/:id tabs distinguishable', () => {
