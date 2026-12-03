@@ -1,9 +1,6 @@
 import type {
-  Anchor,
   BatchOperation,
-  OperationKind,
   Proposal,
-  Resource,
   ValidationErrorItem,
   ValidationReport,
 } from '../api/types'
@@ -48,12 +45,10 @@ export function getProposalSummaryTitle(proposal: Proposal): string {
   return `${target.kind} · ${target.id.slice(0, 8)}`
 }
 
-export function getProposalOpCounts(proposal: Proposal): Array<{ op: OperationKind; count: number }> {
-  const counts = new Map<OperationKind, number>()
-  for (const op of getProposalOperations(proposal)) {
-    counts.set(op.op, (counts.get(op.op) ?? 0) + 1)
-  }
-  return Array.from(counts.entries()).map(([op, count]) => ({ op, count }))
+/** The payload an operation write returns, used as the editor's new baseline. */
+export function operationDataAt(proposal: Proposal, index: number): BatchOperation['data'] | null {
+  const operation = getProposalOperations(proposal)[index]
+  return operation ? structuredClone(operation.data) : null
 }
 
 export function proposalHasInteractivePins(proposal: Proposal): boolean {
@@ -81,57 +76,6 @@ export function proposalHasInteractivePins(proposal: Proposal): boolean {
   return false
 }
 
-export function getOperationAnchorIds(op: BatchOperation): string[] {
-  switch (op.op) {
-    case 'knowledge_card':
-      return op.data.anchor_ids ?? []
-    case 'question_card':
-      return op.data.anchor_ids ?? []
-    case 'anchor':
-      return op.data.id ? [op.data.id] : []
-    default:
-      return []
-  }
-}
-
-export interface ProposalAnchorContext {
-  anchorIds: string[]
-  stagedAnchors: Map<string, Anchor>
-  stagedResources: Map<string, Resource>
-}
-
-export function extractProposalAnchors(proposal: Proposal): ProposalAnchorContext {
-  const ops = getProposalOperations(proposal)
-  const stagedAnchors = new Map<string, Anchor>()
-  const stagedResources = new Map<string, Resource>()
-  const seen = new Set<string>()
-  const anchorIds: string[] = []
-
-  const pushAnchor = (id: string | undefined) => {
-    if (!id || seen.has(id)) return
-    seen.add(id)
-    anchorIds.push(id)
-  }
-
-  for (const op of ops) {
-    if (op.op === 'resource' && op.data.id) {
-      stagedResources.set(op.data.id, op.data)
-    }
-    if (op.op === 'anchor' && op.data.id) {
-      stagedAnchors.set(op.data.id, op.data)
-      pushAnchor(op.data.id)
-    }
-  }
-
-  for (const op of ops) {
-    for (const aid of getOperationAnchorIds(op)) {
-      pushAnchor(aid)
-    }
-  }
-
-  return { anchorIds, stagedAnchors, stagedResources }
-}
-
 export function getOperationValidationErrors(
   report: ValidationReport | null,
   opIndex: number,
@@ -143,21 +87,6 @@ export function getOperationValidationErrors(
       err.op_index === opIndex ||
       (tempRef != null && err.temp_ref != null && err.temp_ref === tempRef),
   )
-}
-
-export function getFieldValidationErrors(
-  opErrors: ValidationErrorItem[],
-  fieldNames: string[],
-): ValidationErrorItem[] {
-  return opErrors.filter((err) => {
-    const normalized = err.field_path.replace(/^data\./, '')
-    return fieldNames.some(
-      (name) =>
-        normalized === name ||
-        normalized.startsWith(`${name}.`) ||
-        normalized.startsWith(`${name}[`),
-    )
-  })
 }
 
 export function formatShortTimestamp(iso: string): string {

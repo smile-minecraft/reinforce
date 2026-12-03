@@ -7,7 +7,7 @@ import { ApiError } from '../api/client'
 import { useKnowledgeCardsByIds } from '../api/hooks/useKnowledgeCards'
 import { useNote } from '../api/hooks/useNotes'
 import { useCreateSession } from '../api/hooks/useStudySession'
-import type { KnowledgeCard, OutlineNode } from '../api/types'
+import type { KnowledgeCard } from '../api/types'
 import { MarkdownBlock } from '../blocks/MarkdownBlock'
 import { AnchorDrawer } from '../components/AnchorDrawer'
 import { CheckMark, KnowledgeCardView } from '../components/KnowledgeCardView'
@@ -17,6 +17,8 @@ import { saveSessionConfig } from '../study/sessionConfig'
 import { RightSidebarSlot } from '../workspace/WorkspaceContext'
 import { useWorkspace } from '../workspace/workspaceContextValue'
 import { canLeaveCurrentPage } from '../workspace/unsavedGuard.ts'
+import { flattenOutlineIntoChapters, type OutlineCardEntry } from './readers/noteOutline'
+import { useEditingMode } from '../workspace/editQuery.ts'
 
 const CHECKED_STORAGE_PREFIX = 'reinforce:noteChecked:v1:'
 
@@ -44,93 +46,6 @@ function saveCheckedSet(noteId: string | undefined, checked: Set<string>) {
   }
 }
 
-interface OutlineCardEntry {
-  key: string
-  cardId: string
-  sectionId: string
-  sectionHeading: string
-}
-
-interface ChapterGroup {
-  id: string
-  heading: string
-  introMarkdown: string | null
-  depth: number
-  cards: OutlineCardEntry[]
-}
-
-function flattenOutlineIntoChapters(
-  nodes: OutlineNode[],
-  fallbackHeading: string,
-): { chapters: ChapterGroup[]; allCardIds: string[] } {
-  const chapters: ChapterGroup[] = []
-  const allCardIds: string[] = []
-  let orphanCards: OutlineCardEntry[] = []
-
-  function flushOrphans() {
-    if (orphanCards.length > 0) {
-      chapters.push({
-        id: `sec-root-${chapters.length}`,
-        heading: fallbackHeading,
-        introMarkdown: null,
-        depth: 0,
-        cards: orphanCards,
-      })
-      orphanCards = []
-    }
-  }
-
-  function walk(list: OutlineNode[], prefix: string, depth: number) {
-    list.forEach((node, idx) => {
-      if (node.type === 'section') {
-        flushOrphans()
-        const sectionId = `${prefix}-${idx}`
-        const directCards: OutlineCardEntry[] = []
-        const nestedSections: OutlineNode[] = []
-
-        node.children.forEach((child, cIdx) => {
-          if (child.type === 'card_ref') {
-            allCardIds.push(child.card_id)
-            directCards.push({
-              key: `${sectionId}-card-${cIdx}-${child.card_id}`,
-              cardId: child.card_id,
-              sectionId,
-              sectionHeading: node.heading,
-            })
-          } else {
-            nestedSections.push(child)
-          }
-        })
-
-        chapters.push({
-          id: sectionId,
-          heading: node.heading,
-          introMarkdown: node.intro_markdown,
-          depth,
-          cards: directCards,
-        })
-
-        if (nestedSections.length > 0) {
-          walk(nestedSections, sectionId, depth + 1)
-        }
-      } else {
-        allCardIds.push(node.card_id)
-        orphanCards.push({
-          key: `${prefix}-card-${idx}-${node.card_id}`,
-          cardId: node.card_id,
-          sectionId: `${prefix}-root`,
-          sectionHeading: fallbackHeading,
-        })
-      }
-    })
-  }
-
-  walk(nodes, 'sec', 0)
-  flushOrphans()
-
-  return { chapters, allCardIds }
-}
-
 export function NotePage() {
   const { id } = useParams()
   return <NotePageContent key={id ?? ''} id={id} />
@@ -149,7 +64,7 @@ function NotePageContent({ id }: { id: string | undefined }) {
   const [showChecked, setShowChecked] = useState(false)
   const [reviewError, setReviewError] = useState<string | null>(null)
   const [openingCardId, setOpeningCardId] = useState<string | null>(null)
-  const [editing, setEditing] = useState(false)
+  const [editing, setEditing] = useEditingMode()
 
   const checkedKeys = useMemo(
     () => (id ? (checkedByNote[id] ?? loadCheckedSet(id)) : new Set<string>()),

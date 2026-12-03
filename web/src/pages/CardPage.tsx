@@ -16,6 +16,7 @@ import { InlineCardEditor } from '../editor/InlineCardEditor.tsx'
 import { saveSessionConfig } from '../study/sessionConfig'
 import { useWorkspace } from '../workspace/workspaceContextValue'
 import { canLeaveCurrentPage } from '../workspace/unsavedGuard.ts'
+import { useEditingMode } from '../workspace/editQuery.ts'
 
 export function CardPage() {
   const { id } = useParams()
@@ -27,7 +28,7 @@ export function CardPage() {
 
   const [activeAnchorId, setActiveAnchorId] = useState<string | null>(null)
   const [drillError, setDrillError] = useState<string | null>(null)
-  const [editing, setEditing] = useState(false)
+  const [editing, setEditing] = useEditingMode()
 
   useEffect(() => {
     if (id && card?.title) {

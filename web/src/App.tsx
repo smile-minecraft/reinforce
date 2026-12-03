@@ -45,8 +45,11 @@ const TriageListPage = lazy(() =>
 const TriageDetailPage = lazy(() =>
   import('./pages/TriageDetailPage').then((m) => ({ default: m.TriageDetailPage })),
 )
-const EntityEditPage = lazy(() =>
-  import('./workspace/EntityEditPage').then((m) => ({ default: m.EntityEditPage })),
+const DraftPage = lazy(() =>
+  import('./pages/DraftPage').then((m) => ({ default: m.DraftPage })),
+)
+const EditRedirectPage = lazy(() =>
+  import('./pages/EditRedirectPage').then((m) => ({ default: m.EditRedirectPage })),
 )
 const ExportCenterPage = lazy(() =>
   import('./pages/ExportCenterPage').then((m) => ({ default: m.ExportCenterPage })),
@@ -103,8 +106,12 @@ export function App() {
                     element={<TriageDetailPage />}
                   />
                   <Route
+                    path="drafts/:id"
+                    element={<DraftPage />}
+                  />
+                  <Route
                     path="edit/:kind/:id"
-                    element={<EntityEditPage />}
+                    element={<EditRedirectPage />}
                   />
                   <Route
                     path="export"

@@ -5,7 +5,7 @@ import { useUnsavedGuard } from '../workspace/unsavedGuard.ts'
 import { AutoGrowTextarea, EditIconButton } from './InlineControls.tsx'
 import { InlineMarkdownEditor } from './InlineMarkdownEditor.tsx'
 import { InlineRevisionBar } from './InlineRevision.tsx'
-import { useInlineRevision } from './inlineRevisionState.ts'
+import { useInlineRevision, type InlineSaveAdapter } from './inlineRevisionState.ts'
 import {
   addSection,
   deleteSection,
@@ -182,14 +182,17 @@ export function InlineNoteEditor({
   availableCards,
   renderCard,
   onDone,
+  saveAdapter,
 }: {
   note: Note
   availableCards: Array<{ id: string; title: string }>
   renderCard: (cardId: string, key: string) => ReactNode
   onDone: () => void
+  /** Writes into a proposal draft instead of the note itself. */
+  saveAdapter?: InlineSaveAdapter<Note>
 }) {
   const { t } = useTranslation()
-  const revision = useInlineRevision(note, 'note')
+  const revision = useInlineRevision(note, 'note', saveAdapter)
   useUnsavedGuard(true, revision.dirty)
   const [activeIntro, setActiveIntro] = useState<string | null>(null)
   const draft = revision.draft
@@ -234,6 +237,7 @@ export function InlineNoteEditor({
 
       <InlineRevisionBar
         dirty={revision.dirty}
+        canPublish={revision.canPublish}
         publishNow={revision.publishNow}
         setPublishNow={revision.setPublishNow}
         saving={revision.saving}

@@ -1,15 +1,16 @@
 import { Pencil } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useParams } from 'react-router'
 import { useExamSet, useQuestionGroup, useQuestionsBySubject } from '../api/hooks/useQuestions'
 import type { QuestionCard } from '../api/types'
-import { BlockRenderer } from '../blocks/BlockRenderer'
 import { ErrorNotice, ListSkeleton } from '../components/Notice'
 import { InlineQuestionGroupEditor } from '../editor/InlineQuestionGroupEditor.tsx'
+import { SharedStemSection } from './readers/QuestionGroupReading'
 import { useWorkspace } from '../workspace/workspaceContextValue'
 import { canLeaveCurrentPage } from '../workspace/unsavedGuard.ts'
 import { questionTitle } from '../workspace/workspaceLogic'
+import { useEditingMode } from '../workspace/editQuery.ts'
 
 export function QuestionGroupPage() {
   const { id } = useParams()
@@ -21,7 +22,7 @@ function QuestionGroupPageContent({ id }: { id: string | undefined }) {
   const { openTab, setTabTitle } = useWorkspace()
   const { data: group, isLoading, error, refetch } = useQuestionGroup(id)
   const { data: examSet } = useExamSet(group?.exam_set_id ?? undefined)
-  const [editing, setEditing] = useState(false)
+  const [editing, setEditing] = useEditingMode()
 
   // The question list only filters by subject, so a group's own questions are
   // narrowed from its exam's subject; a group outside an exam reads the first page.
@@ -106,16 +107,7 @@ function QuestionGroupPageContent({ id }: { id: string | undefined }) {
           />
         ) : (
           <>
-            <section className="space-y-3 rounded-xl bg-canvas p-5">
-              <h2 className="text-sm font-semibold text-ink">
-                {t('questionPages.group.sharedStemHeading')}
-              </h2>
-              <div className="space-y-3">
-                {group.shared_stem_blocks.map((block, index) => (
-                  <BlockRenderer key={`shared-${index}`} block={block} />
-                ))}
-              </div>
-            </section>
+            <SharedStemSection blocks={group.shared_stem_blocks} />
 
             <section>
               <h2 className="mb-2 text-base font-semibold text-ink">

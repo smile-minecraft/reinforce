@@ -5,6 +5,7 @@ import { ValidationBanner } from '../triage/ValidationBanner.tsx'
 
 export function InlineRevisionBar({
   dirty,
+  canPublish,
   publishNow,
   setPublishNow,
   saving,
@@ -17,6 +18,8 @@ export function InlineRevisionBar({
   report,
 }: {
   dirty: boolean
+  /** A proposal draft has nothing to publish yet, so the choice is hidden. */
+  canPublish?: boolean
   publishNow: boolean
   setPublishNow: (value: boolean) => void
   saving: boolean
@@ -59,19 +62,25 @@ export function InlineRevisionBar({
       )}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-3">
-          <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 text-sm text-ink">
-            <input
-              type="checkbox"
-              checked={publishNow}
-              onChange={(event) => setPublishNow(event.target.checked)}
-              className="h-4 w-4 accent-accent"
-            />
-            {t('editor.publishNow')}
-          </label>
+          {canPublish !== false && (
+            <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 text-sm text-ink">
+              <input
+                type="checkbox"
+                checked={publishNow}
+                onChange={(event) => setPublishNow(event.target.checked)}
+                className="h-4 w-4 accent-accent"
+              />
+              {t('editor.publishNow')}
+            </label>
+          )}
           <span className={`text-xs ${dirty ? 'font-medium text-warn' : 'text-ink-muted'}`}>
             {dirty ? t('editor.inline.unsaved') : saved ? t('editor.inline.saved') : ''}
           </span>
-          <span className="hidden text-xs text-ink-muted sm:inline">{t('editor.inline.saveHint')}</span>
+          {canPublish !== false && (
+            <span className="hidden text-xs text-ink-muted sm:inline">
+              {t('editor.inline.saveHint')}
+            </span>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button

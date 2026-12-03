@@ -1,6 +1,6 @@
 import { AlertTriangle } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import type { ValidationErrorItem, ValidationReport } from '../api/types'
+import type { ValidationReport } from '../api/types'
 
 export function ValidationBanner({
   report,
@@ -52,27 +52,6 @@ export function ValidationBanner({
           )
         })}
       </ul>
-    </div>
-  )
-}
-
-export function FieldErrorList({ errors }: { errors: ValidationErrorItem[] }) {
-  if (errors.length === 0) return null
-
-  return (
-    <div className="mt-1.5 space-y-1">
-      {errors.map((err, idx) => (
-        <div
-          key={`${err.field_path}-${idx}`}
-          className="flex items-start gap-1.5 rounded-md border border-bad/30 bg-bad-soft px-2.5 py-1.5 text-xs text-bad"
-        >
-          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-          <div>
-            <span className="mr-1.5 font-mono font-semibold">{err.field_path}</span>
-            <span>{err.message}</span>
-          </div>
-        </div>
-      ))}
     </div>
   )
 }
