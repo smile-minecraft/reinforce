@@ -11,7 +11,7 @@ import type { KnowledgeCard, OutlineNode } from '../api/types'
 import { MarkdownBlock } from '../blocks/MarkdownBlock'
 import { AnchorDrawer } from '../components/AnchorDrawer'
 import { CheckMark, KnowledgeCardView } from '../components/KnowledgeCardView'
-import { ListSkeleton, Notice } from '../components/Notice'
+import { ErrorNotice, ListSkeleton, Notice } from '../components/Notice'
 import { saveSessionConfig } from '../study/sessionConfig'
 import { RightSidebarSlot } from '../workspace/WorkspaceContext'
 import { useWorkspace } from '../workspace/workspaceContextValue'
@@ -137,7 +137,7 @@ export function NotePage() {
 function NotePageContent({ id }: { id: string | undefined }) {
   const { t } = useTranslation()
   const { openTab, setTabTitle, setMobileRightOpen } = useWorkspace()
-  const { data: note, isLoading, error } = useNote(id)
+  const { data: note, isLoading, error, refetch } = useNote(id)
   const createSession = useCreateSession()
 
   const [activeAnchorId, setActiveAnchorId] = useState<string | null>(null)
@@ -276,9 +276,7 @@ function NotePageContent({ id }: { id: string | undefined }) {
   if (error || !note) {
     return (
       <div className="p-6">
-        <Notice tone="bad">
-          {error instanceof Error ? error.message : t('common.errorGeneric')}
-        </Notice>
+        <ErrorNotice error={error} onRetry={() => void refetch()} backTo="/" />
       </div>
     )
   }

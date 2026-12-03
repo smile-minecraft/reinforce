@@ -104,6 +104,14 @@ export function extractValidationReport(error: unknown): ValidationReport | null
   return errors.length > 0 ? { errors } : null
 }
 
+/**
+ * True when the server reports that a record is gone. Callers offer the way back
+ * instead of a retry, because repeating the same request can only fail again.
+ */
+export function isNotFoundError(error: unknown): boolean {
+  return error instanceof ApiError && (error.status === 404 || error.code === 'not_found')
+}
+
 let mockBlobUrlsCache: Record<string, string> | null = null
 
 export function isMockMode(): boolean {

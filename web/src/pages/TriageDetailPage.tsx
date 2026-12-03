@@ -1,5 +1,4 @@
 import {
-  ArrowLeft,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -14,7 +13,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Link, useNavigate, useParams } from 'react-router'
+import { useNavigate, useParams } from 'react-router'
 import { ApiError, extractValidationReport } from '../api/client'
 import { useAuthSession, useAuthStatus } from '../api/hooks/useAuth'
 import {
@@ -27,7 +26,7 @@ import type {
   ContentBlock,
   ValidationReport,
 } from '../api/types'
-import { EmptyState, Notice } from '../components/Notice'
+import { EmptyState, ErrorNotice, Notice } from '../components/Notice'
 import type { ContentPinField } from '../editor/KnowledgeFieldsEditor.tsx'
 import { OperationPreviewCard } from '../triage/OperationPreviewCard.tsx'
 import { OperationTextEditor } from '../triage/OperationTextEditor.tsx'
@@ -289,21 +288,8 @@ function TriageDetailWorkspace({
 
   if (error || !proposal) {
     return (
-      <div className="mx-auto max-w-3xl space-y-4 px-4 py-10 sm:px-6">
-        <Link to="/triage" className="inline-flex min-h-11 items-center gap-1.5 text-sm font-medium text-accent hover:underline">
-          <ArrowLeft className="h-4 w-4" />
-          <span>{t('common.back')}</span>
-        </Link>
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-bad/40 bg-bad-soft p-4 text-sm text-bad">
-          <span>{error instanceof Error ? error.message : t('common.errorGeneric')}</span>
-          <button
-            type="button"
-            onClick={() => void refetch()}
-            className="min-h-10 rounded-lg border border-bad/40 bg-surface px-3 text-xs font-medium text-bad"
-          >
-            {t('common.retry')}
-          </button>
-        </div>
+      <div className="mx-auto w-full max-w-3xl px-4 py-10 sm:px-6">
+        <ErrorNotice error={error} onRetry={() => void refetch()} backTo="/triage" />
       </div>
     )
   }
