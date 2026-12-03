@@ -5,6 +5,7 @@ import type {
   QuestionGroup,
   SubjectGroup,
 } from '../api/types'
+import { plainText } from '../blocks/plainText.ts'
 
 // ---------------------------------------------------------------------------
 // 1. Multi-tab workspace state
@@ -14,6 +15,9 @@ export type WorkspaceTabKind =
   | 'home'
   | 'note'
   | 'card'
+  | 'question'
+  | 'questionGroup'
+  | 'examSet'
   | 'edit'
   | 'study'
   | 'session'
@@ -59,6 +63,23 @@ export function routeIdHint(rawId: string): string {
 function entityTabTitle(label: string, id: string): string {
   const hint = routeIdHint(id)
   return hint ? `${label}${TITLE_JOINER}${hint}` : label
+}
+
+/** How much of a stem a tab title or list row may show before it truncates. */
+const STEM_TITLE_LIMIT = 72
+
+/**
+ * A question has no title of its own, so its stem names it in the tab bar and
+ * in the browser tab. A stem-less question falls back to its number or id.
+ */
+export function questionTitle(question: QuestionCard): string {
+  const text = plainText(question.stem_blocks).trim()
+  if (text) {
+    return text.length > STEM_TITLE_LIMIT ? `${text.slice(0, STEM_TITLE_LIMIT)}…` : text
+  }
+  return question.question_no === null
+    ? routeIdHint(question.id)
+    : `#${question.question_no}`
 }
 
 /** Browser tab title for the active workspace tab, e.g. `Home · Reinforce`. */
@@ -127,6 +148,36 @@ export function routeToTabDescriptor(
       kind: 'card',
       path: pathname,
       title: entityTabTitle(t('workspace.tabs.card'), id),
+    }
+  }
+  const questionMatch = pathname.match(/^\/questions\/([^/]+)$/)
+  if (questionMatch) {
+    const id = decodeURIComponent(questionMatch[1])
+    return {
+      id: `question:${id}`,
+      kind: 'question',
+      path: pathname,
+      title: entityTabTitle(t('workspace.tabs.question'), id),
+    }
+  }
+  const questionGroupMatch = pathname.match(/^\/question-groups\/([^/]+)$/)
+  if (questionGroupMatch) {
+    const id = decodeURIComponent(questionGroupMatch[1])
+    return {
+      id: `questionGroup:${id}`,
+      kind: 'questionGroup',
+      path: pathname,
+      title: entityTabTitle(t('workspace.tabs.questionGroup'), id),
+    }
+  }
+  const examSetMatch = pathname.match(/^\/exam-sets\/([^/]+)$/)
+  if (examSetMatch) {
+    const id = decodeURIComponent(examSetMatch[1])
+    return {
+      id: `examSet:${id}`,
+      kind: 'examSet',
+      path: pathname,
+      title: entityTabTitle(t('workspace.tabs.examSet'), id),
     }
   }
   const sessionMatch = pathname.match(/^\/study\/session\/([^/]+)$/)
