@@ -181,6 +181,9 @@
       "home": "首頁",
       "note": "筆記",
       "card": "知識點",
+      "question": "題目",
+      "questionGroup": "題組",
+      "examSet": "考卷",
       "edit": "編輯",
       "study": "練習",
       "review": "複習",
@@ -999,6 +1002,46 @@
       "loadInvitesFailed": "無法載入邀請碼。",
       "loadUsersFailed": "無法載入成員。",
       "loadUserFailed": "無法載入這位成員。"
+    }
+  },
+  "questionPages": {
+    "question": {
+      "stemHeading": "題幹",
+      "stemBlockLabel": "題幹區塊",
+      "explanationBlockLabel": "解析區塊",
+      "answerHeading": "正解與解析",
+      "answerListLabel": "正解值，以逗號分隔",
+      "noAnswer": "尚未記錄正解。",
+      "groupStem": "共用題幹",
+      "openGroup": "開啟題組",
+      "knowledgePoints": "連結知識點"
+    },
+    "group": {
+      "untitled": "未命名題組",
+      "titleLabel": "題組標題",
+      "sharedStemHeading": "共用題幹",
+      "sharedStemBlockLabel": "共用題幹區塊",
+      "questionsHeading": "此題組的題目",
+      "questionCount_other": "{{count}} 題",
+      "emptyQuestions": "此題組尚無題目。"
+    },
+    "examSet": {
+      "infoHeading": "考卷資訊",
+      "questionsHeading": "題目",
+      "groupsHeading": "題組",
+      "questionCount_other": "{{count}} 題",
+      "groupCount_other": "{{count}} 個題組",
+      "stateLabel": "狀態",
+      "complete": "完整",
+      "incomplete": "未完整",
+      "emptyGroups": "此考卷尚無題組。",
+      "emptyQuestions": "此考卷尚無題目。",
+      "sourceKinds": {
+        "past_exam": "歷屆考題",
+        "question_bank": "題庫",
+        "original": "自編",
+        "custom": "自訂"
+      }
     }
   }
 }

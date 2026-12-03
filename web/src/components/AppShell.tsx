@@ -2,12 +2,15 @@ import {
   Activity,
   Bot,
   BookOpen,
+  CircleHelp,
   ClipboardCheck,
+  ClipboardList,
   FileOutput,
   FileText,
   GraduationCap,
   Home,
   Layers,
+  ListOrdered,
   PanelLeft,
   PanelRight,
   Pencil,
@@ -33,6 +36,12 @@ function tabIcon(kind: WorkspaceTabKind): ComponentType<{ className?: string }> 
       return FileText
     case 'card':
       return Layers
+    case 'question':
+      return CircleHelp
+    case 'questionGroup':
+      return ListOrdered
+    case 'examSet':
+      return ClipboardList
     case 'edit':
       return Pencil
     case 'study':

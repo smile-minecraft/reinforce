@@ -183,6 +183,9 @@
       "home": "Home",
       "note": "Note",
       "card": "Knowledge",
+      "question": "Question",
+      "questionGroup": "Question group",
+      "examSet": "Exam",
       "edit": "Edit",
       "study": "Practice",
       "review": "Review",
@@ -1021,6 +1024,49 @@
       "loadInvitesFailed": "Could not load invites.",
       "loadUsersFailed": "Could not load members.",
       "loadUserFailed": "Could not load this member."
+    }
+  },
+  "questionPages": {
+    "question": {
+      "stemHeading": "Stem",
+      "stemBlockLabel": "Stem block",
+      "explanationBlockLabel": "Explanation block",
+      "answerHeading": "Answer and explanation",
+      "answerListLabel": "Answer values, separated by commas",
+      "noAnswer": "No correct answer recorded yet.",
+      "groupStem": "Shared stem",
+      "openGroup": "Open the question group",
+      "knowledgePoints": "Linked knowledge points"
+    },
+    "group": {
+      "untitled": "Untitled question group",
+      "titleLabel": "Group title",
+      "sharedStemHeading": "Shared stem",
+      "sharedStemBlockLabel": "Shared stem block",
+      "questionsHeading": "Questions in this group",
+      "questionCount_one": "{{count}} question",
+      "questionCount_other": "{{count}} questions",
+      "emptyQuestions": "No questions in this group yet."
+    },
+    "examSet": {
+      "infoHeading": "Exam details",
+      "questionsHeading": "Questions",
+      "groupsHeading": "Question groups",
+      "questionCount_one": "{{count}} question",
+      "questionCount_other": "{{count}} questions",
+      "groupCount_one": "{{count}} question group",
+      "groupCount_other": "{{count}} question groups",
+      "stateLabel": "State",
+      "complete": "Complete",
+      "incomplete": "Incomplete",
+      "emptyGroups": "No question groups in this exam yet.",
+      "emptyQuestions": "No questions in this exam yet.",
+      "sourceKinds": {
+        "past_exam": "Past exam",
+        "question_bank": "Question bank",
+        "original": "Original",
+        "custom": "Custom"
+      }
     }
   }
 }
