@@ -502,6 +502,19 @@
   border-radius: 9999px;
 }
 
+/* Horizontal tab strip: overflow stays scrollable but the scrollbar is hidden.
+   A visible 6px bar shrinks the row's content box and lifts the centred tabs
+   off the bar's baseline, so tabs would jump when the strip overflows. */
+.rf-tab-strip {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  overscroll-behavior-x: contain;
+}
+
+.rf-tab-strip::-webkit-scrollbar {
+  display: none;
+}
+
 /* Resize handle between three-column workbench frames */
 .rf-resize-handle {
   position: relative;
@@ -514,21 +527,42 @@
   transition: background-color 150ms ease;
 }
 
+/* The 1px divider paints the pixel column right next to the neighbouring pane,
+   which is the same column the top bar cell's border occupies: both the panes
+   and the bar sit on one shared boundary. */
 .rf-resize-handle::after {
   content: '';
   position: absolute;
   inset-block: 0;
-  left: 2px;
   width: 1px;
   background-color: var(--rf-border);
-  transition: background-color 150ms ease, width 150ms ease, left 150ms ease;
+  transition: background-color 150ms ease, width 150ms ease, left 150ms ease,
+    right 150ms ease;
+}
+
+.rf-resize-handle[data-edge='start']::after {
+  left: 0;
+}
+
+.rf-resize-handle[data-edge='end']::after {
+  right: 0;
 }
 
 .rf-resize-handle:hover::after,
 .rf-resize-handle[data-dragging='true']::after {
-  left: 1px;
   width: 3px;
   background-color: var(--rf-accent);
+}
+
+/* Widen around the same centre line so the divider never jumps while dragging. */
+.rf-resize-handle[data-edge='start']:hover::after,
+.rf-resize-handle[data-edge='start'][data-dragging='true']::after {
+  left: -1px;
+}
+
+.rf-resize-handle[data-edge='end']:hover::after,
+.rf-resize-handle[data-edge='end'][data-dragging='true']::after {
+  right: -1px;
 }
 
 /* Inline and display math rendered by KaTeX inside markdown */

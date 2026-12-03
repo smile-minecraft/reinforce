@@ -89,6 +89,7 @@
       "home": "首頁",
       "note": "筆記",
       "card": "知識點",
+      "edit": "編輯",
       "study": "練習",
       "review": "複習",
       "reviewWithTitle": "複習 {{title}}",

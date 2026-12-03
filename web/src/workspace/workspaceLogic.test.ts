@@ -6,12 +6,14 @@ import {
   buildQuestionUnits,
   buildSubjectGroupTree,
   closeWorkspaceTab,
+  documentTitleFor,
   findUnitIndexBySessionIndex,
   isDescendantOrSelf,
   localizedBuiltinTitle,
   mapConfidence5ToCore,
   openOrFocusTab,
   resolveGroupSubjects,
+  routeIdHint,
   routeToTabDescriptor,
   type WorkspaceTab,
 } from './workspaceLogic.ts'
@@ -72,6 +74,58 @@ describe('workspace route descriptors', () => {
       title: 'nav.access',
     })
     assert.equal(localizedBuiltinTitle('access', t), 'nav.access')
+  })
+
+  it('describes /edit/:kind/:id as the entity being edited', () => {
+    const tab = routeToTabDescriptor(
+      '/edit/knowledge_card/01a21714-d100-7000-8000-000000000201',
+      t,
+    )
+    assert.equal(tab.kind, 'edit')
+    assert.equal(tab.id, 'edit:knowledge_card:01a21714-d100-7000-8000-000000000201')
+    assert.equal(tab.title, 'triage.ops.knowledge_card · 00000201')
+    assert.notEqual(tab.title, 'workspace.tabs.home')
+  })
+
+  it('keeps /edit with an unknown entity kind readable', () => {
+    const tab = routeToTabDescriptor('/edit/mystery/abc123', t)
+    assert.equal(tab.kind, 'edit')
+    assert.equal(tab.title, 'workspace.tabs.edit · abc123')
+  })
+
+  it('keeps several /triage/:id tabs distinguishable', () => {
+    const first = routeToTabDescriptor('/triage/01a21714-d100-7000-8000-000000000101', t)
+    const second = routeToTabDescriptor('/triage/01a21714-d100-7000-8000-000000000102', t)
+    assert.equal(first.kind, 'triage')
+    assert.notEqual(first.id, second.id)
+    assert.notEqual(first.title, second.title)
+    assert.equal(first.title, 'workspace.tabs.triage · 00000101')
+    assert.equal(second.title, 'workspace.tabs.triage · 00000102')
+  })
+
+  it('never leaves an entity tab as a bare kind label', () => {
+    const note = routeToTabDescriptor('/notes/01a21714-c98d-769f-be7a-f92b11e5cc60', t)
+    const card = routeToTabDescriptor('/cards/01a21714-c98d-716e-9b53-ead7c8ee810f', t)
+    const session = routeToTabDescriptor('/study/session/01a21714-c98d-769f-be7a-f92b11e5cc60', t)
+    assert.equal(note.title, 'workspace.tabs.note · 11e5cc60')
+    assert.equal(card.title, 'workspace.tabs.card · c8ee810f')
+    assert.equal(session.title, 'workspace.tabs.review · 11e5cc60')
+  })
+
+  it('keeps a short entity id as the whole hint', () => {
+    assert.equal(routeIdHint('abc123'), 'abc123')
+    assert.equal(routeIdHint('  01a21714-c98d-7000-8000-000000001001  '), '00001001')
+  })
+})
+
+describe('workspace document title', () => {
+  it('suffixes the active page title with the app name', () => {
+    assert.equal(documentTitleFor('Home', 'Reinforce'), 'Home · Reinforce')
+    assert.equal(documentTitleFor('Review 相位變化入門', 'Reinforce'), 'Review 相位變化入門 · Reinforce')
+  })
+
+  it('falls back to the app name when the page has no title', () => {
+    assert.equal(documentTitleFor('   ', 'Reinforce'), 'Reinforce')
   })
 })
 

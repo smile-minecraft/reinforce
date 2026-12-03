@@ -89,6 +89,7 @@
       "home": "Home",
       "note": "Note",
       "card": "Knowledge",
+      "edit": "Edit",
       "study": "Practice",
       "review": "Review",
       "reviewWithTitle": "Review {{title}}",

@@ -10,6 +10,7 @@ import {
   Layers,
   PanelLeft,
   PanelRight,
+  Pencil,
   Settings,
   ShieldCheck,
   User,
@@ -22,7 +23,7 @@ import { isMockMode } from '../api/client'
 import { useAuthSession, useAuthStatus, useMeta } from '../api/hooks/useAuth'
 import { deriveManageAccess } from '../settings/permissions'
 import { useWorkspace } from '../workspace/workspaceContextValue'
-import type { WorkspaceTabKind } from '../workspace/workspaceLogic'
+import { documentTitleFor, type WorkspaceTabKind } from '../workspace/workspaceLogic'
 
 function tabIcon(kind: WorkspaceTabKind): ComponentType<{ className?: string }> {
   switch (kind) {
@@ -32,6 +33,8 @@ function tabIcon(kind: WorkspaceTabKind): ComponentType<{ className?: string }> 
       return FileText
     case 'card':
       return Layers
+    case 'edit':
+      return Pencil
     case 'study':
     case 'session':
       return GraduationCap
@@ -107,6 +110,13 @@ export function AppShell() {
   useEffect(() => {
     activeTabRef.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [activeTabId, tabs.length, hasCustomRightSidebar])
+
+  // Keep the browser tab in sync with the active workspace tab. The shell only
+  // renders inside the workspace, so standalone routes keep the static title.
+  useEffect(() => {
+    const active = tabs.find((tab) => tab.id === activeTabId)
+    document.title = documentTitleFor(active?.title ?? '', t('app.name'))
+  }, [tabs, activeTabId, t])
 
   const showRight = rightOpen && hasCustomRightSidebar
   const drawerOpen = mobileLeftOpen || (mobileRightOpen && hasCustomRightSidebar)
@@ -285,7 +295,9 @@ export function AppShell() {
       <header className="flex h-13 shrink-0 items-stretch border-b border-border bg-surface">
         {/* Left Brand Cell */}
         <div
-          className="flex shrink-0 items-center justify-between gap-2 border-r border-border px-1 lg:px-3"
+          className={`flex shrink-0 items-center justify-between gap-2 border-r border-border px-1 lg:px-3 ${
+            leftOpen ? '' : 'lg:border-r-0'
+          }`}
         >
           <div
             className="hidden items-center justify-between gap-2 lg:flex"
@@ -331,7 +343,7 @@ export function AppShell() {
 
         {/* Open tabs */}
         <ul
-          className="rf-pane-scroll flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto px-2"
+          className="rf-tab-strip flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto px-2"
           aria-label={t('workspace.tabs.label')}
         >
           {tabs.map((tab) => {
@@ -373,7 +385,7 @@ export function AppShell() {
         <div
           className={`shrink-0 items-center justify-between gap-2 border-l border-border px-1 lg:flex lg:px-3 ${
             hasCustomRightSidebar ? 'flex' : 'hidden'
-          }`}
+          } ${showRight ? '' : 'lg:border-l-0'}`}
         >
           <div
             className="hidden items-center justify-between gap-2 lg:flex"
@@ -456,6 +468,7 @@ export function AppShell() {
               role="separator"
               aria-orientation="vertical"
               aria-label={t('workspace.sidebar.resizeLeft')}
+              data-edge="start"
               data-dragging={draggingSide === 'left'}
               onPointerDown={(e) => startResize('left', e)}
               onPointerMove={(e) => moveResize('left', e)}
@@ -478,6 +491,7 @@ export function AppShell() {
               role="separator"
               aria-orientation="vertical"
               aria-label={t('workspace.sidebar.resizeRight')}
+              data-edge="end"
               data-dragging={draggingSide === 'right'}
               onPointerDown={(e) => startResize('right', e)}
               onPointerMove={(e) => moveResize('right', e)}
