@@ -373,6 +373,19 @@
     "missingTitle": "Removed or not visible to you",
     "sourceAnchorNo": "Source {{no}}"
   },
+  "home": {
+    "tree": {
+      "heading": "Browse by subject",
+      "label": "Subjects, notes, and questions",
+      "toggleNamed": "Expand or collapse {{name}}",
+      "ungrouped": "Ungrouped",
+      "ungroupedCards": "Not in any note",
+      "ungroupedQuestions": "Not in any exam set",
+      "empty": "No notes, knowledge cards, or questions yet.",
+      "failed": "The subject tree could not be loaded.",
+      "questionsFailed": "Questions could not be loaded."
+    }
+  },
   "canvas": {
     "stageLabel": "2D knowledge canvas",
     "zoomIn": "Zoom in",

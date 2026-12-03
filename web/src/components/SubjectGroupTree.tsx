@@ -17,11 +17,11 @@ import {
 } from '../api/hooks/useSubjectGroups'
 import type { SubjectGroup } from '../api/types'
 import {
-  buildSubjectGroupTree,
-  flattenSubjectGroupTree,
-  isDescendantOrSelf,
-  type SubjectGroupNode,
-} from '../workspace/workspaceLogic'
+  buildSubjectFolders,
+  flattenSubjectFolders,
+  type SubjectFolderNode,
+} from '../workspace/subjectTree'
+import { isDescendantOrSelf } from '../workspace/workspaceLogic'
 import { Notice } from './Notice'
 
 interface SubjectGroupTreeProps {
@@ -62,8 +62,10 @@ export function SubjectGroupTree({
   const [actionError, setActionError] = useState<string | null>(null)
   const [menuId, setMenuId] = useState<string | null>(null)
 
-  const tree = useMemo(() => buildSubjectGroupTree(groups), [groups])
-  const flatNodes = useMemo(() => flattenSubjectGroupTree(tree), [tree])
+  // The home reading tree reads its folders from the same helper, so both
+  // trees agree on order and on which subjects a group holds.
+  const tree = useMemo(() => buildSubjectFolders(groups, availableSubjects), [groups, availableSubjects])
+  const flatNodes = useMemo(() => flattenSubjectFolders(tree), [tree])
 
   function toggleCollapse(id: string) {
     setCollapsedIds((prev) => {
@@ -157,7 +159,7 @@ export function SubjectGroupTree({
     }
   }
 
-  function renderNode(node: SubjectGroupNode) {
+  function renderNode(node: SubjectFolderNode) {
     const isCollapsed = collapsedIds.has(node.group.id)
     const isSelected = selectedGroupId === node.group.id
     const hasChildren = node.children.length > 0

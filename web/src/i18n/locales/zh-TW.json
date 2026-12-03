@@ -365,6 +365,19 @@
     "missingTitle": "內容已移除或無法檢視",
     "sourceAnchorNo": "出處 {{no}}"
   },
+  "home": {
+    "tree": {
+      "heading": "依科目瀏覽",
+      "label": "科目、筆記與題目",
+      "toggleNamed": "展開或收合 {{name}}",
+      "ungrouped": "未分組",
+      "ungroupedCards": "未歸入筆記",
+      "ungroupedQuestions": "未歸入考卷",
+      "empty": "還沒有筆記、知識卡或題目。",
+      "failed": "科目樹載入失敗。",
+      "questionsFailed": "題目載入失敗。"
+    }
+  },
   "canvas": {
     "stageLabel": "2D 知識畫布",
     "zoomIn": "放大",
