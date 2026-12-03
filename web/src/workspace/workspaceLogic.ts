@@ -14,6 +14,7 @@ export type WorkspaceTabKind =
   | 'home'
   | 'note'
   | 'card'
+  | 'edit'
   | 'study'
   | 'session'
   | 'analytics'
@@ -23,6 +24,48 @@ export type WorkspaceTabKind =
   | 'access'
   | 'settings'
   | 'login'
+
+/** Entity kinds that can be revised through /edit/:kind/:id. */
+const EDITABLE_ENTITY_KINDS = [
+  'knowledge_card',
+  'question_card',
+  'note',
+  'exam_set',
+  'question_group',
+] as const
+
+type EditableEntityKind = (typeof EDITABLE_ENTITY_KINDS)[number]
+
+function isEditableEntityKind(value: string): value is EditableEntityKind {
+  return (EDITABLE_ENTITY_KINDS as readonly string[]).includes(value)
+}
+
+/** Separator used when a short identity hint is appended to a tab or page title. */
+const TITLE_JOINER = ' · '
+
+/**
+ * Short, stable slice of a route entity id. Entity ids are time-ordered
+ * (ULID-like), so the tail is the part that differs between two entities.
+ */
+export function routeIdHint(rawId: string): string {
+  const id = rawId.trim()
+  const hint = id.length <= 8 ? id : id.slice(-8)
+  // A slice can start mid-separator; drop it so the hint reads as an id, not a typo.
+  return hint.replace(/^[-:_.\s]+/, '')
+}
+
+/** A tab title that still names which entity it belongs to before (or without)
+ *  the loaded entity title, so several tabs of the same kind stay readable. */
+function entityTabTitle(label: string, id: string): string {
+  const hint = routeIdHint(id)
+  return hint ? `${label}${TITLE_JOINER}${hint}` : label
+}
+
+/** Browser tab title for the active workspace tab, e.g. `Home · Reinforce`. */
+export function documentTitleFor(pageTitle: string, appName: string): string {
+  const title = pageTitle.trim()
+  return title ? `${title}${TITLE_JOINER}${appName}` : appName
+}
 
 export interface WorkspaceTab {
   id: string
@@ -38,6 +81,8 @@ export function localizedBuiltinTitle(
   switch (tabId) {
     case 'home':
       return t('workspace.tabs.home')
+    case 'edit':
+      return t('workspace.tabs.edit')
     case 'study':
       return t('workspace.tabs.study')
     case 'analytics':
@@ -67,12 +112,22 @@ export function routeToTabDescriptor(
   const noteMatch = pathname.match(/^\/notes\/([^/]+)$/)
   if (noteMatch) {
     const id = decodeURIComponent(noteMatch[1])
-    return { id: `note:${id}`, kind: 'note', path: pathname, title: t('workspace.tabs.note') }
+    return {
+      id: `note:${id}`,
+      kind: 'note',
+      path: pathname,
+      title: entityTabTitle(t('workspace.tabs.note'), id),
+    }
   }
   const cardMatch = pathname.match(/^\/cards\/([^/]+)$/)
   if (cardMatch) {
     const id = decodeURIComponent(cardMatch[1])
-    return { id: `card:${id}`, kind: 'card', path: pathname, title: t('workspace.tabs.card') }
+    return {
+      id: `card:${id}`,
+      kind: 'card',
+      path: pathname,
+      title: entityTabTitle(t('workspace.tabs.card'), id),
+    }
   }
   const sessionMatch = pathname.match(/^\/study\/session\/([^/]+)$/)
   if (sessionMatch) {
@@ -81,7 +136,7 @@ export function routeToTabDescriptor(
       id: `session:${id}`,
       kind: 'session',
       path: pathname,
-      title: t('workspace.tabs.review'),
+      title: entityTabTitle(t('workspace.tabs.review'), id),
     }
   }
   if (pathname === '/study' || pathname === '/practical') {
@@ -90,8 +145,31 @@ export function routeToTabDescriptor(
   if (pathname === '/analytics') {
     return { id: 'analytics', kind: 'analytics', path: '/analytics', title: t('workspace.tabs.analytics') }
   }
-  if (pathname === '/triage' || pathname.startsWith('/triage/')) {
-    return { id: `triage:${pathname}`, kind: 'triage', path: pathname, title: t('workspace.tabs.triage') }
+  if (pathname === '/triage') {
+    return { id: 'triage', kind: 'triage', path: '/triage', title: t('workspace.tabs.triage') }
+  }
+  if (pathname.startsWith('/triage/')) {
+    const id = decodeURIComponent(pathname.slice('/triage/'.length))
+    return {
+      id: `triage:${id}`,
+      kind: 'triage',
+      path: pathname,
+      title: entityTabTitle(t('workspace.tabs.triage'), id),
+    }
+  }
+  if (pathname === '/edit' || pathname.startsWith('/edit/')) {
+    const [, , rawKind = '', rawId = ''] = pathname.split('/')
+    const entityKind = decodeURIComponent(rawKind)
+    const id = decodeURIComponent(rawId)
+    const label = isEditableEntityKind(entityKind)
+      ? t(`triage.ops.${entityKind}`)
+      : t('workspace.tabs.edit')
+    return {
+      id: id ? `edit:${entityKind}:${id}` : 'edit',
+      kind: 'edit',
+      path: pathname,
+      title: entityTabTitle(label, id),
+    }
   }
   if (pathname === '/export') {
     return { id: 'export', kind: 'export', path: '/export', title: t('workspace.tabs.export') }
