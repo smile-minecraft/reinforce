@@ -153,6 +153,33 @@ export interface Resource {
   created_at: string
 }
 
+/** A one-time URL minted by `POST /api/resources/upload-tickets`. */
+export interface UploadTicket {
+  ticket: string
+  upload_url: string
+  method: 'PUT'
+  kind: ResourceKind
+  mime: string
+  max_bytes: number
+  expires_at: string
+}
+
+export interface UploadTicketRequest {
+  title: string
+  kind: ResourceKind
+  mime: string
+  max_bytes?: number
+  expires_in_secs?: number
+  page_count?: number
+  width?: number
+  height?: number
+  license?: string
+  attribution_url?: string
+  attribution_notice?: string
+  sensitivity?: Sensitivity
+  export_policy?: ExportPolicy
+}
+
 export interface Anchor {
   id: string
   resource_id: string

@@ -153,6 +153,29 @@
       "sectionMoveDown": "Move section down",
       "partEdit": "Edit part {{index}} of this block",
       "emptyBlock": "Start typing…"
+    },
+    "upload": {
+      "title": {
+        "image": "New image",
+        "interactive_pins": "New pin diagram",
+        "image_occlusion": "New mask diagram"
+      },
+      "choose": "Choose image",
+      "hint": "Drop an image here, or paste one from the clipboard.",
+      "types": "PNG, JPEG, GIF or WebP.",
+      "cancel": "Cancel upload",
+      "close": "Close upload",
+      "progress": "Uploading {{percent}}%",
+      "progressLabel": "Upload progress",
+      "busy": "Keep this page open until it finishes.",
+      "retry": "Try again",
+      "noPermission": "Your account cannot upload files yet. Ask a reviewer for contributor access to add images here.",
+      "errorTooLarge": "That image is larger than {{limit}}. Pick a smaller one.",
+      "errorMime": "Only PNG, JPEG, GIF and WebP images can be uploaded.",
+      "errorNetwork": "The upload did not reach the server. Check the connection and try again.",
+      "errorExpired": "The upload link expired before the image finished. Try again.",
+      "errorPermission": "Your account is no longer allowed to upload. Ask a reviewer for access.",
+      "errorUnknown": "The server could not store that image. Try again in a moment."
     }
   },
   "workspace": {

@@ -67,6 +67,8 @@ import type {
   UpdateNoteViewSettingsRequest,
   UpdateOperationRequest,
   UpdateSubjectGroupRequest,
+  UploadTicket,
+  UploadTicketRequest,
   ValidationErrorItem,
   ValidationReport,
   WeaknessReport,
@@ -142,6 +144,83 @@ export function resourceBlobUrl(resourceId: string): string {
   return `/api/resources/${encodeURIComponent(resourceId)}/blob`
 }
 
+function delay(milliseconds: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, milliseconds))
+}
+
+/**
+ * Sends the file to a minted one-time upload URL.
+ *
+ * `fetch` cannot report upload progress, so the request goes through XHR: the
+ * surface shows the same byte-level progress a slow phone connection produces.
+ * The mock build walks the same states so the flow is testable offline.
+ */
+async function uploadFileToTicket({
+  uploadUrl,
+  file,
+  onProgress,
+  signal,
+}: {
+  uploadUrl: string
+  file: File
+  onProgress?: (fraction: number) => void
+  signal?: AbortSignal
+}): Promise<Resource> {
+  if (signal?.aborted) throw new UploadCancelledError()
+
+  if (import.meta.env.DEV && isMockMode()) {
+    const { handleMockRequest } = await import('./mock/handler')
+    // Bigger files take longer, so the bar and the cancel button behave like a
+    // real upload instead of flashing past.
+    const steps = 5
+    const stepDelay = Math.min(150, 40 + Math.round(file.size / 100_000))
+    for (let step = 1; step <= steps; step += 1) {
+      await delay(stepDelay)
+      if (signal?.aborted) throw new UploadCancelledError()
+      onProgress?.(step / steps)
+    }
+    if (signal?.aborted) throw new UploadCancelledError()
+    const mockRes = await handleMockRequest(uploadUrl, { method: 'PUT', body: file })
+    if (mockRes.status >= 400) {
+      const envelope = mockRes.body as ErrorEnvelope
+      throw new ApiError(
+        mockRes.status,
+        envelope?.error?.code ?? 'mock_error',
+        envelope?.error?.message ?? 'Mock upload failed',
+        envelope?.error?.details,
+      )
+    }
+    return mockRes.body as Resource
+  }
+
+  return new Promise<Resource>((resolve, reject) => {
+    const request = new XMLHttpRequest()
+    request.open('PUT', uploadUrl)
+    request.setRequestHeader('Content-Type', file.type)
+    request.upload.onprogress = (event) => {
+      if (event.lengthComputable && event.total > 0) onProgress?.(event.loaded / event.total)
+    }
+    request.onabort = () => reject(new UploadCancelledError())
+    request.onerror = () =>
+      reject(new ApiError(0, 'network_error', 'the upload could not reach the server'))
+    request.ontimeout = () =>
+      reject(new ApiError(0, 'network_error', 'the upload timed out'))
+    request.onload = () => {
+      if (request.status >= 200 && request.status < 300) {
+        try {
+          resolve(JSON.parse(request.responseText) as Resource)
+        } catch {
+          reject(new ApiError(request.status, 'invalid_response', 'the upload response was not JSON'))
+        }
+        return
+      }
+      reject(apiErrorFromBody(request.status, request.responseText))
+    }
+    signal?.addEventListener('abort', () => request.abort(), { once: true })
+    request.send(file)
+  })
+}
+
 interface ErrorEnvelope {
   error?: {
     code?: string
@@ -165,6 +244,38 @@ async function parseErrorResponse(response: Response): Promise<ApiError> {
     // Fall back to HTTP status text when response is not JSON.
   }
   return new ApiError(response.status, code, message, details)
+}
+
+/** Thrown when the caller cancels an upload, so the surface can stay quiet. */
+export class UploadCancelledError extends Error {
+  constructor() {
+    super('upload cancelled')
+    this.name = 'UploadCancelledError'
+  }
+}
+
+export function isUploadCancelled(error: unknown): boolean {
+  return (
+    error instanceof UploadCancelledError ||
+    (error instanceof DOMException && error.name === 'AbortError')
+  )
+}
+
+function apiErrorFromBody(status: number, text: string): ApiError {
+  let code = `http_${status}`
+  let message = 'Request failed'
+  let details: unknown
+  try {
+    const parsed = JSON.parse(text) as ErrorEnvelope
+    if (parsed?.error) {
+      code = parsed.error.code ?? code
+      message = parsed.error.message ?? message
+      details = parsed.error.details
+    }
+  } catch {
+    // Fall back to the HTTP status when the body is not JSON.
+  }
+  return new ApiError(status, code, message, details)
 }
 
 async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
@@ -433,6 +544,17 @@ export const api = {
 
   getResource: (id: string) => apiFetch<Resource>(`/api/resources/${encodeURIComponent(id)}`),
   getAnchor: (id: string) => apiFetch<Anchor>(`/api/anchors/${encodeURIComponent(id)}`),
+  createUploadTicket: (body: UploadTicketRequest) =>
+    apiFetch<UploadTicket>('/api/resources/upload-tickets', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  uploadFileToTicket: (input: {
+    uploadUrl: string
+    file: File
+    onProgress?: (fraction: number) => void
+    signal?: AbortSignal
+  }) => uploadFileToTicket(input),
 
   // Proposals & Triage
   listProposals: (status?: ProposalStatus) =>
