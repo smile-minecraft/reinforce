@@ -13,6 +13,10 @@ import {
   InlineImageEditor,
   InlineMathEditor,
 } from './InlineSourceEditors.tsx'
+import { InlineUploadEditor } from './InlineUploadEditor.tsx'
+import { UploadTargetsMenu } from './InlineUploadMenu.tsx'
+import { useCanUpload } from './useCanUpload.ts'
+import type { UploadTarget } from './uploadModel.ts'
 import { setMarkdownText } from './inlineEntityModel.ts'
 
 const MARKDOWN_TARGETS = ['paragraph', 'heading', 'list', 'table', 'code', 'quote', 'callout', 'rule'] as const
@@ -39,6 +43,8 @@ export function InlineContentEditor({
   const { t } = useTranslation()
   const [activeIndex, setActiveIndex] = useState<number | null>(null)
   const [insertAt, setInsertAt] = useState<number | null>(null)
+  const [uploadAt, setUploadAt] = useState<{ target: UploadTarget; at: number } | null>(null)
+  const canUpload = useCanUpload()
 
   function replace(index: number, block: ContentBlock) {
     onChange(blocks.map((item, i) => (i === index ? block : item)))
@@ -49,6 +55,16 @@ export function InlineContentEditor({
     next.splice(at, 0, newBlock(target))
     onChange(next)
     setActiveIndex(at)
+    setInsertAt(null)
+  }
+
+  /** Pins and masks open straight into their editor once the file is stored. */
+  function insertUploaded(block: ContentBlock, at: number) {
+    const next = [...blocks]
+    next.splice(at, 0, block)
+    onChange(next)
+    setActiveIndex(at)
+    setUploadAt(null)
     setInsertAt(null)
   }
 
@@ -69,43 +85,62 @@ export function InlineContentEditor({
 
   function insertionPoint(index: number) {
     return (
-      <div className="relative flex min-h-11 items-center">
-        <button
-          type="button"
-          aria-label={t('editor.inline.insert')}
-          title={t('editor.inline.insert')}
-          onClick={() => setInsertAt((current) => (current === index ? null : index))}
-          className="rf-inline-icon-btn flex min-h-11 min-w-11 items-center justify-center rounded-full border border-dashed border-border bg-surface text-lg text-ink-muted hover:border-accent hover:text-accent"
-        >
-          +
-        </button>
-        {insertAt === index && (
-          <div
-            role="menu"
-            className="absolute left-11 top-0 z-30 flex max-w-[calc(100vw-6rem)] flex-wrap gap-1 rounded-lg border border-border bg-surface p-2 shadow-lg"
+      <div>
+        <div className="relative flex min-h-11 items-center">
+          <button
+            type="button"
+            aria-label={t('editor.inline.insert')}
+            title={t('editor.inline.insert')}
+            onClick={() => setInsertAt((current) => (current === index ? null : index))}
+            className="rf-inline-icon-btn flex min-h-11 min-w-11 items-center justify-center rounded-full border border-dashed border-border bg-surface text-lg text-ink-muted hover:border-accent hover:text-accent"
           >
-            {MARKDOWN_TARGETS.map((target) => (
-              <button
-                key={target}
-                type="button"
-                role="menuitem"
-                onClick={() => insert(target, index)}
-                className="rf-inline-icon-btn min-h-11 rounded-lg border border-border bg-canvas px-2.5 text-xs text-ink hover:bg-subtle"
-              >
-                {t(`editor.targets.${target}`)}
-              </button>
-            ))}
-            {(['math', 'diagram'] as const).map((target) => (
-              <button
-                key={target}
-                type="button"
-                role="menuitem"
-                onClick={() => insert(target, index)}
-                className="rf-inline-icon-btn min-h-11 rounded-lg border border-accent bg-accent-soft px-2.5 text-xs text-accent"
-              >
-                {t(`editor.inline.${target}`)}
-              </button>
-            ))}
+            +
+          </button>
+          {insertAt === index && (
+            <div
+              role="menu"
+              className="absolute left-11 top-0 z-40 flex max-w-[calc(100vw-6rem)] flex-wrap gap-1 rounded-lg border border-border bg-surface p-2 shadow-lg"
+            >
+              {MARKDOWN_TARGETS.map((target) => (
+                <button
+                  key={target}
+                  type="button"
+                  role="menuitem"
+                  onClick={() => insert(target, index)}
+                  className="rf-inline-icon-btn min-h-11 rounded-lg border border-border bg-canvas px-2.5 text-xs text-ink hover:bg-subtle"
+                >
+                  {t(`editor.targets.${target}`)}
+                </button>
+              ))}
+              {(['math', 'diagram'] as const).map((target) => (
+                <button
+                  key={target}
+                  type="button"
+                  role="menuitem"
+                  onClick={() => insert(target, index)}
+                  className="rf-inline-icon-btn min-h-11 rounded-lg border border-accent bg-accent-soft px-2.5 text-xs text-accent"
+                >
+                  {t(`editor.inline.${target}`)}
+                </button>
+              ))}
+              <UploadTargetsMenu
+                canUpload={canUpload}
+                onPick={(target) => {
+                  setInsertAt(null)
+                  setUploadAt({ target, at: index })
+                }}
+              />
+            </div>
+          )}
+        </div>
+        {uploadAt?.at === index && (
+          <div className="py-1">
+            <InlineUploadEditor
+              target={uploadAt.target}
+              canUpload={canUpload}
+              onInsert={(block) => insertUploaded(block, index)}
+              onCancel={() => setUploadAt(null)}
+            />
           </div>
         )}
       </div>

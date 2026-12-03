@@ -35,6 +35,7 @@ import type {
   UpdateNoteViewSettingsRequest,
   UpdateOperationRequest,
   UpdateSubjectGroupRequest,
+  UploadTicketRequest,
   UserRole,
   ValidationErrorItem,
 } from '../types'
@@ -55,6 +56,7 @@ import {
   MOCK_USERS,
   MOCK_WEAKNESS,
 } from './data.ts'
+import { canUploadAs, mintMockUploadTicket, redeemMockUploadTicket } from './uploads.ts'
 
 const mockProposals: Proposal[] = MOCK_PROPOSALS.map((p) => structuredClone(p))
 const mockNotes: Note[] = MOCK_NOTES.map((n) => structuredClone(n))
@@ -441,6 +443,24 @@ function mockRequestRole(init?: RequestInit): UserRole {
     : 'owner'
 }
 
+const MOCK_ROLES: UserRole[] = ['owner', 'reviewer', 'contributor', 'member', 'none']
+
+/**
+ * `?mockRole=member` in the dev URL lets a reviewer inspect a permission state;
+ * the choice sticks for the browser session so a reload keeps it.
+ */
+function mockRoleOverride(): UserRole | null {
+  if (typeof window === 'undefined') return null
+  const requested = new URLSearchParams(window.location.search).get('mockRole')
+  if (requested) {
+    if (!MOCK_ROLES.includes(requested as UserRole)) return null
+    window.sessionStorage.setItem('reinforce:mock-role', requested)
+    return requested as UserRole
+  }
+  const stored = window.sessionStorage.getItem('reinforce:mock-role')
+  return stored && MOCK_ROLES.includes(stored as UserRole) ? (stored as UserRole) : null
+}
+
 function canSubmitRevision(role: UserRole): boolean {
   return role === 'owner' || role === 'reviewer' || role === 'contributor'
 }
@@ -698,9 +718,14 @@ export async function handleMockRequest(
     }
   }
   if (pathname === '/api/auth/session') {
+    const role = mockRoleOverride() ?? mockRequestRole(init)
     return {
       status: 200,
-      body: { user_id: '01a21714-0000-7000-8000-000000000001', role: 'owner' },
+      body: {
+        user_id: '01a21714-0000-7000-8000-000000000001',
+        role,
+        can_submit_proposals: canUploadAs(role),
+      },
     }
   }
 
@@ -1086,6 +1111,26 @@ export async function handleMockRequest(
   if (graphMatch) {
     const key = `${graphMatch[1]}:${graphMatch[2]}`
     return { status: 200, body: MOCK_GRAPH[key] ?? [] }
+  }
+
+  // One-time upload URLs (tickets), the same shape as the server routes. The
+  // browser session role decides, so a dev inspecting a permission state sees
+  // the refusal the real server would give.
+  if (pathname === '/api/resources/upload-tickets') {
+    if (method !== 'POST') {
+      return errorBody('method_not_allowed', 'method not allowed', 405)
+    }
+    const body = JSON.parse(String(init?.body ?? '{}')) as UploadTicketRequest
+    return mintMockUploadTicket({ role: mockRoleOverride() ?? mockRequestRole(init), body })
+  }
+  const uploadTicketMatch = pathname.match(/^\/api\/resources\/upload-tickets\/([^/]+)$/)
+  if (uploadTicketMatch) {
+    const file = init?.body instanceof Blob ? init.body : null
+    return redeemMockUploadTicket({
+      role: mockRoleOverride() ?? mockRequestRole(init),
+      secret: decodeURIComponent(uploadTicketMatch[1] ?? ''),
+      file,
+    })
   }
 
   // Resources & anchors
