@@ -1,5 +1,6 @@
 import { Check, FileSearch } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import type { ReactNode } from 'react'
 import { useCardQuestions } from '../api/hooks/useKnowledgeCards'
 import type { KnowledgeCard } from '../api/types'
 import { BlockRenderer } from '../blocks/BlockRenderer'
@@ -15,6 +16,8 @@ export function KnowledgeCardView({
   showCardLink = false,
   level = 3,
   size = 'normal',
+  titleEditor,
+  blocksEditor,
 }: {
   card: KnowledgeCard
   onOpenAnchor?: (anchorId: string) => void
@@ -26,6 +29,10 @@ export function KnowledgeCardView({
   /** Heading level that fits the page outline. */
   level?: 1 | 2 | 3 | 4
   size?: 'page' | 'normal' | 'small'
+  /** Replaces the read-only title in inline editing mode. */
+  titleEditor?: ReactNode
+  /** Replaces the read-only block list in inline editing mode. */
+  blocksEditor?: ReactNode
 }) {
   const { t } = useTranslation()
   const { openTab } = useWorkspace()
@@ -41,11 +48,13 @@ export function KnowledgeCardView({
     <article id={`card-${card.id}`}>
       <header className="flex items-start gap-1">
         <div className="min-w-0 flex-1">
-          <Heading
-            className={`${headingSize} font-semibold ${checked ? 'text-ink-muted line-through' : 'text-ink'}`}
-          >
-            {card.title}
-          </Heading>
+          {titleEditor ?? (
+            <Heading
+              className={`${headingSize} font-semibold ${checked ? 'text-ink-muted line-through' : 'text-ink'}`}
+            >
+              {card.title}
+            </Heading>
+          )}
           <p className="rf-meta mt-0.5">
             <span>
               {[...(size === 'page' ? [card.subject] : []), ...card.topics].join(
@@ -73,9 +82,10 @@ export function KnowledgeCardView({
       </header>
 
       <div className="mt-4 space-y-4">
-        {card.blocks.map((block, idx) => (
-          <BlockRenderer key={`${card.id}-block-${idx}`} block={block} />
-        ))}
+        {blocksEditor ??
+          card.blocks.map((block, idx) => (
+            <BlockRenderer key={`${card.id}-block-${idx}`} block={block} />
+          ))}
       </div>
 
       {(hasSources || onOpenRelatedQuestions || showCardLink) && (

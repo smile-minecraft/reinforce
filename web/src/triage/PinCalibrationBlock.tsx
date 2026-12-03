@@ -1,183 +1,96 @@
 import { AlertCircle, Check, GripHorizontal, Layers, Loader2, Tag } from 'lucide-react'
-import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { extractValidationReport, resourceBlobUrl } from '../api/client'
 import { useAdjustProposalPins } from '../api/hooks/useProposals'
 import type { Pin, PinAdjustTarget, ValidationReport } from '../api/types'
+import {
+  applyPinDrag,
+  beginPinDrag,
+  draggedPoint,
+  hasDragThreshold,
+  normalizedPoint,
+  rollbackPinDrag,
+  type PinDragSession,
+  type PinDragTarget,
+} from './pinAdjust.ts'
 
-function clamp01(value: number): number {
-  return Math.min(1, Math.max(0, value))
-}
-
-function roundCoord(value: number): number {
-  return Math.round(clamp01(value) * 10000) / 10000
-}
-
-interface DragSession {
+export interface PinChange {
   pinNo: number
-  target: 'tip' | 'label'
-  pointerId: number
-  moved: boolean
-  startX: number
-  startY: number
-  /** Distance from the pointer to the handle's centre, kept while dragging. */
-  grabX: number
-  grabY: number
+  target: PinDragTarget
   snapshot: Pin[]
 }
 
-export function PinCalibrationBlock({
-  proposalId,
-  target,
+/**
+ * The presentation and pointer behaviour of the pin stage, with no proposal
+ * or API coupling. Inline card editing binds it to a draft; triage binds it to
+ * the proposal pins API through PinCalibrationBlock below.
+ */
+export function PinStage({
   resourceId,
   overlayResourceId,
   pins,
   readOnly = false,
-  onValidationError,
+  onChange,
+  onCommit,
+  hint,
+  footer,
 }: {
-  proposalId: string
-  target: PinAdjustTarget
   resourceId: string
   overlayResourceId: string | null
   pins: Pin[]
   readOnly?: boolean
-  onValidationError?: (report: ValidationReport) => void
+  onChange?: (pins: Pin[]) => void
+  onCommit?: (pins: Pin[], change: PinChange) => void
+  hint?: string
+  footer?: ReactNode
 }) {
   const { t } = useTranslation()
-  const adjustPins = useAdjustProposalPins()
   const imgRef = useRef<HTMLImageElement | null>(null)
-  const dragRef = useRef<DragSession | null>(null)
-  const pendingSaves = useRef(0)
-  const saveFailed = useRef(false)
-
-  const [overridePins, setOverridePins] = useState<Pin[] | null>(null)
+  const dragRef = useRef<PinDragSession | null>(null)
   const [draggingPinNo, setDraggingPinNo] = useState<number | null>(null)
   const [selectedNo, setSelectedNo] = useState<number | null>(pins.length > 0 ? pins[0].no : null)
   const [showOverlay, setShowOverlay] = useState(false)
   const [showLabels, setShowLabels] = useState(true)
-  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
-  const [errorMessage, setErrorMessage] = useState<string | null>(null)
 
-  const activePins = overridePins ?? pins
-  const selectedPin = activePins.find((p) => p.no === selectedNo) ?? activePins[0] ?? null
+  const selectedPin = pins.find((pin) => pin.no === selectedNo) ?? pins[0] ?? null
 
-  function computeNormalizedPoint(clientX: number, clientY: number): { x: number; y: number } | null {
+  function stageRect() {
     const img = imgRef.current
     if (!img) return null
     const rect = img.getBoundingClientRect()
-    if (rect.width <= 0 || rect.height <= 0) return null
-    return {
-      x: roundCoord((clientX - rect.left) / rect.width),
-      y: roundCoord((clientY - rect.top) / rect.height),
-    }
+    return { left: rect.left, top: rect.top, width: rect.width, height: rect.height }
   }
 
   function handleHandlePointerDown(
     e: ReactPointerEvent<HTMLButtonElement>,
     pinNo: number,
-    target: 'tip' | 'label',
+    target: PinDragTarget,
   ) {
     e.stopPropagation()
     setSelectedNo(pinNo)
     if (readOnly) return
-
+    const rect = stageRect()
+    const point = rect ? normalizedPoint(rect, e.clientX, e.clientY) : null
+    if (!point) return
+    const drag = beginPinDrag(pins, pinNo, target, e.pointerId, e.clientX, e.clientY, point)
+    if (!drag) return
     e.currentTarget.setPointerCapture(e.pointerId)
-    const snapshot = activePins.map((p) => ({ ...p }))
-    const pin = snapshot.find((p) => p.no === pinNo)
-    const point = computeNormalizedPoint(e.clientX, e.clientY)
-    if (!pin || !point) return
-    dragRef.current = {
-      pinNo,
-      target,
-      pointerId: e.pointerId,
-      moved: false,
-      startX: e.clientX,
-      startY: e.clientY,
-      grabX: (target === 'tip' ? pin.x : pin.label_x) - point.x,
-      grabY: (target === 'tip' ? pin.y : pin.label_y) - point.y,
-      snapshot,
-    }
+    dragRef.current = drag
     setDraggingPinNo(pinNo)
-    setErrorMessage(null)
-    setSaveState('idle')
   }
 
   function handleHandlePointerMove(e: ReactPointerEvent<HTMLButtonElement>) {
     const drag = dragRef.current
     if (!drag || drag.pointerId !== e.pointerId) return
     e.stopPropagation()
-
-    if (!drag.moved && Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < 4) return
-    const pt = draggedPoint(drag, e)
-    if (!pt) return
-    drag.moved = true
-
-    setOverridePins((prev) => {
-      const base = prev ?? drag.snapshot
-      return base.map((pin) => {
-        if (pin.no !== drag.pinNo) return pin
-        if (drag.target === 'tip') {
-          return { ...pin, x: pt.x, y: pt.y }
-        }
-        return { ...pin, label_x: pt.x, label_y: pt.y }
-      })
-    })
-  }
-
-  function draggedPoint(drag: DragSession, e: ReactPointerEvent): { x: number; y: number } | null {
-    const point = computeNormalizedPoint(e.clientX, e.clientY)
-    if (!point) return null
-    return { x: roundCoord(point.x + drag.grabX), y: roundCoord(point.y + drag.grabY) }
-  }
-
-  // The local copy stays only while a pin is dragged or saved. Dropping it
-  // earlier would make the other pin jump back; keeping it longer would hide
-  // later changes from the server.
-  function dropLocalCopyWhenIdle() {
-    if (pendingSaves.current === 0 && !dragRef.current) setOverridePins(null)
-  }
-
-  async function commitPinUpdate(updatedPin: Pin, snapshot: Pin[]) {
-    if (pendingSaves.current === 0) saveFailed.current = false
-    pendingSaves.current += 1
-    setSaveState('saving')
-    setErrorMessage(null)
-    try {
-      await adjustPins.mutateAsync({
-        id: proposalId,
-        body: {
-          resource_id: resourceId,
-          target,
-          pins: [
-            {
-              no: updatedPin.no,
-              x: updatedPin.x,
-              y: updatedPin.y,
-              label_x: updatedPin.label_x,
-              label_y: updatedPin.label_y,
-            },
-          ],
-        },
-      })
-    } catch (err) {
-      const previous = snapshot.find((pin) => pin.no === updatedPin.no)
-      setOverridePins((current) =>
-        (current ?? snapshot).map((pin) =>
-          pin.no === updatedPin.no && previous ? previous : pin,
-        ),
-      )
-      saveFailed.current = true
-      setSaveState('error')
-      const report = extractValidationReport(err)
-      if (report && onValidationError) {
-        onValidationError(report)
-      }
-      setErrorMessage(err instanceof Error ? err.message : t('triage.pins.saveError'))
-    } finally {
-      pendingSaves.current -= 1
-      if (pendingSaves.current === 0 && !saveFailed.current) setSaveState('saved')
-      dropLocalCopyWhenIdle()
+    if (!drag.moved) {
+      if (!hasDragThreshold(drag, e.clientX, e.clientY)) return
+      drag.moved = true
     }
+    const rect = stageRect()
+    const point = rect ? draggedPoint(drag, rect, e.clientX, e.clientY) : null
+    if (point) onChange?.(applyPinDrag(pins, drag, point))
   }
 
   function handleHandlePointerUp(e: ReactPointerEvent<HTMLButtonElement>) {
@@ -186,27 +99,13 @@ export function PinCalibrationBlock({
     e.stopPropagation()
     dragRef.current = null
     setDraggingPinNo(null)
-
-    if (!drag.moved) {
-      dropLocalCopyWhenIdle()
-      return
-    }
-
-    const pt = draggedPoint(drag, e)
-    const base = overridePins ?? drag.snapshot
-    const updatedList = pt
-      ? base.map((pin) => {
-          if (pin.no !== drag.pinNo) return pin
-          return drag.target === 'tip'
-            ? { ...pin, x: pt.x, y: pt.y }
-            : { ...pin, label_x: pt.x, label_y: pt.y }
-        })
-      : base
-    setOverridePins(updatedList)
-
-    const updatedPin = updatedList.find((p) => p.no === drag.pinNo)
-    if (updatedPin) {
-      void commitPinUpdate(updatedPin, drag.snapshot)
+    if (!drag.moved) return
+    const rect = stageRect()
+    const point = rect ? draggedPoint(drag, rect, e.clientX, e.clientY) : null
+    const updated = point ? applyPinDrag(pins, drag, point) : pins
+    if (updated !== pins) {
+      onChange?.(updated)
+      onCommit?.(updated, { pinNo: drag.pinNo, target: drag.target, snapshot: drag.snapshot })
     }
   }
 
@@ -216,13 +115,7 @@ export function PinCalibrationBlock({
     e.stopPropagation()
     dragRef.current = null
     setDraggingPinNo(null)
-    const previous = drag.snapshot.find((pin) => pin.no === drag.pinNo)
-    setOverridePins((current) =>
-      (current ?? drag.snapshot).map((pin) =>
-        pin.no === drag.pinNo && previous ? previous : pin,
-      ),
-    )
-    dropLocalCopyWhenIdle()
+    if (drag.moved) onChange?.(rollbackPinDrag(pins, drag))
   }
 
   return (
@@ -230,15 +123,14 @@ export function PinCalibrationBlock({
       data-no-swipe="true"
       className="my-3 overflow-hidden rounded-xl border border-border bg-surface"
     >
-      {/* Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-subtle/60 px-3 py-2">
         <div className="flex flex-wrap items-center gap-2">
           {overlayResourceId && (
             <button
               type="button"
-              onClick={() => setShowOverlay((v) => !v)}
+              onClick={() => setShowOverlay((value) => !value)}
               aria-pressed={showOverlay}
-              className={`inline-flex min-h-10 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors ${
+              className={`inline-flex min-h-11 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors ${
                 showOverlay
                   ? 'border-accent bg-accent-soft text-accent'
                   : 'border-border bg-surface text-ink hover:bg-subtle'
@@ -248,12 +140,11 @@ export function PinCalibrationBlock({
               <span>{showOverlay ? t('blocks.pinsOverlayOn') : t('blocks.pinsOverlayOff')}</span>
             </button>
           )}
-
           <button
             type="button"
-            onClick={() => setShowLabels((v) => !v)}
+            onClick={() => setShowLabels((value) => !value)}
             aria-pressed={showLabels}
-            className={`inline-flex min-h-10 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors ${
+            className={`inline-flex min-h-11 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors ${
               showLabels
                 ? 'border-accent bg-accent-soft text-accent'
                 : 'border-border bg-surface text-ink hover:bg-subtle'
@@ -262,42 +153,11 @@ export function PinCalibrationBlock({
             <Tag className="h-3.5 w-3.5" />
             <span>{showLabels ? t('blocks.pinsLabelsOn') : t('blocks.pinsLabelsOff')}</span>
           </button>
+          {hint && <span className="text-xs text-ink-muted">{hint}</span>}
         </div>
-
-        <div className="flex items-center gap-2 text-xs">
-          {saveState === 'saving' && (
-            <span className="inline-flex items-center gap-1 font-medium text-accent">
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              {t('triage.pins.saving')}
-            </span>
-          )}
-          {saveState === 'saved' && (
-            <span className="inline-flex items-center gap-1 font-medium text-ok">
-              <Check className="h-3.5 w-3.5" />
-              {t('triage.pins.saved')}
-            </span>
-          )}
-          {saveState === 'idle' && (
-            <span className="text-ink-muted">
-              {readOnly ? t('triage.pins.readOnly') : t('triage.pins.calibrateHint')}
-            </span>
-          )}
-        </div>
+        {footer}
       </div>
 
-      {saveState === 'error' && errorMessage && (
-        <div
-          role="alert"
-          className="flex items-center gap-2 border-b border-bad/30 bg-bad-soft px-3 py-2 text-xs text-bad"
-        >
-          <AlertCircle className="h-4 w-4 shrink-0" />
-          <span>
-            {t('triage.pins.saveError')} ({errorMessage})
-          </span>
-        </div>
-      )}
-
-      {/* Draggable Pin Stage */}
       <div className="relative select-none overflow-hidden bg-subtle/30">
         <img
           ref={imgRef}
@@ -306,7 +166,6 @@ export function PinCalibrationBlock({
           className="block h-auto w-full"
           draggable={false}
         />
-
         {overlayResourceId && showOverlay && (
           <img
             src={resourceBlobUrl(overlayResourceId)}
@@ -316,14 +175,13 @@ export function PinCalibrationBlock({
           />
         )}
 
-        {/* Dynamic leader lines */}
         {showLabels && (
           <svg
             viewBox="0 0 100 100"
             preserveAspectRatio="none"
             className="pointer-events-none absolute inset-0 h-full w-full"
           >
-            {activePins.map((pin) => {
+            {pins.map((pin) => {
               const active = selectedPin?.no === pin.no || draggingPinNo === pin.no
               return (
                 <line
@@ -342,9 +200,8 @@ export function PinCalibrationBlock({
           </svg>
         )}
 
-        {/* Draggable Label handles */}
         {showLabels &&
-          activePins.map((pin) => {
+          pins.map((pin) => {
             const active = selectedPin?.no === pin.no
             const dragging = draggingPinNo === pin.no
             return (
@@ -360,7 +217,7 @@ export function PinCalibrationBlock({
                   top: `${pin.label_y * 100}%`,
                   touchAction: readOnly ? 'auto' : 'none',
                 }}
-                className={`absolute flex min-h-8 -translate-x-1/2 -translate-y-1/2 items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-medium shadow-sm ${
+                className={`absolute flex min-h-11 -translate-x-1/2 -translate-y-1/2 items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-medium shadow-sm ${
                   readOnly ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing'
                 } ${
                   dragging
@@ -377,8 +234,8 @@ export function PinCalibrationBlock({
             )
           })}
 
-        {/* Draggable Pin Tip handles (44px touch target) */}
-        {activePins.map((pin) => {
+        {/* 44px touch target for every pin tip. */}
+        {pins.map((pin) => {
           const active = selectedPin?.no === pin.no
           const dragging = draggingPinNo === pin.no
           return (
@@ -416,7 +273,6 @@ export function PinCalibrationBlock({
         })}
       </div>
 
-      {/* Selected Pin Coordinate Readout */}
       {selectedPin && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-surface px-4 py-3 text-xs">
           <div className="flex flex-wrap items-baseline gap-2">
@@ -428,7 +284,6 @@ export function PinCalibrationBlock({
               <span className="text-ink-muted">{selectedPin.term_secondary}</span>
             )}
           </div>
-
           <div className="flex flex-wrap items-center gap-2 font-mono text-xs text-ink-muted">
             <span className="rounded bg-subtle px-2 py-0.5">
               {t('triage.pins.tipCoords', {
@@ -445,6 +300,130 @@ export function PinCalibrationBlock({
           </div>
         </div>
       )}
+    </div>
+  )
+}
+
+/** Triage wrapper: persists each drag through the proposal pins endpoint. */
+export function PinCalibrationBlock({
+  proposalId,
+  target,
+  resourceId,
+  overlayResourceId,
+  pins,
+  readOnly = false,
+  onValidationError,
+}: {
+  proposalId: string
+  target: PinAdjustTarget
+  resourceId: string
+  overlayResourceId: string | null
+  pins: Pin[]
+  readOnly?: boolean
+  onValidationError?: (report: ValidationReport) => void
+}) {
+  const { t } = useTranslation()
+  const adjustPins = useAdjustProposalPins()
+  const pendingSaves = useRef(0)
+  const saveFailed = useRef(false)
+  const [overridePins, setOverridePins] = useState<Pin[] | null>(null)
+  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
+  const [errorMessage, setErrorMessage] = useState<string | null>(null)
+
+  const activePins = overridePins ?? pins
+
+  function dropLocalCopyWhenIdle() {
+    if (pendingSaves.current === 0) setOverridePins(null)
+  }
+
+  async function commitPinUpdate(updatedPin: Pin, snapshot: Pin[]) {
+    if (pendingSaves.current === 0) saveFailed.current = false
+    pendingSaves.current += 1
+    setSaveState('saving')
+    setErrorMessage(null)
+    try {
+      await adjustPins.mutateAsync({
+        id: proposalId,
+        body: {
+          resource_id: resourceId,
+          target,
+          pins: [
+            {
+              no: updatedPin.no,
+              x: updatedPin.x,
+              y: updatedPin.y,
+              label_x: updatedPin.label_x,
+              label_y: updatedPin.label_y,
+            },
+          ],
+        },
+      })
+    } catch (err) {
+      const previous = snapshot.find((pin) => pin.no === updatedPin.no)
+      setOverridePins((current) =>
+        (current ?? snapshot).map((pin) => (pin.no === updatedPin.no && previous ? previous : pin)),
+      )
+      saveFailed.current = true
+      setSaveState('error')
+      const report = extractValidationReport(err)
+      if (report && onValidationError) onValidationError(report)
+      setErrorMessage(err instanceof Error ? err.message : t('triage.pins.saveError'))
+    } finally {
+      pendingSaves.current -= 1
+      if (pendingSaves.current === 0 && !saveFailed.current) setSaveState('saved')
+      dropLocalCopyWhenIdle()
+    }
+  }
+
+  function handleCommit(updated: Pin[], change: PinChange) {
+    const updatedPin = updated.find((pin) => pin.no === change.pinNo)
+    if (updatedPin) void commitPinUpdate(updatedPin, change.snapshot)
+  }
+
+  const footer = (
+    <div className="flex items-center gap-2 text-xs">
+      {saveState === 'saving' && (
+        <span className="inline-flex items-center gap-1 font-medium text-accent">
+          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          {t('triage.pins.saving')}
+        </span>
+      )}
+      {saveState === 'saved' && (
+        <span className="inline-flex items-center gap-1 font-medium text-ok">
+          <Check className="h-3.5 w-3.5" />
+          {t('triage.pins.saved')}
+        </span>
+      )}
+      {saveState === 'idle' && (
+        <span className="text-ink-muted">
+          {readOnly ? t('triage.pins.readOnly') : t('triage.pins.calibrateHint')}
+        </span>
+      )}
+    </div>
+  )
+
+  return (
+    <div>
+      {saveState === 'error' && errorMessage && (
+        <div
+          role="alert"
+          className="mb-2 flex items-center gap-2 rounded-lg border border-bad/30 bg-bad-soft px-3 py-2 text-xs text-bad"
+        >
+          <AlertCircle className="h-4 w-4 shrink-0" />
+          <span>
+            {t('triage.pins.saveError')} ({errorMessage})
+          </span>
+        </div>
+      )}
+      <PinStage
+        resourceId={resourceId}
+        overlayResourceId={overlayResourceId}
+        pins={activePins}
+        readOnly={readOnly}
+        onChange={setOverridePins}
+        onCommit={handleCommit}
+        footer={footer}
+      />
     </div>
   )
 }

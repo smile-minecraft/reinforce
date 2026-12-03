@@ -789,6 +789,49 @@
   color: var(--rf-ink);
 }
 
+/* In-place block editing: match the reading typography and keep 44px targets. */
+.rf-inline-input {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border-color: transparent;
+  border-radius: 0.375rem;
+  caret-color: var(--rf-accent);
+}
+
+.rf-inline-input:hover {
+  border-color: var(--rf-border);
+}
+
+.rf-inline-input:focus {
+  border-color: var(--rf-accent);
+  outline: none;
+}
+
+.rf-inline-icon-btn {
+  min-height: 2.75rem;
+  min-width: 2.75rem;
+}
+
+.rf-inline-toolbar {
+  border-radius: 0.625rem;
+}
+
+.rf-inline-block {
+  position: relative;
+}
+
+.rf-inline-save-bar {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+@media (max-width: 30rem) {
+  .rf-inline-toolbar {
+    flex-wrap: wrap;
+    gap: 0.375rem;
+  }
+}
+
 /* Safe area padding for mobile bottom bar */
 .pb-safe {
   padding-bottom: max(0.5rem, env(safe-area-inset-bottom));

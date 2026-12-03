@@ -1,7 +1,7 @@
 import { FileOutput, Pencil } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Link, useParams } from 'react-router'
+import { useParams } from 'react-router'
 import { isCardCollapsed, isChapterCollapsed } from '../anim/collapse'
 import { ApiError } from '../api/client'
 import { useKnowledgeCardsByIds } from '../api/hooks/useKnowledgeCards'
@@ -12,9 +12,11 @@ import { MarkdownBlock } from '../blocks/MarkdownBlock'
 import { AnchorDrawer } from '../components/AnchorDrawer'
 import { CheckMark, KnowledgeCardView } from '../components/KnowledgeCardView'
 import { ErrorNotice, ListSkeleton, Notice } from '../components/Notice'
+import { InlineNoteEditor } from '../editor/InlineNoteEditor.tsx'
 import { saveSessionConfig } from '../study/sessionConfig'
 import { RightSidebarSlot } from '../workspace/WorkspaceContext'
 import { useWorkspace } from '../workspace/workspaceContextValue'
+import { canLeaveCurrentPage } from '../workspace/unsavedGuard.ts'
 
 const CHECKED_STORAGE_PREFIX = 'reinforce:noteChecked:v1:'
 
@@ -147,6 +149,7 @@ function NotePageContent({ id }: { id: string | undefined }) {
   const [showChecked, setShowChecked] = useState(false)
   const [reviewError, setReviewError] = useState<string | null>(null)
   const [openingCardId, setOpeningCardId] = useState<string | null>(null)
+  const [editing, setEditing] = useState(false)
 
   const checkedKeys = useMemo(
     () => (id ? (checkedByNote[id] ?? loadCheckedSet(id)) : new Set<string>()),
@@ -265,6 +268,41 @@ function NotePageContent({ id }: { id: string | undefined }) {
     }
   }
 
+  function renderCardView(entry: OutlineCardEntry, level: 1 | 2 | 3 | 4) {
+    const isChecked = checkedKeys.has(entry.key)
+    const queryEntry = cardMap.get(entry.cardId)
+    return (
+      <div
+        key={entry.key}
+        id={`note-entry-${entry.key}`}
+        className="rf-collapse-item scroll-mt-4"
+        data-collapsed={isCardCollapsed(isChecked, showChecked)}
+        inert={isCardCollapsed(isChecked, showChecked)}
+      >
+        <div className="rf-collapse-inner">
+          <div className="pt-8">
+            {!queryEntry || queryEntry.loading ? (
+              <ListSkeleton rows={1} label={t('common.loading')} />
+            ) : queryEntry.error || !queryEntry.card ? (
+              <Notice tone="bad">{t('reading.missingCard')}</Notice>
+            ) : (
+              <KnowledgeCardView
+                card={queryEntry.card}
+                level={level}
+                checked={isChecked}
+                onToggleChecked={() => toggleChecked(entry.key)}
+                onOpenAnchor={setActiveAnchorId}
+                onOpenRelatedQuestions={(c) => void openRelatedQuestionsTab(c)}
+                openingQuestions={openingCardId === queryEntry.card.id}
+                showCardLink
+              />
+            )}
+          </div>
+        </div>
+      </div>
+    )
+  }
+
   if (isLoading) {
     return (
       <div className="flex flex-1 items-center justify-center text-sm text-ink-muted">
@@ -366,19 +404,24 @@ function NotePageContent({ id }: { id: string | undefined }) {
         <div className="rf-page">
           <header className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
             <div className="min-w-0 flex-1">
-              <h1 className="text-2xl font-semibold tracking-tight text-ink">{note.title}</h1>
+              {!editing && (
+                <h1 className="text-2xl font-semibold tracking-tight text-ink">{note.title}</h1>
+              )}
               <p className="mt-1 text-sm text-ink-muted">
                 {allTags.join(t('common.listSeparator'))}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <Link
-                to={`/edit/note/${encodeURIComponent(note.id)}`}
-                className="rf-btn rf-btn-quiet rf-btn-sm"
-              >
-                <Pencil className="h-4 w-4" />
-                {t('editor.editButton')}
-              </Link>
+              {!editing && (
+                <button
+                  type="button"
+                  onClick={() => setEditing(true)}
+                  className="rf-btn rf-btn-quiet rf-btn-sm"
+                >
+                  <Pencil className="h-4 w-4" />
+                  {t('editor.inline.editButton')}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() =>
@@ -424,7 +467,25 @@ function NotePageContent({ id }: { id: string | undefined }) {
             </section>
           )}
 
-          {chapters.map((chapter) => {
+          {editing ? (
+            <InlineNoteEditor
+              note={note}
+              availableCards={uniqueCardIds.map((cardId) => ({
+                id: cardId,
+                title: cardMap.get(cardId)?.card?.title ?? cardId,
+              }))}
+              renderCard={(cardId) => {
+                const entry = chapters
+                  .flatMap((chapter) => chapter.cards)
+                  .find((item) => item.cardId === cardId)
+                return entry ? renderCardView(entry, 3) : null
+              }}
+              onDone={() => {
+                if (canLeaveCurrentPage()) setEditing(false)
+              }}
+            />
+          ) : (
+          chapters.map((chapter) => {
             const visibleCards = chapter.cards.filter(
               (entry) => showChecked || !checkedKeys.has(entry.key),
             )
@@ -458,46 +519,14 @@ function NotePageContent({ id }: { id: string | undefined }) {
                     )}
                   </div>
 
-                  {chapter.cards.map((entry) => {
-                    const isChecked = checkedKeys.has(entry.key)
-                    const isCollapsed = isCardCollapsed(isChecked, showChecked)
-                    const queryEntry = cardMap.get(entry.cardId)
-
-                    return (
-                      <div
-                        key={entry.key}
-                        id={`note-entry-${entry.key}`}
-                        className="rf-collapse-item scroll-mt-4"
-                        data-collapsed={isCollapsed}
-                        inert={isCollapsed}
-                      >
-                        <div className="rf-collapse-inner">
-                          <div className="pt-8">
-                            {!queryEntry || queryEntry.loading ? (
-                              <ListSkeleton rows={1} label={t('common.loading')} />
-                            ) : queryEntry.error || !queryEntry.card ? (
-                              <Notice tone="bad">{t('reading.missingCard')}</Notice>
-                            ) : (
-                              <KnowledgeCardView
-                                card={queryEntry.card}
-                                level={chapter.depth === 0 ? 3 : 4}
-                                checked={isChecked}
-                                onToggleChecked={() => toggleChecked(entry.key)}
-                                onOpenAnchor={setActiveAnchorId}
-                                onOpenRelatedQuestions={(c) => void openRelatedQuestionsTab(c)}
-                                openingQuestions={openingCardId === queryEntry.card.id}
-                                showCardLink
-                              />
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                    )
-                  })}
+                  {chapter.cards.map((entry) =>
+                    renderCardView(entry, chapter.depth === 0 ? 3 : 4),
+                  )}
                 </div>
               </section>
             )
-          })}
+          })
+          )}
         </div>
       </div>
 

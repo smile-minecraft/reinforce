@@ -1,7 +1,7 @@
 import { Pencil } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Link, useParams } from 'react-router'
+import { useParams } from 'react-router'
 import { ApiError } from '../api/client'
 import {
   useGraphNeighbors,
@@ -12,8 +12,10 @@ import { useCreateSession } from '../api/hooks/useStudySession'
 import { AnchorDrawer } from '../components/AnchorDrawer'
 import { KnowledgeCardView } from '../components/KnowledgeCardView'
 import { ErrorNotice, Notice } from '../components/Notice'
+import { InlineCardEditor } from '../editor/InlineCardEditor.tsx'
 import { saveSessionConfig } from '../study/sessionConfig'
 import { useWorkspace } from '../workspace/workspaceContextValue'
+import { canLeaveCurrentPage } from '../workspace/unsavedGuard.ts'
 
 export function CardPage() {
   const { id } = useParams()
@@ -25,6 +27,7 @@ export function CardPage() {
 
   const [activeAnchorId, setActiveAnchorId] = useState<string | null>(null)
   const [drillError, setDrillError] = useState<string | null>(null)
+  const [editing, setEditing] = useState(false)
 
   useEffect(() => {
     if (id && card?.title) {
@@ -87,23 +90,35 @@ export function CardPage() {
       <div className="rf-page space-y-10">
         <div className="space-y-4">
           <div className="flex justify-end">
-            <Link
-              to={`/edit/knowledge_card/${encodeURIComponent(card.id)}`}
-              className="rf-btn rf-btn-quiet rf-btn-sm"
-            >
-              <Pencil className="h-4 w-4" />
-              {t('editor.editButton')}
-            </Link>
+            {!editing && (
+              <button
+                type="button"
+                onClick={() => setEditing(true)}
+                className="rf-btn rf-btn-quiet rf-btn-sm"
+              >
+                <Pencil className="h-4 w-4" />
+                {t('editor.inline.editButton')}
+              </button>
+            )}
           </div>
           {drillError && <Notice tone="warn">{drillError}</Notice>}
-          <KnowledgeCardView
-            card={card}
-            level={1}
-            size="page"
-            onOpenAnchor={setActiveAnchorId}
-            onOpenRelatedQuestions={() => void drillCard()}
-            openingQuestions={createSession.isPending}
-          />
+          {editing ? (
+            <InlineCardEditor
+              card={card}
+              onDone={() => {
+                if (canLeaveCurrentPage()) setEditing(false)
+              }}
+            />
+          ) : (
+            <KnowledgeCardView
+              card={card}
+              level={1}
+              size="page"
+              onOpenAnchor={setActiveAnchorId}
+              onOpenRelatedQuestions={() => void drillCard()}
+              openingQuestions={createSession.isPending}
+            />
+          )}
         </div>
 
         {relatedIds.length > 0 && (
