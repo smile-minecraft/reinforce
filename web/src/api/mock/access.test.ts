@@ -70,6 +70,42 @@ describe('mock access handlers', () => {
     assert.equal(body(sessions).revoked, 2)
   })
 
+  it('keeps subject-scope grants, which need no existing subject group', async () => {
+    const userId = '01a21714-0000-7000-8000-000000000002'
+    const updated = await handleMockRequest(`/api/auth/users/${userId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        grants: [{ scope_kind: 'subject', scope_id: 'calculus', role: 'member' }],
+      }),
+    })
+    assert.equal(updated.status, 200)
+    assert.deepEqual(body(updated).grants, [
+      {
+        id: `${userId}-grant-0`,
+        user_id: userId,
+        scope_kind: 'subject',
+        scope_id: 'calculus',
+        role: 'member',
+        granted_by: '01a21714-0000-7000-8000-000000000001',
+        created_at: body(updated).grants[0].created_at,
+      },
+    ])
+
+    const created = await handleMockRequest('/api/auth/invites', {
+      method: 'POST',
+      body: JSON.stringify({
+        grants: [{ scope_kind: 'subject', scope_id: 'not-yet-written', role: 'reviewer' }],
+      }),
+    })
+    assert.equal(created.status, 200)
+    assert.deepEqual(body(created).grants, [
+      { scope_kind: 'subject', scope_id: 'not-yet-written', role: 'reviewer' },
+    ])
+    await handleMockRequest(`/api/auth/invites/${encodeURIComponent(body(created).id)}`, {
+      method: 'DELETE',
+    })
+  })
+
   it('checks password length and the demo current password', async () => {
     const short = await handleMockRequest('/api/auth/password', {
       method: 'POST',

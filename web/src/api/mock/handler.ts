@@ -688,6 +688,21 @@ function validScopeGroupExists(scopeId: string): boolean {
   return mockSubjectGroups.some((group) => group.id === scopeId.trim())
 }
 
+/**
+ * Grants mirror the server: a subject group must exist, while a subject name is
+ * taken as given so access can be granted before content is written.
+ */
+function validGrantSpec(grant: {
+  scope_kind: string
+  scope_id: string
+  role: string
+}): boolean {
+  if (!['member', 'contributor', 'reviewer'].includes(grant.role)) return false
+  if (grant.scope_kind === 'subject_group') return validScopeGroupExists(grant.scope_id)
+  if (grant.scope_kind === 'subject') return grant.scope_id.trim().length > 0
+  return false
+}
+
 function mockChangePassword(body: string): { status: number; body: unknown } {
   const parsed = JSON.parse(body || '{}') as { current_password?: string; new_password?: string }
   const bytes = new TextEncoder().encode(parsed.new_password ?? '').length
@@ -749,8 +764,8 @@ export async function handleMockRequest(
         scope_id: grant.scope_id.trim(),
         role: grant.role,
       }))
-      if (grants.some((grant) => grant.scope_kind !== 'subject_group' || !validScopeGroupExists(grant.scope_id) || !['member', 'contributor', 'reviewer'].includes(grant.role))) {
-        return errorBody('invalid_request', 'invalid subject group grant', 400)
+      if (grants.some((grant) => !validGrantSpec(grant))) {
+        return errorBody('invalid_request', 'invalid scope grant', 400)
       }
       const id = `mock-invite-${++mockAccessCounter}`
       const expiresAt = new Date(Date.now() + expires * 1000).toISOString()
@@ -803,8 +818,8 @@ export async function handleMockRequest(
         return errorBody('invalid_request', 'invalid role', 400)
       }
       const grantsInput = body.grants ?? []
-      if (grantsInput.some((grant) => grant.scope_kind !== 'subject_group' || !validScopeGroupExists(grant.scope_id) || !['member', 'contributor', 'reviewer'].includes(grant.role))) {
-        return errorBody('invalid_request', 'invalid subject group grant', 400)
+      if (grantsInput.some((grant) => !validGrantSpec(grant))) {
+        return errorBody('invalid_request', 'invalid scope grant', 400)
       }
       const grants = grantsInput.map((grant, index) => ({
         id: `${id}-grant-${index}`,
