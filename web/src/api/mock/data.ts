@@ -1108,6 +1108,15 @@ export const MOCK_USERS: UserAccount[] = [
         granted_by: '01a21714-0000-7000-8000-000000000001',
         created_at: '2026-02-02T00:00:00.000000Z',
       },
+      {
+        id: 'mock-grant-2',
+        user_id: '01a21714-0000-7000-8000-000000000002',
+        scope_kind: 'subject',
+        scope_id: 'physics',
+        role: 'reviewer',
+        granted_by: '01a21714-0000-7000-8000-000000000001',
+        created_at: '2026-02-03T00:00:00.000000Z',
+      },
     ],
   },
 ]

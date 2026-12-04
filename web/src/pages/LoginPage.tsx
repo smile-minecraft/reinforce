@@ -6,6 +6,12 @@ import { useAuthStatus, useLogin, useRegister } from '../api/hooks/useAuth'
 import { Notice } from '../components/Notice'
 import { resolveLoginRedirect } from '../oauth/oauthLogic'
 
+/** The invite link an owner shares ends on this page as `?invite=<code>`. */
+function inviteCodeFromUrl(): string {
+  if (typeof window === 'undefined') return ''
+  return new URLSearchParams(window.location.search).get('invite')?.trim() ?? ''
+}
+
 export function LoginPage() {
   const { t } = useTranslation()
   const navigate = useNavigate()
@@ -16,11 +22,16 @@ export function LoginPage() {
   const login = useLogin()
   const register = useRegister()
 
-  const [mode, setMode] = useState<'login' | 'register'>('login')
+  // An invite link opens the registration form with the code already filled in.
+  const [mode, setMode] = useState<'login' | 'register'>(() =>
+    inviteCodeFromUrl() ? 'register' : 'login',
+  )
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
-  const [inviteCode, setInviteCode] = useState('')
-  const [notice, setNotice] = useState<string | null>(null)
+  const [inviteCode, setInviteCode] = useState(inviteCodeFromUrl)
+  const [notice, setNotice] = useState<string | null>(() =>
+    inviteCodeFromUrl() ? t('auth.invitePrefilled') : null,
+  )
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
   async function handleSubmit(event: FormEvent) {
