@@ -78,7 +78,7 @@ pub fn insert_comment(connection: &Connection, comment: &Comment) -> Result<()> 
             comment.author_user_id,
             comment.author_token_id,
             comment.body,
-            comment.anchor.as_ref().map(|anchor| to_json(anchor)).transpose()?,
+            comment.anchor.as_ref().map(to_json).transpose()?,
             comment.resolved_at,
             comment.resolved_by_user_id,
             comment.created_at,

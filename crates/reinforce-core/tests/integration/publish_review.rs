@@ -18,7 +18,7 @@ use reinforce_core::proposal::{
 use reinforce_core::validation::Actor;
 use reinforce_core::{
     ContentHash, Database, KnowledgeCard, Resource, Timestamp, UserId, content_store,
-    settings_store, subject_groups_store,
+    settings_store,
 };
 use rusqlite::params;
 use serde_json::{Value, json};

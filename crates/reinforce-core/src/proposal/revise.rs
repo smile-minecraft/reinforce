@@ -550,7 +550,7 @@ pub fn revise_published_entity(
 
     store::insert_proposal(&transaction, &proposal)?;
     let applied = if published {
-        engine::apply_snapshot(&transaction, &mut snapshot, Some(&options.user_id))?
+        engine::apply_snapshot(&transaction, &mut snapshot, Some(options.user_id))?
     } else {
         0
     };

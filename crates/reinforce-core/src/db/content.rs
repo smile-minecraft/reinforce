@@ -951,7 +951,7 @@ pub fn insert_proposal(connection: &Connection, proposal: &Proposal) -> Result<(
             proposal.updated_at,
             proposal.sync_cursor,
             proposal.kind,
-            proposal.base_payload.as_ref().map(|value| to_json(value)).transpose()?,
+            proposal.base_payload.as_ref().map(to_json).transpose()?,
         ],
     )?;
     Ok(())

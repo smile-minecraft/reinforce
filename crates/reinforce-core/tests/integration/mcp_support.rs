@@ -19,7 +19,7 @@ use reinforce_core::schema_doc;
 use reinforce_core::validation::Actor;
 use reinforce_core::{
     ContentHash, Database, KnowledgeCard, ProposalId, Resource, Timestamp, UserId, content_store,
-    settings_store, subject_groups_store, upload_store,
+    settings_store, upload_store,
 };
 use serde_json::json;
 

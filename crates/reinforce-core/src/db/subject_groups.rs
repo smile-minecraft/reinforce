@@ -262,6 +262,8 @@ pub fn create_subject_group(
     Ok(group)
 }
 
+// The column list grows together with the v10 ownership model.
+#[allow(clippy::too_many_arguments)]
 pub fn update_subject_group(
     connection: &Connection,
     id: &SubjectGroupId,

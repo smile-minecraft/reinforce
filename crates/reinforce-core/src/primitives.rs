@@ -345,6 +345,8 @@ impl Default for Visibility {
     }
 }
 
+// The macro-generated enum cannot carry a derive attribute per variant.
+#[allow(clippy::derivable_impls)]
 impl Default for ProposalKind {
     fn default() -> Self {
         Self::PublishRequest
