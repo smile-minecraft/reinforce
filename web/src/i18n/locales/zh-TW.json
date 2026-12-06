@@ -1076,5 +1076,12 @@
     "reviewHint": "內容修改在這裡完成；通過或退回請回審核頁。",
     "backToReview": "回審核頁處理",
     "empty": "這份提案沒有可閱讀的內容。"
+  },
+  "mockPersona": {
+    "label": "模擬登入身分",
+    "user-a": "Avery・一般使用者",
+    "user-b": "Blake・一般使用者",
+    "contributor": "Casey・貢獻者",
+    "admin": "站台管理員・管理員"
   }
 }

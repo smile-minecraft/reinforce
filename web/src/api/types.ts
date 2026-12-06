@@ -250,7 +250,32 @@ export type ContentBlock =
       pins: Pin[]
     }
 
-export interface KnowledgeCard {
+
+// Permissions v2: every content record carries who owns it, whether it is
+// public, and what the current account may do with it. The interface reads
+// `can` only; it never derives permissions from a role string.
+export type Visibility = 'private' | 'public'
+
+export interface ContentOwner {
+  id: string
+  display_name: string
+}
+
+export interface ContentCan {
+  edit: boolean
+  delete: boolean
+  publish: boolean
+  comment: boolean
+  review: boolean
+}
+
+export interface ContentAccess {
+  visibility?: Visibility
+  owner?: ContentOwner
+  can?: ContentCan
+}
+
+export interface KnowledgeCard extends ContentAccess {
   id: string
   subject: string
   topics: string[]
@@ -305,7 +330,7 @@ export interface UpdateNoteViewSettingsRequest {
   canvas: CanvasViewSettings
 }
 
-export interface Note {
+export interface Note extends ContentAccess {
   id: string
   subject: string
   title: string
@@ -316,7 +341,7 @@ export interface Note {
   updated_at: string
 }
 
-export interface ExamSet {
+export interface ExamSet extends ContentAccess {
   id: string
   subject: string
   title: string
@@ -335,7 +360,7 @@ export interface QuestionOption {
   linked_card_ids: string[]
 }
 
-export interface QuestionCard {
+export interface QuestionCard extends ContentAccess {
   id: string
   exam_set_id: string | null
   question_group_id: string | null
@@ -671,6 +696,8 @@ export interface AuthStatus {
 export interface AuthSession {
   user_id: string
   role: UserRole
+  /** Shown beside owned content; older servers omit it. */
+  display_name?: string
   can_manage_tokens?: boolean
   can_review?: boolean
   can_submit_proposals?: boolean
@@ -711,7 +738,7 @@ export function parseProposalTarget(target: ProposalTarget): {
   return { kind: 'edge', id: target.edge }
 }
 
-export interface QuestionGroup {
+export interface QuestionGroup extends ContentAccess {
   id: string
   exam_set_id: string | null
   title: string | null
@@ -1040,4 +1067,60 @@ export interface CreateOAuthClientRequest {
   name: string
   redirect_uris: string[]
   is_confidential: boolean
+}
+
+// Personal library (permissions v2)
+export type LibraryEntityKind = ReviseEntityKind
+
+export interface LibraryFolder {
+  id: string
+  parent_id: string | null
+  name: string
+  sort_order: number
+  subjects: string[]
+  created_at: string
+  updated_at: string
+}
+
+export interface LibraryEntry {
+  kind: LibraryEntityKind
+  id: string
+  title: string
+  subject: string
+  exam_set_id?: string | null
+  visibility: Visibility
+  owner: ContentOwner
+  updated_at: string
+}
+
+export interface LibraryTree {
+  folders: LibraryFolder[]
+  entries: LibraryEntry[]
+}
+
+export interface LibraryTreeResponse {
+  public: LibraryTree
+  mine: LibraryTree
+}
+
+export interface CreateLibraryFolderRequest {
+  name: string
+  parent_id?: string | null
+  subjects?: string[]
+}
+
+export interface UpdateLibraryFolderRequest {
+  name?: string
+  parent_id?: string | null
+  subjects?: string[]
+}
+
+export interface CreateEntityRequest {
+  kind: LibraryEntityKind
+  data: Record<string, unknown>
+}
+
+export interface UpdateEntityRequest {
+  expected_updated_at: string | null
+  data: Record<string, unknown>
 }

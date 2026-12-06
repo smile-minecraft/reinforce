@@ -1102,5 +1102,12 @@
     "reviewHint": "Content edits happen here. Approving or rejecting happens on the triage page.",
     "backToReview": "Back to triage",
     "empty": "This proposal has no readable content."
+  },
+  "mockPersona": {
+    "label": "Signed in as (mock)",
+    "user-a": "Avery · user",
+    "user-b": "Blake · user",
+    "contributor": "Casey · contributor",
+    "admin": "Site admin · admin"
   }
 }

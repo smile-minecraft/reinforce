@@ -56,6 +56,7 @@ import type {
   ReviseEntityKind,
   ReviseEntityRequest,
   ReviseEntityResponse,
+  ReviseableEntity,
   ScoreResponse,
   SearchResult,
   SelectSessionQuestionResponse,
@@ -73,6 +74,13 @@ import type {
   ValidationReport,
   WeaknessReport,
   AnswerRecord,
+  CreateEntityRequest,
+  CreateLibraryFolderRequest,
+  LibraryEntityKind,
+  LibraryFolder,
+  LibraryTreeResponse,
+  UpdateEntityRequest,
+  UpdateLibraryFolderRequest,
 } from './types'
 import { parseSessionState, parseTickOutcome } from './types'
 
@@ -555,6 +563,39 @@ export const api = {
     onProgress?: (fraction: number) => void
     signal?: AbortSignal
   }) => uploadFileToTicket(input),
+
+  // Personal library and direct writes (permissions v2)
+  getLibraryTree: () => apiFetch<LibraryTreeResponse>('/api/library/tree'),
+  createLibraryFolder: (body: CreateLibraryFolderRequest) =>
+    apiFetch<LibraryFolder>('/api/library/folders', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  updateLibraryFolder: (id: string, body: UpdateLibraryFolderRequest) =>
+    apiFetch<LibraryFolder>(`/api/library/folders/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  deleteLibraryFolder: (id: string) =>
+    apiFetch<{ ok: boolean }>(`/api/library/folders/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  createEntity: <T = ReviseableEntity>(body: CreateEntityRequest) =>
+    apiFetch<T>('/api/entities', { method: 'POST', body: JSON.stringify(body) }),
+  updateEntity: <T = ReviseableEntity>(
+    kind: LibraryEntityKind,
+    id: string,
+    body: UpdateEntityRequest,
+  ) =>
+    apiFetch<T>(`/api/entities/${encodeURIComponent(kind)}/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  deleteEntity: (kind: LibraryEntityKind, id: string) =>
+    apiFetch<{ ok: boolean }>(
+      `/api/entities/${encodeURIComponent(kind)}/${encodeURIComponent(id)}`,
+      { method: 'DELETE' },
+    ),
 
   // Proposals & Triage
   listProposals: (status?: ProposalStatus) =>

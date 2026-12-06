@@ -4,7 +4,9 @@ import type {
   AdjustPinsRequest,
   AnswerRecord,
   BatchOperation,
+  CreateEntityRequest,
   CreateInviteRequest,
+  CreateLibraryFolderRequest,
   CreateSessionRequest,
   CreateSubjectGroupRequest,
   ExamSet,
@@ -32,6 +34,8 @@ import type {
   SessionState,
   SubjectGroup,
   ServerSettings,
+  UpdateEntityRequest,
+  UpdateLibraryFolderRequest,
   UpdateNoteViewSettingsRequest,
   UpdateOperationRequest,
   UpdateSubjectGroupRequest,
@@ -57,11 +61,27 @@ import {
   MOCK_WEAKNESS,
 } from './data.ts'
 import { canUploadAs, mintMockUploadTicket, redeemMockUploadTicket } from './uploads.ts'
+import {
+  applyDirectWrite,
+  buildLibraryTree,
+  checkDirectWrite,
+  currentMockPersona,
+  decorate,
+  isVisibleTo,
+  type LibrarySource,
+  type MockFolder,
+  ownerOf,
+} from './library.ts'
+import { seedLibraryCards, seedLibraryFolders, seedLibraryNotes } from './librarySeed.ts'
 
 const mockProposals: Proposal[] = MOCK_PROPOSALS.map((p) => structuredClone(p))
-const mockNotes: Note[] = MOCK_NOTES.map((n) => structuredClone(n))
-const mockKnowledgeCards: KnowledgeCard[] = MOCK_KNOWLEDGE_CARDS.map((c) => structuredClone(c))
+const mockNotes: Note[] = [...MOCK_NOTES.map((n) => structuredClone(n)), ...seedLibraryNotes()]
+const mockKnowledgeCards: KnowledgeCard[] = [
+  ...MOCK_KNOWLEDGE_CARDS.map((c) => structuredClone(c)),
+  ...seedLibraryCards(),
+]
 const mockQuestions: QuestionCard[] = MOCK_QUESTIONS.map((q) => structuredClone(q))
+const mockQuestionStore = mockQuestions
 const mockExamSets: ExamSet[] = MOCK_EXAM_SETS.map((e) => structuredClone(e))
 const mockQuestionGroups: QuestionGroup[] = MOCK_QUESTION_GROUPS.map((g) => structuredClone(g))
 const mockEntities: Record<ReviseEntityKind, ReviseableEntity[]> = {
@@ -73,6 +93,59 @@ const mockEntities: Record<ReviseEntityKind, ReviseableEntity[]> = {
 }
 let mockSubjectGroups: SubjectGroup[] = MOCK_SUBJECT_GROUPS.map((g) => structuredClone(g))
 let mockGroupCounter = 100
+let mockLibraryFolders: MockFolder[] = seedLibraryFolders()
+let mockLibraryCounter = 500
+
+/** Records the signed-in mock account may read, with its `can` attached. */
+function visibleList<T extends { visibility?: Note['visibility']; owner?: Note['owner'] }>(
+  items: T[],
+): T[] {
+  const persona = currentMockPersona()
+  return items.filter((item) => isVisibleTo(persona, item)).map((item) => decorate(persona, item))
+}
+
+function visibleOne<T extends { visibility?: Note['visibility']; owner?: Note['owner'] }>(
+  item: T | undefined,
+  label: string,
+): { status: number; body: unknown } {
+  const persona = currentMockPersona()
+  if (!item || !isVisibleTo(persona, item)) {
+    return { status: 404, body: { error: { code: 'not_found', message: `${label} not found` } } }
+  }
+  return { status: 200, body: decorate(persona, item) }
+}
+
+function mockLibraryId(): string {
+  mockLibraryCounter += 1
+  return `01a21714-c98d-7000-a000-${String(mockLibraryCounter).padStart(12, '0')}`
+}
+
+function questionTitle(question: QuestionCard): string {
+  const text = question.stem_blocks
+    .map((block) => (block.type === 'markdown' ? block.text : ''))
+    .join(' ')
+    .replace(/[#*_`>[\]]/g, '')
+    .trim()
+  return text.length > 80 ? `${text.slice(0, 79)}…` : text
+}
+
+function librarySources(): LibrarySource[] {
+  return [
+    ...mockNotes.map((note) => ({ ...note, kind: 'note' as const })),
+    ...mockKnowledgeCards.map((card) => ({ ...card, kind: 'knowledge_card' as const })),
+    ...mockExamSets.map((exam) => ({ ...exam, kind: 'exam_set' as const })),
+    ...mockQuestions.map((question) => ({
+      kind: 'question_card' as const,
+      id: question.id,
+      title: questionTitle(question),
+      subject: question.subject,
+      exam_set_id: question.exam_set_id,
+      visibility: question.visibility,
+      owner: question.owner,
+      updated_at: question.updated_at,
+    })),
+  ]
+}
 let mockProposalCounter = 200
 
 function collectMockOutlineCardIds(nodes: OutlineNode[]): Set<string> {
@@ -684,6 +757,199 @@ function handleMockReviseEntity(
   }
 }
 
+function stringField(data: Record<string, unknown>, key: string): string {
+  const value = data[key]
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+function creationError(field: string, message: string): { status: number; body: unknown } {
+  return {
+    status: 422,
+    body: {
+      error: {
+        code: 'validation_failed',
+        message: 'new record failed validation',
+        details: {
+          errors: [
+            { op_index: null, temp_ref: null, field_path: field, rule: 'operation_shape', message },
+          ],
+        },
+      },
+    },
+  }
+}
+
+/** `POST /entities`: new content is always private and owned by the caller. */
+function handleMockCreateEntity(init?: RequestInit): { status: number; body: unknown } {
+  const persona = currentMockPersona()
+  const body = JSON.parse(String(init?.body ?? '{}')) as CreateEntityRequest
+  if (!isReviseEntityKind(body.kind)) return errorBody('invalid_request', 'unknown entity kind', 400)
+  const data = body.data && typeof body.data === 'object' ? body.data : {}
+  const subject = stringField(data, 'subject')
+  if (!subject && body.kind !== 'question_group') return creationError('subject', 'subject is required')
+  const now = new Date().toISOString()
+  const access = { visibility: 'private' as const, owner: ownerOf(persona) }
+  const id = mockLibraryId()
+
+  switch (body.kind) {
+    case 'note': {
+      const title = stringField(data, 'title')
+      if (!title) return creationError('title', 'title is required')
+      const note: Note = {
+        id,
+        subject,
+        title,
+        outline: Array.isArray(data.outline) ? (structuredClone(data.outline) as OutlineNode[]) : [],
+        view_settings: {},
+        status: 'draft',
+        created_at: now,
+        updated_at: now,
+        ...access,
+      }
+      mockNotes.push(note)
+      return { status: 200, body: decorate(persona, note) }
+    }
+    case 'knowledge_card': {
+      const title = stringField(data, 'title')
+      if (!title) return creationError('title', 'title is required')
+      const card: KnowledgeCard = {
+        id,
+        subject,
+        topics: Array.isArray(data.topics) ? (data.topics as string[]) : [],
+        title,
+        blocks: Array.isArray(data.blocks) ? (structuredClone(data.blocks) as KnowledgeCard['blocks']) : [],
+        anchor_ids: [],
+        status: 'draft',
+        verification: 'unchecked',
+        unsure_count: 0,
+        metadata: {},
+        created_at: now,
+        updated_at: now,
+        ...access,
+      }
+      mockKnowledgeCards.push(card)
+      return { status: 200, body: decorate(persona, card) }
+    }
+    case 'exam_set': {
+      const title = stringField(data, 'title')
+      if (!title) return creationError('title', 'title is required')
+      const exam: ExamSet = {
+        id,
+        subject,
+        title,
+        source_kind: 'custom',
+        exam_year: null,
+        source_resource_id: null,
+        expected_questions: null,
+        metadata: {},
+        is_complete: false,
+        ...access,
+      }
+      mockExamSets.push(exam)
+      return { status: 200, body: decorate(persona, exam) }
+    }
+    case 'question_card': {
+      const stem = Array.isArray(data.stem_blocks) ? (data.stem_blocks as QuestionCard['stem_blocks']) : []
+      if (stem.length === 0) return creationError('stem_blocks', 'the question needs a stem')
+      const options = Array.isArray(data.options) ? (data.options as QuestionCard['options']) : []
+      const answer = Array.isArray(data.answer) ? (data.answer as string[]) : []
+      if (options.length < 2) return creationError('options', 'add at least two options')
+      if (answer.length !== 1 || !options.some((o) => o.key === answer[0])) {
+        return creationError('answer', 'pick exactly one correct option')
+      }
+      const examSetId = stringField(data, 'exam_set_id') || null
+      if (examSetId) {
+        const exam = mockExamSets.find((e) => e.id === examSetId)
+        if (!exam || !isVisibleTo(persona, exam) || exam.visibility !== 'private') {
+          return creationError('exam_set_id', 'exam set not found')
+        }
+      }
+      const siblings = examSetId ? mockQuestions.filter((q) => q.exam_set_id === examSetId) : []
+      const question: QuestionCard = {
+        id,
+        exam_set_id: examSetId,
+        question_group_id: null,
+        question_no: examSetId ? siblings.length + 1 : null,
+        subject,
+        topics: [],
+        stem_blocks: structuredClone(stem),
+        explanation_blocks: Array.isArray(data.explanation_blocks)
+          ? (structuredClone(data.explanation_blocks) as QuestionCard['stem_blocks'])
+          : [],
+        anchor_ids: [],
+        question_type: 'single_choice',
+        grading_mode: 'exact',
+        options: structuredClone(options),
+        answer: [...answer],
+        answer_source_kind: 'original_authored',
+        answer_basis: null,
+        status: 'published',
+        verification: 'unchecked',
+        unsure_count: 0,
+        metadata: {},
+        created_at: now,
+        updated_at: now,
+        ...access,
+      }
+      mockQuestions.push(question)
+      return { status: 200, body: decorate(persona, question) }
+    }
+    case 'question_group':
+      return errorBody('invalid_request', 'question groups are created inside an exam set', 400)
+  }
+}
+
+/** `PUT /entities/{kind}/{id}`: a direct write that takes effect immediately. */
+function handleMockUpdateEntity(
+  kind: ReviseEntityKind,
+  id: string,
+  init?: RequestInit,
+): { status: number; body: unknown } {
+  const persona = currentMockPersona()
+  const body = JSON.parse(String(init?.body ?? '{}')) as UpdateEntityRequest
+  const existing = findMockEntity(kind, id)
+  if (!existing) return errorBody('not_found', `${kind} not found`, 404)
+  if (hasUpdatedAt(kind) && typeof body.expected_updated_at !== 'string') {
+    return errorBody('invalid_request', 'expected_updated_at is required', 400)
+  }
+  const gate = checkDirectWrite(persona, existing, body.expected_updated_at)
+  if (!gate.ok) return errorBody(gate.code, gate.message, gate.status)
+  if (!body.data || typeof body.data !== 'object' || Array.isArray(body.data)) {
+    return creationError('data', 'data must be an object')
+  }
+  const next = applyDirectWrite(existing, body.data, new Date().toISOString())
+  const errors = validateRevisedEntity(kind, next)
+  if (errors.length > 0) {
+    return {
+      status: 422,
+      body: {
+        error: {
+          code: 'validation_failed',
+          message: 'the record failed validation',
+          details: { errors },
+        },
+      },
+    }
+  }
+  storeMockEntity(kind, next)
+  return { status: 200, body: decorate(persona, next) }
+}
+
+function handleMockDeleteEntity(kind: ReviseEntityKind, id: string): { status: number; body: unknown } {
+  const persona = currentMockPersona()
+  const existing = findMockEntity(kind, id)
+  if (!existing || !isVisibleTo(persona, existing)) return errorBody('not_found', `${kind} not found`, 404)
+  if (!decorate(persona, existing).can?.delete) {
+    return errorBody('forbidden', 'you cannot delete this record', 403)
+  }
+  const entities = mockEntities[kind]
+  entities.splice(
+    entities.findIndex((item) => item.id === id),
+    1,
+  )
+  return { status: 200, body: { ok: true } }
+}
+
 function validScopeGroupExists(scopeId: string): boolean {
   return mockSubjectGroups.some((group) => group.id === scopeId.trim())
 }
@@ -733,11 +999,14 @@ export async function handleMockRequest(
     }
   }
   if (pathname === '/api/auth/session') {
-    const role = mockRoleOverride() ?? mockRequestRole(init)
+    const persona = currentMockPersona()
+    const headerRole = new Headers(init?.headers).has('x-mock-role') ? mockRequestRole(init) : null
+    const role = mockRoleOverride() ?? headerRole ?? persona.legacyRole
     return {
       status: 200,
       body: {
-        user_id: '01a21714-0000-7000-8000-000000000001',
+        user_id: persona.user_id,
+        display_name: persona.display_name,
         role,
         can_submit_proposals: canUploadAs(role),
       },
@@ -844,6 +1113,90 @@ export async function handleMockRequest(
     return mockChangePassword(String(init?.body ?? '{}'))
   }
 
+  // Personal library (permissions v2)
+  if (pathname === '/api/library/tree' && method === 'GET') {
+    const publicFolders = mockSubjectGroups.map((group) => structuredClone(group))
+    return {
+      status: 200,
+      body: buildLibraryTree(currentMockPersona(), publicFolders, mockLibraryFolders, librarySources()),
+    }
+  }
+  if (pathname === '/api/library/folders' && method === 'POST') {
+    const persona = currentMockPersona()
+    const body = JSON.parse(String(init?.body ?? '{}')) as CreateLibraryFolderRequest
+    const name = (body.name ?? '').trim()
+    if (!name) return errorBody('invalid_request', 'name cannot be empty', 400)
+    const parentId = body.parent_id ?? null
+    if (
+      parentId &&
+      !mockLibraryFolders.some((f) => f.id === parentId && f.owner_user_id === persona.user_id)
+    ) {
+      return errorBody('not_found', 'parent folder not found', 404)
+    }
+    const now = new Date().toISOString()
+    const folder: MockFolder = {
+      id: mockLibraryId(),
+      parent_id: parentId,
+      name,
+      sort_order: mockLibraryFolders.length,
+      subjects: Array.from(new Set((body.subjects ?? []).map((v) => v.trim()).filter(Boolean))),
+      created_at: now,
+      updated_at: now,
+      owner_user_id: persona.user_id,
+    }
+    mockLibraryFolders = [...mockLibraryFolders, folder]
+    const { owner_user_id: _owner, ...wire } = folder
+    return { status: 200, body: structuredClone(wire) }
+  }
+  const libraryFolderMatch = /^\/api\/library\/folders\/([^/]+)$/.exec(pathname)
+  if (libraryFolderMatch) {
+    const persona = currentMockPersona()
+    const id = decodeURIComponent(libraryFolderMatch[1])
+    const existing = mockLibraryFolders.find(
+      (f) => f.id === id && f.owner_user_id === persona.user_id,
+    )
+    if (!existing) return errorBody('not_found', 'folder not found', 404)
+    if (method === 'PATCH') {
+      const body = JSON.parse(String(init?.body ?? '{}')) as UpdateLibraryFolderRequest
+      const name = body.name === undefined ? existing.name : body.name.trim()
+      if (!name) return errorBody('invalid_request', 'name cannot be empty', 400)
+      const parentId = body.parent_id === undefined ? existing.parent_id : body.parent_id
+      if (parentId === id) return errorBody('invalid_request', 'a folder cannot contain itself', 400)
+      const updated: MockFolder = {
+        ...existing,
+        name,
+        parent_id: parentId,
+        subjects:
+          body.subjects === undefined
+            ? existing.subjects
+            : Array.from(new Set(body.subjects.map((v) => v.trim()).filter(Boolean))),
+        updated_at: new Date().toISOString(),
+      }
+      mockLibraryFolders = mockLibraryFolders.map((f) => (f.id === id ? updated : f))
+      const { owner_user_id: _owner, ...wire } = updated
+      return { status: 200, body: structuredClone(wire) }
+    }
+    if (method === 'DELETE') {
+      // Children move up a level; content keeps its subject and stays in "mine".
+      mockLibraryFolders = mockLibraryFolders
+        .filter((f) => f.id !== id)
+        .map((f) => (f.parent_id === id ? { ...f, parent_id: existing.parent_id } : f))
+      return { status: 200, body: { ok: true } }
+    }
+  }
+  if (pathname === '/api/entities' && method === 'POST') {
+    return handleMockCreateEntity(init)
+  }
+  const entityMatch = /^\/api\/entities\/([^/]+)\/([^/]+)$/.exec(pathname)
+  if (entityMatch && (method === 'PUT' || method === 'DELETE')) {
+    const kind = decodeURIComponent(entityMatch[1])
+    if (!isReviseEntityKind(kind)) return errorBody('invalid_request', 'unknown entity kind', 400)
+    const id = decodeURIComponent(entityMatch[2])
+    return method === 'PUT'
+      ? handleMockUpdateEntity(kind, id, init)
+      : handleMockDeleteEntity(kind, id)
+  }
+
   const reviseMatch = /^\/api\/entities\/([^/]+)\/([^/]+)\/revise$/.exec(pathname)
   if (reviseMatch && method === 'POST') {
     const kind = decodeURIComponent(reviseMatch[1])
@@ -857,7 +1210,7 @@ export async function handleMockRequest(
   if (pathname === '/api/notes') {
     const subject = url.searchParams.get('subject')
     const items = subject ? mockNotes.filter((n) => n.subject === subject) : mockNotes
-    return { status: 200, body: items.map((n) => structuredClone(n)) }
+    return { status: 200, body: visibleList(items) }
   }
   const noteEdgesMatch = pathname.match(/^\/api\/notes\/([^/]+)\/edges$/)
   if (noteEdgesMatch && method === 'GET') {
@@ -934,10 +1287,10 @@ export async function handleMockRequest(
   }
   const noteMatch = pathname.match(/^\/api\/notes\/([^/]+)$/)
   if (noteMatch) {
-    const found = mockNotes.find((n) => n.id === noteMatch[1])
-    return found
-      ? { status: 200, body: structuredClone(found) }
-      : { status: 404, body: { error: { code: 'not_found', message: 'note not found' } } }
+    return visibleOne(
+      mockNotes.find((n) => n.id === noteMatch[1]),
+      'note',
+    )
   }
 
   // Knowledge cards
@@ -946,7 +1299,7 @@ export async function handleMockRequest(
     const items = subject
       ? mockKnowledgeCards.filter((c) => c.subject === subject)
       : mockKnowledgeCards
-    return { status: 200, body: items }
+    return { status: 200, body: visibleList(items) }
   }
   const cardQuestionsMatch = pathname.match(/^\/api\/knowledge_cards\/([^/]+)\/questions$/)
   if (cardQuestionsMatch && method === 'GET') {
@@ -965,10 +1318,10 @@ export async function handleMockRequest(
   }
   const cardMatch = pathname.match(/^\/api\/knowledge_cards\/([^/]+)$/)
   if (cardMatch) {
-    const found = mockKnowledgeCards.find((c) => c.id === cardMatch[1])
-    return found
-      ? { status: 200, body: found }
-      : { status: 404, body: { error: { code: 'not_found', message: 'knowledge card not found' } } }
+    return visibleOne(
+      mockKnowledgeCards.find((c) => c.id === cardMatch[1]),
+      'knowledge card',
+    )
   }
 
   // Subject Groups (Nested)
@@ -1059,57 +1412,61 @@ export async function handleMockRequest(
     const items = examSetId
       ? mockQuestionGroups.filter((g) => g.exam_set_id === examSetId)
       : mockQuestionGroups
-    return { status: 200, body: structuredClone(items) }
+    return { status: 200, body: visibleList(items) }
   }
   const qGroupMatch = pathname.match(/^\/api\/question_groups\/([^/]+)$/)
   if (qGroupMatch && method === 'GET') {
-    const found = mockQuestionGroups.find((g) => g.id === qGroupMatch[1])
-    return found
-      ? { status: 200, body: structuredClone(found) }
-      : { status: 404, body: { error: { code: 'not_found', message: 'question group not found' } } }
+    return visibleOne(
+      mockQuestionGroups.find((g) => g.id === qGroupMatch[1]),
+      'question group',
+    )
   }
 
   // Questions
   if (pathname === '/api/questions') {
     const subject = url.searchParams.get('subject')
     const items = subject ? mockQuestions.filter((q) => q.subject === subject) : mockQuestions
-    return { status: 200, body: items }
+    return { status: 200, body: visibleList(items) }
   }
   const qMatch = pathname.match(/^\/api\/questions\/([^/]+)$/)
   if (qMatch) {
-    const found = mockQuestions.find((q) => q.id === qMatch[1])
-    return found
-      ? { status: 200, body: found }
-      : { status: 404, body: { error: { code: 'not_found', message: 'question card not found' } } }
+    return visibleOne(
+      mockQuestions.find((q) => q.id === qMatch[1]),
+      'question card',
+    )
   }
 
   // Exam sets
   if (pathname === '/api/exam_sets') {
-    return { status: 200, body: mockExamSets }
+    return { status: 200, body: visibleList(mockExamSets) }
   }
   const examMatch = pathname.match(/^\/api\/exam_sets\/([^/]+)$/)
   if (examMatch) {
-    const found = mockExamSets.find((e) => e.id === examMatch[1])
-    return found
-      ? { status: 200, body: found }
-      : { status: 404, body: { error: { code: 'not_found', message: 'exam set not found' } } }
+    return visibleOne(
+      mockExamSets.find((e) => e.id === examMatch[1]),
+      'exam set',
+    )
   }
 
   // Search
   if (pathname === '/api/search') {
     const q = (url.searchParams.get('q') ?? '').trim().toLowerCase()
     const results: SearchResult[] = []
+    const searcher = currentMockPersona()
     for (const c of mockKnowledgeCards) {
+      if (!isVisibleTo(searcher, c)) continue
       if (c.title.toLowerCase().includes(q) || c.topics.some((t) => t.toLowerCase().includes(q))) {
         results.push({ kind: 'knowledge_card', id: c.id, title: c.title })
       }
     }
-    for (const n of MOCK_NOTES) {
+    for (const n of mockNotes) {
+      if (!isVisibleTo(searcher, n)) continue
       if (n.title.toLowerCase().includes(q) || n.subject.toLowerCase().includes(q)) {
         results.push({ kind: 'note', id: n.id, title: n.title })
       }
     }
     for (const item of mockQuestions) {
+      if (!isVisibleTo(searcher, item)) continue
       const text = item.stem_blocks
         .map((b) => (b.type === 'markdown' ? b.text : ''))
         .join(' ')
@@ -1189,8 +1546,13 @@ export async function handleMockRequest(
       allowedSubjects = new Set([body.subject])
     }
 
+    const learner = currentMockPersona()
+    const mockQuestions = mockQuestionStore.filter((q) => isVisibleTo(learner, q))
     let pool: QuestionCard[] = []
-    if (body.mode === 'practical_exam') {
+    if (body.question_ids?.length) {
+      const wanted = new Set(body.question_ids)
+      pool = mockQuestions.filter((q) => wanted.has(q.id))
+    } else if (body.mode === 'practical_exam') {
       pool = mockQuestions.filter((q) =>
         ['pin_identify', 'pin_locate', 'image_qa'].includes(q.question_type),
       )
