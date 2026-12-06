@@ -55,19 +55,21 @@ export function NoteReading({
                 <MarkdownBlock text={chapter.introMarkdown} />
               </div>
             )}
-            {chapter.cards.map((entry) => {
-              const card = resolveCard?.(entry.cardId) ?? loaded.get(entry.cardId)
-              return card ? (
-                <KnowledgeCardView key={entry.key} card={card} level={4} showCardLink />
-              ) : (
-                <p
-                  key={entry.key}
-                  className="rounded-xl bg-canvas px-5 py-4 text-sm text-ink-muted"
-                >
-                  {t('reading.missingCard')}
-                </p>
-              )
-            })}
+            <div className="space-y-10 pt-2">
+              {chapter.cards.map((entry) => {
+                const card = resolveCard?.(entry.cardId) ?? loaded.get(entry.cardId)
+                return card ? (
+                  <KnowledgeCardView key={entry.key} card={card} level={4} showCardLink />
+                ) : (
+                  <p
+                    key={entry.key}
+                    className="rounded-xl bg-canvas px-5 py-4 text-sm text-ink-muted"
+                  >
+                    {t('reading.missingCard')}
+                  </p>
+                )
+              })}
+            </div>
           </section>
         )
       })}

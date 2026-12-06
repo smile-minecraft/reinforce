@@ -457,7 +457,7 @@ export function ReadingHomePage() {
             <EmptyState>{t('home.tree.empty')}</EmptyState>
           ) : (
             <section aria-labelledby="reading-tree-heading" className="space-y-2">
-              <h2 id="reading-tree-heading" className="text-base font-semibold text-ink">
+              <h2 id="reading-tree-heading" className="text-lg font-semibold text-ink">
                 {t('home.tree.heading')}
               </h2>
               <SubjectTree
@@ -487,7 +487,7 @@ export function ReadingHomePage() {
 }
 
 function TreeCount({ text }: { text: string }) {
-  return <span className="shrink-0 text-xs text-ink-muted tabular-nums">{text}</span>
+  return <span className="shrink-0 text-sm text-ink-muted tabular-nums">{text}</span>
 }
 
 function SubjectQuestions({

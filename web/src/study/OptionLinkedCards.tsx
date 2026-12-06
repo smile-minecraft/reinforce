@@ -15,7 +15,7 @@ function LoadedCardsList({
   const queries = useKnowledgeCardsByIds(cardIds)
 
   return (
-    <div className="mt-3 space-y-3">
+    <div className="mt-4 space-y-6">
       {queries.map((q, idx) => {
         if (q.isLoading) {
           return (

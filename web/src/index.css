@@ -566,40 +566,34 @@
     }
   }
 
-  /* One knowledge card: its own surface, a tinted head and a closing edge, so
-     consecutive cards never run together. */
+  /* One knowledge card: no box around it. A firm rule across the reading
+     column opens each card, its title sits right under the rule, and the
+     space before the next rule closes it, so consecutive cards stay apart
+     without a frame. Blocks inside keep their own surfaces. */
   .rf-kcard {
-    --kcard-radius: 1rem;
-    --kcard-pad: 1.25rem;
-    border: 1px solid var(--rf-border);
-    border-radius: var(--kcard-radius);
-    background-color: var(--rf-surface);
-    box-shadow:
-      0 1px 2px rgb(30 28 25 / 4%),
-      0 6px 16px -10px rgb(30 28 25 / 12%);
-  }
-
-  .dark .rf-kcard {
-    box-shadow: 0 1px 2px rgb(0 0 0 / 30%);
+    --kcard-rule: color-mix(in srgb, var(--rf-ink) 78%, transparent);
+    --kcard-rule-width: 2px;
+    border-top: var(--kcard-rule-width) solid var(--kcard-rule);
   }
 
   .rf-kcard[data-size='small'] {
-    --kcard-radius: 0.875rem;
-    --kcard-pad: 1rem;
+    --kcard-rule: color-mix(in srgb, var(--rf-ink) 45%, transparent);
+    --kcard-rule-width: 1px;
   }
 
   .rf-kcard-head {
     display: flex;
     align-items: flex-start;
     gap: 0.5rem;
-    border-bottom: 1px solid var(--rf-border);
-    border-radius: calc(var(--kcard-radius) - 1px) calc(var(--kcard-radius) - 1px) 0 0;
-    background-color: color-mix(in srgb, var(--rf-subtle) 55%, var(--rf-surface));
-    padding: 0.875rem var(--kcard-pad) 0.75rem;
+    padding-top: 0.875rem;
+  }
+
+  .rf-kcard[data-size='small'] .rf-kcard-head {
+    padding-top: 0.625rem;
   }
 
   .rf-kcard-body {
-    padding: var(--kcard-pad);
+    padding-top: 1rem;
   }
 
   .rf-kcard-foot {
@@ -607,14 +601,7 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 0.25rem 0.5rem;
-    border-top: 1px solid var(--rf-border);
-    padding: 0.5rem calc(var(--kcard-pad) - 0.75rem);
-  }
-
-  @media (max-width: 40rem) {
-    .rf-kcard {
-      --kcard-pad: 1rem;
-    }
+    padding-top: 1rem;
   }
 }
 

@@ -196,7 +196,7 @@ function NotePageContent({ id }: { id: string | undefined }) {
         inert={isCardCollapsed(isChecked, showChecked)}
       >
         <div className="rf-collapse-inner">
-          <div className="pt-6">
+          <div className="pt-10">
             {!queryEntry || queryEntry.loading ? (
               <ListSkeleton rows={1} label={t('common.loading')} />
             ) : queryEntry.error || !queryEntry.card ? (
