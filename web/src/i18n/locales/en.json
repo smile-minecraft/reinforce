@@ -538,6 +538,7 @@
       "expiredDesc": "The session timer reached zero. Finish now to calculate your score.",
       "deferredBanner": "Results and explanations appear after you finish.",
       "recorded": "Answer recorded",
+      "autoAdvancing": "Moving to the next question. Click or press any key to stay here.",
       "submitAnswer": "Submit answer",
       "nextQuestion": "Next question",
       "viewSummary": "View summary",
