@@ -8,11 +8,10 @@ use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Method, Request, StatusCode, header};
 use reinforce_core::auth::{
-    AgentPermission, Role, ScopeKind, ScopeRole, create_user, insert_credential, set_setting,
-    upsert_user_grant,
+    AgentPermission, Role, create_user, insert_credential, set_setting,
 };
 use reinforce_core::subject_groups_store::create_subject_group;
-use reinforce_core::{SubjectGroupId, Timestamp, UserId};
+use reinforce_core::{Timestamp, UserId};
 use reinforce_server::auth::{create_agent_token_for_user, hash_token};
 use reinforce_server::config::{AuthMode, ServeArgs};
 use reinforce_server::state::AppState;
@@ -70,7 +69,34 @@ struct Env {
     contributor: UserId,
     outsider: UserId,
     moderator: UserId,
-    science: SubjectGroupId,
+}
+
+
+fn test_owner_id() -> reinforce_core::UserId {
+    "01900000-0000-7000-8000-000000000901"
+        .parse()
+        .expect("static test owner id")
+}
+
+/// Directly seeded rows stamp this fixed account as owner; the INSERT
+/// needs the users row to exist for the v10 foreign key. No credential
+/// is seeded: setup flows must still see an unconfigured site.
+async fn seed_test_owner(state: &AppState) {
+    state
+        .with_db(|database| {
+            let now = reinforce_core::Timestamp::now();
+            reinforce_core::study_store::insert_user(
+                database.connection(),
+                &reinforce_core::User {
+                    id: test_owner_id(),
+                    display_name: "owner".to_owned(),
+                    created_at: now,
+                },
+            )?;
+            Ok(())
+        })
+        .await
+        .expect("seed test owner");
 }
 
 async fn request(
@@ -139,6 +165,7 @@ async fn env() -> Env {
         demo: false,
     };
     let state = AppState::open(&config).await.expect("open state");
+    seed_test_owner(&state).await;
     let app = reinforce_server::app(state.clone());
     state
         .with_db(move |database| {
@@ -182,18 +209,17 @@ async fn env() -> Env {
         .await
         .expect("owner id");
 
-    let (contributor, outsider, moderator, science) = state
-        .with_db({
-            let owner = owner.clone();
-            move |database| {
+    let (contributor, outsider, moderator) = state
+        .with_db(move |database| {
                 let connection = database.connection_mut();
                 let now = Timestamp::now();
-                let science = create_subject_group(
+                create_subject_group(
                     connection,
                     None,
                     "Science",
                     &["physics".to_owned(), "chemistry".to_owned()],
                     0,
+                    None,
                     now,
                 )?;
                 create_subject_group(
@@ -202,36 +228,16 @@ async fn env() -> Env {
                     "Humanities",
                     &["history".to_owned()],
                     0,
+                    None,
                     now,
                 )?;
                 let contributor = create_user(connection, "contributor", now)?;
-                insert_credential(connection, &contributor, "writer", "hash", Role::None, now)?;
-                for subject in ["physics", "chemistry", "history"] {
-                    upsert_user_grant(
-                        connection,
-                        &contributor,
-                        ScopeKind::Subject,
-                        subject,
-                        ScopeRole::Contributor,
-                        Some(&owner),
-                        now,
-                    )?;
-                }
+                insert_credential(connection, &contributor, "writer", "hash", Role::Contributor, now)?;
                 let outsider = create_user(connection, "outsider", now)?;
-                insert_credential(connection, &outsider, "outsider", "hash", Role::None, now)?;
+                insert_credential(connection, &outsider, "outsider", "hash", Role::User, now)?;
                 let moderator = create_user(connection, "moderator", now)?;
-                insert_credential(connection, &moderator, "moderator", "hash", Role::None, now)?;
-                upsert_user_grant(
-                    connection,
-                    &moderator,
-                    ScopeKind::SubjectGroup,
-                    &science.id.as_str(),
-                    ScopeRole::Reviewer,
-                    Some(&owner),
-                    now,
-                )?;
-                Ok((contributor, outsider, moderator, science.id))
-            }
+                insert_credential(connection, &moderator, "moderator", "hash", Role::Contributor, now)?;
+                Ok((contributor, outsider, moderator))
         })
         .await
         .expect("seed users");
@@ -245,7 +251,6 @@ async fn env() -> Env {
         contributor,
         outsider,
         moderator,
-        science,
     }
 }
 
@@ -259,12 +264,10 @@ impl Env {
         user: &UserId,
         name: &str,
         items: &[AgentPermission],
-        group: Option<&SubjectGroupId>,
     ) -> String {
         let user = user.clone();
         let name = name.to_owned();
         let permissions = permissions(items);
-        let group = group.cloned();
         self.state
             .with_db(move |database| {
                 Ok(create_agent_token_for_user(
@@ -272,7 +275,6 @@ impl Env {
                     &user,
                     Some(&name),
                     permissions,
-                    group.as_ref(),
                 )?
                 .token)
             })
@@ -287,11 +289,10 @@ impl Env {
             "writer",
             &[
                 AgentPermission::Read,
-                AgentPermission::Propose,
+                AgentPermission::Write,
                 AgentPermission::Upload,
                 AgentPermission::Study,
             ],
-            None,
         )
         .await
     }
@@ -303,12 +304,11 @@ impl Env {
             "publisher",
             &[
                 AgentPermission::Read,
-                AgentPermission::Propose,
+                AgentPermission::Write,
                 AgentPermission::Publish,
                 AgentPermission::Upload,
                 AgentPermission::Study,
             ],
-            None,
         )
         .await
     }
@@ -319,14 +319,13 @@ impl Env {
             &self.moderator,
             "reviewer",
             &[AgentPermission::Read, AgentPermission::Review],
-            Some(&self.science),
         )
         .await
     }
 
     /// Token with read only: every write, review and study tool must refuse it.
     async fn reader_token(&self) -> String {
-        self.mint(&self.outsider, "reader", &[AgentPermission::Read], None)
+        self.mint(&self.outsider, "reader", &[AgentPermission::Read])
             .await
     }
 
@@ -965,7 +964,6 @@ async fn upload_url_rejects_expiry_oversize_mime_and_foreign_tokens() {
             &env.contributor,
             "second-writer",
             &[AgentPermission::Read, AgentPermission::Upload],
-            None,
         )
         .await;
     assert_eq!(
@@ -1144,7 +1142,9 @@ async fn agent_batches_must_reference_uploaded_image_blobs() {
                 sensitivity: reinforce_core::primitives::Sensitivity::Normal,
                 export_policy: reinforce_core::primitives::ExportPolicy::Allow,
                 created_at: Timestamp::now(),
-            };
+            
+                owner_user_id: test_owner_id(),
+                visibility: reinforce_core::Visibility::Public,};
             let id = reinforce_core::content_store::store_resource(connection, &resource)?;
             reinforce_core::content_store::record_resource_upload(
                 connection,
@@ -1198,40 +1198,26 @@ async fn agent_batches_must_reference_uploaded_image_blobs() {
 }
 
 impl Env {
-    /// Creates one more contributor account on `subject` with a token.
-    async fn extra_writer(&self, name: &str, subject: &str) -> String {
+    /// Creates one more contributor account with a write token.
+    async fn extra_writer(&self, name: &str, _subject: &str) -> String {
         let name = name.to_owned();
-        let subject = subject.to_owned();
         self.state
-            .with_db({
-                let owner = self.owner.clone();
-                move |database| {
-                    let connection = database.connection_mut();
-                    let now = Timestamp::now();
-                    let user = create_user(connection, &name, now)?;
-                    insert_credential(connection, &user, &name, "hash", Role::None, now)?;
-                    upsert_user_grant(
-                        connection,
-                        &user,
-                        ScopeKind::Subject,
-                        &subject,
-                        ScopeRole::Contributor,
-                        Some(&owner),
-                        now,
-                    )?;
-                    Ok(create_agent_token_for_user(
-                        connection,
-                        &user,
-                        Some(&name),
-                        permissions(&[
-                            AgentPermission::Read,
-                            AgentPermission::Propose,
-                            AgentPermission::Upload,
-                        ]),
-                        None,
-                    )?
-                    .token)
-                }
+            .with_db(move |database| {
+                let connection = database.connection_mut();
+                let now = Timestamp::now();
+                let user = create_user(connection, &name, now)?;
+                insert_credential(connection, &user, &name, "hash", Role::Contributor, now)?;
+                Ok(create_agent_token_for_user(
+                    connection,
+                    &user,
+                    Some(&name),
+                    permissions(&[
+                        AgentPermission::Read,
+                        AgentPermission::Write,
+                        AgentPermission::Upload,
+                    ]),
+                )?
+                .token)
             })
             .await
             .expect("extra writer")
@@ -1346,42 +1332,42 @@ async fn question_read_tools_respect_visibility() {
         .await;
     assert_eq!(similar_text["questions"].as_array().map(Vec::len), Some(2));
 
-    // A Science-capped token sees physics but not history.
-    let capped = env
+    // Subject caps are gone: a reader token of the contributor account
+    // sees the history question exactly like physics.
+    let reader = env
         .mint(
             &env.contributor,
-            "capped-reader",
+            "reader",
             &[AgentPermission::Read],
-            Some(&env.science),
         )
         .await;
-    let capped_session = env.session(&capped).await;
+    let reader_session = env.session(&reader).await;
     let history = env
         .call_ok(
-            &capped,
-            &capped_session,
+            &reader,
+            &reader_session,
             "question_list",
             json!({"subject": "history"}),
         )
         .await;
-    assert_eq!(history["questions"].as_array().map(Vec::len), Some(0));
+    assert_eq!(history["questions"].as_array().map(Vec::len), Some(1));
 
-    // A token whose account has no grants sees no questions and cannot fetch
-    // the set or the group at all.
+    // Published content is readable by every account; the outsider's
+    // token lists it and may fetch the set and group.
     let outsider = env.reader_token().await;
     let outsider_session = env.session(&outsider).await;
-    let empty = env
+    let all = env
         .call_ok(&outsider, &outsider_session, "question_list", json!({}))
         .await;
-    assert_eq!(empty["questions"].as_array().map(Vec::len), Some(0));
-    env.call_refused(
+    assert_eq!(all["questions"].as_array().map(Vec::len), Some(3));
+    env.call_ok(
         &outsider,
         &outsider_session,
         "exam_set_get",
         json!({"id": exam_id}),
     )
     .await;
-    env.call_refused(
+    env.call_ok(
         &outsider,
         &outsider_session,
         "question_group_get",
@@ -1391,7 +1377,7 @@ async fn question_read_tools_respect_visibility() {
 }
 
 #[tokio::test]
-async fn study_tools_only_read_the_token_holders_own_scoped_data() {
+async fn study_tools_only_read_the_token_holders_own_data() {
     let env = env().await;
     let publisher = env.publisher_token().await;
     let session = env.session(&publisher).await;
@@ -1480,12 +1466,13 @@ async fn study_tools_only_read_the_token_holders_own_scoped_data() {
         .await
         .expect("seed attempts");
 
+    // Subject caps are gone: the student's token sees due cards across
+    // subjects, exactly like the uncapped token below.
     let capped = env
         .mint(
             &env.contributor,
-            "capped-student",
+            "student",
             &[AgentPermission::Read, AgentPermission::Study],
-            Some(&env.science),
         )
         .await;
     let capped_session = env.session(&capped).await;
@@ -1493,13 +1480,16 @@ async fn study_tools_only_read_the_token_holders_own_scoped_data() {
         .call_ok(&capped, &capped_session, "study_due_list", json!({}))
         .await;
     let due_questions = due["questions"].as_array().expect("due");
+    assert_eq!(due_questions.len(), 2, "{due}");
     assert!(
         due_questions
             .iter()
-            .all(|question| question["subject"] == json!("physics")),
+            .any(|question| question["subject"] == json!("physics"))
+            && due_questions
+                .iter()
+                .any(|question| question["subject"] == json!("history")),
         "{due}"
     );
-    assert!(!due_questions.is_empty());
 
     let history = env
         .call_ok(
@@ -1510,9 +1500,14 @@ async fn study_tools_only_read_the_token_holders_own_scoped_data() {
         )
         .await;
     let attempts = history["attempts"].as_array().expect("attempts");
-    assert_eq!(attempts.len(), 1, "{history}");
-    assert_eq!(attempts[0]["card_id"], json!(physics_id));
-    assert_eq!(attempts[0]["is_correct"], json!(true));
+    assert_eq!(attempts.len(), 2, "{history}");
+    assert!(
+        attempts
+            .iter()
+            .any(|attempt| attempt["card_id"] == json!(physics_id)
+                && attempt["is_correct"] == json!(true)),
+        "{history}"
+    );
 
     // Without a subject cap the same account sees both subjects.
     let uncapped = env
@@ -1520,7 +1515,6 @@ async fn study_tools_only_read_the_token_holders_own_scoped_data() {
             &env.contributor,
             "uncapped-student",
             &[AgentPermission::Read, AgentPermission::Study],
-            None,
         )
         .await;
     let uncapped_session = env.session(&uncapped).await;
@@ -1597,27 +1591,33 @@ async fn proposal_withdraw_and_revise_only_touch_the_callers_own_pending_work() 
     assert!(new_updated > updated);
     assert_eq!(revised["proposal"]["submitted_by"], json!("agent:writer"));
 
-    // A Science-capped token may not move the proposal into another subject.
+    // Subject caps are gone: the same account's other write token may
+    // move the proposal into another subject.
     let capped = env
         .mint(
             &env.contributor,
             "capped-writer",
-            &[AgentPermission::Read, AgentPermission::Propose],
-            Some(&env.science),
+            &[AgentPermission::Read, AgentPermission::Write],
         )
         .await;
     let capped_session = env.session(&capped).await;
-    env.call_refused(
-        &capped,
-        &capped_session,
-        "proposal_revise",
-        json!({
-            "id": id,
-            "expected_updated_at": new_updated,
-            "operations": [card_operation("$c1", "history", "Outside the cap")],
-        }),
-    )
-    .await;
+    let moved = env
+        .call_ok(
+            &capped,
+            &capped_session,
+            "proposal_revise",
+            json!({
+                "id": id,
+                "expected_updated_at": new_updated,
+                "operations": [card_operation("$c1", "history", "Moved subject")],
+            }),
+        )
+        .await;
+    assert_eq!(moved["revised"], json!(true));
+    let new_updated = moved["proposal"]["updated_at"]
+        .as_str()
+        .expect("updated at")
+        .to_owned();
 
     // Another account can neither revise nor withdraw it, and gets the same
     // answer as for a proposal that does not exist.
@@ -1657,7 +1657,7 @@ async fn proposal_withdraw_and_revise_only_touch_the_callers_own_pending_work() 
         )
         .await;
     assert_eq!(withdrawn["withdrawn"], json!(true));
-    assert_eq!(withdrawn["proposal"]["status"], json!("rejected"));
+    assert_eq!(withdrawn["proposal"]["status"], json!("withdrawn"));
 
     let fetched = env
         .call_ok(&writer, &session, "proposal_get", json!({"id": id}))
@@ -1901,31 +1901,26 @@ async fn review_tools_enforce_permissions_self_review_and_stale_versions() {
         json!("The answer basis is too thin.")
     );
 
-    // A proposal outside the reviewer's subject scope stays invisible.
+    // Review scope is site-wide: the reviewer approves history too.
     let outside = env
         .submit_batch(
             &writer,
             &session,
-            json!([card_operation("$r3", "history", "Outside the review scope")]),
+            json!([card_operation("$r3", "history", "Any subject")]),
         )
         .await;
     let outside_proposal = &outside["structuredContent"]["proposal"];
     let outside_id = outside_proposal["id"].as_str().expect("id").to_owned();
     let outside_updated = outside_proposal["updated_at"].as_str().expect("at");
-    env.call_refused(
-        &reviewer,
-        &reviewer_session,
-        "proposal_approve",
-        json!({"id": outside_id, "expected_updated_at": outside_updated}),
-    )
-    .await;
-    env.call_refused(
-        &reviewer,
-        &reviewer_session,
-        "proposal_reject",
-        json!({"id": outside_id, "expected_updated_at": outside_updated, "note": "no"}),
-    )
-    .await;
+    let approved_outside = env
+        .call_ok(
+            &reviewer,
+            &reviewer_session,
+            "proposal_approve",
+            json!({"id": outside_id, "expected_updated_at": outside_updated}),
+        )
+        .await;
+    assert_eq!(approved_outside["approved"], json!(true));
 }
 
 #[tokio::test]
@@ -2144,13 +2139,28 @@ async fn content_audit_reports_missing_blobs_unparsed_and_unlinked_content() {
         "a referenced image must not be reported as unlinked: {audit}"
     );
 
-    // A caller that cannot preview anything gets an empty audit, not a leak.
+    // The reader token previews public content, so it sees the warehouse
+    // issues — but the publisher's unreferenced private upload stays
+    // invisible, so no `unlinked_image` issue appears for it.
     let reader = env.reader_token().await;
     let reader_session = env.session(&reader).await;
     let hidden = env
         .call_ok(&reader, &reader_session, "content_audit", json!({}))
         .await;
-    assert_eq!(hidden["issues"].as_array().map(Vec::len), Some(0));
+    let hidden_issues = hidden["issues"].as_array().expect("issues");
+    assert_eq!(hidden_issues.len(), 3, "{hidden}");
+    assert!(
+        hidden_issues
+            .iter()
+            .any(|issue| issue["kind"] == json!("missing_blob")),
+        "{hidden}"
+    );
+    assert!(
+        !hidden_issues
+            .iter()
+            .any(|issue| issue["kind"] == json!("unlinked_image")),
+        "a private upload must not leak into another account's audit: {hidden}"
+    );
 }
 
 #[tokio::test]
@@ -2222,8 +2232,7 @@ async fn remaining_tools_refuse_callers_without_access() {
     let outsider = env.reader_token().await;
     let outsider_session = env.session(&outsider).await;
 
-    // A caller without preview access cannot read the bytes, and cannot even
-    // use a visible question id to find neighbours.
+    // A caller without preview access cannot read the private bytes.
     env.call_refused(
         &outsider,
         &outsider_session,
@@ -2231,13 +2240,17 @@ async fn remaining_tools_refuse_callers_without_access() {
         json!({"resource_id": resource_id}),
     )
     .await;
-    env.call_refused(
-        &outsider,
-        &outsider_session,
-        "question_find_similar",
-        json!({"question_id": question_id}),
-    )
-    .await;
+    // Published questions are readable site-wide, so similarity search
+    // works for the outsider too (and finds no neighbours here).
+    let similar = env
+        .call_ok(
+            &outsider,
+            &outsider_session,
+            "question_find_similar",
+            json!({"question_id": question_id}),
+        )
+        .await;
+    assert_eq!(similar["questions"].as_array().map(Vec::len), Some(0));
     env.call_refused(
         &outsider,
         &outsider_session,
@@ -2312,7 +2325,7 @@ async fn narrowing_a_token_immediately_invalidates_its_upload_url() {
         &env.app,
         Method::PATCH,
         &format!("/api/auth/agent-tokens/{token_id}"),
-        json!({"permissions": ["read", "propose"]}),
+        json!({"permissions": ["read", "write"]}),
         &[(header::COOKIE.as_str(), env.owner_cookie.clone())],
     )
     .await;
@@ -2365,36 +2378,22 @@ impl Env {
             .expect("token id")
     }
 
-    /// A read-only learner account with a member grant on one subject.
-    async fn member_token(&self, name: &str, subject: &str) -> String {
+    /// A read-only learner account.
+    async fn member_token(&self, name: &str, _subject: &str) -> String {
         let name = name.to_owned();
-        let subject = subject.to_owned();
         self.state
-            .with_db({
-                let owner = self.owner.clone();
-                move |database| {
-                    let connection = database.connection_mut();
-                    let now = Timestamp::now();
-                    let user = create_user(connection, &name, now)?;
-                    insert_credential(connection, &user, &name, "hash", Role::None, now)?;
-                    upsert_user_grant(
-                        connection,
-                        &user,
-                        ScopeKind::Subject,
-                        &subject,
-                        ScopeRole::Member,
-                        Some(&owner),
-                        now,
-                    )?;
-                    Ok(create_agent_token_for_user(
-                        connection,
-                        &user,
-                        Some(&name),
-                        permissions(&[AgentPermission::Read]),
-                        None,
-                    )?
-                    .token)
-                }
+            .with_db(move |database| {
+                let connection = database.connection_mut();
+                let now = Timestamp::now();
+                let user = create_user(connection, &name, now)?;
+                insert_credential(connection, &user, &name, "hash", Role::User, now)?;
+                Ok(create_agent_token_for_user(
+                    connection,
+                    &user,
+                    Some(&name),
+                    permissions(&[AgentPermission::Read]),
+                )?
+                .token)
             })
             .await
             .expect("member token")
@@ -2508,7 +2507,7 @@ async fn revision_is_persisted_and_stales_the_previous_reviewer() {
 }
 
 #[tokio::test]
-async fn revision_moves_self_review_to_the_revising_token() {
+async fn revision_moves_self_review_to_the_submitting_account() {
     let env = env().await;
     let first = env
         .mint(
@@ -2516,10 +2515,9 @@ async fn revision_moves_self_review_to_the_revising_token() {
             "reviewer-first",
             &[
                 AgentPermission::Read,
-                AgentPermission::Propose,
+                AgentPermission::Write,
                 AgentPermission::Review,
             ],
-            Some(&env.science),
         )
         .await;
     let first_session = env.session(&first).await;
@@ -2529,10 +2527,9 @@ async fn revision_moves_self_review_to_the_revising_token() {
             "reviewer-second",
             &[
                 AgentPermission::Read,
-                AgentPermission::Propose,
+                AgentPermission::Write,
                 AgentPermission::Review,
             ],
-            Some(&env.science),
         )
         .await;
     let second_session = env.session(&second).await;
@@ -2595,11 +2592,34 @@ async fn revision_moves_self_review_to_the_revising_token() {
             .is_some_and(|message| message.contains("not allowed to review")),
         "{self_review}"
     );
-    // The token that no longer hold the revision may review it.
+    // The ban follows the account, not the token: the first token may
+    // not approve either, even though the second token submitted the
+    // revision. An owner's token (another account) may.
+    let same_account = env.call_refused(
+        &first,
+        &first_session,
+        "proposal_approve",
+        json!({"id": id, "expected_updated_at": revised_updated}),
+    )
+    .await;
+    assert!(
+        same_account["error"]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("not allowed to review")),
+        "{same_account}"
+    );
+    let owner_token = env
+        .mint(
+            &env.owner,
+            "owner-reviewer",
+            &[AgentPermission::Read, AgentPermission::Review],
+        )
+        .await;
+    let owner_session = env.session(&owner_token).await;
     let approved = env
         .call_ok(
-            &first,
-            &first_session,
+            &owner_token,
+            &owner_session,
             "proposal_approve",
             json!({"id": id, "expected_updated_at": revised_updated}),
         )
@@ -2608,7 +2628,7 @@ async fn revision_moves_self_review_to_the_revising_token() {
 }
 
 #[tokio::test]
-async fn proposal_edits_need_propose_permission_and_scope_visibility() {
+async fn proposal_edits_need_write_permission() {
     let env = env().await;
     let writer = env.writer_token().await;
     let writer_session = env.session(&writer).await;
@@ -2630,7 +2650,6 @@ async fn proposal_edits_need_propose_permission_and_scope_visibility() {
             &env.contributor,
             "read-only-same-account",
             &[AgentPermission::Read],
-            None,
         )
         .await;
     let read_only_session = env.session(&read_only).await;
@@ -2669,13 +2688,13 @@ async fn proposal_edits_need_propose_permission_and_scope_visibility() {
             .contains("Owned draft")
     );
 
-    // A subject-capped token cannot touch a proposal outside its cap, even when
-    // the replacement content would be inside it.
+    // Subject caps are gone: another write token of the same account may
+    // revise and withdraw the history proposal.
     let outside = env
         .submit_batch(
             &writer,
             &writer_session,
-            json!([card_operation("$hist", "history", "Outside the cap")]),
+            json!([card_operation("$hist", "history", "Outside the old cap")]),
         )
         .await;
     let outside_proposal = &outside["structuredContent"]["proposal"];
@@ -2684,68 +2703,47 @@ async fn proposal_edits_need_propose_permission_and_scope_visibility() {
         .as_str()
         .expect("at")
         .to_owned();
-    let capped = env
+    let editor = env
         .mint(
             &env.contributor,
-            "capped-editor",
-            &[AgentPermission::Read, AgentPermission::Propose],
-            Some(&env.science),
+            "editor",
+            &[AgentPermission::Read, AgentPermission::Write],
         )
         .await;
-    let capped_session = env.session(&capped).await;
-    let hidden = env
-        .call_refused(
-            &capped,
-            &capped_session,
-            "proposal_withdraw",
-            json!({"id": outside_id, "expected_updated_at": outside_updated}),
-        )
-        .await;
-    assert!(
-        hidden["error"]["message"]
-            .as_str()
-            .is_some_and(|message| message.contains("not found")),
-        "{hidden}"
-    );
-    let hidden_revise = env
-        .call_refused(
-            &capped,
-            &capped_session,
+    let editor_session = env.session(&editor).await;
+    let revised = env
+        .call_ok(
+            &editor,
+            &editor_session,
             "proposal_revise",
             json!({
                 "id": outside_id,
                 "expected_updated_at": outside_updated,
-                "operations": [card_operation("$inside", "physics", "Inside the cap")],
+                "operations": [card_operation("$inside", "physics", "Revised title")],
             }),
         )
         .await;
-    assert!(
-        hidden_revise["error"]["message"]
-            .as_str()
-            .is_some_and(|message| message.contains("not found")),
-        "{hidden_revise}"
-    );
-
-    // Both answers are identical to a proposal that does not exist at all.
-    let absent = env
-        .call_refused(
-            &capped,
-            &capped_session,
+    let revised_updated = revised["proposal"]["updated_at"]
+        .as_str()
+        .expect("at")
+        .to_owned();
+    let withdrawn = env
+        .call_ok(
+            &editor,
+            &editor_session,
             "proposal_withdraw",
-            json!({
-                "id": "01930000-0000-7000-8000-000000000000",
-                "expected_updated_at": outside_updated,
-            }),
+            json!({"id": outside_id, "expected_updated_at": revised_updated}),
         )
         .await;
-    assert_eq!(absent["error"]["message"], hidden["error"]["message"]);
+    assert_eq!(withdrawn["withdrawn"], json!(true), "{withdrawn}");
+    assert_eq!(withdrawn["proposal"]["status"], json!("withdrawn"));
 
     // The version guard is mandatory now.
     env.call_refused(
         &writer,
         &writer_session,
         "proposal_withdraw",
-        json!({"id": outside_id}),
+        json!({"id": id}),
     )
     .await;
 }
@@ -2972,8 +2970,8 @@ async fn question_list_filters_before_it_pages() {
     let publisher = env.publisher_token().await;
     let session = env.session(&publisher).await;
 
-    // Only the last five rows of the display order match for a Science-capped
-    // token: the 295 history rows share the topic but are unreadable.
+    // The display order lists the 295 history rows before the 5 physics
+    // rows; subject caps no longer hide any of them from a reader token.
     let mut operations = Vec::new();
     for number in 1..=295_u32 {
         operations.push(topic_question(
@@ -3005,7 +3003,6 @@ async fn question_list_filters_before_it_pages() {
             &env.contributor,
             "capped-list",
             &[AgentPermission::Read],
-            Some(&env.science),
         )
         .await;
     let capped_session = env.session(&capped).await;
@@ -3017,15 +3014,15 @@ async fn question_list_filters_before_it_pages() {
             json!({"topic": "needle", "limit": 10}),
         )
         .await;
-    assert_eq!(page["matching"], json!(5), "{page}");
-    assert_eq!(page["questions"].as_array().map(Vec::len), Some(5));
-    assert_eq!(page["has_more"], json!(false));
+    assert_eq!(page["matching"], json!(300), "{page}");
+    assert_eq!(page["questions"].as_array().map(Vec::len), Some(10));
+    assert_eq!(page["has_more"], json!(true));
     assert!(
         page["questions"]
             .as_array()
             .is_some_and(|questions| questions
                 .iter()
-                .all(|question| question["subject"] == json!("physics"))),
+                .all(|question| question["subject"] == json!("history"))),
         "{page}"
     );
 
@@ -3038,7 +3035,7 @@ async fn question_list_filters_before_it_pages() {
             json!({"topic": "needle", "limit": 3, "offset": 0}),
         )
         .await;
-    assert_eq!(first_page["matching"], json!(5));
+    assert_eq!(first_page["matching"], json!(300));
     assert_eq!(first_page["returned"], json!(3));
     assert_eq!(first_page["has_more"], json!(true));
     let last_page = env
@@ -3046,7 +3043,7 @@ async fn question_list_filters_before_it_pages() {
             &capped,
             &capped_session,
             "question_list",
-            json!({"topic": "needle", "limit": 3, "offset": 3}),
+            json!({"topic": "needle", "limit": 3, "offset": 298}),
         )
         .await;
     assert_eq!(last_page["returned"], json!(2));
@@ -3060,7 +3057,7 @@ async fn question_list_filters_before_it_pages() {
         )
         .await;
     assert_eq!(beyond["returned"], json!(0));
-    assert_eq!(beyond["matching"], json!(5));
+    assert_eq!(beyond["matching"], json!(300));
     assert_eq!(beyond["has_more"], json!(false));
 
     // An uncapped caller sees the whole matching set.
@@ -3181,13 +3178,13 @@ async fn question_similarity_matches_chinese_bigrams_across_the_catalogue() {
     assert_eq!(matches.len(), 1, "{by_id}");
     assert_eq!(matches[0]["id"], json!(hidden_id));
 
-    // A caller that cannot read the history row never sees it.
+    // Subject caps are gone: the reader token finds the history
+    // near-duplicate by id and by text alike.
     let capped = env
         .mint(
             &env.contributor,
             "capped-similar",
             &[AgentPermission::Read],
-            Some(&env.science),
         )
         .await;
     let capped_session = env.session(&capped).await;
@@ -3199,11 +3196,9 @@ async fn question_similarity_matches_chinese_bigrams_across_the_catalogue() {
             json!({"question_id": target_id, "subject": "history", "limit": 5}),
         )
         .await;
-    assert_eq!(
-        capped_by_id["questions"].as_array().map(Vec::len),
-        Some(0),
-        "{capped_by_id}"
-    );
+    let by_id_matches = capped_by_id["questions"].as_array().expect("matches");
+    assert_eq!(by_id_matches.len(), 1, "{capped_by_id}");
+    assert_eq!(by_id_matches[0]["id"], json!(hidden_id));
     let capped_text = env
         .call_ok(
             &capped,
@@ -3213,8 +3208,16 @@ async fn question_similarity_matches_chinese_bigrams_across_the_catalogue() {
         )
         .await;
     let visible = capped_text["questions"].as_array().expect("matches");
-    assert_eq!(visible.len(), 1, "{capped_text}");
-    assert_eq!(visible[0]["id"], json!(target_id));
+    assert_eq!(visible.len(), 2, "{capped_text}");
+    assert!(
+        visible
+            .iter()
+            .any(|question| question["id"] == json!(target_id))
+            && visible
+                .iter()
+                .any(|question| question["id"] == json!(hidden_id)),
+        "{capped_text}"
+    );
 }
 
 #[tokio::test]

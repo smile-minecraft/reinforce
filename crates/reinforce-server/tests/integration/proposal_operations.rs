@@ -849,7 +849,7 @@ async fn revise_endpoint_requires_contributor_and_reviewer_access() {
         &owner_cookie,
         "reader",
         "revise-member-password",
-        "member",
+        "user",
     )
     .await;
 

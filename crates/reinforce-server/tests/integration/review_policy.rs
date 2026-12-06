@@ -10,7 +10,7 @@ use reinforce_core::content_store::{insert_anchor, upsert_resource};
 use reinforce_core::primitives::{
     AnchorId, AnchorKind, ExportPolicy, KnowledgeCardId, ResourceId, ResourceKind, Sensitivity,
 };
-use reinforce_core::{ContentHash, Timestamp, subject_groups_store};
+use reinforce_core::{ContentHash, Timestamp};
 use reinforce_server::auth::hash_token;
 use reinforce_server::config::{AuthMode, ServeArgs};
 use reinforce_server::state::AppState;
@@ -42,7 +42,34 @@ struct Env {
     app: Router<()>,
     state: AppState,
     owner_cookie: String,
-    medicine: String,
+}
+
+
+fn test_owner_id() -> reinforce_core::UserId {
+    "01900000-0000-7000-8000-000000000901"
+        .parse()
+        .expect("static test owner id")
+}
+
+/// Directly seeded rows stamp this fixed account as owner; the INSERT
+/// needs the users row to exist for the v10 foreign key. No credential
+/// is seeded: setup flows must still see an unconfigured site.
+async fn seed_test_owner(state: &AppState) {
+    state
+        .with_db(|database| {
+            let now = reinforce_core::Timestamp::now();
+            reinforce_core::study_store::insert_user(
+                database.connection(),
+                &reinforce_core::User {
+                    id: test_owner_id(),
+                    display_name: "owner".to_owned(),
+                    created_at: now,
+                },
+            )?;
+            Ok(())
+        })
+        .await
+        .expect("seed test owner");
 }
 
 async fn call(
@@ -167,22 +194,8 @@ impl Env {
             demo: false,
         };
         let state = AppState::open(&config).await.expect("open state");
+    seed_test_owner(&state).await;
         let app = reinforce_server::app(state.clone());
-        let medicine = state
-            .with_db(|database| {
-                let group = subject_groups_store::create_subject_group(
-                    database.connection(),
-                    None,
-                    "Medicine",
-                    &["anatomy".to_owned()],
-                    0,
-                    Timestamp::now(),
-                )?;
-                Ok(group.id)
-            })
-            .await
-            .expect("create subject group");
-
         let setup_hash = hash_token(OWNER_SETUP_TOKEN);
         state
             .with_db(move |database| {
@@ -217,17 +230,16 @@ impl Env {
             app,
             state,
             owner_cookie,
-            medicine: medicine.as_str(),
         }
     }
 
-    async fn invite_user(&self, role: &str, grants: Value, username: &str) -> String {
+    async fn invite_user(&self, role: &str, username: &str) -> String {
         let invite = expect_json(
             json_call(
                 &self.app,
                 Method::POST,
                 "/api/auth/invites",
-                Some(json!({ "role": role, "grants": grants })),
+                Some(json!({ "role": role })),
                 Some(&self.owner_cookie),
             )
             .await,
@@ -254,14 +266,9 @@ impl Env {
         login(&self.app, username, MEMBER_PASSWORD).await
     }
 
-    /// A user whose only grant is reviewer on the Medicine subject group.
-    async fn scoped_reviewer(&self, username: &str) -> String {
-        let grants = json!([{
-            "scope_kind": "subject_group",
-            "scope_id": self.medicine,
-            "role": "reviewer"
-        }]);
-        self.invite_user("none", grants, username).await
+    /// A contributor: site-wide review standing in the v2 model.
+    async fn contributor_user(&self, username: &str) -> String {
+        self.invite_user("contributor", username).await
     }
 
     async fn create_token(&self, cookie: &str, body: Value) -> Value {
@@ -389,7 +396,7 @@ async fn settings_default_to_review_required_and_only_the_owner_writes_them() {
     .await;
     assert_eq!(settings["review_required"], json!(false));
 
-    let member_cookie = env.scoped_reviewer("reviewer1").await;
+    let member_cookie = env.contributor_user("reviewer1").await;
     assert_eq!(
         json_call(
             &env.app,
@@ -407,7 +414,7 @@ async fn settings_default_to_review_required_and_only_the_owner_writes_them() {
     let token = env
         .create_token(
             &env.owner_cookie,
-            json!({ "name": "settings-bot", "permissions": ["read", "propose"] }),
+            json!({ "name": "settings-bot", "permissions": ["read", "write"] }),
         )
         .await["token"]
         .as_str()
@@ -431,10 +438,11 @@ async fn settings_default_to_review_required_and_only_the_owner_writes_them() {
 }
 
 #[tokio::test]
-async fn token_permissions_cannot_exceed_the_holder_and_review_needs_an_owner() {
+async fn token_permissions_cannot_exceed_the_holder() {
     let env = Env::new().await;
-    let member = env.invite_user("member", json!([]), "plain-member").await;
-    assert_eq!(
+    let member = env.invite_user("user", "plain-member").await;
+    // Any signed-in account may hold tokens; the live role caps them.
+    expect_json(
         json_call(
             &env.app,
             Method::POST,
@@ -442,13 +450,30 @@ async fn token_permissions_cannot_exceed_the_holder_and_review_needs_an_owner() 
             Some(json!({ "name": "member-bot" })),
             Some(&member),
         )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(
+        json_call(
+            &env.app,
+            Method::POST,
+            "/api/auth/agent-tokens",
+            Some(json!({
+                "name": "member-review-bot",
+                "permissions": ["read", "review"]
+            })),
+            Some(&member),
+        )
         .await
         .status(),
         StatusCode::FORBIDDEN,
-        "a member cannot create tokens"
+        "a plain user cannot grant the review permission"
     );
 
-    let reviewer = env.scoped_reviewer("reviewer2").await;
+    let reviewer = env.contributor_user("reviewer2").await;
+    // Review is no longer owner-only: a contributor may grant it (the
+    // token still loses it the moment the account is demoted).
     assert_eq!(
         json_call(
             &env.app,
@@ -456,14 +481,14 @@ async fn token_permissions_cannot_exceed_the_holder_and_review_needs_an_owner() 
             "/api/auth/agent-tokens",
             Some(json!({
                 "name": "review-bot",
-                "permissions": ["read", "propose", "review"]
+                "permissions": ["read", "write", "review"]
             })),
             Some(&reviewer),
         )
         .await
         .status(),
-        StatusCode::FORBIDDEN,
-        "only the owner may grant review"
+        StatusCode::OK,
+        "a contributor may grant review to their own token"
     );
     assert_eq!(
         json_call(
@@ -472,7 +497,7 @@ async fn token_permissions_cannot_exceed_the_holder_and_review_needs_an_owner() 
             "/api/auth/agent-tokens",
             Some(json!({
                 "name": "publish-bot",
-                "permissions": ["read", "propose", "publish"]
+                "permissions": ["read", "write", "publish"]
             })),
             Some(&reviewer),
         )
@@ -502,7 +527,7 @@ async fn token_permissions_cannot_exceed_the_holder_and_review_needs_an_owner() 
             &env.app,
             Method::POST,
             "/api/auth/agent-tokens",
-            Some(json!({ "name": "no-read", "permissions": ["propose"] })),
+            Some(json!({ "name": "no-read", "permissions": ["write"] })),
             Some(&env.owner_cookie),
         )
         .await
@@ -514,24 +539,24 @@ async fn token_permissions_cannot_exceed_the_holder_and_review_needs_an_owner() 
     let created = env
         .create_token(
             &env.owner_cookie,
-            json!({ "name": "review-owner-bot", "permissions": ["read", "propose", "review"] }),
+            json!({ "name": "review-owner-bot", "permissions": ["read", "write", "review"] }),
         )
         .await;
     let id = created["id"].as_str().expect("token id").to_owned();
     assert_eq!(
         created["permissions"],
-        json!(["read", "propose", "review"]),
+        json!(["read", "write", "review"]),
         "permissions come back sorted and complete"
     );
 
-    // A reviewer cannot widen their own token beyond what they hold, and only
-    // the owner can hand out review afterwards.
+    // A reviewer cannot widen their own token beyond what they hold;
+    // granting review is within a contributor's ceiling now.
     let reviewer_token = env
         .create_token(
             &reviewer,
             json!({
                 "name": "reviewer-own",
-                "permissions": ["read", "propose", "upload"]
+                "permissions": ["read", "write", "upload"]
             }),
         )
         .await;
@@ -541,20 +566,20 @@ async fn token_permissions_cannot_exceed_the_holder_and_review_needs_an_owner() 
             &env.app,
             Method::PATCH,
             &format!("/api/auth/agent-tokens/{reviewer_token_id}"),
-            Some(json!({ "permissions": ["read", "propose", "upload", "review"] })),
+            Some(json!({ "permissions": ["read", "write", "upload", "review"] })),
             Some(&reviewer),
         )
         .await
         .status(),
-        StatusCode::FORBIDDEN,
-        "review stays owner-only on PATCH"
+        StatusCode::OK,
+        "a contributor may add review to their own token on PATCH"
     );
     let patched = expect_json(
         json_call(
             &env.app,
             Method::PATCH,
             &format!("/api/auth/agent-tokens/{id}"),
-            Some(json!({ "permissions": ["read", "propose", "review", "publish"] })),
+            Some(json!({ "permissions": ["read", "write", "review", "publish"] })),
             Some(&env.owner_cookie),
         )
         .await,
@@ -563,7 +588,7 @@ async fn token_permissions_cannot_exceed_the_holder_and_review_needs_an_owner() 
     .await;
     assert_eq!(
         patched["permissions"],
-        json!(["read", "propose", "publish", "review"])
+        json!(["read", "write", "publish", "review"])
     );
 
     // A token is not a principal that can manage tokens.
@@ -610,7 +635,7 @@ async fn the_bearer_allowlist_accepts_only_the_documented_endpoints() {
             &env.owner_cookie,
             json!({
                 "name": "write-bot",
-                "permissions": ["read", "propose", "upload"]
+                "permissions": ["read", "write", "upload"]
             }),
         )
         .await["token"]
@@ -718,11 +743,11 @@ async fn the_bearer_allowlist_accepts_only_the_documented_endpoints() {
     );
 
     // Disabling the holder kills the token immediately.
-    let holder_cookie = env.scoped_reviewer("disable-me").await;
+    let holder_cookie = env.contributor_user("disable-me").await;
     let doomed_token = env
         .create_token(
             &holder_cookie,
-            json!({"name": "doomed-bot", "permissions": ["read", "propose"]}),
+            json!({"name": "doomed-bot", "permissions": ["read", "write"]}),
         )
         .await["token"]
         .as_str()
@@ -769,7 +794,7 @@ async fn the_bearer_allowlist_accepts_only_the_documented_endpoints() {
         .expect("reenable holder");
 
     // A cookie and a bearer together use the token's (narrower) policy.
-    let reviewer_cookie = env.scoped_reviewer("reviewer3").await;
+    let reviewer_cookie = env.contributor_user("reviewer3").await;
     let mixed = call(
         &env.app,
         Method::GET,
@@ -790,13 +815,13 @@ async fn the_bearer_allowlist_accepts_only_the_documented_endpoints() {
 #[tokio::test]
 async fn a_token_upload_can_be_referenced_by_the_next_proposal() {
     let env = Env::new().await;
-    let reviewer = env.scoped_reviewer("uploader").await;
+    let reviewer = env.contributor_user("uploader").await;
     let created = env
         .create_token(
             &reviewer,
             json!({
                 "name": "upload-bot",
-                "permissions": ["read", "propose", "upload"]
+                "permissions": ["read", "write", "upload"]
             }),
         )
         .await;
@@ -935,6 +960,9 @@ async fn another_users_restricted_resource_cannot_be_reached_by_hash_or_id() {
                     sensitivity: Sensitivity::Restricted,
                     export_policy: ExportPolicy::OwnerOnly,
                     created_at: now,
+                
+                    owner_user_id: test_owner_id(),
+                    visibility: reinforce_core::Visibility::Private,
                 };
                 upsert_resource(connection, &resource)?;
                 insert_anchor(
@@ -959,13 +987,13 @@ async fn another_users_restricted_resource_cannot_be_reached_by_hash_or_id() {
     std::fs::create_dir_all(&blob_dir).expect("blob dir");
     std::fs::write(blob_dir.join(sha.as_str()), b"<svg>restricted</svg>").expect("blob");
 
-    let member = env.scoped_reviewer("outsider").await;
+    let member = env.contributor_user("outsider").await;
     let token = env
         .create_token(
             &member,
             json!({
                 "name": "outsider-bot",
-                "permissions": ["read", "propose", "upload"]
+                "permissions": ["read", "write", "upload"]
             }),
         )
         .await["token"]
@@ -1031,13 +1059,13 @@ async fn another_users_restricted_resource_cannot_be_reached_by_hash_or_id() {
 #[tokio::test]
 async fn direct_publish_upserts_a_known_uuid_and_pending_proposals_stay_visible() {
     let env = Env::new().await;
-    let reviewer = env.scoped_reviewer("publisher").await;
+    let reviewer = env.contributor_user("publisher").await;
     let created = env
         .create_token(
             &reviewer,
             json!({
                 "name": "publish-bot",
-                "permissions": ["read", "propose", "upload", "publish"]
+                "permissions": ["read", "write", "upload", "publish"]
             }),
         )
         .await;
@@ -1077,7 +1105,7 @@ async fn direct_publish_upserts_a_known_uuid_and_pending_proposals_stay_visible(
     assert_eq!(fetched["review_note"], json!(null));
 
     // A member who is neither contributor nor reviewer cannot list proposals.
-    let plain = env.invite_user("member", json!([]), "plain-reader").await;
+    let plain = env.invite_user("user", "plain-reader").await;
     assert_eq!(
         json_call(&env.app, Method::GET, "/api/proposals", None, Some(&plain))
             .await
@@ -1139,133 +1167,6 @@ async fn direct_publish_upserts_a_known_uuid_and_pending_proposals_stay_visible(
     assert_eq!(count, 1, "an upsert never duplicates the row");
 }
 
-impl Env {
-    async fn patch_token(&self, cookie: &str, id: &str, body: Value) -> axum::response::Response {
-        json_call(
-            &self.app,
-            Method::PATCH,
-            &format!("/api/auth/agent-tokens/{id}"),
-            Some(body),
-            Some(cookie),
-        )
-        .await
-    }
-
-    async fn group(&self, name: &str, subjects: &[&str]) -> String {
-        let name = name.to_owned();
-        let subjects: Vec<String> = subjects.iter().map(|value| (*value).to_owned()).collect();
-        self.state
-            .with_db(move |database| {
-                let group = subject_groups_store::create_subject_group(
-                    database.connection(),
-                    None,
-                    &name,
-                    &subjects,
-                    0,
-                    Timestamp::now(),
-                )?;
-                Ok(group.id.as_str())
-            })
-            .await
-            .expect("create group")
-    }
-}
-
-#[tokio::test]
-async fn a_null_subject_group_clears_the_cap_and_a_missing_one_keeps_it() {
-    let env = Env::new().await;
-    let token = env
-        .create_token(
-            &env.owner_cookie,
-            json!({ "name": "capped", "subject_group_id": env.medicine }),
-        )
-        .await;
-    let id = token["id"].as_str().expect("id");
-    let renamed = expect_json(
-        env.patch_token(&env.owner_cookie, id, json!({ "name": "renamed" }))
-            .await,
-        StatusCode::OK,
-    )
-    .await;
-    assert_eq!(renamed["subject_group_id"], json!(env.medicine));
-    let cleared = expect_json(
-        env.patch_token(&env.owner_cookie, id, json!({ "subject_group_id": null }))
-            .await,
-        StatusCode::OK,
-    )
-    .await;
-    assert_eq!(cleared["subject_group_id"], Value::Null);
-}
-
-#[tokio::test]
-async fn a_holder_may_narrow_but_never_widen_a_review_token() {
-    let env = Env::new().await;
-    let wide = env.group("Wide", &["anatomy", "law"]).await;
-    let grants = json!([{ "scope_kind": "subject_group", "scope_id": wide, "role": "reviewer" }]);
-    let reviewer = env.invite_user("none", grants, "holder").await;
-    let token = env
-        .create_token(
-            &reviewer,
-            json!({ "name": "bot", "subject_group_id": wide }),
-        )
-        .await;
-    let id = token["id"].as_str().expect("id").to_owned();
-    expect_json(
-        env.patch_token(
-            &env.owner_cookie,
-            &id,
-            json!({ "permissions": ["read", "propose", "review"] }),
-        )
-        .await,
-        StatusCode::OK,
-    )
-    .await;
-
-    // Keeping the review permission the owner granted is not granting it.
-    expect_json(
-        env.patch_token(&reviewer, &id, json!({ "permissions": ["read", "review"] }))
-            .await,
-        StatusCode::OK,
-    )
-    .await;
-
-    let narrow = env.group("Narrow", &["anatomy"]).await;
-    let grant = reinforce_core::auth::ScopeRole::Reviewer;
-    let holder = token["user_id"].as_str().expect("user id").to_owned();
-    for group in [narrow.clone()] {
-        let holder = holder.clone();
-        env.state
-            .with_db(move |database| {
-                reinforce_core::auth::upsert_user_grant(
-                    database.connection(),
-                    &holder.parse().expect("user id"),
-                    reinforce_core::auth::ScopeKind::SubjectGroup,
-                    &group,
-                    grant,
-                    None,
-                    Timestamp::now(),
-                )?;
-                Ok(())
-            })
-            .await
-            .expect("grant");
-    }
-    expect_json(
-        env.patch_token(&reviewer, &id, json!({ "subject_group_id": narrow }))
-            .await,
-        StatusCode::OK,
-    )
-    .await;
-    for wider in [json!(wide), Value::Null] {
-        assert_eq!(
-            env.patch_token(&reviewer, &id, json!({ "subject_group_id": wider }))
-                .await
-                .status(),
-            StatusCode::FORBIDDEN
-        );
-    }
-}
-
 fn image_card(resource_id: &str) -> Value {
     json!({ "operations": [{
         "op": "knowledge_card",
@@ -1288,16 +1189,19 @@ fn image_card(resource_id: &str) -> Value {
 }
 
 #[tokio::test]
-async fn a_capped_token_references_its_own_upload_but_not_another_tokens() {
+async fn a_token_references_another_tokens_upload_of_the_same_account() {
+    // Uploads belong to the account now: a second token of the same
+    // account may reference the first token's upload, where the old
+    // token-bound (and group-capped) model refused it.
     let env = Env::new().await;
-    let reviewer = env.scoped_reviewer("capped-uploader").await;
-    let body = |name: &str| json!({ "name": name, "subject_group_id": env.medicine });
+    let reviewer = env.contributor_user("uploader").await;
+    let body = |name: &str| json!({ "name": name });
     let first = env.create_token(&reviewer, body("first")).await;
     let second = env.create_token(&reviewer, body("second")).await;
     let secret = |token: &Value| token["token"].as_str().expect("token").to_owned();
 
     let uploaded = expect_json(
-        env.upload(&secret(&first), "own.svg", b"<svg>capped</svg>")
+        env.upload(&secret(&first), "own.svg", b"<svg>shared</svg>")
             .await,
         StatusCode::OK,
     )
@@ -1314,17 +1218,17 @@ async fn a_capped_token_references_its_own_upload_but_not_another_tokens() {
         StatusCode::OK,
     )
     .await;
-    assert_eq!(
+    expect_json(
         token_post(
             &env.app,
             "/api/proposals",
             image_card(resource),
             &secret(&second),
         )
-        .await
-        .status(),
-        StatusCode::FORBIDDEN
-    );
+        .await,
+        StatusCode::OK,
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -1332,7 +1236,7 @@ async fn two_users_can_upload_the_same_ordinary_image() {
     let env = Env::new().await;
     let mut ids = Vec::new();
     for name in ["first-user", "second-user"] {
-        let cookie = env.scoped_reviewer(name).await;
+        let cookie = env.contributor_user(name).await;
         let token = env.create_token(&cookie, json!({ "name": name })).await;
         let secret = token["token"].as_str().expect("token");
         let uploaded = expect_json(

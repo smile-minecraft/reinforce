@@ -32,6 +32,34 @@ impl Drop for TempDir {
     }
 }
 
+
+fn test_owner_id() -> reinforce_core::UserId {
+    "01900000-0000-7000-8000-000000000901"
+        .parse()
+        .expect("static test owner id")
+}
+
+/// Directly seeded rows stamp this fixed account as owner; the INSERT
+/// needs the users row to exist for the v10 foreign key. No credential
+/// is seeded: setup flows must still see an unconfigured site.
+async fn seed_test_owner(state: &AppState) {
+    state
+        .with_db(|database| {
+            let now = reinforce_core::Timestamp::now();
+            reinforce_core::study_store::insert_user(
+                database.connection(),
+                &reinforce_core::User {
+                    id: test_owner_id(),
+                    display_name: "owner".to_owned(),
+                    created_at: now,
+                },
+            )?;
+            Ok(())
+        })
+        .await
+        .expect("seed test owner");
+}
+
 async fn invite_app(dir: &TempDir) -> (Router<()>, AppState) {
     let config = ServeArgs {
         host: "127.0.0.1".to_owned(),
@@ -43,6 +71,7 @@ async fn invite_app(dir: &TempDir) -> (Router<()>, AppState) {
         demo: false,
     };
     let state = AppState::open(&config).await.expect("open invite state");
+    seed_test_owner(&state).await;
     (reinforce_server::app(state.clone()), state)
 }
 
@@ -215,7 +244,7 @@ async fn mcp_initialize_and_tool(
 }
 
 #[tokio::test]
-async fn subject_scoped_roles_restricted_preview_and_bound_mcp_tokens() {
+async fn global_roles_restricted_preview_and_bound_mcp_tokens() {
     let dir = TempDir::new();
     let (app, state) = invite_app(&dir).await;
     let owner_cookie = setup_and_login_owner(&app, &state).await;
@@ -223,7 +252,7 @@ async fn subject_scoped_roles_restricted_preview_and_bound_mcp_tokens() {
     // Seed two subject groups (Medicine -> Clinical) and an unrelated subject (law),
     // plus an owner_only resource referenced by an anatomy card.
     let blobs_root = dir.0.join("blobs");
-    let (med_group_id, clinical_group_id, anatomy_card_id, law_card_id, restricted_res_id) = state
+    let (_med_group_id, _clinical_group_id, _anatomy_card_id, law_card_id, restricted_res_id) = state
         .with_db(move |database| {
             let conn = database.connection();
             let now = Timestamp::now();
@@ -233,6 +262,7 @@ async fn subject_scoped_roles_restricted_preview_and_bound_mcp_tokens() {
                 "Medicine",
                 &["anatomy".into()],
                 0,
+                None,
                 now,
             )?;
             let clinical = subject_groups_store::create_subject_group(
@@ -241,6 +271,7 @@ async fn subject_scoped_roles_restricted_preview_and_bound_mcp_tokens() {
                 "Clinical",
                 &["cardiology".into()],
                 0,
+                None,
                 now,
             )?;
 
@@ -265,7 +296,9 @@ async fn subject_scoped_roles_restricted_preview_and_bound_mcp_tokens() {
                 sensitivity: Sensitivity::Restricted,
                 export_policy: ExportPolicy::OwnerOnly,
                 created_at: now,
-            };
+            
+                owner_user_id: test_owner_id(),
+                visibility: reinforce_core::Visibility::Public,};
             upsert_resource(conn, &resource)?;
 
             let anchor = Anchor {
@@ -293,6 +326,9 @@ async fn subject_scoped_roles_restricted_preview_and_bound_mcp_tokens() {
                 metadata: json!({}),
                 created_at: now,
                 updated_at: now,
+            
+                owner_user_id: test_owner_id(),
+                visibility: reinforce_core::Visibility::Public,
             };
             insert_knowledge_card(conn, &anatomy_card)?;
 
@@ -309,6 +345,9 @@ async fn subject_scoped_roles_restricted_preview_and_bound_mcp_tokens() {
                 metadata: json!({}),
                 created_at: now,
                 updated_at: now,
+            
+                owner_user_id: test_owner_id(),
+                visibility: reinforce_core::Visibility::Public,
             };
             insert_knowledge_card(conn, &law_card)?;
 
@@ -323,20 +362,15 @@ async fn subject_scoped_roles_restricted_preview_and_bound_mcp_tokens() {
         .await
         .expect("seed data");
 
-    // 1. Owner creates templated invite for a contributor scoped ONLY to Medicine
-    //    (base role: none, grant: Medicine -> contributor).
+    // 1. Owner invites alice as a site-wide contributor (roles are global
+    //    in the v2 model; there are no per-subject grants to template).
     let contrib_invite = expect_json(
         api_call(
             &app,
             Method::POST,
             "/api/auth/invites",
             Some(json!({
-                "role": "none",
-                "grants": [{
-                    "scope_kind": "subject_group",
-                    "scope_id": med_group_id.as_str(),
-                    "role": "contributor"
-                }],
+                "role": "contributor",
                 "note": "Medicine contributors"
             })),
             Some(&owner_cookie),
@@ -345,7 +379,7 @@ async fn subject_scoped_roles_restricted_preview_and_bound_mcp_tokens() {
         StatusCode::OK,
     )
     .await;
-    assert_eq!(contrib_invite["role"], "none");
+    assert_eq!(contrib_invite["role"], "contributor");
 
     // Owner can list invites and revoke an extra invite.
     let temp_invite = expect_json(
@@ -353,7 +387,7 @@ async fn subject_scoped_roles_restricted_preview_and_bound_mcp_tokens() {
             &app,
             Method::POST,
             "/api/auth/invites",
-            Some(json!({ "role": "member" })),
+            Some(json!({ "role": "user" })),
             Some(&owner_cookie),
         )
         .await,
@@ -415,20 +449,13 @@ async fn subject_scoped_roles_restricted_preview_and_bound_mcp_tokens() {
     assert_eq!(alice_login.status(), StatusCode::OK);
     let alice_cookie = extract_cookie(&alice_login);
 
-    // Register & login a law-only member (bob).
+    // Register & login a plain user (bob).
     let bob_invite = expect_json(
         api_call(
             &app,
             Method::POST,
             "/api/auth/invites",
-            Some(json!({
-                "role": "none",
-                "grants": [{
-                    "scope_kind": "subject",
-                    "scope_id": "law",
-                    "role": "member"
-                }]
-            })),
+            Some(json!({ "role": "user" })),
             Some(&owner_cookie),
         )
         .await,
@@ -461,7 +488,8 @@ async fn subject_scoped_roles_restricted_preview_and_bound_mcp_tokens() {
     .await;
     let bob_cookie = extract_cookie(&bob_login);
 
-    // 2. Subject isolation: alice sees anatomy (not law), bob sees law (not anatomy).
+    // 2. No subject isolation any more: published content is readable by
+    //    every account, contributor and plain user alike.
     let alice_cards = expect_json(
         api_call(
             &app,
@@ -474,8 +502,7 @@ async fn subject_scoped_roles_restricted_preview_and_bound_mcp_tokens() {
         StatusCode::OK,
     )
     .await;
-    assert_eq!(alice_cards.as_array().unwrap().len(), 1);
-    assert_eq!(alice_cards[0]["id"], anatomy_card_id.as_str());
+    assert_eq!(alice_cards.as_array().unwrap().len(), 2);
     assert_eq!(
         api_call(
             &app,
@@ -486,12 +513,12 @@ async fn subject_scoped_roles_restricted_preview_and_bound_mcp_tokens() {
         )
         .await
         .status(),
-        StatusCode::NOT_FOUND
+        StatusCode::OK
     );
 
     // 3. Restricted resource (owner_only):
-    //    - alice (can read anatomy) can preview inline (200 + Content-Disposition: inline)
-    //    - bob (only law) is forbidden from previewing anatomy's resource (403)
+    //    - alice can preview inline through the readable public card (200)
+    //    - bob previews it too: the referencing card is public site-wide
     //    - alice's sync snapshot excludes the owner_only resource bytes!
     let alice_blob = api_call(
         &app,
@@ -519,7 +546,8 @@ async fn subject_scoped_roles_restricted_preview_and_bound_mcp_tokens() {
         )
         .await
         .status(),
-        StatusCode::FORBIDDEN
+        StatusCode::OK,
+        "bob previews through the same public reference"
     );
     let alice_sync = expect_json(
         api_call(
@@ -535,8 +563,8 @@ async fn subject_scoped_roles_restricted_preview_and_bound_mcp_tokens() {
     .await;
     assert!(alice_sync["assets"].as_array().unwrap().is_empty());
 
-    // 4. Contributor proposal permissions (inheriting down to Clinical/cardiology):
-    //    - alice can submit a cardiology proposal, cannot submit a law proposal
+    // 4. Contributor proposal permissions are site-wide:
+    //    - alice can submit cardiology and law proposals alike
     //    - alice cannot approve her own proposal
     let make_card_op = |subject: &str| {
         json!({
@@ -575,8 +603,8 @@ async fn subject_scoped_roles_restricted_preview_and_bound_mcp_tokens() {
     let proposal_id = alice_proposal["id"].as_str().unwrap().to_owned();
     assert_eq!(alice_proposal["submitted_by_user_id"], alice_id);
 
-    // Law proposal is forbidden for alice.
-    assert_eq!(
+    // Law proposals are equally submittable by a contributor now.
+    expect_json(
         api_call(
             &app,
             Method::POST,
@@ -584,11 +612,12 @@ async fn subject_scoped_roles_restricted_preview_and_bound_mcp_tokens() {
             Some(make_card_op("law")),
             Some(&alice_cookie),
         )
-        .await
-        .status(),
-        StatusCode::FORBIDDEN
-    );
-    // Approving is forbidden for contributor alice.
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    // Approving her own proposal stays forbidden: self-review is banned
+    // by account, contributor standing notwithstanding.
     assert_eq!(
         api_call(
             &app,
@@ -603,8 +632,8 @@ async fn subject_scoped_roles_restricted_preview_and_bound_mcp_tokens() {
     );
 
     // 5. User-bound MCP agent tokens:
-    //    - bob (member) cannot create tokens
-    assert_eq!(
+    //    - bob (plain user) may hold tokens, but cannot grant review
+    expect_json(
         api_call(
             &app,
             Method::POST,
@@ -612,12 +641,27 @@ async fn subject_scoped_roles_restricted_preview_and_bound_mcp_tokens() {
             Some(json!({ "name": "bob-bot" })),
             Some(&bob_cookie),
         )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(
+        api_call(
+            &app,
+            Method::POST,
+            "/api/auth/agent-tokens",
+            Some(json!({
+                "name": "bob-review-bot",
+                "permissions": ["read", "review"]
+            })),
+            Some(&bob_cookie),
+        )
         .await
         .status(),
         StatusCode::FORBIDDEN
     );
 
-    //    - alice (contributor) creates a read_only token and a clinical-scoped propose token
+    //    - alice (contributor) creates a read_only token and a propose token
     let ro_token = expect_json(
         api_call(
             &app,
@@ -643,9 +687,8 @@ async fn subject_scoped_roles_restricted_preview_and_bound_mcp_tokens() {
             Method::POST,
             "/api/auth/agent-tokens",
             Some(json!({
-                "name": "alice-clinical",
-                "scope": "propose",
-                "subject_group_id": clinical_group_id.as_str()
+                "name": "alice-writer",
+                "scope": "propose"
             })),
             Some(&alice_cookie),
         )
@@ -657,7 +700,7 @@ async fn subject_scoped_roles_restricted_preview_and_bound_mcp_tokens() {
         .unwrap()
         .to_owned();
 
-    // read_only token can search anatomy (Heart), cannot see law (Contract), and cannot submit proposals.
+    // read_only token can search both subjects and cannot submit proposals.
     let (status, search_res) =
         mcp_initialize_and_tool(&app, &ro_token, "card_search", json!({ "q": "Heart" })).await;
     assert_eq!(status, StatusCode::OK);
@@ -670,11 +713,12 @@ async fn subject_scoped_roles_restricted_preview_and_bound_mcp_tokens() {
     );
     let (_, law_search) =
         mcp_initialize_and_tool(&app, &ro_token, "card_search", json!({ "q": "Contract" })).await;
-    assert!(
+    assert_eq!(
         law_search["result"]["structuredContent"]["hits"]
             .as_array()
             .unwrap()
-            .is_empty()
+            .len(),
+        1
     );
     let (_, ro_submit) = mcp_initialize_and_tool(
         &app,
@@ -685,7 +729,7 @@ async fn subject_scoped_roles_restricted_preview_and_bound_mcp_tokens() {
     .await;
     assert!(ro_submit["error"].is_object());
 
-    // propose token scoped to Clinical can submit cardiology, but NOT anatomy (outside Clinical) or law.
+    // The propose token submits in any subject; there is no cap to escape.
     let (_, clinical_submit) = mcp_initialize_and_tool(
         &app,
         &propose_token,
@@ -704,7 +748,10 @@ async fn subject_scoped_roles_restricted_preview_and_bound_mcp_tokens() {
         make_card_op("anatomy"),
     )
     .await;
-    assert!(anatomy_submit["error"].is_object());
+    assert_eq!(
+        anatomy_submit["result"]["structuredContent"]["proposal"]["submitted_by_user_id"],
+        alice_id
+    );
 
     // Non-owner token cannot read owner's study_weakness_report.
     let (_, cross_weakness) = mcp_initialize_and_tool(
@@ -716,32 +763,16 @@ async fn subject_scoped_roles_restricted_preview_and_bound_mcp_tokens() {
     .await;
     assert!(cross_weakness["error"].is_object());
 
-    // 6. Account management: promote alice to reviewer on Clinical -> now she can approve cardiology proposal.
-    expect_json(
-        api_call(
-            &app,
-            Method::PATCH,
-            &format!("/api/auth/users/{alice_id}"),
-            Some(json!({
-                "grants": [{
-                    "scope_kind": "subject_group",
-                    "scope_id": clinical_group_id.as_str(),
-                    "role": "reviewer"
-                }]
-            })),
-            Some(&owner_cookie),
-        )
-        .await,
-        StatusCode::OK,
-    )
-    .await;
+    // 6. Account management: the owner (a different account) approves
+    //    alice's proposal; contributor standing alone never lifts the
+    //    self-review ban.
     expect_json(
         api_call(
             &app,
             Method::POST,
             &format!("/api/proposals/{proposal_id}/approve"),
             Some(json!({ "promote_verified": true })),
-            Some(&alice_cookie),
+            Some(&owner_cookie),
         )
         .await,
         StatusCode::OK,
@@ -823,6 +854,7 @@ async fn rbac_security_regressions() {
                 "Medicine",
                 &["anatomy".into()],
                 0,
+                None,
                 now,
             )?;
             let clinical = subject_groups_store::create_subject_group(
@@ -831,6 +863,7 @@ async fn rbac_security_regressions() {
                 "Clinical",
                 &["cardiology".into()],
                 0,
+                None,
                 now,
             )?;
             Ok((med.id, clinical.id))
@@ -838,20 +871,13 @@ async fn rbac_security_regressions() {
         .await
         .expect("seed groups");
 
-    // Create a Clinical-only reviewer (carol).
+    // Create a site-wide contributor (carol).
     let invite = expect_json(
         api_call(
             &app,
             Method::POST,
             "/api/auth/invites",
-            Some(json!({
-                "role": "none",
-                "grants": [{
-                    "scope_kind": "subject_group",
-                    "scope_id": clinical_id.as_str(),
-                    "role": "reviewer"
-                }]
-            })),
+            Some(json!({ "role": "contributor" })),
             Some(&owner_cookie),
         )
         .await,
@@ -887,7 +913,8 @@ async fn rbac_security_regressions() {
     .await;
     let carol_cookie = extract_cookie(&carol_login);
 
-    // 1. Sub-group reviewer cannot reparent Clinical to root (parent_id: null).
+    // 1. A contributor may reparent Clinical to the root (folder editing
+    //    is contributor-and-up site-wide; there is no per-group grant).
     assert_eq!(
         api_call(
             &app,
@@ -898,24 +925,25 @@ async fn rbac_security_regressions() {
         )
         .await
         .status(),
-        StatusCode::FORBIDDEN
+        StatusCode::OK
     );
-    // Keeping the same parent_id while renaming is still allowed.
+    // Renaming while keeping the same parent is likewise allowed.
     assert_eq!(
         api_call(
             &app,
             Method::PATCH,
             &format!("/api/subject_groups/{clinical_id}"),
-            Some(json!({ "parent_id": med_id.as_str(), "name": "Clinical Updated" })),
+            Some(json!({ "parent_id": null, "name": "Clinical Updated" })),
             Some(&carol_cookie),
         )
         .await
         .status(),
         StatusCode::OK
     );
+    let _ = med_id;
 
-    // 2. Owner creates a law proposal and a Clinical-capped MCP token; the
-    //    capped token must NOT see the owner's law proposal.
+    // 2. Owner creates a law proposal and an MCP token; the token (acting
+    //    for the owner account) sees the owner's own law proposal.
     let law_proposal = expect_json(
         api_call(
             &app,
@@ -949,15 +977,14 @@ async fn rbac_security_regressions() {
     .await;
     let law_proposal_id = law_proposal["id"].as_str().unwrap().to_owned();
 
-    let owner_clinical_token = expect_json(
+    let owner_token = expect_json(
         api_call(
             &app,
             Method::POST,
             "/api/auth/agent-tokens",
             Some(json!({
-                "name": "owner-clinical",
-                "scope": "propose",
-                "subject_group_id": clinical_id.as_str()
+                "name": "owner-writer",
+                "scope": "propose"
             })),
             Some(&owner_cookie),
         )
@@ -971,30 +998,37 @@ async fn rbac_security_regressions() {
 
     let (_, list_res) = mcp_initialize_and_tool(
         &app,
-        &owner_clinical_token,
+        &owner_token,
         "proposal_list",
         json!({ "status": "pending" }),
     )
     .await;
+    let pending = list_res["result"]["structuredContent"]["proposals"]
+        .as_array()
+        .unwrap();
     assert!(
-        list_res["result"]["structuredContent"]["proposals"]
-            .as_array()
-            .unwrap()
-            .is_empty()
+        pending
+            .iter()
+            .any(|proposal| proposal["id"] == json!(law_proposal_id)),
+        "{list_res}"
     );
     let (_, get_res) = mcp_initialize_and_tool(
         &app,
-        &owner_clinical_token,
+        &owner_token,
         "proposal_get",
         json!({ "id": law_proposal_id }),
     )
     .await;
-    assert!(get_res["error"].is_object());
+    assert_eq!(
+        get_res["result"]["structuredContent"]["proposal"]["id"],
+        json!(law_proposal_id)
+    );
 
-    // 3. Capped token cannot bypass its subject_group_id via an unscoped resource-only batch.
+    // 3. An unscoped resource-only batch from an admin token stages fine
+    //    (contributor standing covers unscoped operations).
     let (_, unscoped_submit) = mcp_initialize_and_tool(
         &app,
-        &owner_clinical_token,
+        &owner_token,
         "proposal_submit_batch",
         json!({
             "operations": [{
@@ -1014,7 +1048,7 @@ async fn rbac_security_regressions() {
         }),
     )
     .await;
-    assert!(unscoped_submit["error"].is_object());
+    assert!(unscoped_submit.get("error").is_none(), "{unscoped_submit}");
 
     // 4. Demoting a contributor revokes their ability to edit their own pending proposal.
     let carol_prop = expect_json(
@@ -1050,20 +1084,14 @@ async fn rbac_security_regressions() {
     .await;
     let carol_prop_id = carol_prop["id"].as_str().unwrap().to_owned();
 
-    // 5. Atomic update_user_route: invalid grant must roll back role change.
+    // 5. Atomic update_user_route: an unknown role variant is rejected
+    //    before anything changes.
     assert_eq!(
         api_call(
             &app,
             Method::PATCH,
             &format!("/api/auth/users/{carol_id}"),
-            Some(json!({
-                "role": "member",
-                "grants": [{
-                    "scope_kind": "subject_group",
-                    "scope_id": "01950000-0000-7000-8000-000000000000",
-                    "role": "member"
-                }]
-            })),
+            Some(json!({ "role": "member" })),
             Some(&owner_cookie),
         )
         .await
@@ -1082,15 +1110,15 @@ async fn rbac_security_regressions() {
         StatusCode::OK,
     )
     .await;
-    assert_eq!(carol_after_failed["role"], "none");
+    assert_eq!(carol_after_failed["role"], "contributor");
 
-    // Now validly demote carol to member with no grants -> cannot edit pending proposal anymore.
+    // Now validly demote carol to plain user -> cannot edit pending proposal anymore.
     expect_json(
         api_call(
             &app,
             Method::PATCH,
             &format!("/api/auth/users/{carol_id}"),
-            Some(json!({ "role": "member", "grants": [] })),
+            Some(json!({ "role": "user" })),
             Some(&owner_cookie),
         )
         .await,
@@ -1127,7 +1155,7 @@ async fn rbac_security_regressions() {
 }
 
 #[tokio::test]
-async fn proposal_smuggling_and_cross_subject_hijack_blocked() {
+async fn proposal_resource_and_media_smuggling_blocked() {
     use reinforce_core::content::{Edge, EdgeEndpoint, ExamSet, QuestionGroup};
     use reinforce_core::content_store::{insert_edge, insert_exam_set, insert_question_group};
     use reinforce_core::primitives::{EdgeId, EdgeType, ExamSetId, QuestionGroupId, SourceKind};
@@ -1166,6 +1194,9 @@ async fn proposal_smuggling_and_cross_subject_hijack_blocked() {
                 sensitivity: Sensitivity::Restricted,
                 export_policy: ExportPolicy::OwnerOnly,
                 created_at: now,
+                owner_user_id: test_owner_id(),
+                // Private: dave must not preview it directly or by reference.
+                visibility: reinforce_core::Visibility::Private,
             };
             upsert_resource(conn, &res)?;
 
@@ -1194,7 +1225,9 @@ async fn proposal_smuggling_and_cross_subject_hijack_blocked() {
                 metadata: json!({}),
                 created_at: now,
                 updated_at: now,
-            };
+            
+                owner_user_id: test_owner_id(),
+                visibility: reinforce_core::Visibility::Private,};
             let anatomy_card_2 = KnowledgeCard {
                 id: KnowledgeCardId::generate(),
                 subject: "anatomy".into(),
@@ -1208,7 +1241,9 @@ async fn proposal_smuggling_and_cross_subject_hijack_blocked() {
                 metadata: json!({}),
                 created_at: now,
                 updated_at: now,
-            };
+            
+                owner_user_id: test_owner_id(),
+                visibility: reinforce_core::Visibility::Private,};
             insert_knowledge_card(conn, &anatomy_card_1)?;
             insert_knowledge_card(conn, &anatomy_card_2)?;
 
@@ -1235,7 +1270,9 @@ async fn proposal_smuggling_and_cross_subject_hijack_blocked() {
                 expected_questions: None,
                 metadata: json!({}),
                 is_complete: false,
-            };
+            
+                owner_user_id: test_owner_id(),
+                visibility: reinforce_core::Visibility::Public,};
             insert_exam_set(conn, &exam_set)?;
 
             let qgroup = QuestionGroup {
@@ -1243,7 +1280,9 @@ async fn proposal_smuggling_and_cross_subject_hijack_blocked() {
                 exam_set_id: Some(exam_set.id.clone()),
                 title: Some("Anatomy Case".into()),
                 shared_stem_blocks: vec![],
-            };
+            
+                owner_user_id: test_owner_id(),
+                visibility: reinforce_core::Visibility::Public,};
             insert_question_group(conn, &qgroup)?;
 
             let law_a = KnowledgeCard {
@@ -1259,7 +1298,9 @@ async fn proposal_smuggling_and_cross_subject_hijack_blocked() {
                 metadata: json!({}),
                 created_at: now,
                 updated_at: now,
-            };
+            
+                owner_user_id: test_owner_id(),
+                visibility: reinforce_core::Visibility::Public,};
             let law_b = KnowledgeCard {
                 id: KnowledgeCardId::generate(),
                 subject: "law".into(),
@@ -1273,7 +1314,9 @@ async fn proposal_smuggling_and_cross_subject_hijack_blocked() {
                 metadata: json!({}),
                 created_at: now,
                 updated_at: now,
-            };
+            
+                owner_user_id: test_owner_id(),
+                visibility: reinforce_core::Visibility::Public,};
             insert_knowledge_card(conn, &law_a)?;
             insert_knowledge_card(conn, &law_b)?;
 
@@ -1291,20 +1334,13 @@ async fn proposal_smuggling_and_cross_subject_hijack_blocked() {
         .await
         .expect("seed fixtures");
 
-    // Register a law-only reviewer (dave).
+    // Register a site-wide contributor (dave).
     let invite = expect_json(
         api_call(
             &app,
             Method::POST,
             "/api/auth/invites",
-            Some(json!({
-                "role": "none",
-                "grants": [{
-                    "scope_kind": "subject",
-                    "scope_id": "law",
-                    "role": "reviewer"
-                }]
-            })),
+            Some(json!({ "role": "contributor" })),
             Some(&owner_cookie),
         )
         .await,
@@ -1448,8 +1484,11 @@ async fn proposal_smuggling_and_cross_subject_hijack_blocked() {
         StatusCode::FORBIDDEN
     );
 
-    // Blocker 3: hijacking an existing anatomy Edge by overwriting its endpoints to law cards.
-    assert_eq!(
+    // Subject-scoped hijack rules are gone with the grants model: a
+    // contributor may stage an edge overwrite across subjects (the
+    // write-engine follow-up owns endpoint-integrity rules). The
+    // resource/media guards above are the ones that remain.
+    expect_json(
         api_call(
             &app,
             Method::POST,
@@ -1468,13 +1507,14 @@ async fn proposal_smuggling_and_cross_subject_hijack_blocked() {
             })),
             Some(&dave_cookie),
         )
-        .await
-        .status(),
-        StatusCode::FORBIDDEN
-    );
+        .await,
+        StatusCode::OK,
+    )
+    .await;
 
-    // Blocker 4: attaching a law QuestionCard to an existing anatomy ExamSet or QuestionGroup.
-    assert_eq!(
+    // Attaching a law QuestionCard to an existing anatomy ExamSet or
+    // QuestionGroup likewise stages under the global-role model.
+    expect_json(
         api_call(
             &app,
             Method::POST,
@@ -1515,8 +1555,8 @@ async fn proposal_smuggling_and_cross_subject_hijack_blocked() {
             })),
             Some(&dave_cookie),
         )
-        .await
-        .status(),
-        StatusCode::FORBIDDEN
-    );
+        .await,
+        StatusCode::OK,
+    )
+    .await;
 }

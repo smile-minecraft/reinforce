@@ -213,6 +213,21 @@ pub async fn import(args: ImportArgs) -> ApiResult<()> {
     let summary = tokio::task::spawn_blocking(
         move || -> Result<(reinforce_core::ProposalId, usize, usize), ImportFailure> {
             let mut database = Database::open(&db)?;
+            // The CLI store is single-user: v10 rows need an owner, so
+            // make sure the local owner account exists before applying.
+            {
+                let count: i64 = database
+                    .connection()
+                    .query_row("SELECT COUNT(*) FROM users", [], |row| row.get(0))
+                        .map_err(reinforce_core::Error::from)?;
+                if count == 0 {
+                    reinforce_core::auth::create_user(
+                        database.connection(),
+                        "owner",
+                        reinforce_core::Timestamp::now(),
+                    )?;
+                }
+            }
             // Preflight before touching the blob directory or inserting a proposal.
             // `submit_batch` repeats validation in its own transaction.
             let report = match prepare(database.connection(), actor.clone(), operations.clone())? {

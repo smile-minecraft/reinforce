@@ -173,7 +173,7 @@ async fn register_member(app: &Router<()>, owner_cookie: &str) -> String {
         app,
         Method::POST,
         "/api/auth/invites",
-        json!({"expires_in_secs": 3600}),
+        json!({"role": "user", "expires_in_secs": 3600}),
         &[(header::COOKIE.as_str(), owner_cookie.to_owned())],
     )
     .await;
@@ -279,19 +279,37 @@ async fn mcp_http_requires_and_verifies_agent_tokens_in_invite_mode() {
     let owner_cookie = setup_owner(&app, &state).await;
     let member_cookie = register_member(&app, &owner_cookie).await;
 
-    let denied = expect_json(
+    let member_token = expect_json(
         request(
             &app,
             Method::POST,
             "/api/auth/agent-tokens",
             json!({}),
-            &[(header::COOKIE.as_str(), member_cookie)],
+            &[(header::COOKIE.as_str(), member_cookie.clone())],
         )
         .await,
-        StatusCode::FORBIDDEN,
+        StatusCode::OK,
+    )
+    .await["token"]
+        .as_str()
+        .expect("member token")
+        .to_owned();
+    // A plain user's token carries only the user's own capabilities.
+    let member_tools = expect_json(
+        tools_list(&app, Some(&member_token)).await,
+        StatusCode::OK,
     )
     .await;
-    assert_eq!(denied["error"]["code"], "forbidden");
+    assert_eq!(member_tools["result"]["tools"].as_array().unwrap().len(), 32);
+    let denied = request(
+        &app,
+        Method::POST,
+        "/api/auth/agent-tokens",
+        json!({ "permissions": ["read", "review"] }),
+        &[(header::COOKIE.as_str(), member_cookie)],
+    )
+    .await;
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
 
     let unauthorized = expect_json(
         mcp_post(
@@ -1307,6 +1325,7 @@ async fn mcp_read_tools_return_full_entities_and_previews() {
                 "STEM",
                 &["physics".to_owned()],
                 0,
+                None,
                 Timestamp::now(),
             )?;
             Ok(())

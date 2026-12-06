@@ -7,7 +7,7 @@ use axum::body::{Body, to_bytes};
 use axum::http::{Method, Request, StatusCode, header};
 use base64::Engine;
 use reinforce_core::auth::{Role, create_user, insert_credential, insert_session};
-use reinforce_core::{SubjectGroupId, Timestamp, subject_groups_store};
+use reinforce_core::{Timestamp, subject_groups_store};
 use reinforce_server::auth::hash_token;
 use reinforce_server::config::{AuthMode, ServeArgs};
 use reinforce_server::state::AppState;
@@ -261,8 +261,7 @@ async fn approve_for(
                 "code_challenge_method": "S256",
                 "resource": format!("{BASE}/mcp"),
                 "permissions": permissions,
-                "subject_group_id": null,
-            })),
+                            })),
             &[cookie_header(cookie)],
         )
         .await,
@@ -297,8 +296,7 @@ async fn approve(
                 "code_challenge_method": "S256",
                 "resource": format!("{BASE}/mcp"),
                 "permissions": permissions,
-                "subject_group_id": null,
-            })),
+                            })),
             &[cookie_header(cookie)],
         )
         .await,
@@ -541,7 +539,7 @@ async fn dynamic_registration_validates_metadata_and_can_be_switched_off() {
         public["redirect_uris"],
         json!(["http://localhost:6274/oauth/callback"])
     );
-    assert_eq!(public["scope"], "read propose upload study");
+    assert_eq!(public["scope"], "read write upload study");
 
     let confidential = expect_json(
         call(
@@ -676,7 +674,7 @@ async fn registration_is_rate_limited_per_caller() {
 async fn authorization_code_flow_issues_rotating_tokens() {
     let dir = TempDir::new();
     let (app, state) = app_with(&dir, AuthMode::Invite, None, true).await;
-    let owner = session_cookie(&state, "owner-login", Role::Owner).await;
+    let owner = session_cookie(&state, "owner-login", Role::Admin).await;
     let registered = expect_json(
         call(
             &app,
@@ -772,13 +770,14 @@ async fn authorization_code_flow_issues_rotating_tokens() {
     assert_eq!(context["resource"], format!("{BASE}/mcp"));
     assert_eq!(context["state"], "state-1");
     assert_eq!(context["code_challenge"], challenge);
+    // The legacy `propose` scope expands to write + publish (v10 names).
     assert_eq!(
         scope_names(&context["requested_scopes"]),
-        vec!["read", "propose", "upload", "study"]
+        vec!["read", "write", "upload", "publish", "study"]
     );
     assert_eq!(
         scope_names(&context["default_scopes"]),
-        vec!["read", "propose", "upload", "study"]
+        vec!["read", "write", "upload", "study"]
     );
     // The owner may hand out review; a member may not (covered below).
     assert!(scope_names(&context["allowed_scopes"]).contains(&"review".to_owned()));
@@ -962,7 +961,7 @@ async fn authorization_code_flow_issues_rotating_tokens() {
 async fn confidential_clients_keep_one_persistent_refresh_token() {
     let dir = TempDir::new();
     let (app, state) = app_with(&dir, AuthMode::Invite, None, true).await;
-    let owner = session_cookie(&state, "owner-login", Role::Owner).await;
+    let owner = session_cookie(&state, "owner-login", Role::Admin).await;
     let (verifier, challenge) = pkce();
 
     // A DCR confidential client using client_secret_post.
@@ -1145,13 +1144,14 @@ async fn confidential_clients_keep_one_persistent_refresh_token() {
 async fn consent_rejects_tokens_and_permission_escalation() {
     let dir = TempDir::new();
     let (app, state) = app_with(&dir, AuthMode::Invite, None, true).await;
-    let member = session_cookie(&state, "member-login", Role::Member).await;
-    let owner = session_cookie(&state, "owner-login", Role::Owner).await;
+    let member = session_cookie(&state, "member-login", Role::User).await;
+    let owner = session_cookie(&state, "owner-login", Role::Admin).await;
     let (client_id, _secret) = create_static_client(&app, &owner, "ChatGPT").await;
     let (_verifier, challenge) = pkce();
     let query = authorize_query(&client_id, &challenge, "state-1");
 
-    // A member's allowed scopes never include review or publishing.
+    // A plain user's allowed scopes follow their live role: everything
+    // except review and admin, which need contributor/admin standing.
     let context = expect_json(
         call(
             &app,
@@ -1165,14 +1165,17 @@ async fn consent_rejects_tokens_and_permission_escalation() {
     )
     .await;
     let allowed = scope_names(&context["allowed_scopes"]);
-    assert_eq!(allowed, vec!["read", "study"]);
+    assert_eq!(
+        allowed,
+        vec!["read", "write", "upload", "publish", "comment", "study"]
+    );
     assert_eq!(
         scope_names(&context["requested_scopes"]),
-        vec!["read", "study"]
+        vec!["read", "write", "upload", "publish", "study"]
     );
     assert_eq!(
         scope_names(&context["default_scopes"]),
-        vec!["read", "study"]
+        vec!["read", "write", "upload", "study"]
     );
 
     // Asking for more than the caller may grant is refused.
@@ -1189,8 +1192,7 @@ async fn consent_rejects_tokens_and_permission_escalation() {
             "code_challenge_method": "S256",
             "resource": format!("{BASE}/mcp"),
             "permissions": ["read", "review"],
-            "subject_group_id": null,
-        })),
+                    })),
         &[cookie_header(&member)],
     )
     .await;
@@ -1261,46 +1263,22 @@ async fn consent_rejects_tokens_and_permission_escalation() {
     .await;
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 
-    // A subject-group cap outside the caller's access is refused. A plain
-    // member can read every subject, so this needs an account without any
-    // read access at all.
-    let outsider = session_cookie(&state, "outsider-login", Role::None).await;
-    let group_id = state
+    // The owner sees the folder groups offered on the consent screen.
+    state
         .with_db(|database| {
-            Ok(subject_groups_store::create_subject_group(
+            subject_groups_store::create_subject_group(
                 database.connection(),
                 None,
                 "Medicine",
                 &["physiology".to_owned()],
                 0,
+                None,
                 Timestamp::now(),
-            )?
-            .id)
+            )?;
+            Ok(())
         })
         .await
         .expect("subject group");
-    let response = call(
-        &app,
-        Method::POST,
-        "/oauth/authorize",
-        Some(json!({
-            "decision": "approve",
-            "client_id": client_id,
-            "redirect_uri": REDIRECT_URI,
-            "state": "state-1",
-            "code_challenge": challenge,
-            "code_challenge_method": "S256",
-            "resource": format!("{BASE}/mcp"),
-            "permissions": ["read", "study"],
-            "subject_group_id": group_id,
-        })),
-        &[cookie_header(&outsider)],
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::FORBIDDEN);
-    let _: SubjectGroupId = group_id;
-
-    // The owner sees the group it may scope a grant to.
     let context = expect_json(
         call(
             &app,
@@ -1320,9 +1298,9 @@ async fn consent_rejects_tokens_and_permission_escalation() {
 async fn grants_and_clients_stay_scoped_to_their_owner() {
     let dir = TempDir::new();
     let (app, state) = app_with(&dir, AuthMode::Invite, None, true).await;
-    let owner = session_cookie(&state, "owner-login", Role::Owner).await;
-    let first = session_cookie(&state, "first-member", Role::Member).await;
-    let second = session_cookie(&state, "second-member", Role::Member).await;
+    let owner = session_cookie(&state, "owner-login", Role::Admin).await;
+    let first = session_cookie(&state, "first-member", Role::User).await;
+    let second = session_cookie(&state, "second-member", Role::User).await;
     let (client_id, client_secret) = create_static_client(&app, &owner, "Inspector").await;
     let (verifier, challenge) = pkce();
 
@@ -1448,8 +1426,8 @@ async fn grants_and_clients_stay_scoped_to_their_owner() {
 async fn client_management_requires_the_owner_and_never_repeats_secrets() {
     let dir = TempDir::new();
     let (app, state) = app_with(&dir, AuthMode::Invite, None, true).await;
-    let owner = session_cookie(&state, "owner-login", Role::Owner).await;
-    let member = session_cookie(&state, "member-login", Role::Member).await;
+    let owner = session_cookie(&state, "owner-login", Role::Admin).await;
+    let member = session_cookie(&state, "member-login", Role::User).await;
     let contributor = session_cookie(&state, "contributor-login", Role::Contributor).await;
 
     // Listing is open to token managers, creating and deleting is not.
@@ -1564,7 +1542,7 @@ async fn client_management_requires_the_owner_and_never_repeats_secrets() {
 async fn oauth_meta_reports_the_dcr_switch_and_mcp_url() {
     let dir = TempDir::new();
     let (app, state) = app_with(&dir, AuthMode::Invite, None, false).await;
-    let owner = session_cookie(&state, "owner-login", Role::Owner).await;
+    let owner = session_cookie(&state, "owner-login", Role::Admin).await;
     let meta = expect_json(
         call(
             &app,
@@ -1588,7 +1566,7 @@ async fn oauth_meta_reports_the_dcr_switch_and_mcp_url() {
         true,
     )
     .await;
-    let owner = session_cookie(&state, "owner-login", Role::Owner).await;
+    let owner = session_cookie(&state, "owner-login", Role::Admin).await;
     let meta = expect_json(
         call(
             &app,
@@ -1609,7 +1587,7 @@ async fn oauth_meta_reports_the_dcr_switch_and_mcp_url() {
 async fn cross_origin_rules_split_token_endpoints_from_the_consent_post() {
     let dir = TempDir::new();
     let (app, state) = app_with(&dir, AuthMode::Invite, None, true).await;
-    let owner = session_cookie(&state, "owner-login", Role::Owner).await;
+    let owner = session_cookie(&state, "owner-login", Role::Admin).await;
     let (client_id, _secret) = create_static_client(&app, &owner, "Inspector").await;
     let (_verifier, challenge) = pkce();
 
@@ -1720,25 +1698,11 @@ async fn single_mode_keeps_mcp_closed_to_foreign_origins() {
 }
 
 #[tokio::test]
-async fn dynamic_public_client_flow_supports_subject_caps_and_revocation() {
+async fn dynamic_public_client_flow_supports_revocation() {
     let dir = TempDir::new();
     let (app, state) = app_with(&dir, AuthMode::Invite, None, true).await;
-    let member = session_cookie(&state, "member-login", Role::Member).await;
-    let owner = session_cookie(&state, "owner-login", Role::Owner).await;
-    let group_id = state
-        .with_db(|database| {
-            Ok(subject_groups_store::create_subject_group(
-                database.connection(),
-                None,
-                "Medicine",
-                &["physiology".to_owned()],
-                0,
-                Timestamp::now(),
-            )?
-            .id)
-        })
-        .await
-        .expect("subject group");
+    let member = session_cookie(&state, "member-login", Role::User).await;
+    let owner = session_cookie(&state, "owner-login", Role::Admin).await;
     let (verifier, challenge) = pkce();
 
     // A client that registers itself needs no owner involvement.
@@ -1821,7 +1785,6 @@ async fn dynamic_public_client_flow_supports_subject_caps_and_revocation() {
                 "code_challenge_method": "S256",
                 "resource": format!("{BASE}/mcp"),
                 "permissions": ["read", "study"],
-                "subject_group_id": group_id,
             })),
             &[cookie_header(&member)],
         )
@@ -1864,7 +1827,6 @@ async fn dynamic_public_client_flow_supports_subject_caps_and_revocation() {
         StatusCode::OK,
     )
     .await;
-    assert_eq!(grants["grants"][0]["subject_group_id"], group_id.as_str());
     assert_eq!(grants["grants"][0]["is_dynamic"], true);
     assert_eq!(grants["grants"][0]["client_name"], "MCP Inspector");
 

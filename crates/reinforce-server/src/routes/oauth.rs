@@ -314,17 +314,26 @@ fn allowed_permissions(policy: &AccessPolicy) -> BTreeSet<AgentPermission> {
         .collect()
 }
 
-/// Parses a space-delimited `scope` value into permissions.
+/// Parses a space-delimited `scope` value into permissions. The legacy
+/// `propose` scope name is accepted as an alias for `write` + `publish`,
+/// matching the v10 token-permission migration table.
 fn parse_scopes(raw: Option<&str>) -> Result<BTreeSet<AgentPermission>, OAuthError> {
     let Some(raw) = raw else {
         return Ok(BTreeSet::new());
     };
-    raw.split_whitespace()
-        .map(|name| {
+    let mut permissions = BTreeSet::new();
+    for name in raw.split_whitespace() {
+        if name == "propose" {
+            permissions.insert(AgentPermission::Write);
+            permissions.insert(AgentPermission::Publish);
+            continue;
+        }
+        permissions.insert(
             name.parse::<AgentPermission>()
-                .map_err(|_| OAuthError::invalid_scope(format!("unknown scope {name}")))
-        })
-        .collect()
+                .map_err(|_| OAuthError::invalid_scope(format!("unknown scope {name}")))?,
+        );
+    }
+    Ok(permissions)
 }
 
 /// The scopes a consent screen starts with: read, propose, upload and study,
@@ -454,7 +463,11 @@ fn require_interactive_session(principal: &Principal) -> ApiResult<()> {
 
 fn require_token_manager(principal: &Principal) -> ApiResult<()> {
     require_interactive_session(principal)?;
-    if principal.policy.can_manage_own_agent_tokens() {
+    // Inspecting OAuth clients stays a contributor-and-up surface even
+    // though any session may manage its own agent tokens.
+    if principal.policy.can_manage_own_agent_tokens()
+        && principal.policy.base_role >= reinforce_core::auth::Role::Contributor
+    {
         Ok(())
     } else {
         Err(ApiError::forbidden(

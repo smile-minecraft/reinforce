@@ -294,9 +294,17 @@ async fn submit(
                     "contributor access for all target subjects and referenced resources is required",
                 ));
             }
+            // Single-user mode has no account identity to ban self-review
+            // against (the local owner actor predates accounts); invite
+            // mode always records the submitting account.
+            let submitter = if state.auth_mode == crate::config::AuthMode::Single {
+                None
+            } else {
+                Some(&submitter_id)
+            };
             let options = SubmitOptions {
                 actor: &actor,
-                submitted_by_user_id: Some(&submitter_id),
+                submitted_by_user_id: submitter,
                 policy: Some(&policy),
                 token: token_identity.as_ref(),
                 blobs_root: blobs_root.as_deref(),
