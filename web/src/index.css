@@ -570,6 +570,11 @@
      column opens each card, its title sits right under the rule, and the
      space before the next rule closes it, so consecutive cards stay apart
      without a frame. Blocks inside keep their own surfaces. */
+  /* The empty "Mine" guide shares the knowledge-card rule instead of a box. */
+  .rf-mine-empty {
+    border-top: 2px solid color-mix(in srgb, var(--rf-ink) 78%, transparent);
+  }
+
   .rf-kcard {
     --kcard-rule: color-mix(in srgb, var(--rf-ink) 78%, transparent);
     --kcard-rule-width: 2px;

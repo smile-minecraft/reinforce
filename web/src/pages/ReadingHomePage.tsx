@@ -31,6 +31,8 @@ import { EmptyState, ListSkeleton, Notice } from '../components/Notice'
 import { Pill, PillToggle } from '../components/Pill'
 import { SubjectGroupTree } from '../components/SubjectGroupTree'
 import { SubjectTree, TreeItem, TreeNotice } from '../components/SubjectTree'
+import { MyLibrarySection } from '../library/MyLibrarySection'
+import { MySidebarTree } from '../library/MySidebarTree'
 import { saveSessionConfig } from '../study/sessionConfig'
 import {
   buildSubjectExamTree,
@@ -62,10 +64,20 @@ export function ReadingHomePage() {
   const searchQuery = useSearch(searchInput)
   const createSession = useCreateSession()
 
-  const notes = useMemo(() => notesQuery.data ?? [], [notesQuery.data])
-  const cards = useMemo(() => cardsQuery.data ?? [], [cardsQuery.data])
+  // The public tree shows public records only; private ones live under "Mine".
+  const notes = useMemo(
+    () => (notesQuery.data ?? []).filter((note) => note.visibility !== 'private'),
+    [notesQuery.data],
+  )
+  const cards = useMemo(
+    () => (cardsQuery.data ?? []).filter((card) => card.visibility !== 'private'),
+    [cardsQuery.data],
+  )
   const subjectGroups = useMemo(() => subjectGroupsQuery.data ?? [], [subjectGroupsQuery.data])
-  const examSets = useMemo(() => examSetsQuery.data ?? [], [examSetsQuery.data])
+  const examSets = useMemo(
+    () => (examSetsQuery.data ?? []).filter((exam) => exam.visibility !== 'private'),
+    [examSetsQuery.data],
+  )
   const searchResults = searchQuery.data ?? []
 
   /** Every subject the reader can open something in. */
@@ -274,15 +286,21 @@ export function ReadingHomePage() {
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       {/* Right Sidebar: Nested Subject Groups Tree */}
       <RightSidebarSlot>
-        <div className="rf-pane-scroll flex-1 overflow-y-auto p-3">
-          <SubjectGroupTree
-            groups={subjectGroups}
-            availableSubjects={subjects}
-            selectedGroupId={selectedGroupId}
-            onSelectGroup={setSelectedGroupId}
-            onReviewGroup={(group) => void quickStart('daily_due', group)}
-            editable
-          />
+        <div className="rf-pane-scroll flex-1 space-y-6 overflow-y-auto p-3">
+          <MySidebarTree />
+          <section aria-labelledby="side-public-heading" className="space-y-1">
+            <h2 id="side-public-heading" className="px-1 text-xs font-semibold text-ink-muted">
+              {t('library.publicHeading')}
+            </h2>
+            <SubjectGroupTree
+              groups={subjectGroups}
+              availableSubjects={subjects}
+              selectedGroupId={selectedGroupId}
+              onSelectGroup={setSelectedGroupId}
+              onReviewGroup={(group) => void quickStart('daily_due', group)}
+              editable
+            />
+          </section>
         </div>
       </RightSidebarSlot>
 
@@ -433,52 +451,62 @@ export function ReadingHomePage() {
                 </ul>
               )}
             </section>
-          ) : loading ? (
-            <ListSkeleton label={t('common.loading')} />
-          ) : contentError ? (
-            <Notice
-              tone="bad"
-              action={
-                <button
-                  type="button"
-                  onClick={() => {
-                    void notesQuery.refetch()
-                    void cardsQuery.refetch()
-                  }}
-                  className="rf-btn rf-btn-quiet"
-                >
-                  {t('common.retry')}
-                </button>
-              }
-            >
-              {t('home.tree.failed')}
-            </Notice>
-          ) : model.isEmpty ? (
-            <EmptyState>{t('home.tree.empty')}</EmptyState>
           ) : (
-            <section aria-labelledby="reading-tree-heading" className="space-y-2">
-              <h2 id="reading-tree-heading" className="text-lg font-semibold text-ink">
-                {t('home.tree.heading')}
-              </h2>
-              <SubjectTree
-                label={t('home.tree.label')}
-                storageKey={SUBJECT_TREE_STORAGE_KEY}
-                defaultExpandedIds={defaultExpandedIds}
-              >
-                {model.folders.map((folder) => renderFolder(folder, 1))}
-                {model.ungrouped.length > 0 && (
-                  <TreeItem
-                    id="ungrouped:subjects"
-                    level={1}
-                    label={t('home.tree.ungrouped')}
-                    icon={Inbox}
-                    hasChildren
+            <>
+              <MyLibrarySection />
+              <div className="space-y-3">
+                <div>
+                  <h2 id="reading-tree-heading" className="text-lg font-semibold text-ink">
+                    {t('library.publicHeading')}
+                  </h2>
+                  <p className="text-sm text-ink-muted">{t('library.publicHint')}</p>
+                </div>
+                {loading ? (
+                  <ListSkeleton label={t('common.loading')} />
+                ) : contentError ? (
+                  <Notice
+                    tone="bad"
+                    action={
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void notesQuery.refetch()
+                          void cardsQuery.refetch()
+                        }}
+                        className="rf-btn rf-btn-quiet"
+                      >
+                        {t('common.retry')}
+                      </button>
+                    }
                   >
-                    {model.ungrouped.map((subject) => renderSubject(subject, 2))}
-                  </TreeItem>
+                    {t('home.tree.failed')}
+                  </Notice>
+                ) : model.isEmpty ? (
+                  <EmptyState>{t('home.tree.empty')}</EmptyState>
+                ) : (
+                  <section aria-labelledby="reading-tree-heading">
+                    <SubjectTree
+                      label={t('home.tree.label')}
+                      storageKey={SUBJECT_TREE_STORAGE_KEY}
+                      defaultExpandedIds={defaultExpandedIds}
+                    >
+                      {model.folders.map((folder) => renderFolder(folder, 1))}
+                      {model.ungrouped.length > 0 && (
+                        <TreeItem
+                          id="ungrouped:subjects"
+                          level={1}
+                          label={t('home.tree.ungrouped')}
+                          icon={Inbox}
+                          hasChildren
+                        >
+                          {model.ungrouped.map((subject) => renderSubject(subject, 2))}
+                        </TreeItem>
+                      )}
+                    </SubjectTree>
+                  </section>
                 )}
-              </SubjectTree>
-            </section>
+              </div>
+            </>
           )}
         </div>
       </div>

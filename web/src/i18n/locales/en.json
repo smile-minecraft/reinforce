@@ -1051,7 +1051,12 @@
       "loadInvitesFailed": "Could not load invites.",
       "loadUsersFailed": "Could not load members.",
       "loadUserFailed": "Could not load this member."
-    }
+    },
+    "private": "Private",
+    "public": "Public",
+    "ownerYou": "Owner: you",
+    "ownedBy": "Owner: {{name}}",
+    "label": "Access"
   },
   "questionPages": {
     "question": {
@@ -1109,5 +1114,83 @@
     "user-b": "Blake · user",
     "contributor": "Casey · contributor",
     "admin": "Site admin · admin"
+  },
+  "library": {
+    "publicHeading": "Public library",
+    "publicHint": "Shared with every account. Approved content lands here.",
+    "mineHeading": "Mine",
+    "mineHint": "Only you can see what is here.",
+    "treeLabel": "My library",
+    "new": "New",
+    "newMenu": "Create in Mine",
+    "kinds": {
+      "folder": "Folder",
+      "subject": "Subject",
+      "note": "Note",
+      "knowledge_card": "Knowledge card",
+      "exam_set": "Exam",
+      "question_card": "Question"
+    },
+    "empty": {
+      "title": "Your own space starts here",
+      "body": "Write notes, cards and questions only you can see. You can push them to the public library later.",
+      "firstNote": "Write your first note",
+      "firstQuestion": "Write your first question",
+      "folder": "Make a folder"
+    },
+    "ungrouped": "Not in a folder",
+    "emptySubject": "Nothing in this subject yet",
+    "emptyFolder": "This folder is empty",
+    "practice": "Practice",
+    "practiceNamed": "Practice {{name}}",
+    "practiceEmpty": "Add a question to this subject first.",
+    "folderActions": "Actions for {{name}}",
+    "rename": "Rename",
+    "delete": "Delete",
+    "deleteFolderConfirm": "Delete the folder \"{{name}}\"? Everything inside stays in Mine.",
+    "failed": "Mine could not be loaded.",
+    "questionCount_one": "{{count}} question",
+    "questionCount_other": "{{count}} questions",
+    "addHere": "New in {{name}}",
+    "create": {
+      "heading": {
+        "folder": "New folder",
+        "renameFolder": "Rename folder",
+        "subject": "New subject",
+        "note": "New note",
+        "knowledge_card": "New knowledge card",
+        "exam_set": "New exam",
+        "question_card": "New question"
+      },
+      "name": "Name",
+      "title": "Title",
+      "subject": "Subject",
+      "subjectHint": "Pick one of yours or type a new one.",
+      "folder": "Folder",
+      "noFolder": "No folder",
+      "examSet": "Exam",
+      "noExam": "Not in an exam",
+      "stem": "Question",
+      "options": "Options",
+      "optionLabel": "Option {{key}}",
+      "correctLegend": "Correct answer",
+      "markCorrect": "{{key}} is correct",
+      "addOption": "Add option",
+      "removeOption": "Remove option {{key}}",
+      "explanation": "Explanation (optional)",
+      "submit": "Create",
+      "save": "Save",
+      "cancel": "Cancel",
+      "private": "Only you can see it until you push it to the public library.",
+      "single": "Single choice",
+      "errors": {
+        "name": "Give it a name.",
+        "title": "Give it a title.",
+        "subject": "Choose or type a subject.",
+        "stem": "Write the question.",
+        "options": "Fill in at least two options.",
+        "correct": "Pick the correct option."
+      }
+    }
   }
 }

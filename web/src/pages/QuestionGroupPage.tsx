@@ -3,7 +3,7 @@ import { useEffect, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useParams } from 'react-router'
 import { useExamSet, useQuestionGroup, useQuestionsBySubject } from '../api/hooks/useQuestions'
-import type { QuestionCard } from '../api/types'
+import type { QuestionCard, QuestionGroup } from '../api/types'
 import { ErrorNotice, ListSkeleton } from '../components/Notice'
 import { Pill, PillRow } from '../components/Pill'
 import { InlineQuestionGroupEditor } from '../editor/InlineQuestionGroupEditor.tsx'
@@ -12,6 +12,9 @@ import { useWorkspace } from '../workspace/workspaceContextValue'
 import { canLeaveCurrentPage } from '../workspace/unsavedGuard.ts'
 import { questionTitle } from '../workspace/workspaceLogic'
 import { useEditingMode } from '../workspace/editQuery.ts'
+import { canOf } from '../api/access'
+import { AccessPills } from '../library/AccessPills'
+import { useDirectWriteAdapter } from '../library/directWrite'
 
 export function QuestionGroupPage() {
   const { id } = useParams()
@@ -24,6 +27,7 @@ function QuestionGroupPageContent({ id }: { id: string | undefined }) {
   const { data: group, isLoading, error, refetch } = useQuestionGroup(id)
   const { data: examSet } = useExamSet(group?.exam_set_id ?? undefined)
   const [editing, setEditing] = useEditingMode()
+  const saveAdapter = useDirectWriteAdapter<QuestionGroup>('question_group', id ?? '')
 
   // The question list only filters by subject, so a group's own questions are
   // narrowed from its exam's subject; a group outside an exam reads the first page.
@@ -86,8 +90,13 @@ function QuestionGroupPageContent({ id }: { id: string | undefined }) {
             <p className="text-sm text-ink-muted tabular-nums">
               {t('questionPages.group.questionCount', { count: questions.length })}
             </p>
+            {(group.visibility || group.owner) && (
+              <PillRow>
+                <AccessPills entity={group} />
+              </PillRow>
+            )}
           </div>
-          {!editing && (
+          {!editing && canOf(group).edit && (
             <button
               type="button"
               onClick={() => setEditing(true)}
@@ -102,6 +111,7 @@ function QuestionGroupPageContent({ id }: { id: string | undefined }) {
         {editing ? (
           <InlineQuestionGroupEditor
             group={group}
+            saveAdapter={saveAdapter}
             onDone={() => {
               if (canLeaveCurrentPage()) setEditing(false)
             }}

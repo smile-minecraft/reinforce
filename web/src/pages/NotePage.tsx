@@ -7,13 +7,16 @@ import { ApiError } from '../api/client'
 import { useKnowledgeCardsByIds } from '../api/hooks/useKnowledgeCards'
 import { useNote } from '../api/hooks/useNotes'
 import { useCreateSession } from '../api/hooks/useStudySession'
-import type { KnowledgeCard } from '../api/types'
+import type { KnowledgeCard, Note } from '../api/types'
 import { MarkdownBlock } from '../blocks/MarkdownBlock'
 import { AnchorDrawer } from '../components/AnchorDrawer'
 import { CheckMark, KnowledgeCardView } from '../components/KnowledgeCardView'
 import { ErrorNotice, ListSkeleton, Notice } from '../components/Notice'
 import { Pill, PillRow } from '../components/Pill'
 import { InlineNoteEditor } from '../editor/InlineNoteEditor.tsx'
+import { canOf } from '../api/access'
+import { AccessPills } from '../library/AccessPills'
+import { useDirectWriteAdapter } from '../library/directWrite'
 import { saveSessionConfig } from '../study/sessionConfig'
 import { RightSidebarSlot } from '../workspace/WorkspaceContext'
 import { useWorkspace } from '../workspace/workspaceContextValue'
@@ -66,6 +69,7 @@ function NotePageContent({ id }: { id: string | undefined }) {
   const [reviewError, setReviewError] = useState<string | null>(null)
   const [openingCardId, setOpeningCardId] = useState<string | null>(null)
   const [editing, setEditing] = useEditingMode()
+  const saveAdapter = useDirectWriteAdapter<Note>('note', id ?? '')
 
   const checkedKeys = useMemo(
     () => (id ? (checkedByNote[id] ?? loadCheckedSet(id)) : new Set<string>()),
@@ -323,9 +327,14 @@ function NotePageContent({ id }: { id: string | undefined }) {
               {!editing && (
                 <h1 className="text-2xl font-semibold tracking-tight text-ink">{note.title}</h1>
               )}
+              {(note.visibility || note.owner) && (
+                <PillRow className="mt-2" label={t('access.label')}>
+                  <AccessPills entity={note} />
+                </PillRow>
+              )}
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              {!editing && (
+              {!editing && canOf(note).edit && (
                 <button
                   type="button"
                   onClick={() => setEditing(true)}
@@ -392,6 +401,7 @@ function NotePageContent({ id }: { id: string | undefined }) {
           {editing ? (
             <InlineNoteEditor
               note={note}
+              saveAdapter={saveAdapter}
               availableCards={uniqueCardIds.map((cardId) => ({
                 id: cardId,
                 title: cardMap.get(cardId)?.card?.title ?? cardId,
