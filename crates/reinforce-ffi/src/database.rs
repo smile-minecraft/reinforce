@@ -399,12 +399,14 @@ impl LocalDatabase {
             Ok(subject_groups_store::update_subject_group(
                 database.connection(),
                 &id,
-                parent_id.as_ref(),
-                &name,
-                &subjects,
-                sort_order,
-                owner_user_id.as_ref(),
-                Timestamp::now(),
+                subject_groups_store::SubjectGroupUpdate {
+                    parent_id: parent_id.as_ref(),
+                    name: &name,
+                    subjects: &subjects,
+                    sort_order,
+                    owner_user_id: owner_user_id.as_ref(),
+                    now: Timestamp::now(),
+                },
             )?
             .into())
         })

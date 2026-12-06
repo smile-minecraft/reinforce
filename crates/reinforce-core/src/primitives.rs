@@ -151,11 +151,14 @@ impl From<QuestionCardId> for CardId {
 }
 
 macro_rules! string_enum {
-    ($name:ident $(#[$doc:meta])* { $($variant:ident => $wire:literal),+ $(,)? }) => {
+    ($(#[$enum_meta:meta])* $name:ident $(#[$doc:meta])* {
+        $($(#[$variant_meta:meta])* $variant:ident => $wire:literal),+ $(,)?
+    }) => {
+        $(#[$enum_meta])*
         $(#[$doc])*
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
         pub enum $name {
-            $($variant),+
+            $($(#[$variant_meta])* $variant),+
         }
 
         impl $name {
@@ -326,10 +329,14 @@ string_enum!(ProposalStatus {
     Withdrawn => "withdrawn",
 });
 
-string_enum!(ProposalKind {
-    PublishRequest => "publish_request",
-    Direct => "direct",
-});
+string_enum!(
+    #[derive(Default)]
+    ProposalKind {
+        #[default]
+        PublishRequest => "publish_request",
+        Direct => "direct",
+    }
+);
 
 string_enum!(Visibility {
     Private => "private",
@@ -342,14 +349,6 @@ string_enum!(Visibility {
 impl Default for Visibility {
     fn default() -> Self {
         Self::Public
-    }
-}
-
-// The macro-generated enum cannot carry a derive attribute per variant.
-#[allow(clippy::derivable_impls)]
-impl Default for ProposalKind {
-    fn default() -> Self {
-        Self::PublishRequest
     }
 }
 

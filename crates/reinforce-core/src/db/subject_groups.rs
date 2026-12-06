@@ -262,18 +262,30 @@ pub fn create_subject_group(
     Ok(group)
 }
 
-// The column list grows together with the v10 ownership model.
-#[allow(clippy::too_many_arguments)]
+/// Values for [`update_subject_group`], grouped so the ownership column can
+/// be changed without growing another positional argument.
+pub struct SubjectGroupUpdate<'a> {
+    pub parent_id: Option<&'a SubjectGroupId>,
+    pub name: &'a str,
+    pub subjects: &'a [String],
+    pub sort_order: i32,
+    pub owner_user_id: Option<&'a UserId>,
+    pub now: Timestamp,
+}
+
 pub fn update_subject_group(
     connection: &Connection,
     id: &SubjectGroupId,
-    parent_id: Option<&SubjectGroupId>,
-    name: &str,
-    subjects: &[String],
-    sort_order: i32,
-    owner_user_id: Option<&UserId>,
-    now: Timestamp,
+    update: SubjectGroupUpdate<'_>,
 ) -> Result<SubjectGroup> {
+    let SubjectGroupUpdate {
+        parent_id,
+        name,
+        subjects,
+        sort_order,
+        owner_user_id,
+        now,
+    } = update;
     let existing = get_subject_group(connection, id)?
         .ok_or_else(|| Error::InvalidValue("subject group id", format!("{id} does not exist")))?;
     let name = validated_name(name)?;

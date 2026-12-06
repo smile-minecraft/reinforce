@@ -98,7 +98,7 @@ fn groups_reject_empty_names_missing_parents_and_cycles() {
     );
 
     assert!(
-        store::update_subject_group(connection, &root.id, Some(&root.id), "root", &[], 0, None, base())
+        store::update_subject_group(connection, &root.id, store::SubjectGroupUpdate { parent_id: Some(&root.id), name: "root", subjects: &[], sort_order: 0, owner_user_id: None, now: base() })
             .is_err(),
         "a group cannot be its own parent"
     );
@@ -106,35 +106,39 @@ fn groups_reject_empty_names_missing_parents_and_cycles() {
         store::update_subject_group(
             connection,
             &root.id,
-            Some(&grandchild.id),
-            "root",
-            &[],
-            0,
-            None,
-            base()
+            store::SubjectGroupUpdate {
+                parent_id: Some(&grandchild.id),
+                name: "root",
+                subjects: &[],
+                sort_order: 0,
+                owner_user_id: None,
+                now: base(),
+            },
         )
         .is_err(),
         "a group cannot move below its descendant"
     );
     assert!(
-        store::update_subject_group(connection, &root.id, Some(&missing), "root", &[], 0, None, base())
+        store::update_subject_group(connection, &root.id, store::SubjectGroupUpdate { parent_id: Some(&missing), name: "root", subjects: &[], sort_order: 0, owner_user_id: None, now: base() })
             .is_err(),
         "an update cannot point at a missing group"
     );
     assert!(
-        store::update_subject_group(connection, &missing, None, "ghost", &[], 0, None, base()).is_err(),
+        store::update_subject_group(connection, &missing, store::SubjectGroupUpdate { parent_id: None, name: "ghost", subjects: &[], sort_order: 0, owner_user_id: None, now: base() }).is_err(),
         "an update must target an existing group"
     );
 
     let moved = store::update_subject_group(
         connection,
         &grandchild.id,
-        Some(&root.id),
-        "光學",
-        &subjects(&["optics"]),
-        5,
-        None,
-        base(),
+        store::SubjectGroupUpdate {
+            parent_id: Some(&root.id),
+            name: "光學",
+            subjects: &subjects(&["optics"]),
+            sort_order: 5,
+            owner_user_id: None,
+            now: base(),
+        },
     )
     .unwrap();
     assert_eq!(moved.parent_id.as_ref(), Some(&root.id));

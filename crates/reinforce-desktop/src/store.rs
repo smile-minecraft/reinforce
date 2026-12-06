@@ -198,12 +198,14 @@ impl Store {
         Ok(subject_groups_store::update_subject_group(
             self.connection(),
             id,
-            parent_id,
-            name,
-            subjects,
-            sort_order,
-            owner_user_id.as_ref(),
-            now,
+            subject_groups_store::SubjectGroupUpdate {
+                parent_id,
+                name,
+                subjects,
+                sort_order,
+                owner_user_id: owner_user_id.as_ref(),
+                now,
+            },
         )?)
     }
 
