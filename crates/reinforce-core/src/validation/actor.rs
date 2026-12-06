@@ -11,7 +11,9 @@ pub enum Actor {
 }
 
 impl Actor {
-    pub fn is_owner(&self) -> bool {
+    /// True for the trusted local single-user identity (CLI/local mode);
+    /// agent and member submissions never inherit owner privileges.
+    pub fn has_owner_privileges(&self) -> bool {
         matches!(self, Self::Owner)
     }
 

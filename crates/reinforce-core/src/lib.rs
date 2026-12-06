@@ -18,17 +18,17 @@ pub mod validation;
 pub mod weakness;
 
 pub use content::{
-    Anchor, ContentBlock, Edge, EdgeEndpoint, ExamSet, GraphNode, KnowledgeCard, Note, Proposal,
-    ProposalTarget, QuestionCard, QuestionGroup, Resource,
+    Anchor, Comment, ContentBlock, Edge, EdgeEndpoint, ExamSet, GraphNode, KnowledgeCard, Note,
+    Proposal, ProposalTarget, QuestionCard, QuestionGroup, Resource, TextQuoteSelector,
 };
 pub use hash::ContentHash;
 pub use markdown_blocks::{
     CalloutFold, EditableMarkdownBlock, parse_editable_blocks, serialize_editable_blocks,
 };
 pub use primitives::{
-    AnchorId, CardId, CardStatus, Confidence, EdgeId, Error, ExamSetId, KnowledgeCardId, NoteId,
-    ProposalId, QuestionCardId, QuestionGroupId, ResourceId, Result, SubjectGroupId, UserId,
-    Verification,
+    AnchorId, CardId, CardStatus, CommentId, Confidence, EdgeId, Error, ExamSetId, KnowledgeCardId,
+    NoteId, ProposalId, ProposalKind, QuestionCardId, QuestionGroupId, ResourceId, Result,
+    SubjectGroupId, UserId, Verification, Visibility,
 };
 pub use proposal::{
     AgentReviewDecision, AgentReviewOutcome, AgentReviewParams, AgentTokenIdentity,
@@ -51,6 +51,7 @@ pub use db::Database;
 pub use db::access;
 pub use db::auth;
 pub use db::catalog as catalog_store;
+pub use db::comments as comments_store;
 pub use db::content as content_store;
 pub use db::oauth as oauth_store;
 pub use db::quiz as quiz_store;

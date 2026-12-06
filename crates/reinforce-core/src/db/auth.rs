@@ -7,29 +7,25 @@ use uuid::Uuid;
 
 use crate::User;
 use crate::db::study::insert_user;
-use crate::db::subject_groups::get_subject_group;
-use crate::primitives::{Error, Result, SubjectGroupId, UserId};
+use crate::primitives::{Error, Result, UserId};
 use crate::timestamp::Timestamp;
 
-/// Global role ordered from lowest to highest privilege.
+/// Global role ordered from lowest to highest privilege. Roles are
+/// site-wide; there is no per-subject scoping in the v2 model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
-    None,
-    Member,
+    User,
     Contributor,
-    Reviewer,
-    Owner,
+    Admin,
 }
 
 impl Role {
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::None => "none",
-            Self::Member => "member",
+            Self::User => "user",
             Self::Contributor => "contributor",
-            Self::Reviewer => "reviewer",
-            Self::Owner => "owner",
+            Self::Admin => "admin",
         }
     }
 }
@@ -39,121 +35,57 @@ impl FromStr for Role {
 
     fn from_str(value: &str) -> Result<Self> {
         match value {
-            "none" => Ok(Self::None),
-            "member" => Ok(Self::Member),
+            "user" => Ok(Self::User),
             "contributor" => Ok(Self::Contributor),
-            "reviewer" => Ok(Self::Reviewer),
-            "owner" => Ok(Self::Owner),
+            "admin" => Ok(Self::Admin),
             _ => Err(Error::InvalidValue("role", value.to_owned())),
         }
     }
 }
 
-/// Role that can be granted on a specific subject group or subject.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ScopeRole {
-    Member,
-    Contributor,
-    Reviewer,
-}
-
-impl ScopeRole {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Member => "member",
-            Self::Contributor => "contributor",
-            Self::Reviewer => "reviewer",
-        }
-    }
-
-    pub fn into_role(self) -> Role {
-        match self {
-            Self::Member => Role::Member,
-            Self::Contributor => Role::Contributor,
-            Self::Reviewer => Role::Reviewer,
-        }
-    }
-}
-
-impl FromStr for ScopeRole {
-    type Err = Error;
-
-    fn from_str(value: &str) -> Result<Self> {
-        match value {
-            "member" => Ok(Self::Member),
-            "contributor" => Ok(Self::Contributor),
-            "reviewer" => Ok(Self::Reviewer),
-            _ => Err(Error::InvalidValue("scope_role", value.to_owned())),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ScopeKind {
-    SubjectGroup,
-    Subject,
-}
-
-impl ScopeKind {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::SubjectGroup => "subject_group",
-            Self::Subject => "subject",
-        }
-    }
-}
-
-impl FromStr for ScopeKind {
-    type Err = Error;
-
-    fn from_str(value: &str) -> Result<Self> {
-        match value {
-            "subject_group" => Ok(Self::SubjectGroup),
-            "subject" => Ok(Self::Subject),
-            _ => Err(Error::InvalidValue("scope_kind", value.to_owned())),
-        }
-    }
-}
-
-/// Fine-grained capability of an MCP agent token. `read` is mandatory and
-/// `publish` implies `propose`; the holder's live account role is still an
-/// upper bound on every request.
+/// Fine-grained capability of an agent token. `read` is mandatory and
+/// `publish` implies `write`; the holder's live account role is still an
+/// upper bound on every request (effective rights are the intersection).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentPermission {
     Read,
-    Propose,
+    Write,
     Upload,
     Publish,
+    Comment,
     Study,
     Review,
+    Admin,
 }
 
 impl AgentPermission {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 8] = [
         Self::Read,
-        Self::Propose,
+        Self::Write,
         Self::Upload,
         Self::Publish,
+        Self::Comment,
         Self::Study,
         Self::Review,
+        Self::Admin,
     ];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Read => "read",
-            Self::Propose => "propose",
+            Self::Write => "write",
             Self::Upload => "upload",
             Self::Publish => "publish",
+            Self::Comment => "comment",
             Self::Study => "study",
             Self::Review => "review",
+            Self::Admin => "admin",
         }
     }
 
     pub fn default_set() -> BTreeSet<Self> {
-        [Self::Read, Self::Propose, Self::Upload, Self::Study]
+        [Self::Read, Self::Write, Self::Upload, Self::Study]
             .into_iter()
             .collect()
     }
@@ -172,11 +104,13 @@ impl FromStr for AgentPermission {
     fn from_str(value: &str) -> Result<Self> {
         match value {
             "read" => Ok(Self::Read),
-            "propose" => Ok(Self::Propose),
+            "write" => Ok(Self::Write),
             "upload" => Ok(Self::Upload),
             "publish" => Ok(Self::Publish),
+            "comment" => Ok(Self::Comment),
             "study" => Ok(Self::Study),
             "review" => Ok(Self::Review),
+            "admin" => Ok(Self::Admin),
             _ => Err(Error::InvalidValue("agent_permission", value.to_owned())),
         }
     }
@@ -199,7 +133,7 @@ impl AgentTokenScope {
     }
 
     pub fn from_permissions(permissions: &BTreeSet<AgentPermission>) -> Self {
-        if permissions.contains(&AgentPermission::Propose) {
+        if permissions.contains(&AgentPermission::Write) {
             Self::Propose
         } else {
             Self::ReadOnly
@@ -227,11 +161,11 @@ pub fn validate_permissions(permissions: &BTreeSet<AgentPermission>) -> Result<(
         ));
     }
     if permissions.contains(&AgentPermission::Publish)
-        && !permissions.contains(&AgentPermission::Propose)
+        && !permissions.contains(&AgentPermission::Write)
     {
         return Err(Error::InvalidValue(
             "permissions",
-            "publish requires propose".to_owned(),
+            "publish requires write".to_owned(),
         ));
     }
     Ok(())
@@ -269,28 +203,9 @@ pub struct SessionAuth {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ScopeGrant {
-    pub id: String,
-    pub user_id: UserId,
-    pub scope_kind: ScopeKind,
-    pub scope_id: String,
-    pub role: ScopeRole,
-    pub granted_by: Option<UserId>,
-    pub created_at: Timestamp,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct InviteGrantSpec {
-    pub scope_kind: ScopeKind,
-    pub scope_id: String,
-    pub role: ScopeRole,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InviteSummary {
     pub id: String,
     pub role: Role,
-    pub grants: Vec<InviteGrantSpec>,
     pub note: Option<String>,
     pub created_by: UserId,
     pub created_at: Timestamp,
@@ -305,7 +220,6 @@ pub struct UserAccount {
     pub role: Role,
     pub disabled_at: Option<Timestamp>,
     pub created_at: Timestamp,
-    pub grants: Vec<ScopeGrant>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -314,7 +228,6 @@ pub struct AgentTokenRecord {
     pub user_id: UserId,
     pub name: String,
     pub permissions: BTreeSet<AgentPermission>,
-    pub subject_group_id: Option<SubjectGroupId>,
     pub created_at: Timestamp,
     pub last_used_at: Option<Timestamp>,
 }
@@ -448,10 +361,10 @@ pub fn credential_by_user_id(
         .map_err(Into::into)
 }
 
-pub fn owner_exists(connection: &Connection) -> Result<bool> {
+pub fn admin_exists(connection: &Connection) -> Result<bool> {
     connection
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM credentials WHERE role = 'owner' AND disabled_at IS NULL)",
+            "SELECT EXISTS(SELECT 1 FROM credentials WHERE role = 'admin' AND disabled_at IS NULL)",
             [],
             |row| row.get::<_, i64>(0),
         )
@@ -459,14 +372,58 @@ pub fn owner_exists(connection: &Connection) -> Result<bool> {
         .map_err(Into::into)
 }
 
-fn active_owner_count(connection: &Connection) -> Result<i64> {
+fn active_admin_count(connection: &Connection) -> Result<i64> {
     connection
         .query_row(
-            "SELECT COUNT(*) FROM credentials WHERE role = 'owner' AND disabled_at IS NULL",
+            "SELECT COUNT(*) FROM credentials WHERE role = 'admin' AND disabled_at IS NULL",
             [],
             |row| row.get(0),
         )
         .map_err(Into::into)
+}
+
+/// The first (earliest-created) administrator account, used to attribute
+/// content that predates ownership columns and as the write-path fallback
+/// when a submission carries no account identity.
+pub fn first_admin_user_id(connection: &Connection) -> Result<Option<UserId>> {
+    connection
+        .query_row(
+            "SELECT user_id FROM credentials WHERE role = 'admin' ORDER BY created_at, user_id LIMIT 1",
+            [],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(Into::into)
+}
+
+/// Resolves the `owner_user_id` for a content write: the preferred account
+/// when it exists, otherwise the first administrator, otherwise the first
+/// credential account. Errors only when the store has no user at all.
+pub fn resolve_content_owner(
+    connection: &Connection,
+    preferred: Option<&UserId>,
+) -> Result<UserId> {
+    if let Some(user_id) = preferred
+        && user_by_id(connection, user_id)?.is_some()
+    {
+        return Ok(user_id.clone());
+    }
+    if let Some(admin_id) = first_admin_user_id(connection)? {
+        return Ok(admin_id);
+    }
+    let first_account: Option<UserId> = connection
+        .query_row(
+            "SELECT user_id FROM credentials ORDER BY created_at, user_id LIMIT 1",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    first_account.ok_or_else(|| {
+        Error::InvalidValue(
+            "owner_user_id",
+            "no user account exists to own this content".to_owned(),
+        )
+    })
 }
 
 pub fn list_accounts(connection: &Connection) -> Result<Vec<UserAccount>> {
@@ -485,16 +442,10 @@ pub fn list_accounts(connection: &Connection) -> Result<Vec<UserAccount>> {
                 .map_err(|error| sql_conversion_error(3, error))?,
             disabled_at: row.get(4)?,
             created_at: row.get(5)?,
-            grants: Vec::new(),
         })
     })?;
-    let mut accounts = Vec::new();
-    for row in rows {
-        let mut account = row?;
-        account.grants = list_user_grants(connection, &account.user_id)?;
-        accounts.push(account);
-    }
-    Ok(accounts)
+    rows.collect::<std::result::Result<Vec<_>, rusqlite::Error>>()
+        .map_err(Into::into)
 }
 
 pub fn get_account(connection: &Connection, user_id: &UserId) -> Result<Option<UserAccount>> {
@@ -514,16 +465,11 @@ pub fn get_account(connection: &Connection, user_id: &UserId) -> Result<Option<U
                         .map_err(|error| sql_conversion_error(3, error))?,
                     disabled_at: row.get(4)?,
                     created_at: row.get(5)?,
-                    grants: Vec::new(),
                 })
             },
         )
         .optional()?;
-    let Some(mut account) = account else {
-        return Ok(None);
-    };
-    account.grants = list_user_grants(connection, &account.user_id)?;
-    Ok(Some(account))
+    Ok(account)
 }
 
 pub fn update_account_role(
@@ -534,14 +480,14 @@ pub fn update_account_role(
     let Some(existing) = credential_by_user_id(connection, user_id)? else {
         return Ok(false);
     };
-    if existing.role == Role::Owner
+    if existing.role == Role::Admin
         && existing.disabled_at.is_none()
-        && new_role != Role::Owner
-        && active_owner_count(connection)? <= 1
+        && new_role != Role::Admin
+        && active_admin_count(connection)? <= 1
     {
         return Err(Error::InvalidValue(
             "role",
-            "cannot demote the last active owner".to_owned(),
+            "cannot demote the last active admin".to_owned(),
         ));
     }
     let updated = connection.execute(
@@ -559,14 +505,14 @@ pub fn set_account_disabled(
     let Some(existing) = credential_by_user_id(connection, user_id)? else {
         return Ok(false);
     };
-    if existing.role == Role::Owner
+    if existing.role == Role::Admin
         && existing.disabled_at.is_none()
         && disabled_at.is_some()
-        && active_owner_count(connection)? <= 1
+        && active_admin_count(connection)? <= 1
     {
         return Err(Error::InvalidValue(
             "disabled",
-            "cannot disable the last active owner".to_owned(),
+            "cannot disable the last active admin".to_owned(),
         ));
     }
     let updated = connection.execute(
@@ -649,153 +595,9 @@ pub fn delete_expired_sessions(connection: &Connection, now: Timestamp) -> Resul
     Ok(())
 }
 
-fn validate_scope_target(
-    connection: &Connection,
-    scope_kind: ScopeKind,
-    scope_id: &str,
-) -> Result<String> {
-    let trimmed = scope_id.trim();
-    if trimmed.is_empty() {
-        return Err(Error::InvalidValue(
-            "scope_id",
-            "scope_id must not be empty".to_owned(),
-        ));
-    }
-    if scope_kind == ScopeKind::SubjectGroup {
-        let group_id: SubjectGroupId = trimmed.parse()?;
-        if get_subject_group(connection, &group_id)?.is_none() {
-            return Err(Error::InvalidValue(
-                "scope_id",
-                format!("subject group {group_id} does not exist"),
-            ));
-        }
-    }
-    Ok(trimmed.to_owned())
-}
-
-pub fn list_user_grants(connection: &Connection, user_id: &UserId) -> Result<Vec<ScopeGrant>> {
-    let mut statement = connection.prepare(
-        "SELECT id, user_id, scope_kind, scope_id, role, granted_by, created_at
-         FROM user_scope_grants
-         WHERE user_id = ?1
-         ORDER BY scope_kind, scope_id",
-    )?;
-    let rows = statement.query_map(params![user_id], |row| {
-        Ok(ScopeGrant {
-            id: row.get(0)?,
-            user_id: row.get(1)?,
-            scope_kind: ScopeKind::from_str(&row.get::<_, String>(2)?)
-                .map_err(|error| sql_conversion_error(2, error))?,
-            scope_id: row.get(3)?,
-            role: ScopeRole::from_str(&row.get::<_, String>(4)?)
-                .map_err(|error| sql_conversion_error(4, error))?,
-            granted_by: row.get(5)?,
-            created_at: row.get(6)?,
-        })
-    })?;
-    rows.collect::<std::result::Result<Vec<_>, rusqlite::Error>>()
-        .map_err(Into::into)
-}
-
-pub fn upsert_user_grant(
-    connection: &Connection,
-    user_id: &UserId,
-    scope_kind: ScopeKind,
-    scope_id: &str,
-    role: ScopeRole,
-    granted_by: Option<&UserId>,
-    now: Timestamp,
-) -> Result<ScopeGrant> {
-    let scope_id = validate_scope_target(connection, scope_kind, scope_id)?;
-    let id = Uuid::now_v7().to_string();
-    connection.execute(
-        "INSERT INTO user_scope_grants (id, user_id, scope_kind, scope_id, role, granted_by, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-         ON CONFLICT(user_id, scope_kind, scope_id)
-         DO UPDATE SET role = excluded.role, granted_by = excluded.granted_by",
-        params![
-            id,
-            user_id,
-            scope_kind.as_str(),
-            scope_id,
-            role.as_str(),
-            granted_by,
-            now,
-        ],
-    )?;
-    connection
-        .query_row(
-            "SELECT id, user_id, scope_kind, scope_id, role, granted_by, created_at
-             FROM user_scope_grants
-             WHERE user_id = ?1 AND scope_kind = ?2 AND scope_id = ?3",
-            params![user_id, scope_kind.as_str(), scope_id],
-            |row| {
-                Ok(ScopeGrant {
-                    id: row.get(0)?,
-                    user_id: row.get(1)?,
-                    scope_kind: ScopeKind::from_str(&row.get::<_, String>(2)?)
-                        .map_err(|error| sql_conversion_error(2, error))?,
-                    scope_id: row.get(3)?,
-                    role: ScopeRole::from_str(&row.get::<_, String>(4)?)
-                        .map_err(|error| sql_conversion_error(4, error))?,
-                    granted_by: row.get(5)?,
-                    created_at: row.get(6)?,
-                })
-            },
-        )
-        .map_err(Into::into)
-}
-
-pub fn delete_user_grant(connection: &Connection, grant_id: &str) -> Result<bool> {
-    let deleted = connection.execute(
-        "DELETE FROM user_scope_grants WHERE id = ?1",
-        params![grant_id],
-    )?;
-    Ok(deleted > 0)
-}
-
-pub fn replace_user_grants_in_tx(
-    connection: &Connection,
-    user_id: &UserId,
-    grants: &[InviteGrantSpec],
-    granted_by: Option<&UserId>,
-    now: Timestamp,
-) -> Result<Vec<ScopeGrant>> {
-    connection.execute(
-        "DELETE FROM user_scope_grants WHERE user_id = ?1",
-        params![user_id],
-    )?;
-    for grant in grants {
-        upsert_user_grant(
-            connection,
-            user_id,
-            grant.scope_kind,
-            &grant.scope_id,
-            grant.role,
-            granted_by,
-            now,
-        )?;
-    }
-    list_user_grants(connection, user_id)
-}
-
-pub fn replace_user_grants(
-    connection: &mut Connection,
-    user_id: &UserId,
-    grants: &[InviteGrantSpec],
-    granted_by: Option<&UserId>,
-    now: Timestamp,
-) -> Result<Vec<ScopeGrant>> {
-    let transaction = connection.transaction()?;
-    let stored = replace_user_grants_in_tx(&transaction, user_id, grants, granted_by, now)?;
-    transaction.commit()?;
-    Ok(stored)
-}
-
 pub struct NewInvite<'a> {
     pub code_hash: &'a str,
     pub role: Role,
-    pub grants: &'a [InviteGrantSpec],
     pub note: Option<&'a str>,
     pub created_by: &'a UserId,
     pub created_at: Timestamp,
@@ -809,12 +611,11 @@ pub fn insert_invite(
     created_at: Timestamp,
     expires_at: Timestamp,
 ) -> Result<()> {
-    insert_invite_with_template(
+    insert_invite_with_role(
         connection,
         &NewInvite {
             code_hash,
-            role: Role::Member,
-            grants: &[],
+            role: Role::User,
             note: None,
             created_by,
             created_at,
@@ -824,40 +625,29 @@ pub fn insert_invite(
     Ok(())
 }
 
-pub fn insert_invite_with_template(
+pub fn insert_invite_with_role(
     connection: &Connection,
     invite: &NewInvite<'_>,
 ) -> Result<InviteSummary> {
-    if invite.role == Role::Owner {
+    if invite.role == Role::Admin {
         return Err(Error::InvalidValue(
             "role",
-            "invites cannot grant owner role".to_owned(),
+            "invites cannot grant admin role".to_owned(),
         ));
     }
-    let mut normalized_grants = Vec::with_capacity(invite.grants.len());
-    for grant in invite.grants {
-        let scope_id = validate_scope_target(connection, grant.scope_kind, &grant.scope_id)?;
-        normalized_grants.push(InviteGrantSpec {
-            scope_kind: grant.scope_kind,
-            scope_id,
-            role: grant.role,
-        });
-    }
     let id = Uuid::now_v7().to_string();
-    let grants_json = serde_json::to_string(&normalized_grants)?;
     let note = invite
         .note
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::to_owned);
     connection.execute(
-        "INSERT INTO invites (code_hash, id, role, grants_json, note, created_by, created_at, expires_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        "INSERT INTO invites (code_hash, id, role, note, created_by, created_at, expires_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![
             invite.code_hash,
             id,
             invite.role.as_str(),
-            grants_json,
             note,
             invite.created_by,
             invite.created_at,
@@ -867,7 +657,6 @@ pub fn insert_invite_with_template(
     Ok(InviteSummary {
         id,
         role: invite.role,
-        grants: normalized_grants,
         note,
         created_by: invite.created_by.clone(),
         created_at: invite.created_at,
@@ -877,24 +666,20 @@ pub fn insert_invite_with_template(
 
 pub fn list_invites(connection: &Connection, now: Timestamp) -> Result<Vec<InviteSummary>> {
     let mut statement = connection.prepare(
-        "SELECT id, role, grants_json, note, created_by, created_at, expires_at
+        "SELECT id, role, note, created_by, created_at, expires_at
          FROM invites
          WHERE expires_at > ?1
          ORDER BY created_at DESC",
     )?;
     let rows = statement.query_map(params![now], |row| {
-        let grants_json: String = row.get(2)?;
-        let grants: Vec<InviteGrantSpec> = serde_json::from_str(&grants_json)
-            .map_err(|error| sql_conversion_error(2, Error::from(error)))?;
         Ok(InviteSummary {
             id: row.get(0)?,
             role: Role::from_str(&row.get::<_, String>(1)?)
                 .map_err(|error| sql_conversion_error(1, error))?,
-            grants,
-            note: row.get(3)?,
-            created_by: row.get(4)?,
-            created_at: row.get(5)?,
-            expires_at: row.get(6)?,
+            note: row.get(2)?,
+            created_by: row.get(3)?,
+            created_at: row.get(4)?,
+            expires_at: row.get(5)?,
         })
     })?;
     rows.collect::<std::result::Result<Vec<_>, rusqlite::Error>>()
@@ -932,9 +717,8 @@ pub fn consume_invite(
     }
 }
 
-/// Consumes a valid invite, creates the account with the invite's base role,
-/// and applies any templated scope grants in one transaction so a failed
-/// registration cannot burn a one-time code.
+/// Consumes a valid invite and creates the account with the invite's role in
+/// one transaction so a failed registration cannot burn a one-time code.
 pub fn register_with_invite(
     connection: &mut Connection,
     code_hash: &str,
@@ -943,20 +727,17 @@ pub fn register_with_invite(
     password_hash: &str,
 ) -> Result<Option<UserId>> {
     let transaction = connection.transaction()?;
-    let invite: Option<(Role, String, UserId)> = transaction
+    let invite: Option<Role> = transaction
         .query_row(
-            "SELECT role, grants_json, created_by
-             FROM invites
-             WHERE code_hash = ?1 AND expires_at > ?2",
+            "SELECT role FROM invites WHERE code_hash = ?1 AND expires_at > ?2",
             params![code_hash, now],
             |row| {
-                let role = Role::from_str(&row.get::<_, String>(0)?)
-                    .map_err(|error| sql_conversion_error(0, error))?;
-                Ok((role, row.get(1)?, row.get(2)?))
+                Role::from_str(&row.get::<_, String>(0)?)
+                    .map_err(|error| sql_conversion_error(0, error))
             },
         )
         .optional()?;
-    let Some((role, grants_json, created_by)) = invite else {
+    let Some(role) = invite else {
         return Ok(None);
     };
     if credential_by_username(&transaction, username)?.is_some() {
@@ -967,28 +748,6 @@ pub fn register_with_invite(
     }
     let user_id = create_user(&transaction, username, now)?;
     insert_credential(&transaction, &user_id, username, password_hash, role, now)?;
-    let grants: Vec<InviteGrantSpec> = serde_json::from_str(&grants_json)?;
-    for grant in grants {
-        // Ignore stale subject_group references if the group was deleted after
-        // the invite was issued, while still applying all valid grants.
-        if grant.scope_kind == ScopeKind::SubjectGroup {
-            let Ok(group_id) = grant.scope_id.parse::<SubjectGroupId>() else {
-                continue;
-            };
-            if get_subject_group(&transaction, &group_id)?.is_none() {
-                continue;
-            }
-        }
-        upsert_user_grant(
-            &transaction,
-            &user_id,
-            grant.scope_kind,
-            &grant.scope_id,
-            grant.role,
-            Some(&created_by),
-            now,
-        )?;
-    }
     transaction.execute(
         "DELETE FROM invites WHERE code_hash = ?1",
         params![code_hash],
@@ -1003,7 +762,6 @@ pub struct NewAgentToken<'a> {
     pub name: &'a str,
     pub token_hash: &'a str,
     pub permissions: BTreeSet<AgentPermission>,
-    pub subject_group_id: Option<&'a SubjectGroupId>,
     pub created_at: Timestamp,
 }
 
@@ -1011,26 +769,17 @@ pub fn insert_agent_token(
     connection: &Connection,
     token: &NewAgentToken<'_>,
 ) -> Result<AgentTokenRecord> {
-    if let Some(group_id) = token.subject_group_id
-        && get_subject_group(connection, group_id)?.is_none()
-    {
-        return Err(Error::InvalidValue(
-            "subject_group_id",
-            format!("subject group {group_id} does not exist"),
-        ));
-    }
     let permissions_json = encode_permissions(&token.permissions)?;
     connection.execute(
         "INSERT INTO agent_tokens (
-             id, user_id, name, token_hash, permissions_json, subject_group_id, created_at, last_used_at
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL)",
+             id, user_id, name, token_hash, permissions_json, created_at, last_used_at
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL)",
         params![
             token.id,
             token.user_id,
             token.name,
             token.token_hash,
             permissions_json,
-            token.subject_group_id,
             token.created_at,
         ],
     )?;
@@ -1039,7 +788,6 @@ pub fn insert_agent_token(
         user_id: token.user_id.clone(),
         name: token.name.to_owned(),
         permissions: token.permissions.clone(),
-        subject_group_id: token.subject_group_id.cloned(),
         created_at: token.created_at,
         last_used_at: None,
     })
@@ -1052,9 +800,8 @@ fn map_agent_token_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AgentTokenRe
         user_id: row.get(1)?,
         name: row.get(2)?,
         permissions: decode_permissions(&permissions_json, 3)?,
-        subject_group_id: row.get(4)?,
-        created_at: row.get(5)?,
-        last_used_at: row.get(6)?,
+        created_at: row.get(4)?,
+        last_used_at: row.get(5)?,
     })
 }
 
@@ -1074,7 +821,7 @@ enum LegacyAgentTokenEntry {
 }
 
 /// Migrates any legacy `agent_token_hashes` JSON stored in `app_settings` into
-/// the `agent_tokens` table, attributing them to the owner account.
+/// the `agent_tokens` table, attributing them to the first admin account.
 pub fn migrate_legacy_agent_tokens_setting(connection: &Connection) -> Result<()> {
     const SETTING_KEY: &str = "agent_token_hashes";
     let Some(raw) = get_setting(connection, SETTING_KEY)? else {
@@ -1082,7 +829,7 @@ pub fn migrate_legacy_agent_tokens_setting(connection: &Connection) -> Result<()
     };
     let owner_id: Option<String> = connection
         .query_row(
-            "SELECT user_id FROM credentials WHERE role = 'owner' ORDER BY created_at LIMIT 1",
+            "SELECT user_id FROM credentials WHERE role = 'admin' ORDER BY created_at LIMIT 1",
             [],
             |row| row.get(0),
         )
@@ -1122,8 +869,8 @@ pub fn migrate_legacy_agent_tokens_setting(connection: &Connection) -> Result<()
         };
         connection.execute(
             "INSERT OR IGNORE INTO agent_tokens (
-                 id, user_id, name, token_hash, permissions_json, subject_group_id, created_at, last_used_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, NULL, ?6, NULL)",
+                 id, user_id, name, token_hash, permissions_json, created_at, last_used_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL)",
             params![
                 id,
                 owner_id,
@@ -1144,7 +891,7 @@ pub fn list_agent_tokens_for_user(
 ) -> Result<Vec<AgentTokenRecord>> {
     migrate_legacy_agent_tokens_setting(connection)?;
     let mut statement = connection.prepare(
-        "SELECT id, user_id, name, permissions_json, subject_group_id, created_at, last_used_at
+        "SELECT id, user_id, name, permissions_json, created_at, last_used_at
          FROM agent_tokens
          WHERE user_id = ?1
          ORDER BY created_at, id",
@@ -1157,7 +904,7 @@ pub fn list_agent_tokens_for_user(
 pub fn list_all_agent_tokens(connection: &Connection) -> Result<Vec<AgentTokenRecord>> {
     migrate_legacy_agent_tokens_setting(connection)?;
     let mut statement = connection.prepare(
-        "SELECT id, user_id, name, permissions_json, subject_group_id, created_at, last_used_at
+        "SELECT id, user_id, name, permissions_json, created_at, last_used_at
          FROM agent_tokens
          ORDER BY created_at, id",
     )?;
@@ -1173,7 +920,7 @@ pub fn get_agent_token_by_id(
     migrate_legacy_agent_tokens_setting(connection)?;
     connection
         .query_row(
-            "SELECT id, user_id, name, permissions_json, subject_group_id, created_at, last_used_at
+            "SELECT id, user_id, name, permissions_json, created_at, last_used_at
              FROM agent_tokens
              WHERE id = ?1",
             params![id],
@@ -1191,7 +938,7 @@ pub fn resolve_agent_token_by_hash(
     migrate_legacy_agent_tokens_setting(connection)?;
     connection
         .query_row(
-            "SELECT t.id, t.user_id, t.name, t.permissions_json, t.subject_group_id, t.created_at, t.last_used_at
+            "SELECT t.id, t.user_id, t.name, t.permissions_json, t.created_at, t.last_used_at
              FROM agent_tokens t
              LEFT JOIN credentials c ON c.user_id = t.user_id
              WHERE t.token_hash = ?1 AND (c.user_id IS NULL OR c.disabled_at IS NULL)",
@@ -1252,8 +999,6 @@ pub fn delete_agent_token_by_hash(
 pub struct AgentTokenUpdate<'a> {
     pub name: Option<&'a str>,
     pub permissions: Option<&'a BTreeSet<AgentPermission>>,
-    /// `None` keeps the current group; `Some(None)` clears it.
-    pub subject_group_id: Option<Option<&'a SubjectGroupId>>,
 }
 
 /// Updates the mutable fields of one token without changing its secret.
@@ -1272,28 +1017,11 @@ pub fn update_agent_token(
         .permissions
         .cloned()
         .unwrap_or_else(|| existing.permissions.clone());
-    let subject_group_id = match update.subject_group_id {
-        None => existing.subject_group_id,
-        Some(group) => group.cloned(),
-    };
-    if let Some(group_id) = &subject_group_id
-        && get_subject_group(&transaction, group_id)?.is_none()
-    {
-        return Err(Error::InvalidValue(
-            "subject_group_id",
-            format!("subject group {group_id} does not exist"),
-        ));
-    }
     transaction.execute(
         "UPDATE agent_tokens
-         SET name = ?2, permissions_json = ?3, subject_group_id = ?4
+         SET name = ?2, permissions_json = ?3
          WHERE id = ?1",
-        params![
-            id,
-            name,
-            encode_permissions(&permissions)?,
-            subject_group_id,
-        ],
+        params![id, name, encode_permissions(&permissions)?],
     )?;
     let updated = get_agent_token_by_id(&transaction, id)?;
     transaction.commit()?;
@@ -1304,7 +1032,6 @@ pub fn update_agent_token(
 mod tests {
     use super::*;
     use crate::Database;
-    use crate::subject_groups_store::create_subject_group;
 
     #[test]
     fn invite_is_single_use_and_sessions_expire() {
@@ -1312,7 +1039,7 @@ mod tests {
         let connection = database.connection_mut();
         let now = Timestamp::now();
         let owner = create_user(connection, "owner", now).unwrap();
-        insert_credential(connection, &owner, "owner", "hash", Role::Owner, now).unwrap();
+        insert_credential(connection, &owner, "owner", "hash", Role::Admin, now).unwrap();
         insert_invite(connection, "hash", &owner, now, now.plus_days(1.0)).unwrap();
         assert_eq!(
             consume_invite(connection, "hash", now).unwrap(),
@@ -1335,7 +1062,7 @@ mod tests {
     }
 
     #[test]
-    fn invite_template_applies_role_and_scope_grants_on_registration() {
+    fn invite_applies_role_on_registration() {
         let mut database = Database::open_in_memory().unwrap();
         let now = Timestamp::now();
         let owner = create_user(database.connection(), "owner", now).unwrap();
@@ -1344,30 +1071,16 @@ mod tests {
             &owner,
             "owner",
             "hash",
-            Role::Owner,
-            now,
-        )
-        .unwrap();
-        let group = create_subject_group(
-            database.connection(),
-            None,
-            "Anatomy",
-            &["anatomy".to_owned()],
-            0,
+            Role::Admin,
             now,
         )
         .unwrap();
 
-        let invite = insert_invite_with_template(
+        let invite = insert_invite_with_role(
             database.connection(),
             &NewInvite {
                 code_hash: "invite-hash-1",
-                role: Role::None,
-                grants: &[InviteGrantSpec {
-                    scope_kind: ScopeKind::SubjectGroup,
-                    scope_id: group.id.as_str(),
-                    role: ScopeRole::Contributor,
-                }],
+                role: Role::Contributor,
                 note: Some("Anatomy study group"),
                 created_by: &owner,
                 created_at: now,
@@ -1375,7 +1088,7 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(invite.role, Role::None);
+        assert_eq!(invite.role, Role::Contributor);
         assert_eq!(list_invites(database.connection(), now).unwrap().len(), 1);
 
         let user_id = register_with_invite(
@@ -1391,15 +1104,11 @@ mod tests {
         let account = get_account(database.connection(), &user_id)
             .unwrap()
             .expect("account");
-        assert_eq!(account.role, Role::None);
-        assert_eq!(account.grants.len(), 1);
-        assert_eq!(account.grants[0].scope_kind, ScopeKind::SubjectGroup);
-        assert_eq!(account.grants[0].scope_id, group.id.as_str());
-        assert_eq!(account.grants[0].role, ScopeRole::Contributor);
+        assert_eq!(account.role, Role::Contributor);
     }
 
     #[test]
-    fn cannot_demote_or_disable_last_owner_and_disable_invalidates_sessions_and_tokens() {
+    fn cannot_demote_or_disable_last_admin_and_disable_invalidates_sessions_and_tokens() {
         let database = Database::open_in_memory().unwrap();
         let now = Timestamp::now();
         let owner = create_user(database.connection(), "owner", now).unwrap();
@@ -1408,11 +1117,11 @@ mod tests {
             &owner,
             "owner",
             "hash",
-            Role::Owner,
+            Role::Admin,
             now,
         )
         .unwrap();
-        assert!(update_account_role(database.connection(), &owner, Role::Member).is_err());
+        assert!(update_account_role(database.connection(), &owner, Role::User).is_err());
         assert!(set_account_disabled(database.connection(), &owner, Some(now)).is_err());
 
         let member = create_user(database.connection(), "bob", now).unwrap();
@@ -1439,16 +1148,15 @@ mod tests {
                 id: "tok-1",
                 user_id: &member,
                 name: "bob-mcp",
-                token_hash: "tok-hash-1",
+                token_hash: "hash-bob",
                 permissions: AgentPermission::default_set(),
-                subject_group_id: None,
                 created_at: now,
             },
         )
         .unwrap();
 
         assert!(
-            resolve_agent_token_by_hash(database.connection(), "tok-hash-1")
+            resolve_agent_token_by_hash(database.connection(), "hash-bob")
                 .unwrap()
                 .is_some()
         );
@@ -1459,21 +1167,21 @@ mod tests {
                 .is_none()
         );
         assert!(
-            resolve_agent_token_by_hash(database.connection(), "tok-hash-1")
+            resolve_agent_token_by_hash(database.connection(), "hash-bob")
                 .unwrap()
                 .is_none()
         );
     }
 
     #[test]
-    fn permission_sets_require_read_and_publish_implies_propose() {
-        let without_read: BTreeSet<_> = [AgentPermission::Propose].into();
+    fn permission_sets_require_read_and_publish_implies_write() {
+        let without_read: BTreeSet<_> = [AgentPermission::Write].into();
         assert!(validate_permissions(&without_read).is_err());
         let publish_only: BTreeSet<_> = [AgentPermission::Read, AgentPermission::Publish].into();
         assert!(validate_permissions(&publish_only).is_err());
         let valid: BTreeSet<_> = [
             AgentPermission::Read,
-            AgentPermission::Propose,
+            AgentPermission::Write,
             AgentPermission::Publish,
         ]
         .into();
@@ -1499,16 +1207,7 @@ mod tests {
             &owner,
             "owner",
             "hash",
-            Role::Owner,
-            now,
-        )
-        .unwrap();
-        let group = create_subject_group(
-            database.connection(),
-            None,
-            "Science",
-            &["physics".to_owned()],
-            0,
+            Role::Admin,
             now,
         )
         .unwrap();
@@ -1520,7 +1219,6 @@ mod tests {
                 name: "original",
                 token_hash: "hash-update",
                 permissions: AgentPermission::default_set(),
-                subject_group_id: Some(&group.id),
                 created_at: now,
             },
         )
@@ -1532,27 +1230,31 @@ mod tests {
             AgentTokenUpdate {
                 name: Some("renamed"),
                 permissions: None,
-                subject_group_id: None,
             },
         )
         .unwrap()
         .unwrap();
         assert_eq!(renamed.name, "renamed");
         assert_eq!(renamed.permissions, AgentPermission::default_set());
-        assert_eq!(renamed.subject_group_id.as_ref(), Some(&group.id));
 
-        let cleared = update_agent_token(
+        let repermissioned = update_agent_token(
             database.connection_mut(),
             "tok-update",
             AgentTokenUpdate {
                 name: None,
-                permissions: None,
-                subject_group_id: Some(None),
+                permissions: Some(
+                    [AgentPermission::Read, AgentPermission::Study]
+                        .into_iter()
+                        .collect(),
+                ),
             },
         )
         .unwrap()
         .unwrap();
-        assert_eq!(cleared.name, "renamed");
-        assert!(cleared.subject_group_id.is_none());
+        assert_eq!(repermissioned.name, "renamed");
+        assert_eq!(
+            repermissioned.permissions,
+            [AgentPermission::Read, AgentPermission::Study].into()
+        );
     }
 }

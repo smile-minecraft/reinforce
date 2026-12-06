@@ -119,8 +119,22 @@ string_id!(EdgeId, "edge id");
 string_id!(ProposalId, "proposal id");
 string_id!(SubjectGroupId, "subject group id");
 string_id!(UserId, "user id");
+string_id!(CommentId, "comment id");
 string_id!(AttemptId, "attempt id");
 string_id!(CardId, "card id");
+
+impl UserId {
+    /// The "unset" owner sentinel used when a legacy proposal payload
+    /// predates ownership columns. The write path stamps the real owner
+    /// before any row is persisted (`owner_user_id` is NOT NULL in v10).
+    pub fn nil() -> Self {
+        Self(Uuid::nil())
+    }
+
+    pub fn is_nil(&self) -> bool {
+        self.0.is_nil()
+    }
+}
 
 impl From<KnowledgeCardId> for CardId {
     fn from(value: KnowledgeCardId) -> Self {
@@ -307,7 +321,33 @@ string_enum!(ProposalStatus {
     Pending => "pending",
     Approved => "approved",
     Rejected => "rejected",
+    Withdrawn => "withdrawn",
 });
+
+string_enum!(ProposalKind {
+    PublishRequest => "publish_request",
+    Direct => "direct",
+});
+
+string_enum!(Visibility {
+    Private => "private",
+    Public => "public",
+});
+
+/// Legacy proposal payloads and direct engine writes carry no visibility;
+/// they describe content entering the shared store, so public is the
+/// backwards-compatible default for a missing field.
+impl Default for Visibility {
+    fn default() -> Self {
+        Self::Public
+    }
+}
+
+impl Default for ProposalKind {
+    fn default() -> Self {
+        Self::PublishRequest
+    }
+}
 
 string_enum!(ProposalTargetKind {
     Resource => "resource",

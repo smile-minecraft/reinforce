@@ -1,12 +1,13 @@
 use std::path::Path;
 
-use rusqlite::{Connection, Transaction};
+use rusqlite::{Connection, OptionalExtension, Transaction};
 
 use crate::primitives::{Error, Result};
 
 pub mod access;
 pub mod auth;
 pub mod catalog;
+pub mod comments;
 pub mod content;
 pub mod oauth;
 pub mod quiz;
@@ -69,6 +70,9 @@ impl Database {
         }
         if version < 7 {
             retire_plugin_queue(&transaction)?;
+        }
+        if version < 10 {
+            upgrade_to_v10(&transaction)?;
         }
         transaction.pragma_update(None, "user_version", i64::from(schema::SCHEMA_VERSION))?;
         transaction.commit()?;
@@ -221,6 +225,492 @@ fn retire_plugin_queue(transaction: &Transaction<'_>) -> Result<()> {
          DROP INDEX IF EXISTS plugin_jobs_plugin;
          DROP TABLE IF EXISTS plugin_jobs;",
     )?;
+    Ok(())
+}
+
+/// Canonical ordering for migrated token permission names; unknown legacy
+/// names keep their relative alphabetical order after the known ones.
+const TOKEN_PERMISSION_ORDER: [&str; 8] = [
+    "read", "write", "upload", "publish", "comment", "study", "review", "admin",
+];
+
+/// Maps one stored permission JSON document to the v10 capability names:
+/// `propose` and `publish` both become `write` + `publish`, every other
+/// name carries over unchanged.
+fn migrate_token_permissions(raw: &str) -> Result<String> {
+    let names: Vec<String> = serde_json::from_str(raw).map_err(|error| {
+        Error::InvalidValue("permissions_json", format!("cannot migrate token permissions: {error}"))
+    })?;
+    let mut mapped: Vec<String> = Vec::new();
+    for name in &names {
+        match name.as_str() {
+            "propose" | "publish" => {
+                for expanded in ["write", "publish"] {
+                    if !mapped.iter().any(|existing| existing == expanded) {
+                        mapped.push(expanded.to_owned());
+                    }
+                }
+            }
+            other => {
+                if !mapped.iter().any(|existing| existing == other) {
+                    mapped.push(other.to_owned());
+                }
+            }
+        }
+    }
+    mapped.sort_by(|left, right| {
+        let rank = |name: &str| {
+            TOKEN_PERMISSION_ORDER
+                .iter()
+                .position(|known| known == &name)
+                .unwrap_or(TOKEN_PERMISSION_ORDER.len())
+        };
+        rank(left).cmp(&rank(right)).then_with(|| left.cmp(right))
+    });
+    Ok(serde_json::to_string(&mapped)?)
+}
+
+fn rewrite_token_permissions(
+    transaction: &Transaction<'_>,
+    table: &str,
+    key_column: &str,
+) -> Result<()> {
+    let mut statement =
+        transaction.prepare(&format!("SELECT {key_column}, permissions_json FROM {table}"))?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<std::result::Result<Vec<_>, rusqlite::Error>>()?;
+    drop(statement);
+    for (key, raw) in rows {
+        let migrated = migrate_token_permissions(&raw)?;
+        if migrated != raw {
+            transaction.execute(
+                &format!("UPDATE {table} SET permissions_json = ?2 WHERE {key_column} = ?1"),
+                rusqlite::params![key, migrated],
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// The v10 upgrade: ownership + visibility on every content table, the
+/// three-role model, proposal kind/base payload, comments, and the new
+/// token capability names. Runs once (guarded by `user_version < 10`), so
+/// re-running `migrate` afterwards is a no-op by construction.
+///
+/// Existing content becomes public and is attributed to the first owner
+/// account (falling back to the first account, then the first user row).
+/// Role mapping: owner→admin, reviewer→contributor, contributor→user,
+/// member→user, none→user (disabled accounts keep their disabled stamp).
+/// Pending proposals become publish requests; every other proposal is a
+/// direct-write version record. The subject-grant table is dropped.
+fn upgrade_to_v10(transaction: &Transaction<'_>) -> Result<()> {
+    // Parent tables are rebuilt by rename while children reference them;
+    // deferring the check to commit lets the DROP/RENAME sequence succeed
+    // because every id is restored under the same table name.
+    transaction.execute_batch("PRAGMA defer_foreign_keys = ON;")?;
+
+    let site_owner: Option<String> = transaction
+        .query_row(
+            "SELECT user_id FROM credentials WHERE role = 'owner' ORDER BY created_at LIMIT 1",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let site_owner = match site_owner {
+        Some(owner) => Some(owner),
+        None => transaction
+            .query_row(
+                "SELECT user_id FROM credentials ORDER BY created_at LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?
+            .or(transaction.query_row(
+                "SELECT id FROM users ORDER BY created_at LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?), 
+    };
+    let content_tables = [
+        "resources",
+        "knowledge_cards",
+        "notes",
+        "exam_sets",
+        "question_groups",
+        "question_cards",
+    ];
+    if site_owner.is_none() {
+        for table in content_tables {
+            let count: i64 =
+                transaction.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                    row.get(0)
+                })?;
+            if count > 0 {
+                return Err(Error::InvalidValue(
+                    "owner_user_id",
+                    format!("cannot migrate {table}: content exists but no user account owns it"),
+                ));
+            }
+        }
+    }
+    let site_owner_sql = site_owner.as_deref().unwrap_or("");
+
+    // Roles first: credentials are rebuilt with the v10 CHECK constraint.
+    transaction.execute_batch(
+        "CREATE TABLE credentials_v10 (
+             user_id TEXT PRIMARY KEY REFERENCES users(id),
+             username TEXT NOT NULL UNIQUE,
+             password_hash TEXT NOT NULL,
+             role TEXT NOT NULL CHECK (role IN ('user','contributor','admin')),
+             created_at TEXT NOT NULL,
+             disabled_at TEXT
+         );
+         INSERT INTO credentials_v10 (user_id, username, password_hash, role, created_at, disabled_at)
+         SELECT user_id, username, password_hash,
+                CASE role
+                    WHEN 'owner' THEN 'admin'
+                    WHEN 'reviewer' THEN 'contributor'
+                    ELSE 'user'
+                END,
+                created_at, disabled_at
+         FROM credentials;
+         DROP TABLE credentials;
+         ALTER TABLE credentials_v10 RENAME TO credentials;
+         CREATE TABLE invites_v10 (
+             code_hash TEXT PRIMARY KEY,
+             id TEXT NOT NULL UNIQUE,
+             role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('user','contributor')),
+             note TEXT,
+             created_by TEXT NOT NULL REFERENCES users(id),
+             created_at TEXT NOT NULL,
+             expires_at TEXT NOT NULL
+         );
+         INSERT INTO invites_v10 (code_hash, id, role, note, created_by, created_at, expires_at)
+         SELECT code_hash, id,
+                CASE role WHEN 'reviewer' THEN 'contributor' ELSE 'user' END,
+                note, created_by, created_at, expires_at
+         FROM invites;
+         DROP TABLE invites;
+         ALTER TABLE invites_v10 RENAME TO invites;
+         DROP TABLE IF EXISTS user_scope_grants;",
+    )?;
+
+    // Content tables gain (owner, visibility); all pre-v10 content was
+    // shared-store content, so it migrates as public under the site owner.
+    // knowledge_cards/question_cards preserve rowids so the external-content
+    // FTS indexes stay attached to the same rows after the rename. The owner
+    // id is interpolated as a quoted literal so each multi-statement rebuild
+    // can run through one `execute_batch` (ids are our own UUID strings).
+    let site_owner_literal = format!("'{}'", site_owner_sql.replace('\'', "''"));
+    for (_table, rebuild) in [
+        (
+            "resources",
+            "CREATE TABLE resources_v10 (
+                 id TEXT PRIMARY KEY,
+                 kind TEXT NOT NULL CHECK (kind IN ('pdf','image','audio','video','transcript','web')),
+                 title TEXT NOT NULL,
+                 sha256 TEXT NOT NULL UNIQUE,
+                 byte_size INTEGER NOT NULL CHECK (byte_size >= 0),
+                 page_count INTEGER CHECK (page_count IS NULL OR page_count >= 0),
+                 width INTEGER CHECK (width IS NULL OR width > 0),
+                 height INTEGER CHECK (height IS NULL OR height > 0),
+                 license TEXT,
+                 attribution_url TEXT,
+                 attribution_notice TEXT,
+                 sensitivity TEXT NOT NULL CHECK (sensitivity IN ('normal','restricted')),
+                 export_policy TEXT NOT NULL CHECK (export_policy IN ('allow','redact','owner_only')),
+                 created_at TEXT NOT NULL,
+                 owner_user_id TEXT NOT NULL REFERENCES users(id),
+                 visibility TEXT NOT NULL CHECK (visibility IN ('private','public'))
+             );
+             INSERT INTO resources_v10 (id, kind, title, sha256, byte_size, page_count, width, height,
+                 license, attribution_url, attribution_notice, sensitivity, export_policy, created_at,
+                 owner_user_id, visibility)
+             SELECT id, kind, title, sha256, byte_size, page_count, width, height,
+                 license, attribution_url, attribution_notice, sensitivity, export_policy, created_at,
+                 ?1, 'public'
+             FROM resources;
+             DROP TABLE resources;
+             ALTER TABLE resources_v10 RENAME TO resources;",
+        ),
+        (
+            "knowledge_cards",
+            "CREATE TABLE knowledge_cards_v10 (
+                 id TEXT PRIMARY KEY,
+                 subject TEXT NOT NULL,
+                 topics_json TEXT NOT NULL DEFAULT '[]',
+                 title TEXT NOT NULL,
+                 blocks_json TEXT NOT NULL DEFAULT '[]',
+                 search_text TEXT NOT NULL DEFAULT '',
+                 anchor_ids_json TEXT NOT NULL DEFAULT '[]',
+                 status TEXT NOT NULL CHECK (status IN ('draft','staging','published','archived')),
+                 verification TEXT NOT NULL CHECK (verification IN ('unchecked','verified')),
+                 unsure_count INTEGER NOT NULL DEFAULT 0 CHECK (unsure_count >= 0),
+                 metadata_json TEXT NOT NULL DEFAULT '{}',
+                 created_at TEXT NOT NULL,
+                 updated_at TEXT NOT NULL,
+                 owner_user_id TEXT NOT NULL REFERENCES users(id),
+                 visibility TEXT NOT NULL CHECK (visibility IN ('private','public'))
+             );
+             INSERT INTO knowledge_cards_v10 (rowid, id, subject, topics_json, title, blocks_json,
+                 search_text, anchor_ids_json, status, verification, unsure_count, metadata_json,
+                 created_at, updated_at, owner_user_id, visibility)
+             SELECT rowid, id, subject, topics_json, title, blocks_json,
+                 search_text, anchor_ids_json, status, verification, unsure_count, metadata_json,
+                 created_at, updated_at, ?1, 'public'
+             FROM knowledge_cards;
+             DROP TABLE knowledge_cards;
+             ALTER TABLE knowledge_cards_v10 RENAME TO knowledge_cards;
+             CREATE TRIGGER knowledge_cards_fts_insert AFTER INSERT ON knowledge_cards BEGIN
+                 INSERT INTO knowledge_cards_fts(rowid, title, subject, search_text)
+                 VALUES (new.rowid, new.title, new.subject, new.search_text);
+             END;
+             CREATE TRIGGER knowledge_cards_fts_delete AFTER DELETE ON knowledge_cards BEGIN
+                 INSERT INTO knowledge_cards_fts(knowledge_cards_fts, rowid, title, subject, search_text)
+                 VALUES ('delete', old.rowid, old.title, old.subject, old.search_text);
+             END;
+             CREATE TRIGGER knowledge_cards_fts_update AFTER UPDATE ON knowledge_cards BEGIN
+                 INSERT INTO knowledge_cards_fts(knowledge_cards_fts, rowid, title, subject, search_text)
+                 VALUES ('delete', old.rowid, old.title, old.subject, old.search_text);
+                 INSERT INTO knowledge_cards_fts(rowid, title, subject, search_text)
+                 VALUES (new.rowid, new.title, new.subject, new.search_text);
+             END;",
+        ),
+        (
+            "notes",
+            "CREATE TABLE notes_v10 (
+                 id TEXT PRIMARY KEY,
+                 subject TEXT NOT NULL,
+                 title TEXT NOT NULL,
+                 outline_json TEXT NOT NULL DEFAULT '[]',
+                 view_settings_json TEXT NOT NULL DEFAULT '{}',
+                 status TEXT NOT NULL CHECK (status IN ('draft','staging','published','archived')),
+                 created_at TEXT NOT NULL,
+                 updated_at TEXT NOT NULL,
+                 owner_user_id TEXT NOT NULL REFERENCES users(id),
+                 visibility TEXT NOT NULL CHECK (visibility IN ('private','public'))
+             );
+             INSERT INTO notes_v10 (id, subject, title, outline_json, view_settings_json, status,
+                 created_at, updated_at, owner_user_id, visibility)
+             SELECT id, subject, title, outline_json, view_settings_json, status,
+                 created_at, updated_at, ?1, 'public'
+             FROM notes;
+             DROP TABLE notes;
+             ALTER TABLE notes_v10 RENAME TO notes;",
+        ),
+        (
+            "exam_sets",
+            "CREATE TABLE exam_sets_v10 (
+                 id TEXT PRIMARY KEY,
+                 subject TEXT NOT NULL,
+                 title TEXT NOT NULL,
+                 source_kind TEXT NOT NULL CHECK (source_kind IN ('past_exam','question_bank','original','custom')),
+                 exam_year INTEGER,
+                 source_resource_id TEXT REFERENCES resources(id),
+                 expected_questions INTEGER CHECK (expected_questions IS NULL OR expected_questions >= 0),
+                 metadata_json TEXT NOT NULL DEFAULT '{}',
+                 is_complete INTEGER NOT NULL CHECK (is_complete IN (0,1)),
+                 owner_user_id TEXT NOT NULL REFERENCES users(id),
+                 visibility TEXT NOT NULL CHECK (visibility IN ('private','public'))
+             );
+             INSERT INTO exam_sets_v10 (id, subject, title, source_kind, exam_year, source_resource_id,
+                 expected_questions, metadata_json, is_complete, owner_user_id, visibility)
+             SELECT id, subject, title, source_kind, exam_year, source_resource_id,
+                 expected_questions, metadata_json, is_complete, ?1, 'public'
+             FROM exam_sets;
+             DROP TABLE exam_sets;
+             ALTER TABLE exam_sets_v10 RENAME TO exam_sets;",
+        ),
+        (
+            "question_groups",
+            "CREATE TABLE question_groups_v10 (
+                 id TEXT PRIMARY KEY,
+                 exam_set_id TEXT REFERENCES exam_sets(id),
+                 title TEXT,
+                 shared_stem_blocks_json TEXT NOT NULL DEFAULT '[]',
+                 owner_user_id TEXT NOT NULL REFERENCES users(id),
+                 visibility TEXT NOT NULL CHECK (visibility IN ('private','public'))
+             );
+             INSERT INTO question_groups_v10 (id, exam_set_id, title, shared_stem_blocks_json,
+                 owner_user_id, visibility)
+             SELECT id, exam_set_id, title, shared_stem_blocks_json, ?1, 'public'
+             FROM question_groups;
+             DROP TABLE question_groups;
+             ALTER TABLE question_groups_v10 RENAME TO question_groups;",
+        ),
+        (
+            "question_cards",
+            "CREATE TABLE question_cards_v10 (
+                 id TEXT PRIMARY KEY,
+                 exam_set_id TEXT REFERENCES exam_sets(id),
+                 question_group_id TEXT REFERENCES question_groups(id),
+                 question_no INTEGER CHECK (question_no IS NULL OR question_no >= 0),
+                 subject TEXT NOT NULL,
+                 topics_json TEXT NOT NULL DEFAULT '[]',
+                 stem_blocks_json TEXT NOT NULL DEFAULT '[]',
+                 explanation_blocks_json TEXT NOT NULL DEFAULT '[]',
+                 search_text TEXT NOT NULL DEFAULT '',
+                 anchor_ids_json TEXT NOT NULL DEFAULT '[]',
+                 question_type TEXT NOT NULL CHECK (question_type IN (
+                     'single_choice','multiple_choice','short_answer','vocab','image_qa',
+                     'image_occlusion','pin_identify','pin_locate'
+                 )),
+                 grading_mode TEXT NOT NULL CHECK (grading_mode IN ('exact','any_accepted','voided')),
+                 options_json TEXT NOT NULL DEFAULT '[]',
+                 answer_json TEXT NOT NULL DEFAULT '[]',
+                 accepted_answers_json TEXT NOT NULL DEFAULT '[]',
+                 answer_source_kind TEXT NOT NULL CHECK (answer_source_kind IN (
+                     'official','peer_note','duplicate_question','inferred','original_authored','unanswered'
+                 )),
+                 answer_basis TEXT,
+                 duplicate_question_id TEXT REFERENCES question_cards(id),
+                 status TEXT NOT NULL CHECK (status IN ('draft','staging','published','archived')),
+                 verification TEXT NOT NULL CHECK (verification IN ('unchecked','verified')),
+                 unsure_count INTEGER NOT NULL DEFAULT 0 CHECK (unsure_count >= 0),
+                 metadata_json TEXT NOT NULL DEFAULT '{}',
+                 created_at TEXT NOT NULL,
+                 updated_at TEXT NOT NULL,
+                 owner_user_id TEXT NOT NULL REFERENCES users(id),
+                 visibility TEXT NOT NULL CHECK (visibility IN ('private','public'))
+             );
+             INSERT INTO question_cards_v10 (rowid, id, exam_set_id, question_group_id, question_no,
+                 subject, topics_json, stem_blocks_json, explanation_blocks_json, search_text,
+                 anchor_ids_json, question_type, grading_mode, options_json, answer_json,
+                 accepted_answers_json, answer_source_kind, answer_basis, duplicate_question_id,
+                 status, verification, unsure_count, metadata_json, created_at, updated_at,
+                 owner_user_id, visibility)
+             SELECT rowid, id, exam_set_id, question_group_id, question_no,
+                 subject, topics_json, stem_blocks_json, explanation_blocks_json, search_text,
+                 anchor_ids_json, question_type, grading_mode, options_json, answer_json,
+                 accepted_answers_json, answer_source_kind, answer_basis, duplicate_question_id,
+                 status, verification, unsure_count, metadata_json, created_at, updated_at,
+                 ?1, 'public'
+             FROM question_cards;
+             DROP TABLE question_cards;
+             ALTER TABLE question_cards_v10 RENAME TO question_cards;
+             CREATE TRIGGER question_cards_fts_insert AFTER INSERT ON question_cards BEGIN
+                 INSERT INTO question_cards_fts(rowid, subject, search_text)
+                 VALUES (new.rowid, new.subject, new.search_text);
+             END;
+             CREATE TRIGGER question_cards_fts_delete AFTER DELETE ON question_cards BEGIN
+                 INSERT INTO question_cards_fts(question_cards_fts, rowid, subject, search_text)
+                 VALUES ('delete', old.rowid, old.subject, old.search_text);
+             END;
+             CREATE TRIGGER question_cards_fts_update AFTER UPDATE ON question_cards BEGIN
+                 INSERT INTO question_cards_fts(question_cards_fts, rowid, subject, search_text)
+                 VALUES ('delete', old.rowid, old.subject, old.search_text);
+                 INSERT INTO question_cards_fts(rowid, subject, search_text)
+                 VALUES (new.rowid, new.subject, new.search_text);
+             END;",
+        ),
+    ] {
+        transaction.execute_batch(&rebuild.replace("?1", &site_owner_literal))?;
+    }
+
+    if !table_has_column(transaction, "subject_groups", "owner_user_id")? {
+        transaction.execute(
+            "ALTER TABLE subject_groups ADD COLUMN owner_user_id TEXT REFERENCES users(id)",
+            [],
+        )?;
+    }
+
+    transaction.execute_batch(
+        "CREATE TABLE proposals_v10 (
+             id TEXT PRIMARY KEY,
+             target_kind TEXT NOT NULL CHECK (target_kind IN (
+                 'resource','knowledge_card','note','exam_set','question_group','question_card','edge'
+             )),
+             target_id TEXT NOT NULL,
+             payload_json TEXT NOT NULL,
+             submitted_by TEXT NOT NULL,
+             submitted_by_user_id TEXT REFERENCES users(id),
+             submitted_by_token_id TEXT,
+             status TEXT NOT NULL CHECK (status IN ('pending','approved','rejected','withdrawn')),
+             kind TEXT CHECK (kind IN ('publish_request','direct')),
+             base_payload_json TEXT,
+             review_note TEXT,
+             reviewed_by_user_id TEXT REFERENCES users(id),
+             reviewed_by_token_id TEXT,
+             reviewed_by_name TEXT,
+             reviewed_at TEXT,
+             created_at TEXT NOT NULL,
+             updated_at TEXT NOT NULL,
+             sync_cursor INTEGER NOT NULL DEFAULT 0
+         );
+         INSERT INTO proposals_v10 (id, target_kind, target_id, payload_json, submitted_by,
+             submitted_by_user_id, submitted_by_token_id, status, kind, base_payload_json,
+             review_note, reviewed_by_user_id, reviewed_by_token_id, reviewed_by_name,
+             reviewed_at, created_at, updated_at, sync_cursor)
+         SELECT id, target_kind, target_id, payload_json, submitted_by,
+             submitted_by_user_id, submitted_by_token_id, status,
+             CASE WHEN status = 'pending' THEN 'publish_request' ELSE 'direct' END,
+             NULL,
+             review_note, reviewed_by_user_id, reviewed_by_token_id, reviewed_by_name,
+             reviewed_at, created_at, updated_at, sync_cursor
+         FROM proposals;
+         DROP TABLE proposals;
+         ALTER TABLE proposals_v10 RENAME TO proposals;
+         CREATE INDEX proposals_submitted_by_user_id ON proposals (submitted_by_user_id);
+         CREATE TABLE agent_tokens_v10 (
+             id TEXT PRIMARY KEY,
+             user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+             name TEXT NOT NULL,
+             token_hash TEXT NOT NULL UNIQUE,
+             permissions_json TEXT NOT NULL,
+             created_at TEXT NOT NULL,
+             last_used_at TEXT
+         );
+         INSERT INTO agent_tokens_v10 (id, user_id, name, token_hash, permissions_json, created_at, last_used_at)
+         SELECT id, user_id, name, token_hash, permissions_json, created_at, last_used_at
+         FROM agent_tokens;
+         DROP TABLE agent_tokens;
+         ALTER TABLE agent_tokens_v10 RENAME TO agent_tokens;
+         CREATE INDEX agent_tokens_user ON agent_tokens (user_id);
+         CREATE TABLE oauth_grants_v10 (
+             id TEXT PRIMARY KEY,
+             client_id TEXT NOT NULL REFERENCES oauth_clients(client_id) ON DELETE CASCADE,
+             user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+             permissions_json TEXT NOT NULL,
+             resource TEXT,
+             created_at TEXT NOT NULL,
+             last_used_at TEXT,
+             revoked_at TEXT
+         );
+         INSERT INTO oauth_grants_v10 (id, client_id, user_id, permissions_json, resource, created_at, last_used_at, revoked_at)
+         SELECT id, client_id, user_id, permissions_json, resource, created_at, last_used_at, revoked_at
+         FROM oauth_grants;
+         DROP TABLE oauth_grants;
+         ALTER TABLE oauth_grants_v10 RENAME TO oauth_grants;
+         CREATE INDEX oauth_grants_user ON oauth_grants (user_id, created_at);
+         CREATE INDEX oauth_grants_client ON oauth_grants (client_id);
+         CREATE TABLE oauth_auth_codes_v10 (
+             code_hash TEXT PRIMARY KEY,
+             user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+             client_id TEXT NOT NULL REFERENCES oauth_clients(client_id) ON DELETE CASCADE,
+             redirect_uri TEXT NOT NULL,
+             permissions_json TEXT NOT NULL,
+             resource TEXT,
+             code_challenge TEXT NOT NULL,
+             created_at TEXT NOT NULL,
+             expires_at TEXT NOT NULL
+         );
+         INSERT INTO oauth_auth_codes_v10 (code_hash, user_id, client_id, redirect_uri, permissions_json,
+             resource, code_challenge, created_at, expires_at)
+         SELECT code_hash, user_id, client_id, redirect_uri, permissions_json,
+             resource, code_challenge, created_at, expires_at
+         FROM oauth_auth_codes;
+         DROP TABLE oauth_auth_codes;
+         ALTER TABLE oauth_auth_codes_v10 RENAME TO oauth_auth_codes;
+         CREATE INDEX oauth_auth_codes_expiry ON oauth_auth_codes (expires_at);",
+    )?;
+
+    rewrite_token_permissions(transaction, "agent_tokens", "id")?;
+    rewrite_token_permissions(transaction, "oauth_grants", "id")?;
+    rewrite_token_permissions(transaction, "oauth_auth_codes", "code_hash")?;
     Ok(())
 }
 

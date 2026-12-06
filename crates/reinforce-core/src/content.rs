@@ -4,11 +4,19 @@ use serde_json::Value;
 use crate::hash::ContentHash;
 use crate::primitives::{
     AnchorKind, AnswerSourceKind, CardStatus, DiagramSyntax, EdgeType, EndpointKind, ExportPolicy,
-    GradingMode, KnowledgeCardId, ProposalStatus, ProposalTargetKind, QuestionCardId, QuestionType,
-    ResourceId, ResourceKind, Sensitivity, SourceKind, Verification,
+    GradingMode, KnowledgeCardId, ProposalKind, ProposalStatus, ProposalTargetKind,
+    QuestionCardId, QuestionType, ResourceId, ResourceKind, Sensitivity, SourceKind, UserId,
+    Verification, Visibility,
 };
 use crate::timestamp::Timestamp;
-use crate::{AnchorId, EdgeId, ExamSetId, NoteId, ProposalId, QuestionGroupId};
+use crate::{AnchorId, CommentId, EdgeId, ExamSetId, NoteId, ProposalId, QuestionGroupId};
+
+/// Serde default for `owner_user_id`: legacy proposal payloads predate
+/// ownership, and the engine stamps the submitting account before any
+/// row reaches the store (where the column is NOT NULL).
+fn default_owner_user_id() -> UserId {
+    UserId::nil()
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Resource {
@@ -28,6 +36,10 @@ pub struct Resource {
     pub sensitivity: Sensitivity,
     pub export_policy: ExportPolicy,
     pub created_at: Timestamp,
+    #[serde(default = "default_owner_user_id")]
+    pub owner_user_id: UserId,
+    #[serde(default)]
+    pub visibility: Visibility,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -130,6 +142,10 @@ pub struct KnowledgeCard {
     pub metadata: Value,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+    #[serde(default = "default_owner_user_id")]
+    pub owner_user_id: UserId,
+    #[serde(default)]
+    pub visibility: Visibility,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -155,6 +171,10 @@ pub struct Note {
     pub status: CardStatus,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+    #[serde(default = "default_owner_user_id")]
+    pub owner_user_id: UserId,
+    #[serde(default)]
+    pub visibility: Visibility,
 }
 
 /// Collects every `KnowledgeCardId` referenced by an outline tree in pre-order.
@@ -189,6 +209,10 @@ pub struct ExamSet {
     pub expected_questions: Option<u32>,
     pub metadata: Value,
     pub is_complete: bool,
+    #[serde(default = "default_owner_user_id")]
+    pub owner_user_id: UserId,
+    #[serde(default)]
+    pub visibility: Visibility,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -197,6 +221,10 @@ pub struct QuestionGroup {
     pub exam_set_id: Option<ExamSetId>,
     pub title: Option<String>,
     pub shared_stem_blocks: Vec<ContentBlock>,
+    #[serde(default = "default_owner_user_id")]
+    pub owner_user_id: UserId,
+    #[serde(default)]
+    pub visibility: Visibility,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -233,6 +261,10 @@ pub struct QuestionCard {
     pub metadata: Value,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+    #[serde(default = "default_owner_user_id")]
+    pub owner_user_id: UserId,
+    #[serde(default)]
+    pub visibility: Visibility,
 }
 
 /// Joins searchable values with single spaces so JSON punctuation is never indexed.
@@ -342,6 +374,10 @@ pub struct Proposal {
     #[serde(default)]
     pub submitted_by_token_id: Option<String>,
     pub status: ProposalStatus,
+    #[serde(default)]
+    pub kind: ProposalKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_payload: Option<Value>,
     pub review_note: Option<String>,
     #[serde(default)]
     pub reviewed_by_user_id: Option<crate::primitives::UserId>,
@@ -354,6 +390,61 @@ pub struct Proposal {
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     pub sync_cursor: i64,
+}
+
+/// W3C TextQuoteSelector anchor for a block- or text-anchored comment.
+/// A whole-document comment carries no anchor (`None` on the comment).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TextQuoteSelector {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub block_index_hint: Option<i64>,
+    pub exact: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefix: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suffix: Option<String>,
+}
+
+/// One sidebar comment (or a reply when `parent_id` is set) anchored to a
+/// content entity. `entity_kind` uses the [`ProposalTargetKind`] wire names
+/// (for example `"knowledge_card"`); comments attach to public content.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Comment {
+    pub id: CommentId,
+    pub entity_kind: String,
+    pub entity_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<CommentId>,
+    pub author_user_id: UserId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author_token_id: Option<String>,
+    pub body: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<TextQuoteSelector>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved_at: Option<Timestamp>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved_by_user_id: Option<UserId>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deleted_at: Option<Timestamp>,
+}
+
+impl Comment {
+    pub fn is_resolved(&self) -> bool {
+        self.resolved_at.is_some()
+    }
+
+    pub fn is_deleted(&self) -> bool {
+        self.deleted_at.is_some()
+    }
+
+    pub fn is_reply(&self) -> bool {
+        self.parent_id.is_some()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]

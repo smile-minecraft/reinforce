@@ -123,7 +123,7 @@ pub fn withdraw_pending_proposal(
     }
 
     let now = Timestamp::now();
-    proposal.status = ProposalStatus::Rejected;
+    proposal.status = ProposalStatus::Withdrawn;
     proposal.review_note = Some(WITHDRAWN_NOTE.to_owned());
     proposal.reviewed_by_user_id = Some(options.user_id.clone());
     proposal.reviewed_by_token_id = options.token.map(|identity| identity.token_id.clone());

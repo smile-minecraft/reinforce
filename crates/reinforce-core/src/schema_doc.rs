@@ -16,7 +16,8 @@ use crate::hash::ContentHash;
 use crate::primitives::{
     AnchorId, AnchorKind, AnswerSourceKind, CardStatus, DiagramSyntax, EdgeId, EdgeType, ExamSetId,
     ExportPolicy, GradingMode, KnowledgeCardId, NoteId, QuestionCardId, QuestionGroupId,
-    QuestionType, ResourceId, ResourceKind, Sensitivity, SourceKind, Verification,
+    QuestionType, ResourceId, ResourceKind, Sensitivity, SourceKind, UserId, Verification,
+    Visibility,
 };
 use crate::proposal::BATCH_FORMAT;
 use crate::timestamp::Timestamp;
@@ -28,6 +29,12 @@ pub struct EntityExample {
     pub op: &'static str,
     pub temp_ref: &'static str,
     pub data: Value,
+}
+
+fn sample_owner() -> UserId {
+    "01900000-0000-7000-8000-000000000001"
+        .parse()
+        .expect("the documented sample owner is a valid UserId")
 }
 
 fn ts() -> Timestamp {
@@ -84,6 +91,8 @@ const RESOURCE_FIELDS: &[(&str, FieldSpec)] = &[
     ("sensitivity", enum_field(Sensitivity::ALL)),
     ("export_policy", enum_field(ExportPolicy::ALL)),
     ("created_at", field("string")),
+    ("owner_user_id", field("string")),
+    ("visibility", enum_field(Visibility::ALL)),
 ];
 
 const ANCHOR_FIELDS: &[(&str, FieldSpec)] = &[
@@ -107,6 +116,8 @@ const EXAM_SET_FIELDS: &[(&str, FieldSpec)] = &[
     ("expected_questions", nullable("integer")),
     ("metadata", field("object")),
     ("is_complete", field("boolean")),
+    ("owner_user_id", field("string")),
+    ("visibility", enum_field(Visibility::ALL)),
 ];
 
 const QUESTION_GROUP_FIELDS: &[(&str, FieldSpec)] = &[
@@ -114,6 +125,8 @@ const QUESTION_GROUP_FIELDS: &[(&str, FieldSpec)] = &[
     ("exam_set_id", nullable("string")),
     ("title", nullable("string")),
     ("shared_stem_blocks", field("array")),
+    ("owner_user_id", field("string")),
+    ("visibility", enum_field(Visibility::ALL)),
 ];
 
 const KNOWLEDGE_CARD_FIELDS: &[(&str, FieldSpec)] = &[
@@ -129,6 +142,8 @@ const KNOWLEDGE_CARD_FIELDS: &[(&str, FieldSpec)] = &[
     ("metadata", field("object")),
     ("created_at", field("string")),
     ("updated_at", field("string")),
+    ("owner_user_id", field("string")),
+    ("visibility", enum_field(Visibility::ALL)),
 ];
 
 const NOTE_FIELDS: &[(&str, FieldSpec)] = &[
@@ -140,6 +155,8 @@ const NOTE_FIELDS: &[(&str, FieldSpec)] = &[
     ("status", enum_field(CardStatus::ALL)),
     ("created_at", field("string")),
     ("updated_at", field("string")),
+    ("owner_user_id", field("string")),
+    ("visibility", enum_field(Visibility::ALL)),
 ];
 
 const QUESTION_CARD_FIELDS: &[(&str, FieldSpec)] = &[
@@ -166,6 +183,8 @@ const QUESTION_CARD_FIELDS: &[(&str, FieldSpec)] = &[
     ("metadata", field("object")),
     ("created_at", field("string")),
     ("updated_at", field("string")),
+    ("owner_user_id", field("string")),
+    ("visibility", enum_field(Visibility::ALL)),
 ];
 
 const EDGE_FIELDS: &[(&str, FieldSpec)] = &[
@@ -274,6 +293,8 @@ pub fn entity_examples() -> Vec<EntityExample> {
         sensitivity: Sensitivity::Normal,
         export_policy: ExportPolicy::Allow,
         created_at: timestamp,
+            owner_user_id: sample_owner(),
+            visibility: Visibility::Public,
     };
     let anchor = Anchor {
         id: AnchorId::generate(),
@@ -295,6 +316,8 @@ pub fn entity_examples() -> Vec<EntityExample> {
         expected_questions: None,
         metadata: json!({}),
         is_complete: false,
+            owner_user_id: sample_owner(),
+            visibility: Visibility::Public,
     };
     let question_group = QuestionGroup {
         id: QuestionGroupId::generate(),
@@ -303,6 +326,8 @@ pub fn entity_examples() -> Vec<EntityExample> {
         shared_stem_blocks: vec![ContentBlock::Markdown {
             text: "A block slides down a frictionless ramp.".to_owned(),
         }],
+            owner_user_id: sample_owner(),
+            visibility: Visibility::Public,
     };
     let knowledge_card = KnowledgeCard {
         id: KnowledgeCardId::generate(),
@@ -319,6 +344,8 @@ pub fn entity_examples() -> Vec<EntityExample> {
         metadata: json!({}),
         created_at: timestamp,
         updated_at: timestamp,
+            owner_user_id: sample_owner(),
+            visibility: Visibility::Public,
     };
     let note = Note {
         id: NoteId::generate(),
@@ -335,6 +362,8 @@ pub fn entity_examples() -> Vec<EntityExample> {
         status: CardStatus::Draft,
         created_at: timestamp,
         updated_at: timestamp,
+            owner_user_id: sample_owner(),
+            visibility: Visibility::Public,
     };
     let question_card = QuestionCard {
         id: QuestionCardId::generate(),
@@ -362,6 +391,8 @@ pub fn entity_examples() -> Vec<EntityExample> {
         metadata: json!({}),
         created_at: timestamp,
         updated_at: timestamp,
+            owner_user_id: sample_owner(),
+            visibility: Visibility::Public,
     };
     let edge = Edge {
         id: EdgeId::generate(),
@@ -490,6 +521,8 @@ pub fn question_type_examples() -> Vec<EntityExample> {
                 metadata: json!({}),
                 created_at: ts(),
                 updated_at: ts(),
+                owner_user_id: sample_owner(),
+                visibility: Visibility::Public,
             };
             let alias = question_alias(question_type);
             let id = card.id.as_str();

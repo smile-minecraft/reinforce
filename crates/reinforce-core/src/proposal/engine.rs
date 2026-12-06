@@ -83,7 +83,40 @@ pub(crate) fn next_sync_cursor(connection: &Connection) -> Result<i64> {
     Ok(cursor)
 }
 
-pub(crate) fn apply_snapshot(connection: &Connection, snapshot: &Snapshot) -> Result<usize> {
+pub(crate) fn apply_snapshot(
+    connection: &Connection,
+    snapshot: &mut Snapshot,
+    owner_fallback: Option<&crate::UserId>,
+) -> Result<usize> {
+    // Rows whose payload left ownership unset (legacy payloads, owner/agent
+    // submissions) take the submitting account when known, else the store's
+    // first administrator. Explicit owners keep theirs; edits to existing
+    // rows keep the stored owner because the upserts never rewrite
+    // `owner_user_id` on conflict.
+    let mut fallback: Option<crate::UserId> = owner_fallback.cloned();
+    macro_rules! stamp_unowned {
+        ($entries:expr) => {
+            for entry in &mut $entries {
+                if entry.value.owner_user_id.is_nil() {
+                    if fallback.is_none() {
+                        fallback = Some(crate::db::auth::resolve_content_owner(
+                            connection,
+                            owner_fallback,
+                        )?);
+                    }
+                    entry.value.owner_user_id =
+                        fallback.clone().expect("owner resolved above");
+                }
+            }
+        };
+    }
+    stamp_unowned!(snapshot.resources);
+    stamp_unowned!(snapshot.exam_sets);
+    stamp_unowned!(snapshot.question_groups);
+    stamp_unowned!(snapshot.notes);
+    stamp_unowned!(snapshot.knowledge_cards);
+    stamp_unowned!(snapshot.question_cards);
+
     let mut applied = 0;
     for entry in &snapshot.resources {
         store::upsert_resource(connection, &entry.value)?;
@@ -169,6 +202,8 @@ pub fn submit_batch_for_user(
         submitted_by_user_id,
         submitted_by_token_id: None,
         status: ProposalStatus::Pending,
+        kind: crate::ProposalKind::PublishRequest,
+        base_payload: None,
         review_note: None,
         reviewed_by_user_id: None,
         reviewed_by_token_id: None,
@@ -204,7 +239,7 @@ pub fn approve_batch(
             "only a pending proposal can be approved".to_owned(),
         ));
     }
-    if options.promote_verified && !options.reviewer.is_owner() {
+    if options.promote_verified && !options.reviewer.has_owner_privileges() {
         return Err(Error::InvalidValue(
             "reviewer",
             "only the owner can promote a proposal to verified".to_owned(),
@@ -229,7 +264,11 @@ pub fn approve_batch(
     approved.updated_at = now;
     approved.reviewed_by_name = Some(options.reviewer.as_str().to_owned());
     approved.reviewed_at = Some(now);
-    let applied = apply_snapshot(&transaction, &snapshot)?;
+    let applied = apply_snapshot(
+        &transaction,
+        &mut snapshot,
+        approved.submitted_by_user_id.as_ref(),
+    )?;
     store::update_proposal(&transaction, &approved)?;
     transaction.commit()?;
     Ok(ApprovalOutcome::Applied {
