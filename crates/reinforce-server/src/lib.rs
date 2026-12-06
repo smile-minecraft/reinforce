@@ -66,6 +66,7 @@ async fn serve(command: config::ServeCommand) -> ApiResult<()> {
     let mut state = AppState::open(&config).await?;
     state.public_url = public_url;
     state.oauth_dcr = command.oauth.oauth_dcr;
+    state.trust_proxy = command.oauth.trust_proxy;
     if config.demo {
         demo::seed(&state).await?;
     }
@@ -79,10 +80,13 @@ async fn serve(command: config::ServeCommand) -> ApiResult<()> {
         config.port,
         config.auth.as_str()
     );
-    axum::serve(listener, app(state))
-        .with_graceful_shutdown(shutdown_signal())
-        .await
-        .map_err(|error| error::ApiError::internal(format!("server failed: {error}")))
+    axum::serve(
+        listener,
+        app(state).into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await
+    .map_err(|error| error::ApiError::internal(format!("server failed: {error}")))
 }
 
 async fn shutdown_signal() {
