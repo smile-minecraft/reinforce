@@ -168,6 +168,7 @@ impl Store {
             name,
             subjects,
             sort_order,
+            None,
             now,
         )?)
     }
@@ -181,6 +182,8 @@ impl Store {
         sort_order: i32,
         now: Timestamp,
     ) -> Result<SubjectGroup> {
+        let owner_user_id = subject_groups_store::get_subject_group(self.connection(), id)?
+            .and_then(|group| group.owner_user_id);
         Ok(subject_groups_store::update_subject_group(
             self.connection(),
             id,
@@ -188,6 +191,7 @@ impl Store {
             name,
             subjects,
             sort_order,
+            owner_user_id.as_ref(),
             now,
         )?)
     }

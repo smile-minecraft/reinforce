@@ -119,14 +119,14 @@ fn list_question_cards(
     Ok(questions)
 }
 
-/// Owners receive every exam set; non-owners receive sets in readable subjects
-/// that either carry a visible question or are referenced by visible groups.
+/// Contributors and admins receive every exam set; other snapshots receive
+/// sets that carry a visible question or are referenced by visible groups.
 fn select_exam_sets(
     connection: &Connection,
     policy: &AccessPolicy,
     referenced: &BTreeSet<ExamSetId>,
 ) -> ApiResult<Vec<ExamSet>> {
-    let mut ids = if policy.is_owner() {
+    let mut ids = if policy.base_role >= reinforce_core::auth::Role::Contributor {
         query_ids::<ExamSetId>(connection, "SELECT id FROM exam_sets ORDER BY id")?
     } else {
         query_ids::<ExamSetId>(
@@ -386,9 +386,7 @@ pub fn snapshot(connection: &Connection, viewer_is_owner: bool) -> ApiResult<Con
     } else {
         AccessPolicy {
             user_id: UserId::generate(),
-            base_role: Role::Member,
-            subject_roles: std::collections::HashMap::new(),
-            group_roles: std::collections::HashMap::new(),
+            base_role: Role::User,
             token_restriction: None,
         }
     };

@@ -39,7 +39,7 @@ async fn put_settings(
     principal: Principal,
     JsonBody(request): JsonBody<SettingsUpdate>,
 ) -> ApiResult<Json<serde_json::Value>> {
-    if !principal.policy.is_owner() {
+    if !principal.policy.is_admin_session() {
         return Err(ApiError::forbidden("only the owner can change settings"));
     }
     state

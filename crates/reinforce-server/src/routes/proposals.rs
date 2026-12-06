@@ -273,7 +273,7 @@ async fn submit(
         Some(token) => Actor::Agent {
             name: token.1.name.clone(),
         },
-        None if principal.policy.is_owner() => Actor::Owner,
+        None if principal.policy.is_admin_session() => Actor::Owner,
         None => Actor::Agent {
             name: format!("user:{}", principal.user_id),
         },

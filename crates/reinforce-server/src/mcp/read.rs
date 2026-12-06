@@ -224,26 +224,9 @@ fn option_subject(value: Option<String>) -> Option<String> {
 }
 
 /// Readable subjects for a caller, or `None` when every subject is readable.
-fn scoped_subjects(policy: &reinforce_core::access::AccessPolicy) -> Option<Vec<String>> {
-    if policy.has_unrestricted_subject_read() {
-        return None;
-    }
-    let mut subjects: Vec<String> = policy
-        .subject_roles
-        .iter()
-        .filter(|(_, role)| **role >= reinforce_core::auth::Role::Member)
-        .map(|(subject, _)| subject.clone())
-        .collect();
-    if let Some(allowed) = policy
-        .token_restriction
-        .as_ref()
-        .and_then(|restriction| restriction.allowed_subjects.as_ref())
-    {
-        subjects.retain(|subject| allowed.contains(subject));
-    }
-    subjects.sort();
-    subjects.dedup();
-    Some(subjects)
+/// Roles are site-wide in the v2 model, so no caller is subject-scoped.
+fn scoped_subjects(_policy: &reinforce_core::access::AccessPolicy) -> Option<Vec<String>> {
+    None
 }
 
 /// Lowercase word and CJK bigram terms used for similarity scoring.
@@ -1128,9 +1111,6 @@ impl McpServer {
                 let all = reinforce_core::subject_groups_store::list_subject_groups(
                     database.connection(),
                 )?;
-                if policy.has_unrestricted_subject_read() {
-                    return Ok(all);
-                }
                 let filtered = all
                     .iter()
                     .filter(|group| policy.can_view_subject_group(group, &all))
@@ -1141,7 +1121,7 @@ impl McpServer {
                             .retain(|subject| policy.can_read_subject(subject));
                         group
                     })
-                    .collect();
+                    .collect::<Vec<_>>();
                 Ok(filtered)
             })
             .await
@@ -1216,9 +1196,7 @@ impl McpServer {
             })?,
             None => policy.user_id.clone(),
         };
-        if target_user != policy.user_id
-            && !(policy.is_owner_account() && policy.has_unrestricted_subject_read())
-        {
+        if target_user != policy.user_id && policy.base_role != reinforce_core::auth::Role::Admin {
             return Err(mcp_error(ApiError::forbidden(
                 "cannot inspect another user's study weakness report",
             )));
@@ -1228,7 +1206,7 @@ impl McpServer {
             .state
             .with_db(move |database| {
                 let connection = database.connection();
-                if policy.has_unrestricted_subject_read() {
+                if policy.base_role >= reinforce_core::auth::Role::Contributor {
                     return Ok(build_report(connection, &target_user, limit)?);
                 }
                 let mut report = build_report(connection, &target_user, 10_000)?;

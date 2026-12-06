@@ -197,10 +197,6 @@ fn requested_status(query: &ListQuery, policy: &AccessPolicy) -> ApiResult<Optio
         CardStatus::Published => true,
         CardStatus::Draft | CardStatus::Staging => {
             policy.base_role >= Role::Contributor
-                || policy
-                    .subject_roles
-                    .values()
-                    .any(|role| *role >= Role::Contributor)
         }
         CardStatus::Archived => policy.can_review_any_proposal(),
     };
@@ -561,7 +557,7 @@ async fn revise_entity(
         .with_db(move |database| {
             // A browser session submits under its user name, exactly like the
             // proposal route; the owner keeps the owner actor.
-            let actor = if policy.is_owner() {
+            let actor = if policy.is_admin_session() {
                 Actor::Owner
             } else {
                 Actor::Agent {
@@ -642,7 +638,7 @@ async fn list_note_edges(
             ensure_visible(&note.subject, note.status, &policy)?;
             let card_ids = note.outline_card_ids();
             let edges = content_store::list_edges_between_cards(connection, &card_ids)?;
-            if policy.is_owner() {
+            if policy.is_admin_session() {
                 return Ok(edges);
             }
             let mut visible = Vec::with_capacity(edges.len());
@@ -862,9 +858,6 @@ async fn list_subject_groups(
     let groups = state
         .with_db(move |database| {
             let all = subject_groups_store::list_subject_groups(database.connection())?;
-            if policy.has_unrestricted_subject_read() {
-                return Ok(all);
-            }
             let filtered = all
                 .iter()
                 .filter(|group| policy.can_view_subject_group(group, &all))
@@ -908,6 +901,7 @@ async fn create_subject_group(
                 &request.name,
                 &request.subjects,
                 request.sort_order,
+                None,
                 now,
             )?)
         })
@@ -961,6 +955,7 @@ async fn update_subject_group(
                 &name,
                 &subjects,
                 sort_order,
+                existing.owner_user_id.as_ref(),
                 now,
             )?)
         })
@@ -1174,7 +1169,7 @@ async fn graph_neighbors(
             if !endpoint_is_visible(connection, &endpoint, &policy)? {
                 return Err(ApiError::not_found("content"));
             }
-            if policy.is_owner() {
+            if policy.is_admin_session() {
                 search::graph_neighbors(connection, &endpoint, depth)
             } else {
                 let visible = |candidate: &EdgeEndpoint| {

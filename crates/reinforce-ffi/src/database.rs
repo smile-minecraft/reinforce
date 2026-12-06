@@ -356,6 +356,7 @@ impl LocalDatabase {
                 &name,
                 &subjects,
                 sort_order,
+                None,
                 Timestamp::now(),
             )?
             .into())
@@ -379,6 +380,8 @@ impl LocalDatabase {
                 .map(|value| parse_id::<SubjectGroupId>("subject group id", value))
                 .transpose()?;
             let database = locked("database", &self.inner)?;
+            let existing = subject_groups_store::get_subject_group(database.connection(), &id)?;
+            let owner_user_id = existing.and_then(|group| group.owner_user_id);
             Ok(subject_groups_store::update_subject_group(
                 database.connection(),
                 &id,
@@ -386,6 +389,7 @@ impl LocalDatabase {
                 &name,
                 &subjects,
                 sort_order,
+                owner_user_id.as_ref(),
                 Timestamp::now(),
             )?
             .into())

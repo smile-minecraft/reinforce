@@ -726,6 +726,8 @@ pub fn pins(
                 sensitivity: reinforce_core::primitives::Sensitivity::Normal,
                 export_policy: reinforce_core::primitives::ExportPolicy::Allow,
                 created_at: timestamp,
+                owner_user_id: reinforce_core::UserId::nil(),
+                visibility: reinforce_core::Visibility::Public,
             },
         });
     }
@@ -747,6 +749,8 @@ pub fn pins(
                 metadata: Value::Null,
                 created_at: timestamp,
                 updated_at: timestamp,
+                owner_user_id: reinforce_core::UserId::nil(),
+                visibility: reinforce_core::Visibility::Public,
             },
         });
     }
@@ -766,6 +770,8 @@ pub fn pins(
             metadata: Value::Null,
             created_at: timestamp,
             updated_at: timestamp,
+            owner_user_id: reinforce_core::UserId::nil(),
+            visibility: reinforce_core::Visibility::Public,
         },
     });
     let view = EmptyView;
