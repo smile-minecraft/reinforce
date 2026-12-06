@@ -427,18 +427,28 @@ impl AccessPolicy {
     }
 
     /// Resource uploads are a separate capability from proposal
-    /// submission: any session may upload; tokens need the `upload`
-    /// permission.
+    /// submission. Both legacy gates require contributor standing (the
+    /// pre-v2 submit/upload threshold): writing into the shared store
+    /// through the proposal engine is a contributor act, while the
+    /// owner-only private write path is gated per entity instead.
+    /// Tokens additionally need the matching checked permission.
     pub fn can_upload(&self) -> bool {
+        if self.base_role < Role::Contributor {
+            return false;
+        }
         match &self.token_restriction {
             None => true,
             Some(restriction) => restriction.permissions.contains(&AgentPermission::Upload),
         }
     }
 
-    /// Whether the caller may submit proposals (publish requests) at all.
-    /// Sessions of every role may; tokens need the `write` permission.
+    /// Whether the caller may submit proposals through the legacy batch
+    /// engine at all: contributor standing, plus the `write` permission
+    /// when acting through a token.
     pub fn can_submit_any_proposal(&self) -> bool {
+        if self.base_role < Role::Contributor {
+            return false;
+        }
         match &self.token_restriction {
             None => true,
             Some(restriction) => restriction.permissions.contains(&AgentPermission::Write),
@@ -552,6 +562,26 @@ impl AccessPolicy {
         self.can_reference_existing_media(connection, &scope)
     }
 
+    /// Whether the caller may write a revision record directly (the
+    /// `publish_now` path): the any-public edit capability plus the same
+    /// scope and media safety checks as review, but no self-review ban —
+    /// a direct write is recorded by its writer by design, and the ban
+    /// governs approval of other people's publish requests.
+    pub fn can_direct_write_proposal_with_db(
+        &self,
+        connection: &Connection,
+        proposal: &Proposal,
+    ) -> Result<bool> {
+        if !self.has(Capability::EditPublicAny) {
+            return Ok(false);
+        }
+        let scope = resolve_proposal_scope(connection, proposal)?;
+        if scope.mutates_existing_resource {
+            return Ok(false);
+        }
+        self.can_reference_existing_media(connection, &scope)
+    }
+
     /// Whether the caller may submit a batch of operations as a proposal,
     /// checking that no existing `Resource` row is mutated and that every
     /// referenced existing resource or anchor is already previewable by
@@ -624,10 +654,11 @@ impl AccessPolicy {
         })
     }
 
-    /// Whether a token may auto-publish a batch. Publishing requires the
-    /// token capability, submittability, the review capability, and no
-    /// unscoped or unresolved operations. Callers must pass operations
-    /// that `batch::prepare` has already normalised.
+    /// Whether a token may auto-publish a batch. Publishing is a direct
+    /// write into the shared store, so it requires the token capability,
+    /// submittability, the any-public edit capability, and no unscoped
+    /// or unresolved operations. Callers must pass operations that
+    /// `batch::prepare` has already normalised.
     pub fn can_publish_stored_operations_with_db(
         &self,
         connection: &Connection,
@@ -646,7 +677,7 @@ impl AccessPolicy {
         {
             return Ok(false);
         }
-        Ok(self.has(Capability::Review))
+        Ok(self.has(Capability::EditPublicAny))
     }
 
     /// Same check as [`Self::can_publish_stored_operations_with_db`] for an
@@ -669,7 +700,7 @@ impl AccessPolicy {
         {
             return Ok(false);
         }
-        if !self.has(Capability::Review) {
+        if !self.has(Capability::EditPublicAny) {
             return Ok(false);
         }
         self.can_reference_existing_media(connection, &scope)

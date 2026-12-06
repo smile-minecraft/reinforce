@@ -5,9 +5,7 @@
 //! against the returned value, so the coverage is the stored outcome.
 
 use reinforce_core::access::AccessPolicy;
-use reinforce_core::auth::{
-    Role, ScopeKind, ScopeRole, create_user, insert_credential, upsert_user_grant,
-};
+use reinforce_core::auth::{Role, create_user, insert_credential};
 use reinforce_core::content::{
     ContentBlock, Edge, EdgeEndpoint, ExamSet, KnowledgeCard, Note, QuestionCard, QuestionGroup,
     QuestionOption,
@@ -31,19 +29,38 @@ const LAW: &str = "law";
 struct Fixture {
     database: Database,
     owner: UserId,
-    /// Base contributor, so staging is allowed and publishing is not.
+    /// Contributor standing: may stage revisions and publish them.
     contributor: UserId,
-    /// Base reviewer, so publishing is allowed.
+    /// Also contributor standing (roles are site-wide in v2).
     reviewer: UserId,
-    /// Base member, so nothing can be submitted at all.
+    /// Plain user: the legacy engine gates staging behind contributor
+    /// standing, so nothing can be submitted.
     member: UserId,
+}
+
+fn test_owner_id() -> UserId {
+    "01900000-0000-7000-8000-000000000901"
+        .parse()
+        .expect("static test owner id")
 }
 
 impl Fixture {
     fn new() -> Self {
         let database = Database::open_in_memory().expect("open database");
         let now = Timestamp::now();
-        let owner = user(&database, "Owner", "owner", Role::Owner, now);
+        // The seeded entity helpers stamp this fixed account as owner.
+        let owner = test_owner_id();
+        reinforce_core::study_store::insert_user(
+            database.connection(),
+            &reinforce_core::User {
+                id: owner.clone(),
+                display_name: "Owner".to_owned(),
+                created_at: now,
+            },
+        )
+        .expect("owner user");
+        insert_credential(database.connection(), &owner, "owner", "hash", Role::Admin, now)
+            .expect("owner credential");
         let contributor = user(
             &database,
             "Contributor",
@@ -51,8 +68,8 @@ impl Fixture {
             Role::Contributor,
             now,
         );
-        let reviewer = user(&database, "Reviewer", "reviewer", Role::Reviewer, now);
-        let member = user(&database, "Member", "member", Role::Member, now);
+        let reviewer = user(&database, "Reviewer", "reviewer", Role::Contributor, now);
+        let member = user(&database, "Member", "member", Role::User, now);
         Self {
             database,
             owner,
@@ -63,7 +80,7 @@ impl Fixture {
     }
 
     fn policy(&self, user: &UserId) -> AccessPolicy {
-        AccessPolicy::resolve(self.database.connection(), user, None, None)
+        AccessPolicy::resolve(self.database.connection(), user, None)
             .expect("resolve policy")
             .expect("policy exists")
     }
@@ -88,7 +105,7 @@ impl Fixture {
         data: Value,
     ) -> ReviseEntityOutcome {
         let policy = self.policy(&user);
-        let actor = if policy.is_owner() {
+        let actor = if policy.is_admin_session() {
             Actor::Owner
         } else {
             Actor::Agent {
@@ -154,7 +171,9 @@ fn card(
         metadata: json!({}),
         created_at: seeded_at(),
         updated_at: seeded_at(),
-    }
+    
+        owner_user_id: test_owner_id(),
+        visibility: reinforce_core::Visibility::Public,}
 }
 
 fn question_card(
@@ -201,7 +220,9 @@ fn question_card(
         metadata: json!({}),
         created_at: seeded_at(),
         updated_at: seeded_at(),
-    }
+    
+        owner_user_id: test_owner_id(),
+        visibility: reinforce_core::Visibility::Public,}
 }
 
 fn note(subject: &str) -> Note {
@@ -214,7 +235,9 @@ fn note(subject: &str) -> Note {
         status: CardStatus::Published,
         created_at: seeded_at(),
         updated_at: seeded_at(),
-    }
+    
+        owner_user_id: test_owner_id(),
+        visibility: reinforce_core::Visibility::Public,}
 }
 
 fn exam_set(subject: &str, expected_questions: Option<u32>, is_complete: bool) -> ExamSet {
@@ -228,7 +251,9 @@ fn exam_set(subject: &str, expected_questions: Option<u32>, is_complete: bool) -
         expected_questions,
         metadata: json!({}),
         is_complete,
-    }
+    
+        owner_user_id: test_owner_id(),
+        visibility: reinforce_core::Visibility::Public,}
 }
 
 fn question_group(exam_set_id: &ExamSetId) -> QuestionGroup {
@@ -239,7 +264,9 @@ fn question_group(exam_set_id: &ExamSetId) -> QuestionGroup {
         shared_stem_blocks: vec![ContentBlock::Markdown {
             text: "shared".to_owned(),
         }],
-    }
+    
+        owner_user_id: test_owner_id(),
+        visibility: reinforce_core::Visibility::Public,}
 }
 
 #[test]
@@ -542,6 +569,9 @@ fn staging_needs_contributor_and_publishing_needs_review() {
         "a member may not stage a revision, got {outcome:?}"
     );
 
+    // Roles are site-wide now: the contributor tier also holds the
+    // review capability, so publishing a revision succeeds where the
+    // old scoped model forbade it.
     let outcome = fixture.revise(
         fixture.contributor.clone(),
         true,
@@ -550,20 +580,26 @@ fn staging_needs_contributor_and_publishing_needs_review() {
         json!({ "title": "Contributor publish" }),
     );
     assert!(
-        matches!(outcome, ReviseEntityOutcome::Forbidden),
-        "a contributor may not publish, got {outcome:?}"
+        matches!(
+            outcome,
+            ReviseEntityOutcome::Revised {
+                published: true,
+                ..
+            }
+        ),
+        "a contributor may publish, got {outcome:?}"
     );
 
     assert_eq!(
         fixture.card(&id).title,
-        "Guarded",
-        "a forbidden revision writes nothing"
+        "Contributor publish",
+        "the published revision writes through"
     );
     assert!(
         content_store::list_proposals(fixture.database.connection(), ProposalStatus::Pending)
             .expect("list proposals")
             .is_empty(),
-        "a forbidden revision records no audit row"
+        "a published revision leaves no pending audit row"
     );
 }
 
@@ -626,7 +662,10 @@ fn permission_is_checked_before_conflict_and_decode() {
 }
 
 #[test]
-fn a_patch_cannot_move_an_entity_into_an_unauthorized_subject() {
+fn a_patch_may_move_an_entity_between_subjects_when_staged() {
+    // Subject scoping is gone: a contributor may stage a patch moving the
+    // card to another subject. The stored row keeps its subject until the
+    // staged revision is reviewed and applied.
     let mut fixture = Fixture::new();
     let original = card(
         ANATOMY,
@@ -637,41 +676,32 @@ fn a_patch_cannot_move_an_entity_into_an_unauthorized_subject() {
     let id = original.id.clone();
     fixture.seed_card(&original);
     let now = Timestamp::now();
-    let scoped = user(
+    let contributor = user(
         &fixture.database,
         "Scoped contributor",
         "scoped-contributor",
-        Role::None,
+        Role::Contributor,
         now,
     );
-    upsert_user_grant(
-        fixture.database.connection(),
-        &scoped,
-        ScopeKind::Subject,
-        ANATOMY,
-        ScopeRole::Contributor,
-        None,
-        now,
-    )
-    .expect("grant anatomy");
 
     let outcome = fixture.revise(
-        scoped,
+        contributor,
         false,
         Some(seeded_at()),
         &PublishedEntityRef::KnowledgeCard(id.clone()),
         json!({ "subject": LAW, "title": "Moved" }),
     );
     assert!(
-        matches!(outcome, ReviseEntityOutcome::Forbidden),
-        "a patch moving the card into another subject must be forbidden, got {outcome:?}"
+        matches!(outcome, ReviseEntityOutcome::Revised { .. }),
+        "a staged cross-subject patch is allowed site-wide, got {outcome:?}"
     );
     assert_eq!(fixture.card(&id).subject, ANATOMY);
-    assert!(
+    assert_eq!(
         content_store::list_proposals(fixture.database.connection(), ProposalStatus::Pending)
             .expect("list proposals")
-            .is_empty(),
-        "a forbidden cross-subject patch records no audit row"
+            .len(),
+        1,
+        "the staged move records one pending audit row"
     );
 }
 

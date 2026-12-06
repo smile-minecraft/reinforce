@@ -12,8 +12,42 @@ use reinforce_core::proposal::{
     submit_batch,
 };
 use reinforce_core::validation::{Actor, ValidationRule};
-use reinforce_core::{Database, ExamSet, KnowledgeCard, Note, QuestionCard, Timestamp};
+use reinforce_core::{Database, ExamSet, KnowledgeCard, Note, QuestionCard, Timestamp, Visibility};
 use serde_json::{Value, json};
+
+
+fn test_owner_id() -> reinforce_core::UserId {
+    "01900000-0000-7000-8000-000000000901"
+        .parse()
+        .expect("static test owner id")
+}
+
+/// Test databases carry one admin account so owner-stamped writes satisfy
+/// the v10 ownership foreign keys.
+fn test_database() -> Database {
+    let database = Database::open_in_memory().unwrap();
+    let now = Timestamp::now();
+    let owner = test_owner_id();
+    reinforce_core::study_store::insert_user(
+        database.connection(),
+        &reinforce_core::User {
+            id: owner.clone(),
+            display_name: "owner".to_owned(),
+            created_at: now,
+        },
+    )
+    .unwrap();
+    reinforce_core::auth::insert_credential(
+        database.connection(),
+        &owner,
+        "owner",
+        "hash",
+        reinforce_core::auth::Role::Admin,
+        now,
+    )
+    .unwrap();
+    database
+}
 
 fn knowledge_card() -> KnowledgeCard {
     let now = Timestamp::now();
@@ -30,6 +64,8 @@ fn knowledge_card() -> KnowledgeCard {
         metadata: json!({}),
         created_at: now,
         updated_at: now,
+        owner_user_id: test_owner_id(),
+        visibility: Visibility::Public,
     }
 }
 
@@ -64,6 +100,8 @@ fn question_card() -> QuestionCard {
         metadata: json!({}),
         created_at: now,
         updated_at: now,
+        owner_user_id: test_owner_id(),
+        visibility: Visibility::Public,
     }
 }
 
@@ -78,6 +116,8 @@ fn exam_set() -> ExamSet {
         expected_questions: None,
         metadata: json!({}),
         is_complete: false,
+        owner_user_id: test_owner_id(),
+        visibility: Visibility::Public,
     }
 }
 
@@ -91,7 +131,7 @@ fn operation(kind: OperationKind, value: Value) -> BatchOperation {
 
 #[test]
 fn dollar_prefixed_prose_is_stored_verbatim() {
-    let mut database = Database::open_in_memory().unwrap();
+    let mut database = test_database();
 
     let mut card = knowledge_card();
     card.title = "$100".to_owned();
@@ -197,7 +237,7 @@ fn dollar_prefixed_prose_is_stored_verbatim() {
 
 #[test]
 fn unknown_aliases_still_fail_in_reference_positions_only() {
-    let mut database = Database::open_in_memory().unwrap();
+    let mut database = test_database();
 
     let operations = vec![
         operation(
@@ -304,7 +344,7 @@ fn unknown_aliases_still_fail_in_reference_positions_only() {
 
 #[test]
 fn declared_aliases_are_replaced_in_any_field() {
-    let mut database = Database::open_in_memory().unwrap();
+    let mut database = test_database();
 
     let target = knowledge_card();
     let target_id = target.id.as_str().to_owned();
@@ -324,6 +364,8 @@ fn declared_aliases_are_replaced_in_any_field() {
         status: CardStatus::Draft,
         created_at: Timestamp::now(),
         updated_at: Timestamp::now(),
+        owner_user_id: test_owner_id(),
+        visibility: Visibility::Public,
     };
     let mut note_value = serde_json::to_value(&note).unwrap();
     note_value["outline"] = json!([{"type": "card_ref", "card_id": "$target"}]);

@@ -4,9 +4,7 @@
 use std::collections::BTreeSet;
 
 use reinforce_core::access::AccessPolicy;
-use reinforce_core::auth::{
-    AgentPermission, Role, ScopeKind, ScopeRole, create_user, insert_credential, upsert_user_grant,
-};
+use reinforce_core::auth::{AgentPermission, Role, create_user, insert_credential};
 use reinforce_core::content::ContentBlock;
 use reinforce_core::primitives::{
     CardStatus, ExportPolicy, KnowledgeCardId, ProposalStatus, ResourceId, ResourceKind,
@@ -58,7 +56,9 @@ fn card(subject: &str, title: &str, blocks: Vec<ContentBlock>) -> KnowledgeCard 
         metadata: json!({}),
         created_at: now,
         updated_at: now,
-    }
+    
+        owner_user_id: reinforce_core::UserId::nil(),
+        visibility: reinforce_core::Visibility::Public,}
 }
 
 fn image_resource(tag: &str) -> Resource {
@@ -77,7 +77,9 @@ fn image_resource(tag: &str) -> Resource {
         sensitivity: Sensitivity::Normal,
         export_policy: ExportPolicy::Allow,
         created_at: Timestamp::now(),
-    }
+    
+        owner_user_id: reinforce_core::UserId::nil(),
+        visibility: reinforce_core::Visibility::Public,}
 }
 
 fn write_blob(root: &std::path::Path, resource: &Resource) {
@@ -420,7 +422,6 @@ struct Fixture {
     database: Database,
     contributor: UserId,
     outsider: UserId,
-    group_id: reinforce_core::SubjectGroupId,
 }
 
 impl Fixture {
@@ -433,56 +434,27 @@ impl Fixture {
             &owner,
             "owner",
             "hash",
-            Role::Owner,
+            Role::Admin,
             now,
         )
         .expect("owner credential");
-        let group = subject_groups_store::create_subject_group(
-            database.connection(),
-            None,
-            "Science",
-            &["physics".to_owned()],
-            0,
-            now,
-        )
-        .expect("subject group");
         let contributor = create_user(database.connection(), "contributor", now).expect("user");
         insert_credential(
             database.connection(),
             &contributor,
             "contributor",
             "hash",
-            Role::None,
+            Role::Contributor,
             now,
         )
         .expect("contributor credential");
-        upsert_user_grant(
-            database.connection(),
-            &contributor,
-            ScopeKind::Subject,
-            "physics",
-            ScopeRole::Contributor,
-            None,
-            now,
-        )
-        .expect("contributor grant");
-        upsert_user_grant(
-            database.connection(),
-            &contributor,
-            ScopeKind::Subject,
-            "chemistry",
-            ScopeRole::Contributor,
-            None,
-            now,
-        )
-        .expect("second grant");
         let outsider = create_user(database.connection(), "outsider", now).expect("user");
         insert_credential(
             database.connection(),
             &outsider,
             "outsider",
             "hash",
-            Role::None,
+            Role::User,
             now,
         )
         .expect("outsider credential");
@@ -490,30 +462,23 @@ impl Fixture {
             database,
             contributor,
             outsider,
-            group_id: group.id,
         }
     }
 
-    fn policy(&self, user: &UserId, scoped: bool) -> AccessPolicy {
-        let permissions = permissions(&[AgentPermission::Propose, AgentPermission::Read]);
-        let policy = AccessPolicy::resolve(
-            self.database.connection(),
-            user,
-            Some(permissions),
-            scoped.then_some(&self.group_id),
-        )
-        .expect("resolve policy")
-        .expect("policy");
+    fn policy(&self, user: &UserId) -> AccessPolicy {
+        let permissions = permissions(&[AgentPermission::Write, AgentPermission::Read]);
+        let policy = AccessPolicy::resolve(self.database.connection(), user, Some(permissions))
+            .expect("resolve policy")
+            .expect("policy");
         policy.with_token_id("token-submit")
     }
 
     /// The same account with only the `read` capability.
     fn read_only_policy(&self, user: &UserId) -> AccessPolicy {
         let permissions = permissions(&[AgentPermission::Read]);
-        let policy =
-            AccessPolicy::resolve(self.database.connection(), user, Some(permissions), None)
-                .expect("resolve policy")
-                .expect("policy");
+        let policy = AccessPolicy::resolve(self.database.connection(), user, Some(permissions))
+            .expect("resolve policy")
+            .expect("policy");
         policy.with_token_id("token-read")
     }
 
@@ -524,7 +489,7 @@ impl Fixture {
         token_name: &str,
         token_id: &str,
     ) -> ProposalId {
-        let policy = self.policy(&self.contributor, false);
+        let policy = self.policy(&self.contributor);
         let identity = AgentTokenIdentity {
             token_id: token_id.to_owned(),
             name: token_name.to_owned(),
@@ -568,7 +533,7 @@ fn revise_requires_ownership_and_moves_the_review_timestamp() {
     assert_eq!(original.submitted_by, "agent:writer");
 
     // Another account cannot revise it, and the refusal carries no payload.
-    let stranger_policy = fixture.policy(&fixture.outsider, false);
+    let stranger_policy = fixture.policy(&fixture.outsider);
     let outsider = AgentTokenIdentity {
         token_id: "token-outsider".to_owned(),
         name: "outsider".to_owned(),
@@ -594,7 +559,7 @@ fn revise_requires_ownership_and_moves_the_review_timestamp() {
     assert!(matches!(outcome, ReviseOutcome::NotFound));
 
     // A stale timestamp is a conflict.
-    let policy = fixture.policy(&fixture.contributor, false);
+    let policy = fixture.policy(&fixture.contributor);
     let identity = AgentTokenIdentity {
         token_id: "token-second".to_owned(),
         name: "writer-two".to_owned(),
@@ -665,34 +630,37 @@ fn revise_requires_ownership_and_moves_the_review_timestamp() {
 }
 
 #[test]
-fn revise_rechecks_the_token_subject_cap() {
+fn revise_by_owner_token_is_not_capped_by_subject_groups() {
+    // The v2 model deleted token subject caps: the same token that used
+    // to be confined to the Science group may now revise the owner's
+    // chemistry draft, because the grant is bounded by role caps instead.
     let mut fixture = Fixture::new();
     let proposal_id = fixture.submit("physics", "Physics draft", "writer", "token-submit");
     let original = content_store::get_proposal(fixture.database.connection(), &proposal_id)
         .expect("read proposal")
         .expect("proposal");
-    let capped = fixture.policy(&fixture.contributor, true);
+    let policy = fixture.policy(&fixture.contributor);
     let identity = AgentTokenIdentity {
-        token_id: "token-capped".to_owned(),
-        name: "capped".to_owned(),
+        token_id: "token-writer".to_owned(),
+        name: "writer".to_owned(),
     };
     let outcome = revise_pending_proposal(
         fixture.database.connection_mut(),
         SubmitOptions {
             actor: &Actor::Agent {
-                name: "capped".to_owned(),
+                name: "writer".to_owned(),
             },
             submitted_by_user_id: Some(&fixture.contributor),
-            policy: Some(&capped),
+            policy: Some(&policy),
             token: Some(&identity),
             blobs_root: None,
         },
         &proposal_id,
         original.updated_at,
-        revised_card_operation("chemistry", "Outside the cap"),
+        revised_card_operation("chemistry", "Outside the old cap"),
     )
     .expect("revise");
-    assert!(matches!(outcome, ReviseOutcome::NotEligible));
+    assert!(matches!(outcome, ReviseOutcome::Revised { .. }));
 }
 
 #[test]
@@ -711,7 +679,7 @@ fn withdraw_marks_an_owned_pending_proposal_and_hides_strangers() {
         token_id: "token-outsider".to_owned(),
         name: "outsider".to_owned(),
     };
-    let outsider_policy = fixture.policy(&fixture.outsider, false);
+    let outsider_policy = fixture.policy(&fixture.outsider);
     let outcome = withdraw_pending_proposal(
         fixture.database.connection_mut(),
         &proposal_id,
@@ -744,7 +712,7 @@ fn withdraw_marks_an_owned_pending_proposal_and_hides_strangers() {
     .expect("withdraw");
     assert!(matches!(outcome, WithdrawOutcome::NotFound));
 
-    let policy = fixture.policy(&fixture.contributor, false);
+    let policy = fixture.policy(&fixture.contributor);
     let outcome = withdraw_pending_proposal(
         fixture.database.connection_mut(),
         &proposal_id,
@@ -761,7 +729,7 @@ fn withdraw_marks_an_owned_pending_proposal_and_hides_strangers() {
         WithdrawOutcome::Withdrawn { proposal } => proposal,
         other => panic!("expected a withdrawal, got {other:?}"),
     };
-    assert_eq!(withdrawn.status, ProposalStatus::Rejected);
+    assert_eq!(withdrawn.status, ProposalStatus::Withdrawn);
     assert_eq!(
         withdrawn.review_note.as_deref(),
         Some(reinforce_core::proposal::publish::WITHDRAWN_NOTE)
@@ -774,7 +742,7 @@ fn withdraw_marks_an_owned_pending_proposal_and_hides_strangers() {
     let stored = content_store::get_proposal(fixture.database.connection(), &proposal_id)
         .expect("read withdrawn proposal")
         .expect("proposal");
-    assert_eq!(stored.status, ProposalStatus::Rejected);
+    assert_eq!(stored.status, ProposalStatus::Withdrawn);
     assert_eq!(stored.review_note, withdrawn.review_note);
     assert_eq!(stored.updated_at, withdrawn.updated_at);
 
@@ -794,59 +762,61 @@ fn withdraw_marks_an_owned_pending_proposal_and_hides_strangers() {
 }
 
 #[test]
-fn edits_require_visibility_of_the_stored_proposal() {
+fn owner_token_edits_own_proposal_without_a_group_cap() {
+    // With subject caps gone, the submitting account's token can revise
+    // and withdraw its own pending proposal in any subject; strangers
+    // still get the same answer as for a missing proposal (covered by
+    // the withdraw test above).
     let mut fixture = Fixture::new();
-    let proposal_id = fixture.submit("chemistry", "Outside the cap", "writer", "token-submit");
+    let proposal_id = fixture.submit("chemistry", "Chemistry draft", "writer", "token-submit");
     let stored = content_store::get_proposal(fixture.database.connection(), &proposal_id)
         .expect("read proposal")
         .expect("proposal");
     let identity = AgentTokenIdentity {
-        token_id: "token-capped".to_owned(),
-        name: "capped".to_owned(),
+        token_id: "token-writer".to_owned(),
+        name: "writer".to_owned(),
     };
-    let capped = fixture.policy(&fixture.contributor, true);
-
-    // The cap hides the stored proposal even though the replacement content is
-    // inside it, for both a withdrawal and a revision.
-    let outcome = withdraw_pending_proposal(
-        fixture.database.connection_mut(),
-        &proposal_id,
-        stored.updated_at,
-        EditOptions {
-            user_id: &fixture.contributor,
-            policy: &capped,
-            token: Some(&identity),
-            actor_name: "capped",
-        },
-    )
-    .expect("withdraw");
-    assert!(matches!(outcome, WithdrawOutcome::NotFound));
+    let policy = fixture.policy(&fixture.contributor);
 
     let outcome = revise_pending_proposal(
         fixture.database.connection_mut(),
         SubmitOptions {
             actor: &Actor::Agent {
-                name: "capped".to_owned(),
+                name: "writer".to_owned(),
             },
             submitted_by_user_id: Some(&fixture.contributor),
-            policy: Some(&capped),
+            policy: Some(&policy),
             token: Some(&identity),
             blobs_root: None,
         },
         &proposal_id,
         stored.updated_at,
-        revised_card_operation("physics", "Inside the cap"),
+        revised_card_operation("physics", "Revised title"),
     )
     .expect("revise");
-    assert!(matches!(outcome, ReviseOutcome::NotFound));
+    let revised = match outcome {
+        ReviseOutcome::Revised { proposal } => proposal,
+        other => panic!("expected a revision, got {other:?}"),
+    };
+    assert!(revised.payload.to_string().contains("Revised title"));
 
-    // Nothing changed.
-    let unchanged = content_store::get_proposal(fixture.database.connection(), &proposal_id)
-        .expect("read proposal")
-        .expect("proposal");
-    assert_eq!(unchanged.status, ProposalStatus::Pending);
-    assert_eq!(unchanged.payload, stored.payload);
-    assert!(unchanged.payload.to_string().contains("Outside the cap"));
+    let outcome = withdraw_pending_proposal(
+        fixture.database.connection_mut(),
+        &proposal_id,
+        revised.updated_at,
+        EditOptions {
+            user_id: &fixture.contributor,
+            policy: &policy,
+            token: Some(&identity),
+            actor_name: "writer",
+        },
+    )
+    .expect("withdraw");
+    let withdrawn = match outcome {
+        WithdrawOutcome::Withdrawn { proposal } => proposal,
+        other => panic!("expected a withdrawal, got {other:?}"),
+    };
+    assert_eq!(withdrawn.status, ProposalStatus::Withdrawn);
 }
 
 #[test]
@@ -875,5 +845,5 @@ fn owner_settings_helpers_stay_untouched_by_the_new_tables() {
             .unwrap_or_else(|error| panic!("{table} table exists: {error}"));
         assert_eq!(count, 0, "{table} starts empty");
     }
-    assert_eq!(database.schema_version().expect("version"), 9);
+    assert_eq!(database.schema_version().expect("version"), 10);
 }

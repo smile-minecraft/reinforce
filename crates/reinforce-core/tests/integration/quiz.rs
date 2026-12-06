@@ -21,6 +21,40 @@ use reinforce_core::{
 };
 use serde_json::{Value, json};
 
+
+fn test_owner_id() -> reinforce_core::UserId {
+    "01900000-0000-7000-8000-000000000901"
+        .parse()
+        .expect("static test owner id")
+}
+
+/// Test databases carry one admin account so owner-stamped writes satisfy
+/// the v10 ownership foreign keys.
+fn test_database() -> Database {
+    let database = Database::open_in_memory().unwrap();
+    let now = Timestamp::now();
+    let owner = test_owner_id();
+    reinforce_core::study_store::insert_user(
+        database.connection(),
+        &reinforce_core::User {
+            id: owner.clone(),
+            display_name: "owner".to_owned(),
+            created_at: now,
+        },
+    )
+    .unwrap();
+    reinforce_core::auth::insert_credential(
+        database.connection(),
+        &owner,
+        "owner",
+        "hash",
+        reinforce_core::auth::Role::Admin,
+        now,
+    )
+    .unwrap();
+    database
+}
+
 fn base() -> Timestamp {
     "2026-01-01T00:00:00.000000Z".parse().unwrap()
 }
@@ -140,7 +174,9 @@ impl QuestionSpec {
             metadata: json!({}),
             created_at: base(),
             updated_at: base(),
-        }
+        
+            owner_user_id: test_owner_id(),
+            visibility: reinforce_core::Visibility::Public,}
     }
 }
 
@@ -169,7 +205,9 @@ fn knowledge(title: &str) -> KnowledgeCard {
         metadata: json!({}),
         created_at: base(),
         updated_at: base(),
-    }
+    
+        owner_user_id: test_owner_id(),
+        visibility: reinforce_core::Visibility::Public,}
 }
 
 fn tests_edge(from: EdgeEndpoint, to: KnowledgeCardId) -> Edge {
@@ -256,7 +294,7 @@ fn pin_stem(pin: Pin) -> Vec<ContentBlock> {
 
 #[test]
 fn daily_due_orders_overdue_cards_and_caps_new_cards() {
-    let database = Database::open_in_memory().unwrap();
+    let database = test_database();
     let connection = database.connection();
     let user = insert_user(connection);
     let overdue = choice("overdue", "A");
@@ -294,7 +332,7 @@ fn daily_due_orders_overdue_cards_and_caps_new_cards() {
 
 #[test]
 fn full_exam_orders_by_number_defers_grading_and_excludes_voided_from_score() {
-    let database = Database::open_in_memory().unwrap();
+    let database = test_database();
     let connection = database.connection();
     let user = insert_user(connection);
     let exam_set = ExamSet {
@@ -307,7 +345,9 @@ fn full_exam_orders_by_number_defers_grading_and_excludes_voided_from_score() {
         expected_questions: None,
         metadata: json!({}),
         is_complete: true,
-    };
+    
+        owner_user_id: test_owner_id(),
+        visibility: reinforce_core::Visibility::Public,};
     store::insert_exam_set(connection, &exam_set).unwrap();
     let third = QuestionSpec::new(
         "third",
@@ -396,7 +436,7 @@ fn full_exam_orders_by_number_defers_grading_and_excludes_voided_from_score() {
 
 #[test]
 fn full_exam_total_timer_expires() {
-    let database = Database::open_in_memory().unwrap();
+    let database = test_database();
     let connection = database.connection();
     let exam_set = ExamSet {
         id: ExamSetId::generate(),
@@ -408,7 +448,9 @@ fn full_exam_total_timer_expires() {
         expected_questions: None,
         metadata: json!({}),
         is_complete: false,
-    };
+    
+        owner_user_id: test_owner_id(),
+        visibility: reinforce_core::Visibility::Public,};
     store::insert_exam_set(connection, &exam_set).unwrap();
     let question = QuestionSpec::new(
         "timed",
@@ -435,7 +477,7 @@ fn full_exam_total_timer_expires() {
 
 #[test]
 fn topic_drill_follows_question_and_option_tests_edges() {
-    let database = Database::open_in_memory().unwrap();
+    let database = test_database();
     let connection = database.connection();
     let direct = knowledge("direct");
     let via_option = knowledge("option");
@@ -484,7 +526,7 @@ fn topic_drill_follows_question_and_option_tests_edges() {
 
 #[test]
 fn practical_exam_filters_question_types_and_pauses_countdown() {
-    let database = Database::open_in_memory().unwrap();
+    let database = test_database();
     let connection = database.connection();
     let identify = QuestionSpec::new(
         "identify",
@@ -549,7 +591,7 @@ fn practical_exam_filters_question_types_and_pauses_countdown() {
 
 #[test]
 fn weakness_drill_ranks_slow_hesitant_errors_first() {
-    let database = Database::open_in_memory().unwrap();
+    let database = test_database();
     let connection = database.connection();
     let user = insert_user(connection);
     let weak = choice("weak", "A");
@@ -729,7 +771,7 @@ fn pin_locate_distance_accounts_for_aspect_ratio() {
 
 #[test]
 fn voided_and_practice_attempts_are_kept_but_do_not_update_fsrs() {
-    let database = Database::open_in_memory().unwrap();
+    let database = test_database();
     let connection = database.connection();
     let user = insert_user(connection);
     let voided = QuestionSpec::new(
@@ -860,7 +902,7 @@ fn voided_and_practice_attempts_are_kept_but_do_not_update_fsrs() {
 
 #[test]
 fn weakness_report_serializes_knowledge_question_and_option_pairs() {
-    let database = Database::open_in_memory().unwrap();
+    let database = test_database();
     let connection = database.connection();
     let user = insert_user(connection);
     let card = knowledge("transport");
@@ -1016,7 +1058,7 @@ fn subject_pin(label: &str, subject: &str) -> QuestionCard {
 
 #[test]
 fn subject_scope_limits_every_build_mode_and_an_empty_scope_builds_nothing() {
-    let database = Database::open_in_memory().unwrap();
+    let database = test_database();
     let connection = database.connection();
     let user = insert_user(connection);
     let exam_set = ExamSet {
@@ -1029,7 +1071,9 @@ fn subject_scope_limits_every_build_mode_and_an_empty_scope_builds_nothing() {
         expected_questions: None,
         metadata: json!({}),
         is_complete: true,
-    };
+    
+        owner_user_id: test_owner_id(),
+        visibility: reinforce_core::Visibility::Public,};
     store::insert_exam_set(connection, &exam_set).unwrap();
 
     let physics = QuestionSpec::new(
@@ -1391,7 +1435,7 @@ fn practical_timeout_and_linear_submit_never_duplicate_answered_indexes() {
 
 #[test]
 fn scoped_weakness_report_excludes_other_subject_questions_and_cards() {
-    let database = Database::open_in_memory().unwrap();
+    let database = test_database();
     let connection = database.connection();
     let user = insert_user(connection);
 
@@ -1502,7 +1546,7 @@ fn scoped_weakness_report_excludes_other_subject_questions_and_cards() {
 
 #[test]
 fn each_pin_question_uses_the_aspect_ratio_of_its_own_image() {
-    let database = Database::open_in_memory().unwrap();
+    let database = test_database();
     let connection = database.connection();
     let mut ids = Vec::new();
     for (index, (width, height)) in [(2000, 1000), (500, 1000)].into_iter().enumerate() {
@@ -1521,7 +1565,9 @@ fn each_pin_question_uses_the_aspect_ratio_of_its_own_image() {
             sensitivity: Sensitivity::Normal,
             export_policy: ExportPolicy::Allow,
             created_at: base(),
-        };
+        
+            owner_user_id: test_owner_id(),
+            visibility: reinforce_core::Visibility::Public,};
         store::upsert_resource(connection, &resource).unwrap();
         let question = QuestionSpec::new(
             "locate",

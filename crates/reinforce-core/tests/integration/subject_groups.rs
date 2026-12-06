@@ -20,6 +20,7 @@ fn nested_groups_resolve_every_descendant_subject_once() {
         "自然科",
         &subjects(&["physics", "physics"]),
         0,
+        None,
         base(),
     )
     .unwrap();
@@ -30,6 +31,7 @@ fn nested_groups_resolve_every_descendant_subject_once() {
         "力學",
         &subjects(&["mechanics", "physics"]),
         1,
+        None,
         base(),
     )
     .unwrap();
@@ -40,6 +42,7 @@ fn nested_groups_resolve_every_descendant_subject_once() {
         "光學",
         &subjects(&["optics"]),
         0,
+        None,
         base(),
     )
     .unwrap();
@@ -73,28 +76,29 @@ fn nested_groups_resolve_every_descendant_subject_once() {
 fn groups_reject_empty_names_missing_parents_and_cycles() {
     let database = Database::open_in_memory().unwrap();
     let connection = database.connection();
-    let root = store::create_subject_group(connection, None, "root", &[], 0, base()).unwrap();
+    let root = store::create_subject_group(connection, None, "root", &[], 0, None, base()).unwrap();
     let child = store::create_subject_group(
         connection,
         Some(&root.id),
         "child",
         &subjects(&["physics"]),
         0,
+        None,
         base(),
     )
     .unwrap();
     let grandchild =
-        store::create_subject_group(connection, Some(&child.id), "grandchild", &[], 0, base())
+        store::create_subject_group(connection, Some(&child.id), "grandchild", &[], 0, None, base())
             .unwrap();
 
-    assert!(store::create_subject_group(connection, None, "   ", &[], 0, base()).is_err());
+    assert!(store::create_subject_group(connection, None, "   ", &[], 0, None, base()).is_err());
     let missing = SubjectGroupId::generate();
     assert!(
-        store::create_subject_group(connection, Some(&missing), "orphan", &[], 0, base()).is_err()
+        store::create_subject_group(connection, Some(&missing), "orphan", &[], 0, None, base()).is_err()
     );
 
     assert!(
-        store::update_subject_group(connection, &root.id, Some(&root.id), "root", &[], 0, base())
+        store::update_subject_group(connection, &root.id, Some(&root.id), "root", &[], 0, None, base())
             .is_err(),
         "a group cannot be its own parent"
     );
@@ -106,18 +110,19 @@ fn groups_reject_empty_names_missing_parents_and_cycles() {
             "root",
             &[],
             0,
+            None,
             base()
         )
         .is_err(),
         "a group cannot move below its descendant"
     );
     assert!(
-        store::update_subject_group(connection, &root.id, Some(&missing), "root", &[], 0, base())
+        store::update_subject_group(connection, &root.id, Some(&missing), "root", &[], 0, None, base())
             .is_err(),
         "an update cannot point at a missing group"
     );
     assert!(
-        store::update_subject_group(connection, &missing, None, "ghost", &[], 0, base()).is_err(),
+        store::update_subject_group(connection, &missing, None, "ghost", &[], 0, None, base()).is_err(),
         "an update must target an existing group"
     );
 
@@ -128,6 +133,7 @@ fn groups_reject_empty_names_missing_parents_and_cycles() {
         "光學",
         &subjects(&["optics"]),
         5,
+        None,
         base(),
     )
     .unwrap();
@@ -144,13 +150,14 @@ fn groups_reject_empty_names_missing_parents_and_cycles() {
 fn deleting_a_group_cascades_to_descendants_and_subject_links() {
     let database = Database::open_in_memory().unwrap();
     let connection = database.connection();
-    let root = store::create_subject_group(connection, None, "root", &[], 0, base()).unwrap();
+    let root = store::create_subject_group(connection, None, "root", &[], 0, None, base()).unwrap();
     let child = store::create_subject_group(
         connection,
         Some(&root.id),
         "child",
         &subjects(&["physics"]),
         0,
+        None,
         base(),
     )
     .unwrap();

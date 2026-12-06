@@ -10,8 +10,43 @@ use reinforce_core::proposal::{
 use reinforce_core::validation::{Actor, ValidationRule};
 use reinforce_core::{
     Anchor, ContentHash, Database, EdgeEndpoint, KnowledgeCard, QuestionCard, Resource, Timestamp,
+    Visibility,
 };
 use serde_json::{Value, json};
+
+
+fn test_owner_id() -> reinforce_core::UserId {
+    "01900000-0000-7000-8000-000000000901"
+        .parse()
+        .expect("static test owner id")
+}
+
+/// Test databases carry one admin account so owner-stamped writes satisfy
+/// the v10 ownership foreign keys.
+fn test_database() -> Database {
+    let database = Database::open_in_memory().unwrap();
+    let now = Timestamp::now();
+    let owner = test_owner_id();
+    reinforce_core::study_store::insert_user(
+        database.connection(),
+        &reinforce_core::User {
+            id: owner.clone(),
+            display_name: "owner".to_owned(),
+            created_at: now,
+        },
+    )
+    .unwrap();
+    reinforce_core::auth::insert_credential(
+        database.connection(),
+        &owner,
+        "owner",
+        "hash",
+        reinforce_core::auth::Role::Admin,
+        now,
+    )
+    .unwrap();
+    database
+}
 
 fn resource(tag: &str, dimensions: Option<(i64, i64)>) -> Resource {
     Resource {
@@ -29,6 +64,8 @@ fn resource(tag: &str, dimensions: Option<(i64, i64)>) -> Resource {
         sensitivity: Sensitivity::Normal,
         export_policy: ExportPolicy::Allow,
         created_at: Timestamp::now(),
+        owner_user_id: test_owner_id(),
+        visibility: Visibility::Public,
     }
 }
 
@@ -49,6 +86,8 @@ fn knowledge_card(title: &str) -> KnowledgeCard {
         metadata: json!({}),
         created_at: now,
         updated_at: now,
+        owner_user_id: test_owner_id(),
+        visibility: Visibility::Public,
     }
 }
 
@@ -85,6 +124,8 @@ fn question_card() -> QuestionCard {
         metadata: json!({}),
         created_at: now,
         updated_at: now,
+        owner_user_id: test_owner_id(),
+        visibility: Visibility::Public,
     }
 }
 
@@ -112,7 +153,7 @@ fn temp_id(payload: &reinforce_core::BatchPayload, temp_ref: &str) -> String {
 
 #[test]
 fn submit_resolves_temp_refs_and_approve_applies_every_entity() {
-    let mut database = Database::open_in_memory().unwrap();
+    let mut database = test_database();
     let anchor = Anchor {
         id: reinforce_core::AnchorId::generate(),
         resource_id: reinforce_core::ResourceId::generate(),
@@ -298,7 +339,7 @@ fn submit_resolves_temp_refs_and_approve_applies_every_entity() {
 
 #[test]
 fn validation_failure_returns_all_fields_and_writes_nothing() {
-    let mut database = Database::open_in_memory().unwrap();
+    let mut database = test_database();
     let mut missing_source = question_card();
     missing_source.answer_source_kind = AnswerSourceKind::Unanswered;
     let mut unknown_key = question_card();
@@ -332,7 +373,7 @@ fn validation_failure_returns_all_fields_and_writes_nothing() {
 
 #[test]
 fn approval_recomputes_search_text_and_can_promote_verified() {
-    let mut database = Database::open_in_memory().unwrap();
+    let mut database = test_database();
     let card = knowledge_card("oldtitle");
     let question = question_card();
     reinforce_core::content_store::insert_knowledge_card(database.connection(), &card).unwrap();
@@ -405,7 +446,7 @@ fn approval_recomputes_search_text_and_can_promote_verified() {
 
 #[test]
 fn rejected_proposal_keeps_review_note_and_resubmission_works() {
-    let mut database = Database::open_in_memory().unwrap();
+    let mut database = test_database();
     let card = question_card();
     let operations = vec![entity(OperationKind::QuestionCard, None, &card)];
     let SubmitOutcome::Accepted { proposal } = submit_batch(
@@ -464,7 +505,7 @@ fn rejected_proposal_keeps_review_note_and_resubmission_works() {
 
 #[test]
 fn approval_revalidates_against_the_reviewer_and_keeps_pending_on_failure() {
-    let mut database = Database::open_in_memory().unwrap();
+    let mut database = test_database();
     let mut card = knowledge_card("owner verified");
     card.verification = Verification::Verified;
     let SubmitOutcome::Accepted { proposal } = submit_batch(
@@ -509,7 +550,7 @@ fn approval_revalidates_against_the_reviewer_and_keeps_pending_on_failure() {
 
 #[test]
 fn temp_ref_shape_errors_are_structured() {
-    let mut database = Database::open_in_memory().unwrap();
+    let mut database = test_database();
     let card = knowledge_card("dup");
     let SubmitOutcome::Rejected { errors } = submit_batch(
         database.connection_mut(),
@@ -559,7 +600,7 @@ fn temp_ref_shape_errors_are_structured() {
 
 #[test]
 fn database_failure_during_approval_rolls_back_the_whole_batch() {
-    let mut database = Database::open_in_memory().unwrap();
+    let mut database = test_database();
     let first = resource("duplicate hash", Some((100, 100)));
     let mut second = first.clone();
     second.id = reinforce_core::ResourceId::generate();
@@ -596,7 +637,7 @@ fn database_failure_during_approval_rolls_back_the_whole_batch() {
 
 #[test]
 fn image_block_survives_submission_and_approval() {
-    let mut database = Database::open_in_memory().unwrap();
+    let mut database = test_database();
     let image = resource("photo", Some((1200, 800)));
     let image_id = image.id.clone();
     let card = knowledge_card("with image");

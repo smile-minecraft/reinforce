@@ -485,7 +485,7 @@ pub fn revise_published_entity(
     let allowed = if published {
         options
             .policy
-            .can_review_proposal_with_db(&transaction, &proposal)?
+            .can_direct_write_proposal_with_db(&transaction, &proposal)?
     } else {
         options.policy.can_submit_stored_operations_with_db(
             &transaction,
@@ -533,7 +533,7 @@ pub fn revise_published_entity(
     let allowed = if published {
         options
             .policy
-            .can_review_proposal_with_db(&transaction, &proposal)?
+            .can_direct_write_proposal_with_db(&transaction, &proposal)?
     } else {
         options
             .policy
