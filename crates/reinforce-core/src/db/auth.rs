@@ -398,7 +398,8 @@ pub fn first_admin_user_id(connection: &Connection) -> Result<Option<UserId>> {
 
 /// Resolves the `owner_user_id` for a content write: the preferred account
 /// when it exists, otherwise the first administrator, otherwise the first
-/// credential account. Errors only when the store has no user at all.
+/// credential account, otherwise the first user row. Errors only when the
+/// store has no user at all.
 pub fn resolve_content_owner(
     connection: &Connection,
     preferred: Option<&UserId>,
@@ -418,7 +419,19 @@ pub fn resolve_content_owner(
             |row| row.get(0),
         )
         .optional()?;
-    first_account.ok_or_else(|| {
+    if let Some(account) = first_account {
+        return Ok(account);
+    }
+    // Single-user stores may carry only the owner user row (no login
+    // credential at all); content still needs an owner to point at.
+    let first_user: Option<UserId> = connection
+        .query_row(
+            "SELECT id FROM users ORDER BY created_at, id LIMIT 1",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    first_user.ok_or_else(|| {
         Error::InvalidValue(
             "owner_user_id",
             "no user account exists to own this content".to_owned(),

@@ -88,34 +88,30 @@ pub(crate) fn apply_snapshot(
     snapshot: &mut Snapshot,
     owner_fallback: Option<&crate::UserId>,
 ) -> Result<usize> {
-    // Rows whose payload left ownership unset (legacy payloads, owner/agent
-    // submissions) take the submitting account when known, else the store's
-    // first administrator. Explicit owners keep theirs; edits to existing
-    // rows keep the stored owner because the upserts never rewrite
-    // `owner_user_id` on conflict.
+    // Applied rows are attributed to the submitting account (or the
+    // store's first administrator for owner-mode submissions): payloads
+    // cannot attribute content to someone else, and cross-store imports
+    // land on the local owner instead of dangling foreign ids. Edits to
+    // existing rows still keep the stored owner, because the upserts
+    // never rewrite `owner_user_id` on conflict.
     let mut fallback: Option<crate::UserId> = owner_fallback.cloned();
-    macro_rules! stamp_unowned {
+    macro_rules! stamp_owner {
         ($entries:expr) => {
             for entry in &mut $entries {
-                if entry.value.owner_user_id.is_nil() {
-                    if fallback.is_none() {
-                        fallback = Some(crate::db::auth::resolve_content_owner(
-                            connection,
-                            owner_fallback,
-                        )?);
-                    }
-                    entry.value.owner_user_id =
-                        fallback.clone().expect("owner resolved above");
+                if fallback.is_none() {
+                    fallback =
+                        Some(crate::db::auth::resolve_content_owner(connection, None)?);
                 }
+                entry.value.owner_user_id = fallback.clone().expect("owner resolved above");
             }
         };
     }
-    stamp_unowned!(snapshot.resources);
-    stamp_unowned!(snapshot.exam_sets);
-    stamp_unowned!(snapshot.question_groups);
-    stamp_unowned!(snapshot.notes);
-    stamp_unowned!(snapshot.knowledge_cards);
-    stamp_unowned!(snapshot.question_cards);
+    stamp_owner!(snapshot.resources);
+    stamp_owner!(snapshot.exam_sets);
+    stamp_owner!(snapshot.question_groups);
+    stamp_owner!(snapshot.notes);
+    stamp_owner!(snapshot.knowledge_cards);
+    stamp_owner!(snapshot.question_cards);
 
     let mut applied = 0;
     for entry in &snapshot.resources {
