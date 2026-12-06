@@ -379,16 +379,16 @@ impl AccessPolicy {
         Ok(false)
     }
 
-    /// Whether the caller may see a question group: the group's owner (or
-    /// anyone, for a public group) always can, and everyone else needs at
-    /// least one readable question inside it.
+    /// Whether the caller may see a question group: its owner always can,
+    /// and everyone else needs at least one readable question inside it
+    /// (the legacy status-based read path this helper serves).
     pub fn can_view_question_group_with_db(
         &self,
         connection: &Connection,
         id: &QuestionGroupId,
     ) -> Result<bool> {
         if let Some(group) = content_store::get_question_group(connection, id)?
-            && self.can_read(&group.owner_user_id, group.visibility)
+            && group.owner_user_id == self.user_id
         {
             return Ok(true);
         }
@@ -527,20 +527,79 @@ impl AccessPolicy {
         &self,
         connection: &Connection,
         scope: &OperationScope,
+        proposal: Option<&Proposal>,
     ) -> Result<bool> {
         for resource_id in &scope.existing_resource_refs {
-            if !self.can_preview_resource_core(connection, resource_id, false)? {
+            if !self.can_preview_resource_core(connection, resource_id, false)?
+                && !proposal.is_some_and(|proposal| {
+                    self.reviewer_can_inspect_submitted_media(connection, proposal, resource_id)
+                        .unwrap_or(false)
+                })
+            {
                 return Ok(false);
             }
         }
         for anchor_id in &scope.existing_anchor_refs {
             if let Some(anchor) = content_store::get_anchor(connection, anchor_id)?
                 && !self.can_preview_resource_core(connection, &anchor.resource_id, false)?
+                && !proposal.is_some_and(|proposal| {
+                    self.reviewer_can_inspect_submitted_media(
+                        connection,
+                        proposal,
+                        &anchor.resource_id,
+                    )
+                    .unwrap_or(false)
+                })
             {
                 return Ok(false);
             }
         }
         Ok(true)
+    }
+
+    /// A publish request is a snapshot of the submitter's own private work.
+    /// Reviewers must be able to inspect its uploaded media even while the
+    /// underlying `resource` row is still private, but only when the row
+    /// belongs to the submitting account and the request actually references
+    /// it. Another account's private row is never unlocked this way.
+    fn reviewer_can_inspect_submitted_media(
+        &self,
+        connection: &Connection,
+        proposal: &Proposal,
+        resource_id: &ResourceId,
+    ) -> Result<bool> {
+        if !self.has(Capability::Review) && !self.has(Capability::EditPublicAny) {
+            return Ok(false);
+        }
+        let Some(submitter) = proposal.submitted_by_user_id.as_ref() else {
+            return Ok(false);
+        };
+        let Some(resource) = content_store::get_resource(connection, resource_id)? else {
+            return Ok(false);
+        };
+        if &resource.owner_user_id != submitter {
+            return Ok(false);
+        }
+        let Ok(batch) = batch_from_proposal(proposal) else {
+            return Ok(false);
+        };
+        let resource_anchors = {
+            let mut statement =
+                connection.prepare("SELECT id FROM anchors WHERE resource_id = ?1")?;
+            let rows = statement.query_map(params![resource_id], |row| {
+                row.get::<_, AnchorId>(0)
+            })?;
+            let mut ids = HashSet::new();
+            for row in rows {
+                ids.insert(row?);
+            }
+            ids
+        };
+        Ok(proposal_structurally_references_resource(
+            &batch,
+            resource_id,
+            &resource_anchors,
+        ))
     }
 
     /// Whether the caller may approve, reject, or calibrate a proposal:
@@ -559,7 +618,7 @@ impl AccessPolicy {
         if scope.mutates_existing_resource {
             return Ok(false);
         }
-        self.can_reference_existing_media(connection, &scope)
+        self.can_reference_existing_media(connection, &scope, Some(proposal))
     }
 
     /// Whether the caller may write a revision record directly (the
@@ -579,7 +638,7 @@ impl AccessPolicy {
         if scope.mutates_existing_resource {
             return Ok(false);
         }
-        self.can_reference_existing_media(connection, &scope)
+        self.can_reference_existing_media(connection, &scope, Some(proposal))
     }
 
     /// Whether the caller may submit a batch of operations as a proposal,
@@ -629,7 +688,7 @@ impl AccessPolicy {
         {
             return Ok(false);
         }
-        self.can_reference_existing_media(connection, &scope)
+        self.can_reference_existing_media(connection, &scope, None)
     }
 
     /// Whether the caller may grant each requested token permission right
@@ -703,7 +762,7 @@ impl AccessPolicy {
         if !self.has(Capability::EditPublicAny) {
             return Ok(false);
         }
-        self.can_reference_existing_media(connection, &scope)
+        self.can_reference_existing_media(connection, &scope, None)
     }
 
     /// Agent-token review is the same review capability exercised through a
@@ -726,7 +785,7 @@ impl AccessPolicy {
         {
             return Ok(false);
         }
-        self.can_reference_existing_media(connection, &scope)
+        self.can_reference_existing_media(connection, &scope, None)
     }
 
     /// Whether the caller may preview a resource online (metadata,
@@ -887,11 +946,13 @@ impl AccessPolicy {
         if include_reviewable_proposals && self.has(Capability::Review) {
             for proposal in content_store::list_proposals(connection, ProposalStatus::Pending)? {
                 if self.can_review_proposal_with_db(connection, &proposal)?
-                    && proposal_structurally_references_resource(
-                        &proposal,
-                        resource_id,
-                        &resource_anchors,
-                    )
+                    && batch_from_proposal(&proposal).is_ok_and(|batch| {
+                        proposal_structurally_references_resource(
+                            &batch,
+                            resource_id,
+                            &resource_anchors,
+                        )
+                    })
                 {
                     return Ok(true);
                 }
@@ -968,13 +1029,10 @@ fn collect_block_resource_refs(value: Option<&Value>, out: &mut Vec<String>) {
 }
 
 fn proposal_structurally_references_resource(
-    proposal: &Proposal,
+    batch: &crate::proposal::batch::BatchPayload,
     target_resource: &ResourceId,
     target_anchors: &HashSet<AnchorId>,
 ) -> bool {
-    let Ok(batch) = batch_from_proposal(proposal) else {
-        return false;
-    };
     let target_str = target_resource.as_str();
     for operation in &batch.operations {
         match operation.op {
