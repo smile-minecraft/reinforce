@@ -270,6 +270,9 @@
       "confusablePairs": "常選錯的選項",
       "startWeaknessTab": "練習弱點",
       "wrongVsCorrect_other": "常誤選 {{wrong}}，正解是 {{correct}}，共 {{count}} 次",
+      "pickedOption": "誤選 {{key}}",
+      "correctOptionKey": "正解 {{key}}",
+      "pairCount_other": "共 {{count}} 次",
       "goStudy": "去做題目",
       "columns": {
         "card": "知識點",

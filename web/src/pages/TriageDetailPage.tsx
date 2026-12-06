@@ -19,10 +19,12 @@ import {
 } from '../api/hooks/useProposals'
 import type { ValidationReport } from '../api/types'
 import { EmptyState, ErrorNotice, Notice } from '../components/Notice'
+import { Pill, PillRow } from '../components/Pill'
 import {
   formatShortTimestamp,
   getOperationValidationErrors,
   getProposalSummaryTitle,
+  proposalStatusTone,
 } from '../triage/proposalHelpers.ts'
 import { RejectModal } from '../triage/RejectModal.tsx'
 import { ValidationBanner } from '../triage/ValidationBanner.tsx'
@@ -278,26 +280,21 @@ function TriageDetailWorkspace({
             <h1 className="text-xl font-semibold tracking-tight text-ink">
               {getProposalSummaryTitle(proposal)}
             </h1>
-            <div className="rf-meta">
-              <span
-                className={`font-medium ${
-                  proposal.status === 'pending'
-                    ? 'text-warn'
-                    : proposal.status === 'approved'
-                      ? 'text-ok'
-                      : 'text-bad'
-                }`}
-              >
+            <PillRow className="pt-1">
+              <Pill tone={proposalStatusTone(proposal.status)}>
                 {t(`triage.status.${proposal.status}`)}
+              </Pill>
+              {opCounts.map(({ op, count }) => (
+                <Pill key={op} tone="accent">
+                  {t(`triage.ops.${op}`)}
+                  <span className="rf-pill-count">{count}</span>
+                </Pill>
+              ))}
+              <Pill>{t('triage.submittedBy', { actor: proposal.submitted_by })}</Pill>
+              <span className="text-xs text-ink-muted tabular-nums">
+                {formatShortTimestamp(proposal.updated_at)}
               </span>
-              <span>{t('triage.submittedBy', { actor: proposal.submitted_by })}</span>
-              <span>{formatShortTimestamp(proposal.updated_at)}</span>
-              <span>
-                {opCounts
-                  .map(({ op, count }) => `${t(`triage.ops.${op}`)} ${count}`)
-                  .join(t('common.listSeparator'))}
-              </span>
-            </div>
+            </PillRow>
           </div>
           {queueActions}
         </header>
@@ -388,9 +385,9 @@ function TriageDetailWorkspace({
                             </span>
                           </span>
                           {opErrors.length > 0 && (
-                            <span className="shrink-0 rounded-full bg-bad-soft px-2 py-0.5 text-xs font-medium text-bad">
+                            <Pill tone="bad">
                               {t('triage.validationOpRef', { index: index + 1 })}
-                            </span>
+                            </Pill>
                           )}
                           <ChevronRight className="h-4 w-4 shrink-0 text-ink-muted" />
                         </button>

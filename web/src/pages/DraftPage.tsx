@@ -16,6 +16,7 @@ import type {
 import { BlockRenderer } from '../blocks/BlockRenderer'
 import { KnowledgeCardView } from '../components/KnowledgeCardView'
 import { ErrorNotice, Notice } from '../components/Notice'
+import { Pill, PillRow } from '../components/Pill'
 import { InlineCardEditor } from '../editor/InlineCardEditor.tsx'
 import { InlineExamSetEditor } from '../editor/InlineExamSetEditor.tsx'
 import { InlineNoteEditor } from '../editor/InlineNoteEditor.tsx'
@@ -29,6 +30,7 @@ import {
   formatShortTimestamp,
   getProposalSummaryTitle,
   operationDataAt,
+  proposalStatusTone,
 } from '../triage/proposalHelpers.ts'
 import { ValidationBanner } from '../triage/ValidationBanner.tsx'
 import {
@@ -277,8 +279,10 @@ function DraftPageContent({ id }: { id: string | undefined }) {
       case 'exam_set':
         return (
           <div className="space-y-3">
-            <header className="space-y-1">
-              <p className="text-xs font-medium text-ink-muted">{op.data.subject}</p>
+            <header className="space-y-2">
+              <PillRow>
+                <Pill tone="accent">{op.data.subject}</Pill>
+              </PillRow>
               <h3 className="text-2xl font-semibold tracking-tight text-ink">{op.data.title}</h3>
             </header>
             <ExamSetInfo examSet={op.data} />
@@ -291,8 +295,8 @@ function DraftPageContent({ id }: { id: string | undefined }) {
           <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
             <FileText className="h-4 w-4 text-accent" />
             <span className="font-medium text-ink">{op.data.title}</span>
-            <span className="rounded bg-subtle px-2 py-0.5">{op.data.kind}</span>
-            <span className="rounded bg-subtle px-2 py-0.5">{op.data.export_policy}</span>
+            <Pill>{op.data.kind}</Pill>
+            <Pill>{op.data.export_policy}</Pill>
           </div>
         )
       default:
@@ -304,20 +308,16 @@ function DraftPageContent({ id }: { id: string | undefined }) {
     <div className="rf-pane-scroll flex-1 overflow-y-auto">
       <div className="mx-auto max-w-3xl space-y-6 px-5 py-6 sm:px-8">
         <header className="space-y-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="rounded-full border border-warn/50 bg-warn-soft px-2.5 py-0.5 text-xs font-semibold text-warn">
-              {t('drafts.badge')}
-            </span>
-            <span className="text-xs font-medium text-ink-muted">
+          <PillRow>
+            <Pill tone="warn">{t('drafts.badge')}</Pill>
+            <Pill tone={proposalStatusTone(proposal.status)}>
               {t(`triage.status.${proposal.status}`)}
-            </span>
-            <span className="text-xs text-ink-muted">
-              {t('triage.submittedBy', { actor: proposal.submitted_by })}
-            </span>
-            <span className="text-xs text-ink-muted">
+            </Pill>
+            <Pill>{t('triage.submittedBy', { actor: proposal.submitted_by })}</Pill>
+            <span className="text-xs text-ink-muted tabular-nums">
               {formatShortTimestamp(proposal.updated_at)}
             </span>
-          </div>
+          </PillRow>
           <h1 className="text-2xl font-semibold tracking-tight text-ink">
             {getProposalSummaryTitle(proposal)}
           </h1>
@@ -363,9 +363,7 @@ function DraftPageContent({ id }: { id: string | undefined }) {
                     {position + 1}. {t(`triage.ops.${op.op}`)}
                   </h2>
                   <div className="flex items-center gap-2">
-                    <span className="rounded-full border border-warn/50 bg-warn-soft px-2 py-0.5 text-xs font-medium text-warn">
-                      {t('drafts.badge')}
-                    </span>
+                    <Pill tone="warn">{t('drafts.badge')}</Pill>
                     {canEdit && editableKind && (
                       <button
                         type="button"

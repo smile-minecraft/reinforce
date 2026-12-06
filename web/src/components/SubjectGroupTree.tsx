@@ -23,6 +23,7 @@ import {
 } from '../workspace/subjectTree'
 import { isDescendantOrSelf } from '../workspace/workspaceLogic'
 import { Notice } from './Notice'
+import { PillRow, PillToggle } from './Pill'
 
 interface SubjectGroupTreeProps {
   groups: SubjectGroup[]
@@ -357,19 +358,17 @@ export function SubjectGroupTree({
                 {t('workspace.groups.noSubjectsAvailable')}
               </p>
             ) : (
-              <div className="mt-1.5 flex flex-wrap gap-1.5">
+              <PillRow className="mt-1.5">
                 {availableSubjects.map((subject) => (
-                  <button
+                  <PillToggle
                     key={subject}
-                    type="button"
-                    aria-pressed={editor.subjects.includes(subject)}
+                    pressed={editor.subjects.includes(subject)}
                     onClick={() => toggleEditorSubject(subject)}
-                    className="rf-chip"
                   >
                     {subject}
-                  </button>
+                  </PillToggle>
                 ))}
-              </div>
+              </PillRow>
             )}
           </fieldset>
 

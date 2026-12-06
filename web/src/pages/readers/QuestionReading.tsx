@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import type { ContentBlock, QuestionCard } from '../../api/types'
+import { Pill, PillRow } from '../../components/Pill'
 import { OptionLinkedCards } from '../../study/OptionLinkedCards'
 import { answerPinNos, stemMedia } from '../../study/pinLogic'
 import { PracticalCanvas } from '../../study/PracticalCanvas'
@@ -66,22 +67,21 @@ export function QuestionReading({
         </section>
       )}
 
-      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <h2 className="text-base font-semibold text-ink">
-          {question.question_no !== null &&
-            t('workspace.sidebar.questionNumber', { no: question.question_no })}
-        </h2>
-        <span className="text-sm text-ink-muted">
-          {t(`study.runner.questionTypes.${question.question_type}`)}
-        </span>
-        {question.grading_mode === 'any_accepted' && (
-          <span className="text-sm font-medium text-warn">
-            {t('study.runner.grading.anyAccepted')}
-          </span>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        {question.question_no !== null && (
+          <h2 className="text-base font-semibold text-ink">
+            {t('workspace.sidebar.questionNumber', { no: question.question_no })}
+          </h2>
         )}
-        {question.grading_mode === 'voided' && (
-          <span className="text-sm text-ink-muted">{t('study.runner.grading.voided')}</span>
-        )}
+        <PillRow>
+          <Pill tone="info">{t(`study.runner.questionTypes.${question.question_type}`)}</Pill>
+          {question.grading_mode === 'any_accepted' && (
+            <Pill tone="warn">{t('study.runner.grading.anyAccepted')}</Pill>
+          )}
+          {question.grading_mode === 'voided' && (
+            <Pill tone="bad">{t('study.runner.grading.voided')}</Pill>
+          )}
+        </PillRow>
         {examSetLabel && onOpenExamSet && (
           <button type="button" onClick={onOpenExamSet} className="rf-btn rf-btn-ghost rf-btn-sm">
             {examSetLabel}
@@ -129,9 +129,9 @@ export function QuestionReading({
                       {option.content}
                     </span>
                     {isCorrect && (
-                      <span className="shrink-0 pt-1 text-sm font-medium text-ok">
+                      <Pill tone="ok" className="mt-0.5">
                         {t('study.runner.grading.correctOption')}
-                      </span>
+                      </Pill>
                     )}
                   </div>
                   {(option.explanation || option.linked_card_ids.length > 0) && (

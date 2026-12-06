@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import type { Confidence } from '../api/types'
+import { PillRow, PillToggle } from '../components/Pill'
 
 const CONFIDENCE_OPTIONS: Confidence[] = ['certain', 'split', 'guessed']
 
@@ -62,26 +63,18 @@ export function ConfidenceAndTags({
           <div className="mb-2 text-xs font-medium text-ink-muted">
             {t('study.runner.errorTags')}
           </div>
-          <div className="flex flex-wrap gap-1.5">
-            {ERROR_TAG_KEYS.map((tag) => {
-              const active = errorTags.includes(tag)
-              return (
-                <button
-                  key={tag}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => onToggleErrorTag(tag)}
-                  className={`min-h-10 rounded-full border px-3 text-xs font-medium transition-colors ${
-                    active
-                      ? 'border-warn bg-warn-soft text-warn'
-                      : 'border-border bg-canvas text-ink-muted hover:text-ink'
-                  }`}
-                >
-                  {t(`study.runner.errorTagLabels.${tag}`)}
-                </button>
-              )
-            })}
-          </div>
+          <PillRow>
+            {ERROR_TAG_KEYS.map((tag) => (
+              <PillToggle
+                key={tag}
+                tone="warn"
+                pressed={errorTags.includes(tag)}
+                onClick={() => onToggleErrorTag(tag)}
+              >
+                {t(`study.runner.errorTagLabels.${tag}`)}
+              </PillToggle>
+            ))}
+          </PillRow>
         </div>
       )}
     </div>

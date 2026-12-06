@@ -44,6 +44,7 @@ import type {
 import { BlockRenderer } from '../blocks/BlockRenderer'
 import { AnchorDrawer } from '../components/AnchorDrawer'
 import { Notice } from '../components/Notice'
+import { Pill, PillRow } from '../components/Pill'
 import { OptionLinkedCards } from '../study/OptionLinkedCards'
 import { answerPinNos, nextPinNo, placePin, stemMedia } from '../study/pinLogic'
 import { PracticalCanvas } from '../study/PracticalCanvas'
@@ -979,25 +980,23 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
                     key={`${activeQ.id}-${sessionIndex}`}
                     className="space-y-5 border-border [article+&]:border-t [article+&]:pt-8"
                   >
-                    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
                       <h2 className="text-base font-semibold text-ink">
                         {t('workspace.sidebar.questionNumber', {
                           no: activeQ.question_no ?? sessionIndex + 1,
                         })}
                       </h2>
-                      <span className="text-sm text-ink-muted">
-                        {t(`study.runner.questionTypes.${activeQ.question_type}`)}
-                      </span>
-                      {activeQ.grading_mode === 'any_accepted' && (
-                        <span className="text-sm font-medium text-warn">
-                          {t('study.runner.grading.anyAccepted')}
-                        </span>
-                      )}
-                      {activeQ.grading_mode === 'voided' && (
-                        <span className="text-sm text-ink-muted">
-                          {t('study.runner.grading.voided')}
-                        </span>
-                      )}
+                      <PillRow>
+                        <Pill tone="info">
+                          {t(`study.runner.questionTypes.${activeQ.question_type}`)}
+                        </Pill>
+                        {activeQ.grading_mode === 'any_accepted' && (
+                          <Pill tone="warn">{t('study.runner.grading.anyAccepted')}</Pill>
+                        )}
+                        {activeQ.grading_mode === 'voided' && (
+                          <Pill tone="bad">{t('study.runner.grading.voided')}</Pill>
+                        )}
+                      </PillRow>
                     </div>
 
                     {/* Stem Blocks */}
@@ -1123,11 +1122,12 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
                                     {opt.content}
                                   </span>
                                   {verdict && (
-                                    <span
-                                      className={`shrink-0 pt-1 text-sm font-medium ${isCorrectOpt ? 'text-ok' : isWrongSelected ? 'text-bad' : 'text-ink-muted'}`}
+                                    <Pill
+                                      tone={isCorrectOpt ? 'ok' : isWrongSelected ? 'bad' : 'neutral'}
+                                      className="mt-0.5"
                                     >
                                       {verdict}
-                                    </span>
+                                    </Pill>
                                   )}
                                 </button>
 
