@@ -36,6 +36,20 @@ pub struct LocalDatabase {
 impl LocalDatabase {
     fn open_at(path: &Path, blobs_dir: PathBuf) -> Result<Arc<Self>, FfiError> {
         let database = CoreDatabase::open(path)?;
+        // The device store is single-user: v10 rows need an owner, so
+        // make sure the local owner account exists before any writes.
+        {
+            let connection = database.connection();
+            let count: i64 =
+                connection.query_row("SELECT COUNT(*) FROM users", [], |row| row.get(0)).map_err(reinforce_core::Error::from)?;
+            if count == 0 {
+                reinforce_core::auth::create_user(
+                    connection,
+                    "owner",
+                    reinforce_core::Timestamp::now(),
+                )?;
+            }
+        }
         Ok(Arc::new(Self {
             inner: Mutex::new(database),
             blobs_dir,

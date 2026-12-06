@@ -70,6 +70,17 @@ impl Store {
         let db_path = db_path.as_ref().to_path_buf();
         let blobs_dir = blobs_dir.as_ref().to_path_buf();
         let database = Database::open(&db_path)?;
+        // A fresh desktop store is single-user. Give it a local owner before
+        // any bundle import writes content that points at `users`.
+        {
+            let connection = database.connection();
+            let count: i64 = connection
+                .query_row("SELECT COUNT(*) FROM users", [], |row| row.get(0))
+                .map_err(reinforce_core::Error::from)?;
+            if count == 0 {
+                auth::create_user(connection, "owner", reinforce_core::Timestamp::now())?;
+            }
+        }
         Ok(Self {
             database,
             db_path,

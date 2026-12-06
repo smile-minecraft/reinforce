@@ -256,6 +256,8 @@ mod tests {
             sensitivity: Sensitivity::Restricted,
             export_policy: policy,
             created_at: Timestamp::unix_epoch(),
+            owner_user_id: reinforce_core::UserId::nil(),
+            visibility: reinforce_core::Visibility::Public,
         }
     }
 

@@ -537,6 +537,8 @@ fn nested_subject_groups_filter_library_and_build_scoped_exam() {
         metadata: serde_json::json!({}),
         created_at: now(),
         updated_at: now(),
+        owner_user_id: user.id.clone(),
+        visibility: reinforce_core::Visibility::Public,
     };
     let chem_question = reinforce_core::QuestionCard {
         id: reinforce_core::QuestionCardId::generate(),
@@ -564,6 +566,8 @@ fn nested_subject_groups_filter_library_and_build_scoped_exam() {
         metadata: serde_json::json!({}),
         created_at: now(),
         updated_at: now(),
+        owner_user_id: user.id.clone(),
+        visibility: reinforce_core::Visibility::Public,
     };
     let chem_edge = reinforce_core::Edge {
         id: reinforce_core::EdgeId::generate(),
