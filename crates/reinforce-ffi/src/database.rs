@@ -40,8 +40,9 @@ impl LocalDatabase {
         // make sure the local owner account exists before any writes.
         {
             let connection = database.connection();
-            let count: i64 =
-                connection.query_row("SELECT COUNT(*) FROM users", [], |row| row.get(0)).map_err(reinforce_core::Error::from)?;
+            let count: i64 = connection
+                .query_row("SELECT COUNT(*) FROM users", [], |row| row.get(0))
+                .map_err(reinforce_core::Error::from)?;
             if count == 0 {
                 reinforce_core::auth::create_user(
                     connection,

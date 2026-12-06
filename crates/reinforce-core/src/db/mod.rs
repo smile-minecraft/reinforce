@@ -103,7 +103,10 @@ impl Database {
         if !violations.is_empty() {
             return Err(Error::InvalidValue(
                 "foreign_key_check",
-                format!("migration would break references: {}", violations.join("; ")),
+                format!(
+                    "migration would break references: {}",
+                    violations.join("; ")
+                ),
             ));
         }
         transaction.commit()?;
@@ -270,7 +273,10 @@ const TOKEN_PERMISSION_ORDER: [&str; 8] = [
 /// name carries over unchanged.
 fn migrate_token_permissions(raw: &str) -> Result<String> {
     let names: Vec<String> = serde_json::from_str(raw).map_err(|error| {
-        Error::InvalidValue("permissions_json", format!("cannot migrate token permissions: {error}"))
+        Error::InvalidValue(
+            "permissions_json",
+            format!("cannot migrate token permissions: {error}"),
+        )
     })?;
     let mut mapped: Vec<String> = Vec::new();
     for name in &names {
@@ -306,8 +312,9 @@ fn rewrite_token_permissions(
     table: &str,
     key_column: &str,
 ) -> Result<()> {
-    let mut statement =
-        transaction.prepare(&format!("SELECT {key_column}, permissions_json FROM {table}"))?;
+    let mut statement = transaction.prepare(&format!(
+        "SELECT {key_column}, permissions_json FROM {table}"
+    ))?;
     let rows = statement
         .query_map([], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
@@ -359,12 +366,13 @@ fn upgrade_to_v10(transaction: &Transaction<'_>) -> Result<()> {
                 |row| row.get(0),
             )
             .optional()?
-            .or(transaction.query_row(
-                "SELECT id FROM users ORDER BY created_at LIMIT 1",
-                [],
-                |row| row.get(0),
-            )
-            .optional()?), 
+            .or(transaction
+                .query_row(
+                    "SELECT id FROM users ORDER BY created_at LIMIT 1",
+                    [],
+                    |row| row.get(0),
+                )
+                .optional()?),
     };
     let content_tables = [
         "resources",
@@ -836,7 +844,12 @@ mod tests {
             .unwrap()
             .map(|name| name.unwrap())
             .collect();
-        for table in ["subject_groups", "subject_group_subjects", "agent_tokens", "comments"] {
+        for table in [
+            "subject_groups",
+            "subject_group_subjects",
+            "agent_tokens",
+            "comments",
+        ] {
             assert!(names.contains(&table.to_owned()), "missing table {table}");
         }
         // v10 removes the subject-grant table for good.

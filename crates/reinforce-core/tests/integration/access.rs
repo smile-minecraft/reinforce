@@ -19,12 +19,7 @@ fn user(connection: &rusqlite::Connection, name: &str, role: Role, now: Timestam
     user_id
 }
 
-fn image_resource(
-    owner: &UserId,
-    visibility: Visibility,
-    tag: &[u8],
-    now: Timestamp,
-) -> Resource {
+fn image_resource(owner: &UserId, visibility: Visibility, tag: &[u8], now: Timestamp) -> Resource {
     Resource {
         id: ResourceId::generate(),
         kind: ResourceKind::Image,
@@ -100,10 +95,7 @@ fn shared_stem_image_follows_the_group_visibility() {
     let reader = user(connection, "reader", Role::User, now);
     let other = user(connection, "other", Role::User, now);
 
-    for (visibility, expected) in [
-        (Visibility::Public, true),
-        (Visibility::Private, false),
-    ] {
+    for (visibility, expected) in [(Visibility::Public, true), (Visibility::Private, false)] {
         let tag = format!("shared-{visibility}").into_bytes();
         let resource = image_resource(&owner, Visibility::Private, &tag, now);
         upsert_resource(connection, &resource).unwrap();

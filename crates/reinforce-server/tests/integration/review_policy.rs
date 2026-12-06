@@ -44,7 +44,6 @@ struct Env {
     owner_cookie: String,
 }
 
-
 fn test_owner_id() -> reinforce_core::UserId {
     "01900000-0000-7000-8000-000000000901"
         .parse()
@@ -194,7 +193,7 @@ impl Env {
             demo: false,
         };
         let state = AppState::open(&config).await.expect("open state");
-    seed_test_owner(&state).await;
+        seed_test_owner(&state).await;
         let app = reinforce_server::app(state.clone());
         let setup_hash = hash_token(OWNER_SETUP_TOKEN);
         state
@@ -960,7 +959,7 @@ async fn another_users_restricted_resource_cannot_be_reached_by_hash_or_id() {
                     sensitivity: Sensitivity::Restricted,
                     export_policy: ExportPolicy::OwnerOnly,
                     created_at: now,
-                
+
                     owner_user_id: test_owner_id(),
                     visibility: reinforce_core::Visibility::Private,
                 };

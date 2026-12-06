@@ -195,9 +195,7 @@ fn requested_status(query: &ListQuery, policy: &AccessPolicy) -> ApiResult<Optio
     }
     let allowed = match status {
         CardStatus::Published => true,
-        CardStatus::Draft | CardStatus::Staging => {
-            policy.base_role >= Role::Contributor
-        }
+        CardStatus::Draft | CardStatus::Staging => policy.base_role >= Role::Contributor,
         CardStatus::Archived => policy.can_review_any_proposal(),
     };
     if !allowed {

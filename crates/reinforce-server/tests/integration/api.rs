@@ -31,7 +31,6 @@ impl Drop for TestDir {
     }
 }
 
-
 fn test_owner_id() -> reinforce_core::UserId {
     "01900000-0000-7000-8000-000000000901"
         .parse()
@@ -269,9 +268,10 @@ fn draft_card() -> KnowledgeCard {
         metadata: json!({}),
         created_at: now,
         updated_at: now,
-    
+
         owner_user_id: test_owner_id(),
-        visibility: reinforce_core::Visibility::Public,}
+        visibility: reinforce_core::Visibility::Public,
+    }
 }
 
 fn pin_batch(card_id: &str, x: f64) -> Value {
@@ -1255,9 +1255,10 @@ fn card_with_status(title: &str, status: CardStatus) -> reinforce_core::Knowledg
         metadata: json!({}),
         created_at: now,
         updated_at: now,
-    
+
         owner_user_id: test_owner_id(),
-        visibility: reinforce_core::Visibility::Public,}
+        visibility: reinforce_core::Visibility::Public,
+    }
 }
 
 fn add_edge(
@@ -1821,9 +1822,10 @@ async fn search_returns_published_results_before_the_limit() {
                     status,
                     created_at: now,
                     updated_at: now,
-                
+
                     owner_user_id: test_owner_id(),
-                    visibility: reinforce_core::Visibility::Public,};
+                    visibility: reinforce_core::Visibility::Public,
+                };
                 content_store::insert_note(connection, &note)?;
             }
             Ok(())
@@ -2207,9 +2209,10 @@ async fn short_queries_and_older_drafts_do_not_crowd_out_published_hits() {
                         status,
                         created_at: now,
                         updated_at: now,
-                    
+
                         owner_user_id: test_owner_id(),
-                        visibility: reinforce_core::Visibility::Public,},
+                        visibility: reinforce_core::Visibility::Public,
+                    },
                 )?;
             }
             let core_hits = reinforce_core::search::search_knowledge_cards_visible(
@@ -3078,9 +3081,10 @@ async fn question_groups_and_linked_questions_are_exposed() {
                     exam_set_id: Some(exam_set_id),
                     title: Some("共用題幹".to_owned()),
                     shared_stem_blocks: Vec::new(),
-                
+
                     owner_user_id: test_owner_id(),
-                    visibility: reinforce_core::Visibility::Public,},
+                    visibility: reinforce_core::Visibility::Public,
+                },
             )?;
             database.connection().execute(
                 "UPDATE question_cards SET question_group_id = ?1 WHERE id = ?2",
@@ -3360,9 +3364,10 @@ async fn members_cannot_manage_subject_groups() {
         expected_questions: Some(1),
         metadata: json!({}),
         is_complete: false,
-    
+
         owner_user_id: test_owner_id(),
-        visibility: reinforce_core::Visibility::Public,};
+        visibility: reinforce_core::Visibility::Public,
+    };
     let draft_group = reinforce_core::QuestionGroup {
         id: draft_group_id.clone(),
         exam_set_id: Some(draft_exam_id.clone()),
@@ -3401,9 +3406,10 @@ async fn members_cannot_manage_subject_groups() {
         metadata: json!({}),
         created_at: Timestamp::now(),
         updated_at: Timestamp::now(),
-    
+
         owner_user_id: test_owner_id(),
-        visibility: reinforce_core::Visibility::Public,};
+        visibility: reinforce_core::Visibility::Public,
+    };
     state
         .with_db(move |database| {
             content_store::insert_exam_set(database.connection(), &draft_exam)?;

@@ -56,9 +56,10 @@ fn card(subject: &str, title: &str, blocks: Vec<ContentBlock>) -> KnowledgeCard 
         metadata: json!({}),
         created_at: now,
         updated_at: now,
-    
+
         owner_user_id: reinforce_core::UserId::nil(),
-        visibility: reinforce_core::Visibility::Public,}
+        visibility: reinforce_core::Visibility::Public,
+    }
 }
 
 fn image_resource(tag: &str) -> Resource {
@@ -77,9 +78,10 @@ fn image_resource(tag: &str) -> Resource {
         sensitivity: Sensitivity::Normal,
         export_policy: ExportPolicy::Allow,
         created_at: Timestamp::now(),
-    
+
         owner_user_id: reinforce_core::UserId::nil(),
-        visibility: reinforce_core::Visibility::Public,}
+        visibility: reinforce_core::Visibility::Public,
+    }
 }
 
 fn write_blob(root: &std::path::Path, resource: &Resource) {

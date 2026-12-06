@@ -822,8 +822,14 @@ fn an_admin_token_is_not_an_admin_session() {
         &fixture.owner,
         &[AgentPermission::Read, AgentPermission::Review],
     );
-    assert!(!policy.is_admin_session(), "a bearer token is always restricted");
-    assert!(!policy.can_manage_system(), "no admin permission was checked");
+    assert!(
+        !policy.is_admin_session(),
+        "a bearer token is always restricted"
+    );
+    assert!(
+        !policy.can_manage_system(),
+        "no admin permission was checked"
+    );
     let full_admin_token = fixture.policy(
         &fixture.owner,
         &[

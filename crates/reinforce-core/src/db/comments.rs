@@ -13,8 +13,7 @@ use crate::content::{Comment, TextQuoteSelector};
 use crate::primitives::{Error, Result, UserId};
 use crate::timestamp::Timestamp;
 
-const COMMENT_COLUMNS: &str =
-    "id, entity_kind, entity_id, parent_id, author_user_id, author_token_id, body,\n     anchor_json, resolved_at, resolved_by_user_id, created_at, updated_at, deleted_at";
+const COMMENT_COLUMNS: &str = "id, entity_kind, entity_id, parent_id, author_user_id, author_token_id, body,\n     anchor_json, resolved_at, resolved_by_user_id, created_at, updated_at, deleted_at";
 
 fn to_json<T: serde::Serialize>(value: &T) -> Result<String> {
     Ok(serde_json::to_string(value)?)
@@ -23,10 +22,13 @@ fn to_json<T: serde::Serialize>(value: &T) -> Result<String> {
 fn map_comment_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Comment> {
     let anchor_json: Option<String> = row.get(7)?;
     let anchor: Option<TextQuoteSelector> = match &anchor_json {
-        Some(raw) => Some(
-            serde_json::from_str(raw)
-                .map_err(|error| rusqlite::Error::FromSqlConversionFailure(7, rusqlite::types::Type::Text, Box::new(Error::from(error))))?,
-        ),
+        Some(raw) => Some(serde_json::from_str(raw).map_err(|error| {
+            rusqlite::Error::FromSqlConversionFailure(
+                7,
+                rusqlite::types::Type::Text,
+                Box::new(Error::from(error)),
+            )
+        })?),
         None => None,
     };
     Ok(Comment {
@@ -50,8 +52,9 @@ fn map_comment_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Comment> {
 /// belong to the same entity, so a thread can never straddle two documents.
 pub fn insert_comment(connection: &Connection, comment: &Comment) -> Result<()> {
     if let Some(parent_id) = &comment.parent_id {
-        let parent = get_comment(connection, parent_id)?
-            .ok_or_else(|| Error::InvalidValue("parent_id", format!("comment {parent_id} does not exist")))?;
+        let parent = get_comment(connection, parent_id)?.ok_or_else(|| {
+            Error::InvalidValue("parent_id", format!("comment {parent_id} does not exist"))
+        })?;
         if parent.entity_kind != comment.entity_kind || parent.entity_id != comment.entity_id {
             return Err(Error::InvalidValue(
                 "parent_id",
@@ -107,13 +110,11 @@ pub fn list_comments(
     entity_kind: &str,
     entity_id: &str,
 ) -> Result<Vec<Comment>> {
-    let mut statement = connection.prepare(
-        &format!(
-            "SELECT {COMMENT_COLUMNS} FROM comments
+    let mut statement = connection.prepare(&format!(
+        "SELECT {COMMENT_COLUMNS} FROM comments
              WHERE entity_kind = ?1 AND entity_id = ?2 AND deleted_at IS NULL
              ORDER BY created_at, id"
-        ),
-    )?;
+    ))?;
     let rows = statement.query_map(params![entity_kind, entity_id], map_comment_row)?;
     rows.collect::<std::result::Result<Vec<_>, rusqlite::Error>>()
         .map_err(Into::into)
@@ -139,11 +140,7 @@ pub fn resolve_comment(
 
 /// Clears a comment's resolved state. Returns `Ok(false)` when no such
 /// comment exists.
-pub fn reopen_comment(
-    connection: &Connection,
-    id: &CommentId,
-    now: Timestamp,
-) -> Result<bool> {
+pub fn reopen_comment(connection: &Connection, id: &CommentId, now: Timestamp) -> Result<bool> {
     let changed = connection.execute(
         "UPDATE comments
          SET resolved_at = NULL, resolved_by_user_id = NULL, updated_at = ?2
@@ -174,7 +171,7 @@ pub fn soft_delete_comment(
 mod tests {
     use super::*;
     use crate::Database;
-    use crate::db::auth::{create_user, insert_credential, Role};
+    use crate::db::auth::{Role, create_user, insert_credential};
 
     fn comment(
         author: &UserId,
@@ -237,7 +234,10 @@ mod tests {
         assert_eq!(listed.len(), 2);
         assert_eq!(listed[0].id, root.id);
         assert_eq!(
-            listed[0].anchor.as_ref().map(|anchor| anchor.exact.as_str()),
+            listed[0]
+                .anchor
+                .as_ref()
+                .map(|anchor| anchor.exact.as_str()),
             Some("粒線體")
         );
         assert!(listed[1].is_reply());
@@ -276,16 +276,12 @@ mod tests {
             .unwrap()
             .expect("tombstone row kept");
         assert!(tombstone.is_deleted());
-        assert!(insert_comment(
-            database.connection(),
-            &comment(
-                &author,
-                now,
-                &entity,
-                Some(reply.id.clone()),
-                "回已刪的串",
-            ),
-        )
-        .is_err());
+        assert!(
+            insert_comment(
+                database.connection(),
+                &comment(&author, now, &entity, Some(reply.id.clone()), "回已刪的串",),
+            )
+            .is_err()
+        );
     }
 }

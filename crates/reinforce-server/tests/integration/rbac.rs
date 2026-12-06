@@ -32,7 +32,6 @@ impl Drop for TempDir {
     }
 }
 
-
 fn test_owner_id() -> reinforce_core::UserId {
     "01900000-0000-7000-8000-000000000901"
         .parse()
@@ -252,115 +251,117 @@ async fn global_roles_restricted_preview_and_bound_mcp_tokens() {
     // Seed two subject groups (Medicine -> Clinical) and an unrelated subject (law),
     // plus an owner_only resource referenced by an anatomy card.
     let blobs_root = dir.0.join("blobs");
-    let (_med_group_id, _clinical_group_id, _anatomy_card_id, law_card_id, restricted_res_id) = state
-        .with_db(move |database| {
-            let conn = database.connection();
-            let now = Timestamp::now();
-            let med = subject_groups_store::create_subject_group(
-                conn,
-                None,
-                "Medicine",
-                &["anatomy".into()],
-                0,
-                None,
-                now,
-            )?;
-            let clinical = subject_groups_store::create_subject_group(
-                conn,
-                Some(&med.id),
-                "Clinical",
-                &["cardiology".into()],
-                0,
-                None,
-                now,
-            )?;
+    let (_med_group_id, _clinical_group_id, _anatomy_card_id, law_card_id, restricted_res_id) =
+        state
+            .with_db(move |database| {
+                let conn = database.connection();
+                let now = Timestamp::now();
+                let med = subject_groups_store::create_subject_group(
+                    conn,
+                    None,
+                    "Medicine",
+                    &["anatomy".into()],
+                    0,
+                    None,
+                    now,
+                )?;
+                let clinical = subject_groups_store::create_subject_group(
+                    conn,
+                    Some(&med.id),
+                    "Clinical",
+                    &["cardiology".into()],
+                    0,
+                    None,
+                    now,
+                )?;
 
-            let pdf_bytes = b"%PDF-1.4 secret textbook bytes";
-            let sha = ContentHash::from_bytes(pdf_bytes);
-            let blob_dir = blobs_root.join(&sha.as_str()[..2]);
-            std::fs::create_dir_all(&blob_dir).unwrap();
-            std::fs::write(blob_dir.join(sha.as_str()), pdf_bytes).unwrap();
+                let pdf_bytes = b"%PDF-1.4 secret textbook bytes";
+                let sha = ContentHash::from_bytes(pdf_bytes);
+                let blob_dir = blobs_root.join(&sha.as_str()[..2]);
+                std::fs::create_dir_all(&blob_dir).unwrap();
+                std::fs::write(blob_dir.join(sha.as_str()), pdf_bytes).unwrap();
 
-            let resource = Resource {
-                id: ResourceId::generate(),
-                kind: ResourceKind::Pdf,
-                title: "Proprietary Atlas".into(),
-                sha256: sha,
-                byte_size: pdf_bytes.len() as i64,
-                page_count: Some(12),
-                width: None,
-                height: None,
-                license: None,
-                attribution_url: None,
-                attribution_notice: None,
-                sensitivity: Sensitivity::Restricted,
-                export_policy: ExportPolicy::OwnerOnly,
-                created_at: now,
-            
-                owner_user_id: test_owner_id(),
-                visibility: reinforce_core::Visibility::Public,};
-            upsert_resource(conn, &resource)?;
+                let resource = Resource {
+                    id: ResourceId::generate(),
+                    kind: ResourceKind::Pdf,
+                    title: "Proprietary Atlas".into(),
+                    sha256: sha,
+                    byte_size: pdf_bytes.len() as i64,
+                    page_count: Some(12),
+                    width: None,
+                    height: None,
+                    license: None,
+                    attribution_url: None,
+                    attribution_notice: None,
+                    sensitivity: Sensitivity::Restricted,
+                    export_policy: ExportPolicy::OwnerOnly,
+                    created_at: now,
 
-            let anchor = Anchor {
-                id: AnchorId::generate(),
-                resource_id: resource.id.clone(),
-                anchor_kind: AnchorKind::PdfPage,
-                pdf_page: Some(2),
-                printed_page: Some(2),
-                legend_pdf_page: None,
-                rect: None,
-                media_span: None,
-            };
-            insert_anchor(conn, &anchor)?;
+                    owner_user_id: test_owner_id(),
+                    visibility: reinforce_core::Visibility::Public,
+                };
+                upsert_resource(conn, &resource)?;
 
-            let anatomy_card = KnowledgeCard {
-                id: KnowledgeCardId::generate(),
-                subject: "anatomy".into(),
-                topics: vec![],
-                title: "Heart Valves".into(),
-                blocks: vec![],
-                anchor_ids: vec![anchor.id.clone()],
-                status: CardStatus::Published,
-                verification: Verification::Verified,
-                unsure_count: 0,
-                metadata: json!({}),
-                created_at: now,
-                updated_at: now,
-            
-                owner_user_id: test_owner_id(),
-                visibility: reinforce_core::Visibility::Public,
-            };
-            insert_knowledge_card(conn, &anatomy_card)?;
+                let anchor = Anchor {
+                    id: AnchorId::generate(),
+                    resource_id: resource.id.clone(),
+                    anchor_kind: AnchorKind::PdfPage,
+                    pdf_page: Some(2),
+                    printed_page: Some(2),
+                    legend_pdf_page: None,
+                    rect: None,
+                    media_span: None,
+                };
+                insert_anchor(conn, &anchor)?;
 
-            let law_card = KnowledgeCard {
-                id: KnowledgeCardId::generate(),
-                subject: "law".into(),
-                topics: vec![],
-                title: "Contract Formation".into(),
-                blocks: vec![],
-                anchor_ids: vec![],
-                status: CardStatus::Published,
-                verification: Verification::Verified,
-                unsure_count: 0,
-                metadata: json!({}),
-                created_at: now,
-                updated_at: now,
-            
-                owner_user_id: test_owner_id(),
-                visibility: reinforce_core::Visibility::Public,
-            };
-            insert_knowledge_card(conn, &law_card)?;
+                let anatomy_card = KnowledgeCard {
+                    id: KnowledgeCardId::generate(),
+                    subject: "anatomy".into(),
+                    topics: vec![],
+                    title: "Heart Valves".into(),
+                    blocks: vec![],
+                    anchor_ids: vec![anchor.id.clone()],
+                    status: CardStatus::Published,
+                    verification: Verification::Verified,
+                    unsure_count: 0,
+                    metadata: json!({}),
+                    created_at: now,
+                    updated_at: now,
 
-            Ok((
-                med.id,
-                clinical.id,
-                anatomy_card.id,
-                law_card.id,
-                resource.id,
-            ))
-        })
-        .await
-        .expect("seed data");
+                    owner_user_id: test_owner_id(),
+                    visibility: reinforce_core::Visibility::Public,
+                };
+                insert_knowledge_card(conn, &anatomy_card)?;
+
+                let law_card = KnowledgeCard {
+                    id: KnowledgeCardId::generate(),
+                    subject: "law".into(),
+                    topics: vec![],
+                    title: "Contract Formation".into(),
+                    blocks: vec![],
+                    anchor_ids: vec![],
+                    status: CardStatus::Published,
+                    verification: Verification::Verified,
+                    unsure_count: 0,
+                    metadata: json!({}),
+                    created_at: now,
+                    updated_at: now,
+
+                    owner_user_id: test_owner_id(),
+                    visibility: reinforce_core::Visibility::Public,
+                };
+                insert_knowledge_card(conn, &law_card)?;
+
+                Ok((
+                    med.id,
+                    clinical.id,
+                    anatomy_card.id,
+                    law_card.id,
+                    resource.id,
+                ))
+            })
+            .await
+            .expect("seed data");
 
     // 1. Owner invites alice as a site-wide contributor (roles are global
     //    in the v2 model; there are no per-subject grants to template).
@@ -1225,9 +1226,10 @@ async fn proposal_resource_and_media_smuggling_blocked() {
                 metadata: json!({}),
                 created_at: now,
                 updated_at: now,
-            
+
                 owner_user_id: test_owner_id(),
-                visibility: reinforce_core::Visibility::Private,};
+                visibility: reinforce_core::Visibility::Private,
+            };
             let anatomy_card_2 = KnowledgeCard {
                 id: KnowledgeCardId::generate(),
                 subject: "anatomy".into(),
@@ -1241,9 +1243,10 @@ async fn proposal_resource_and_media_smuggling_blocked() {
                 metadata: json!({}),
                 created_at: now,
                 updated_at: now,
-            
+
                 owner_user_id: test_owner_id(),
-                visibility: reinforce_core::Visibility::Private,};
+                visibility: reinforce_core::Visibility::Private,
+            };
             insert_knowledge_card(conn, &anatomy_card_1)?;
             insert_knowledge_card(conn, &anatomy_card_2)?;
 
@@ -1270,9 +1273,10 @@ async fn proposal_resource_and_media_smuggling_blocked() {
                 expected_questions: None,
                 metadata: json!({}),
                 is_complete: false,
-            
+
                 owner_user_id: test_owner_id(),
-                visibility: reinforce_core::Visibility::Public,};
+                visibility: reinforce_core::Visibility::Public,
+            };
             insert_exam_set(conn, &exam_set)?;
 
             let qgroup = QuestionGroup {
@@ -1280,9 +1284,10 @@ async fn proposal_resource_and_media_smuggling_blocked() {
                 exam_set_id: Some(exam_set.id.clone()),
                 title: Some("Anatomy Case".into()),
                 shared_stem_blocks: vec![],
-            
+
                 owner_user_id: test_owner_id(),
-                visibility: reinforce_core::Visibility::Public,};
+                visibility: reinforce_core::Visibility::Public,
+            };
             insert_question_group(conn, &qgroup)?;
 
             let law_a = KnowledgeCard {
@@ -1298,9 +1303,10 @@ async fn proposal_resource_and_media_smuggling_blocked() {
                 metadata: json!({}),
                 created_at: now,
                 updated_at: now,
-            
+
                 owner_user_id: test_owner_id(),
-                visibility: reinforce_core::Visibility::Public,};
+                visibility: reinforce_core::Visibility::Public,
+            };
             let law_b = KnowledgeCard {
                 id: KnowledgeCardId::generate(),
                 subject: "law".into(),
@@ -1314,9 +1320,10 @@ async fn proposal_resource_and_media_smuggling_blocked() {
                 metadata: json!({}),
                 created_at: now,
                 updated_at: now,
-            
+
                 owner_user_id: test_owner_id(),
-                visibility: reinforce_core::Visibility::Public,};
+                visibility: reinforce_core::Visibility::Public,
+            };
             insert_knowledge_card(conn, &law_a)?;
             insert_knowledge_card(conn, &law_b)?;
 

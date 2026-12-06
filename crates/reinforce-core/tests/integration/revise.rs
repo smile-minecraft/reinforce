@@ -59,8 +59,15 @@ impl Fixture {
             },
         )
         .expect("owner user");
-        insert_credential(database.connection(), &owner, "owner", "hash", Role::Admin, now)
-            .expect("owner credential");
+        insert_credential(
+            database.connection(),
+            &owner,
+            "owner",
+            "hash",
+            Role::Admin,
+            now,
+        )
+        .expect("owner credential");
         let contributor = user(
             &database,
             "Contributor",
@@ -171,9 +178,10 @@ fn card(
         metadata: json!({}),
         created_at: seeded_at(),
         updated_at: seeded_at(),
-    
+
         owner_user_id: test_owner_id(),
-        visibility: reinforce_core::Visibility::Public,}
+        visibility: reinforce_core::Visibility::Public,
+    }
 }
 
 fn question_card(
@@ -220,9 +228,10 @@ fn question_card(
         metadata: json!({}),
         created_at: seeded_at(),
         updated_at: seeded_at(),
-    
+
         owner_user_id: test_owner_id(),
-        visibility: reinforce_core::Visibility::Public,}
+        visibility: reinforce_core::Visibility::Public,
+    }
 }
 
 fn note(subject: &str) -> Note {
@@ -235,9 +244,10 @@ fn note(subject: &str) -> Note {
         status: CardStatus::Published,
         created_at: seeded_at(),
         updated_at: seeded_at(),
-    
+
         owner_user_id: test_owner_id(),
-        visibility: reinforce_core::Visibility::Public,}
+        visibility: reinforce_core::Visibility::Public,
+    }
 }
 
 fn exam_set(subject: &str, expected_questions: Option<u32>, is_complete: bool) -> ExamSet {
@@ -251,9 +261,10 @@ fn exam_set(subject: &str, expected_questions: Option<u32>, is_complete: bool) -
         expected_questions,
         metadata: json!({}),
         is_complete,
-    
+
         owner_user_id: test_owner_id(),
-        visibility: reinforce_core::Visibility::Public,}
+        visibility: reinforce_core::Visibility::Public,
+    }
 }
 
 fn question_group(exam_set_id: &ExamSetId) -> QuestionGroup {
@@ -264,9 +275,10 @@ fn question_group(exam_set_id: &ExamSetId) -> QuestionGroup {
         shared_stem_blocks: vec![ContentBlock::Markdown {
             text: "shared".to_owned(),
         }],
-    
+
         owner_user_id: test_owner_id(),
-        visibility: reinforce_core::Visibility::Public,}
+        visibility: reinforce_core::Visibility::Public,
+    }
 }
 
 #[test]

@@ -87,19 +87,38 @@ fn groups_reject_empty_names_missing_parents_and_cycles() {
         base(),
     )
     .unwrap();
-    let grandchild =
-        store::create_subject_group(connection, Some(&child.id), "grandchild", &[], 0, None, base())
-            .unwrap();
+    let grandchild = store::create_subject_group(
+        connection,
+        Some(&child.id),
+        "grandchild",
+        &[],
+        0,
+        None,
+        base(),
+    )
+    .unwrap();
 
     assert!(store::create_subject_group(connection, None, "   ", &[], 0, None, base()).is_err());
     let missing = SubjectGroupId::generate();
     assert!(
-        store::create_subject_group(connection, Some(&missing), "orphan", &[], 0, None, base()).is_err()
+        store::create_subject_group(connection, Some(&missing), "orphan", &[], 0, None, base())
+            .is_err()
     );
 
     assert!(
-        store::update_subject_group(connection, &root.id, store::SubjectGroupUpdate { parent_id: Some(&root.id), name: "root", subjects: &[], sort_order: 0, owner_user_id: None, now: base() })
-            .is_err(),
+        store::update_subject_group(
+            connection,
+            &root.id,
+            store::SubjectGroupUpdate {
+                parent_id: Some(&root.id),
+                name: "root",
+                subjects: &[],
+                sort_order: 0,
+                owner_user_id: None,
+                now: base()
+            }
+        )
+        .is_err(),
         "a group cannot be its own parent"
     );
     assert!(
@@ -119,12 +138,35 @@ fn groups_reject_empty_names_missing_parents_and_cycles() {
         "a group cannot move below its descendant"
     );
     assert!(
-        store::update_subject_group(connection, &root.id, store::SubjectGroupUpdate { parent_id: Some(&missing), name: "root", subjects: &[], sort_order: 0, owner_user_id: None, now: base() })
-            .is_err(),
+        store::update_subject_group(
+            connection,
+            &root.id,
+            store::SubjectGroupUpdate {
+                parent_id: Some(&missing),
+                name: "root",
+                subjects: &[],
+                sort_order: 0,
+                owner_user_id: None,
+                now: base()
+            }
+        )
+        .is_err(),
         "an update cannot point at a missing group"
     );
     assert!(
-        store::update_subject_group(connection, &missing, store::SubjectGroupUpdate { parent_id: None, name: "ghost", subjects: &[], sort_order: 0, owner_user_id: None, now: base() }).is_err(),
+        store::update_subject_group(
+            connection,
+            &missing,
+            store::SubjectGroupUpdate {
+                parent_id: None,
+                name: "ghost",
+                subjects: &[],
+                sort_order: 0,
+                owner_user_id: None,
+                now: base()
+            }
+        )
+        .is_err(),
         "an update must target an existing group"
     );
 

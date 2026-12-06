@@ -40,7 +40,6 @@ impl Drop for TestDir {
     }
 }
 
-
 fn test_owner_id() -> reinforce_core::UserId {
     "01900000-0000-7000-8000-000000000901"
         .parse()
@@ -864,9 +863,10 @@ fn exam_set(id: &str, expected: Option<u32>, is_complete: bool) -> reinforce_cor
         expected_questions: expected,
         metadata: json!({}),
         is_complete,
-    
+
         owner_user_id: test_owner_id(),
-        visibility: reinforce_core::Visibility::Public,}
+        visibility: reinforce_core::Visibility::Public,
+    }
 }
 
 fn question(id: &str, set: &str, number: u32) -> reinforce_core::QuestionCard {
@@ -901,9 +901,10 @@ fn question(id: &str, set: &str, number: u32) -> reinforce_core::QuestionCard {
         metadata: json!({}),
         created_at: stamp("2026-01-01T00:00:00.000000Z"),
         updated_at: stamp("2026-01-01T00:00:00.000000Z"),
-    
+
         owner_user_id: test_owner_id(),
-        visibility: reinforce_core::Visibility::Public,}
+        visibility: reinforce_core::Visibility::Public,
+    }
 }
 
 fn knowledge_card(
@@ -925,9 +926,10 @@ fn knowledge_card(
         metadata: json!({}),
         created_at: stamp("2026-01-01T00:00:00.000000Z"),
         updated_at: stamp("2026-01-01T00:00:00.000000Z"),
-    
+
         owner_user_id: test_owner_id(),
-        visibility: reinforce_core::Visibility::Public,}
+        visibility: reinforce_core::Visibility::Public,
+    }
 }
 
 fn resource(id: &str, policy: ExportPolicy, title: &str) -> reinforce_core::content::Resource {
@@ -946,9 +948,10 @@ fn resource(id: &str, policy: ExportPolicy, title: &str) -> reinforce_core::cont
         sensitivity: reinforce_core::primitives::Sensitivity::Restricted,
         export_policy: policy,
         created_at: stamp("2026-01-01T00:00:00.000000Z"),
-    
+
         owner_user_id: test_owner_id(),
-        visibility: reinforce_core::Visibility::Public,}
+        visibility: reinforce_core::Visibility::Public,
+    }
 }
 
 fn anchor(id: &str, resource_id: &str) -> reinforce_core::content::Anchor {

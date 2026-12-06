@@ -4,9 +4,9 @@ use serde_json::Value;
 use crate::hash::ContentHash;
 use crate::primitives::{
     AnchorKind, AnswerSourceKind, CardStatus, DiagramSyntax, EdgeType, EndpointKind, ExportPolicy,
-    GradingMode, KnowledgeCardId, ProposalKind, ProposalStatus, ProposalTargetKind,
-    QuestionCardId, QuestionType, ResourceId, ResourceKind, Sensitivity, SourceKind, UserId,
-    Verification, Visibility,
+    GradingMode, KnowledgeCardId, ProposalKind, ProposalStatus, ProposalTargetKind, QuestionCardId,
+    QuestionType, ResourceId, ResourceKind, Sensitivity, SourceKind, UserId, Verification,
+    Visibility,
 };
 use crate::timestamp::Timestamp;
 use crate::{AnchorId, CommentId, EdgeId, ExamSetId, NoteId, ProposalId, QuestionGroupId};

@@ -295,12 +295,12 @@ async fn mcp_http_requires_and_verifies_agent_tokens_in_invite_mode() {
         .expect("member token")
         .to_owned();
     // A plain user's token carries only the user's own capabilities.
-    let member_tools = expect_json(
-        tools_list(&app, Some(&member_token)).await,
-        StatusCode::OK,
-    )
-    .await;
-    assert_eq!(member_tools["result"]["tools"].as_array().unwrap().len(), 32);
+    let member_tools =
+        expect_json(tools_list(&app, Some(&member_token)).await, StatusCode::OK).await;
+    assert_eq!(
+        member_tools["result"]["tools"].as_array().unwrap().len(),
+        32
+    );
     let denied = request(
         &app,
         Method::POST,

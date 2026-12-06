@@ -293,8 +293,8 @@ pub fn entity_examples() -> Vec<EntityExample> {
         sensitivity: Sensitivity::Normal,
         export_policy: ExportPolicy::Allow,
         created_at: timestamp,
-            owner_user_id: sample_owner(),
-            visibility: Visibility::Public,
+        owner_user_id: sample_owner(),
+        visibility: Visibility::Public,
     };
     let anchor = Anchor {
         id: AnchorId::generate(),
@@ -316,8 +316,8 @@ pub fn entity_examples() -> Vec<EntityExample> {
         expected_questions: None,
         metadata: json!({}),
         is_complete: false,
-            owner_user_id: sample_owner(),
-            visibility: Visibility::Public,
+        owner_user_id: sample_owner(),
+        visibility: Visibility::Public,
     };
     let question_group = QuestionGroup {
         id: QuestionGroupId::generate(),
@@ -326,8 +326,8 @@ pub fn entity_examples() -> Vec<EntityExample> {
         shared_stem_blocks: vec![ContentBlock::Markdown {
             text: "A block slides down a frictionless ramp.".to_owned(),
         }],
-            owner_user_id: sample_owner(),
-            visibility: Visibility::Public,
+        owner_user_id: sample_owner(),
+        visibility: Visibility::Public,
     };
     let knowledge_card = KnowledgeCard {
         id: KnowledgeCardId::generate(),
@@ -344,8 +344,8 @@ pub fn entity_examples() -> Vec<EntityExample> {
         metadata: json!({}),
         created_at: timestamp,
         updated_at: timestamp,
-            owner_user_id: sample_owner(),
-            visibility: Visibility::Public,
+        owner_user_id: sample_owner(),
+        visibility: Visibility::Public,
     };
     let note = Note {
         id: NoteId::generate(),
@@ -362,8 +362,8 @@ pub fn entity_examples() -> Vec<EntityExample> {
         status: CardStatus::Draft,
         created_at: timestamp,
         updated_at: timestamp,
-            owner_user_id: sample_owner(),
-            visibility: Visibility::Public,
+        owner_user_id: sample_owner(),
+        visibility: Visibility::Public,
     };
     let question_card = QuestionCard {
         id: QuestionCardId::generate(),
@@ -391,8 +391,8 @@ pub fn entity_examples() -> Vec<EntityExample> {
         metadata: json!({}),
         created_at: timestamp,
         updated_at: timestamp,
-            owner_user_id: sample_owner(),
-            visibility: Visibility::Public,
+        owner_user_id: sample_owner(),
+        visibility: Visibility::Public,
     };
     let edge = Edge {
         id: EdgeId::generate(),

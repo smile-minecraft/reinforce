@@ -1267,12 +1267,7 @@ fn entity_path(kind: Kind, id: &str) -> String {
 /// Fields the server owns or refreshes; they never make content differ.
 /// `owner_user_id` is stamped on the server from the submitting account, so
 /// it cannot be compared with the client-side placeholder.
-const VOLATILE_FIELDS: [&str; 4] = [
-    "created_at",
-    "updated_at",
-    "verification",
-    "owner_user_id",
-];
+const VOLATILE_FIELDS: [&str; 4] = ["created_at", "updated_at", "verification", "owner_user_id"];
 
 fn canonical(kind: Kind, value: &Value) -> Result<Value> {
     canonical_operation(kind.operation(), value)

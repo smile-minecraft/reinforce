@@ -339,7 +339,9 @@ pub fn validate(snapshot: &Snapshot, view: &dyn StoreView) -> Result<Vec<Validat
             "blocks",
             &mut errors,
         )?;
-        if !snapshot.actor.has_owner_privileges() && entry.value.verification == Verification::Verified {
+        if !snapshot.actor.has_owner_privileges()
+            && entry.value.verification == Verification::Verified
+        {
             errors.push(entry.error(
                 ValidationRule::VerificationLock,
                 "verification",

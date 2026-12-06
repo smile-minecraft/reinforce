@@ -9,7 +9,6 @@ use reinforce_core::{
 };
 use serde_json::json;
 
-
 fn test_owner_id() -> reinforce_core::UserId {
     "01900000-0000-7000-8000-000000000901"
         .parse()
@@ -60,9 +59,10 @@ fn knowledge_card(subject: &str, title: &str, status: CardStatus) -> KnowledgeCa
         metadata: json!({}),
         created_at: now,
         updated_at: now,
-    
+
         owner_user_id: test_owner_id(),
-        visibility: reinforce_core::Visibility::Public,}
+        visibility: reinforce_core::Visibility::Public,
+    }
 }
 
 fn note(subject: &str, title: &str, outline: Vec<OutlineNode>, status: CardStatus) -> Note {
@@ -76,9 +76,10 @@ fn note(subject: &str, title: &str, outline: Vec<OutlineNode>, status: CardStatu
         status,
         created_at: now,
         updated_at: now,
-    
+
         owner_user_id: test_owner_id(),
-        visibility: reinforce_core::Visibility::Public,}
+        visibility: reinforce_core::Visibility::Public,
+    }
 }
 
 fn exam_set(subject: &str, title: &str) -> ExamSet {
@@ -92,9 +93,10 @@ fn exam_set(subject: &str, title: &str) -> ExamSet {
         expected_questions: None,
         metadata: json!({}),
         is_complete: true,
-    
+
         owner_user_id: test_owner_id(),
-        visibility: reinforce_core::Visibility::Public,}
+        visibility: reinforce_core::Visibility::Public,
+    }
 }
 
 fn question_group(exam_set_id: reinforce_core::ExamSetId, title: &str) -> QuestionGroup {
@@ -105,9 +107,10 @@ fn question_group(exam_set_id: reinforce_core::ExamSetId, title: &str) -> Questi
         shared_stem_blocks: vec![ContentBlock::Markdown {
             text: format!("{title} vignette"),
         }],
-    
+
         owner_user_id: test_owner_id(),
-        visibility: reinforce_core::Visibility::Public,}
+        visibility: reinforce_core::Visibility::Public,
+    }
 }
 
 fn question_card(
@@ -149,9 +152,10 @@ fn question_card(
         metadata: json!({}),
         created_at: now,
         updated_at: now,
-    
+
         owner_user_id: test_owner_id(),
-        visibility: reinforce_core::Visibility::Public,}
+        visibility: reinforce_core::Visibility::Public,
+    }
 }
 
 struct Fixture {

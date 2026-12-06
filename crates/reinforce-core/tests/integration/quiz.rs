@@ -21,7 +21,6 @@ use reinforce_core::{
 };
 use serde_json::{Value, json};
 
-
 fn test_owner_id() -> reinforce_core::UserId {
     "01900000-0000-7000-8000-000000000901"
         .parse()
@@ -174,9 +173,10 @@ impl QuestionSpec {
             metadata: json!({}),
             created_at: base(),
             updated_at: base(),
-        
+
             owner_user_id: test_owner_id(),
-            visibility: reinforce_core::Visibility::Public,}
+            visibility: reinforce_core::Visibility::Public,
+        }
     }
 }
 
@@ -205,9 +205,10 @@ fn knowledge(title: &str) -> KnowledgeCard {
         metadata: json!({}),
         created_at: base(),
         updated_at: base(),
-    
+
         owner_user_id: test_owner_id(),
-        visibility: reinforce_core::Visibility::Public,}
+        visibility: reinforce_core::Visibility::Public,
+    }
 }
 
 fn tests_edge(from: EdgeEndpoint, to: KnowledgeCardId) -> Edge {
@@ -345,9 +346,10 @@ fn full_exam_orders_by_number_defers_grading_and_excludes_voided_from_score() {
         expected_questions: None,
         metadata: json!({}),
         is_complete: true,
-    
+
         owner_user_id: test_owner_id(),
-        visibility: reinforce_core::Visibility::Public,};
+        visibility: reinforce_core::Visibility::Public,
+    };
     store::insert_exam_set(connection, &exam_set).unwrap();
     let third = QuestionSpec::new(
         "third",
@@ -448,9 +450,10 @@ fn full_exam_total_timer_expires() {
         expected_questions: None,
         metadata: json!({}),
         is_complete: false,
-    
+
         owner_user_id: test_owner_id(),
-        visibility: reinforce_core::Visibility::Public,};
+        visibility: reinforce_core::Visibility::Public,
+    };
     store::insert_exam_set(connection, &exam_set).unwrap();
     let question = QuestionSpec::new(
         "timed",
@@ -1071,9 +1074,10 @@ fn subject_scope_limits_every_build_mode_and_an_empty_scope_builds_nothing() {
         expected_questions: None,
         metadata: json!({}),
         is_complete: true,
-    
+
         owner_user_id: test_owner_id(),
-        visibility: reinforce_core::Visibility::Public,};
+        visibility: reinforce_core::Visibility::Public,
+    };
     store::insert_exam_set(connection, &exam_set).unwrap();
 
     let physics = QuestionSpec::new(
@@ -1565,9 +1569,10 @@ fn each_pin_question_uses_the_aspect_ratio_of_its_own_image() {
             sensitivity: Sensitivity::Normal,
             export_policy: ExportPolicy::Allow,
             created_at: base(),
-        
+
             owner_user_id: test_owner_id(),
-            visibility: reinforce_core::Visibility::Public,};
+            visibility: reinforce_core::Visibility::Public,
+        };
         store::upsert_resource(connection, &resource).unwrap();
         let question = QuestionSpec::new(
             "locate",

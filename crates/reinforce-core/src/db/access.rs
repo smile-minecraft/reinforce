@@ -307,9 +307,7 @@ impl AccessPolicy {
     /// warehouse. Withdrawing a pending request is
     /// [`Self::can_withdraw_proposal`].
     pub fn can_publish(&self, owner: &UserId, visibility: Visibility) -> bool {
-        visibility == Visibility::Private
-            && owner == &self.user_id
-            && self.has(Capability::Publish)
+        visibility == Visibility::Private && owner == &self.user_id && self.has(Capability::Publish)
     }
 
     /// Whether the caller may comment on an entity. Comments attach to
@@ -586,9 +584,8 @@ impl AccessPolicy {
         let resource_anchors = {
             let mut statement =
                 connection.prepare("SELECT id FROM anchors WHERE resource_id = ?1")?;
-            let rows = statement.query_map(params![resource_id], |row| {
-                row.get::<_, AnchorId>(0)
-            })?;
+            let rows =
+                statement.query_map(params![resource_id], |row| row.get::<_, AnchorId>(0))?;
             let mut ids = HashSet::new();
             for row in rows {
                 ids.insert(row?);
@@ -681,9 +678,7 @@ impl AccessPolicy {
         if scope.mutates_existing_resource {
             return Ok(false);
         }
-        if (scope.subjects.is_empty()
-            || scope.has_unscoped_entity
-            || scope.has_unresolved_endpoint)
+        if (scope.subjects.is_empty() || scope.has_unscoped_entity || scope.has_unresolved_endpoint)
             && self.base_role < Role::Contributor
         {
             return Ok(false);
@@ -819,7 +814,12 @@ impl AccessPolicy {
             Some(restriction) => restriction.token_id.as_deref().map(Some),
         };
         if let Some(token_id) = uploader_token
-            && content_store::is_resource_uploader(connection, resource_id, &self.user_id, token_id)?
+            && content_store::is_resource_uploader(
+                connection,
+                resource_id,
+                &self.user_id,
+                token_id,
+            )?
         {
             return Ok(true);
         }
@@ -1643,8 +1643,7 @@ mod tests {
     use crate::ProposalId;
     use crate::content::{Anchor, KnowledgeCard, Resource};
     use crate::db::auth::{
-        AgentPermission, create_user, insert_credential, set_account_disabled,
-        update_account_role,
+        AgentPermission, create_user, insert_credential, set_account_disabled, update_account_role,
     };
     use crate::db::content::{insert_anchor, insert_knowledge_card, upsert_resource};
     use crate::hash::ContentHash;
@@ -1676,19 +1675,10 @@ mod tests {
     }
 
     fn full_token(user_id: UserId, role: Role) -> AccessPolicy {
-        token_policy(
-            user_id,
-            role,
-            AgentPermission::ALL.into_iter().collect(),
-        )
+        token_policy(user_id, role, AgentPermission::ALL.into_iter().collect())
     }
 
-    fn make_user(
-        connection: &Connection,
-        name: &str,
-        role: Role,
-        now: Timestamp,
-    ) -> UserId {
+    fn make_user(connection: &Connection, name: &str, role: Role, now: Timestamp) -> UserId {
         let user_id = create_user(connection, name, now).unwrap();
         insert_credential(connection, &user_id, name, "hash", role, now).unwrap();
         user_id
@@ -1732,12 +1722,7 @@ mod tests {
             C::Upload,
             C::Study,
         ];
-        let contributor_extra = [
-            C::EditPublicAny,
-            C::Review,
-            C::Verify,
-            C::ResolveCommentAny,
-        ];
+        let contributor_extra = [C::EditPublicAny, C::Review, C::Verify, C::ResolveCommentAny];
         let admin_extra = [C::DeletePublic, C::RevertRevision, C::Admin];
 
         let expected = |role: Role| -> BTreeSet<Capability> {
@@ -1856,8 +1841,7 @@ mod tests {
         assert!(!read_only.has(Capability::DeletePublic));
 
         // Demoting the live account strips the token immediately.
-        let grants_review = full_token(carol.clone(), Role::Contributor)
-            .has(Capability::Review);
+        let grants_review = full_token(carol.clone(), Role::Contributor).has(Capability::Review);
         assert!(grants_review);
         update_account_role(connection, &carol, Role::User).unwrap();
         let demoted = AccessPolicy::resolve(
@@ -1986,18 +1970,25 @@ mod tests {
     fn can_grant_agent_permissions_follows_the_role_ceiling() {
         let user = policy(UserId::generate(), Role::User);
         assert!(user.can_grant_agent_permissions(&[AgentPermission::Read].into_iter().collect()));
-        assert!(!user.can_grant_agent_permissions(&[AgentPermission::Review].into_iter().collect()));
+        assert!(
+            !user.can_grant_agent_permissions(&[AgentPermission::Review].into_iter().collect())
+        );
         assert!(!user.can_grant_agent_permissions(&[AgentPermission::Admin].into_iter().collect()));
 
         // No longer owner-only: a contributor may grant review (their token
         // still loses it the moment the account is demoted).
         let contributor = policy(UserId::generate(), Role::Contributor);
-        assert!(contributor.can_grant_agent_permissions(
-            &[AgentPermission::Read, AgentPermission::Review]
-                .into_iter()
-                .collect()
-        ));
-        assert!(!contributor.can_grant_agent_permissions(&[AgentPermission::Admin].into_iter().collect()));
+        assert!(
+            contributor.can_grant_agent_permissions(
+                &[AgentPermission::Read, AgentPermission::Review]
+                    .into_iter()
+                    .collect()
+            )
+        );
+        assert!(
+            !contributor
+                .can_grant_agent_permissions(&[AgentPermission::Admin].into_iter().collect())
+        );
 
         let admin = policy(UserId::generate(), Role::Admin);
         assert!(admin.can_grant_agent_permissions(&AgentPermission::ALL.into_iter().collect()));
@@ -2131,7 +2122,13 @@ mod tests {
         insert_anchor(connection, &anchor).unwrap();
         insert_knowledge_card(
             connection,
-            &card(&alice, Visibility::Private, "lucia", vec![anchor.id.clone()], now),
+            &card(
+                &alice,
+                Visibility::Private,
+                "lucia",
+                vec![anchor.id.clone()],
+                now,
+            ),
         )
         .unwrap();
 
@@ -2208,7 +2205,13 @@ mod tests {
         insert_anchor(connection, &anchor).unwrap();
         insert_knowledge_card(
             connection,
-            &card(&alice, Visibility::Private, "Heart", vec![anchor.id.clone()], now),
+            &card(
+                &alice,
+                Visibility::Private,
+                "Heart",
+                vec![anchor.id.clone()],
+                now,
+            ),
         )
         .unwrap();
 

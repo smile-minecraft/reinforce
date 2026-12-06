@@ -219,7 +219,7 @@ pub async fn import(args: ImportArgs) -> ApiResult<()> {
                 let count: i64 = database
                     .connection()
                     .query_row("SELECT COUNT(*) FROM users", [], |row| row.get(0))
-                        .map_err(reinforce_core::Error::from)?;
+                    .map_err(reinforce_core::Error::from)?;
                 if count == 0 {
                     reinforce_core::auth::create_user(
                         database.connection(),

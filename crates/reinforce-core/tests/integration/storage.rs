@@ -15,7 +15,6 @@ use reinforce_core::{
 };
 use serde_json::json;
 
-
 fn test_owner_id() -> reinforce_core::UserId {
     "01900000-0000-7000-8000-000000000901"
         .parse()
@@ -66,9 +65,10 @@ fn knowledge_card(title: &str) -> KnowledgeCard {
         metadata: json!({}),
         created_at: now,
         updated_at: now,
-    
+
         owner_user_id: test_owner_id(),
-        visibility: reinforce_core::Visibility::Public,}
+        visibility: reinforce_core::Visibility::Public,
+    }
 }
 
 fn question_card(stem: &str) -> QuestionCard {
@@ -104,9 +104,10 @@ fn question_card(stem: &str) -> QuestionCard {
         metadata: json!({}),
         created_at: now,
         updated_at: now,
-    
+
         owner_user_id: test_owner_id(),
-        visibility: reinforce_core::Visibility::Public,}
+        visibility: reinforce_core::Visibility::Public,
+    }
 }
 
 fn edge(edge_type: EdgeType, from: EdgeEndpoint, to: EdgeEndpoint) -> Edge {
@@ -206,9 +207,10 @@ fn typed_entities_round_trip_through_both_layers() {
         sensitivity: Sensitivity::Restricted,
         export_policy: ExportPolicy::Redact,
         created_at: now,
-    
+
         owner_user_id: test_owner_id(),
-        visibility: reinforce_core::Visibility::Public,};
+        visibility: reinforce_core::Visibility::Public,
+    };
     store::store_resource(connection, &resource).unwrap();
     assert_eq!(
         store::get_resource(connection, &resource.id)
@@ -258,9 +260,10 @@ fn typed_entities_round_trip_through_both_layers() {
         status: CardStatus::Draft,
         created_at: now,
         updated_at: now,
-    
+
         owner_user_id: test_owner_id(),
-        visibility: reinforce_core::Visibility::Public,};
+        visibility: reinforce_core::Visibility::Public,
+    };
     store::insert_note(connection, &note).unwrap();
     assert_eq!(
         store::get_note(connection, &note.id).unwrap().unwrap(),
@@ -277,9 +280,10 @@ fn typed_entities_round_trip_through_both_layers() {
         expected_questions: Some(1),
         metadata: json!({}),
         is_complete: true,
-    
+
         owner_user_id: test_owner_id(),
-        visibility: reinforce_core::Visibility::Public,};
+        visibility: reinforce_core::Visibility::Public,
+    };
     store::insert_exam_set(connection, &exam_set).unwrap();
     assert_eq!(
         store::get_exam_set(connection, &exam_set.id)
@@ -293,9 +297,10 @@ fn typed_entities_round_trip_through_both_layers() {
         exam_set_id: Some(exam_set.id.clone()),
         title: Some("group".to_owned()),
         shared_stem_blocks: vec![],
-    
+
         owner_user_id: test_owner_id(),
-        visibility: reinforce_core::Visibility::Public,};
+        visibility: reinforce_core::Visibility::Public,
+    };
     store::insert_question_group(connection, &group).unwrap();
     assert_eq!(
         store::get_question_group(connection, &group.id)
@@ -379,9 +384,10 @@ fn resource_hash_deduplicates_content() {
         sensitivity: Sensitivity::Normal,
         export_policy: ExportPolicy::Allow,
         created_at: Timestamp::now(),
-    
+
         owner_user_id: test_owner_id(),
-        visibility: reinforce_core::Visibility::Public,};
+        visibility: reinforce_core::Visibility::Public,
+    };
     let first = make("first");
     let second = make("second");
     let returned = store::store_resource(connection, &first).unwrap();

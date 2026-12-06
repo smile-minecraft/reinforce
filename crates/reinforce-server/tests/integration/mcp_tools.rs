@@ -7,9 +7,7 @@ use std::collections::BTreeSet;
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Method, Request, StatusCode, header};
-use reinforce_core::auth::{
-    AgentPermission, Role, create_user, insert_credential, set_setting,
-};
+use reinforce_core::auth::{AgentPermission, Role, create_user, insert_credential, set_setting};
 use reinforce_core::subject_groups_store::create_subject_group;
 use reinforce_core::{Timestamp, UserId};
 use reinforce_server::auth::{create_agent_token_for_user, hash_token};
@@ -70,7 +68,6 @@ struct Env {
     outsider: UserId,
     moderator: UserId,
 }
-
 
 fn test_owner_id() -> reinforce_core::UserId {
     "01900000-0000-7000-8000-000000000901"
@@ -211,33 +208,47 @@ async fn env() -> Env {
 
     let (contributor, outsider, moderator) = state
         .with_db(move |database| {
-                let connection = database.connection_mut();
-                let now = Timestamp::now();
-                create_subject_group(
-                    connection,
-                    None,
-                    "Science",
-                    &["physics".to_owned(), "chemistry".to_owned()],
-                    0,
-                    None,
-                    now,
-                )?;
-                create_subject_group(
-                    connection,
-                    None,
-                    "Humanities",
-                    &["history".to_owned()],
-                    0,
-                    None,
-                    now,
-                )?;
-                let contributor = create_user(connection, "contributor", now)?;
-                insert_credential(connection, &contributor, "writer", "hash", Role::Contributor, now)?;
-                let outsider = create_user(connection, "outsider", now)?;
-                insert_credential(connection, &outsider, "outsider", "hash", Role::User, now)?;
-                let moderator = create_user(connection, "moderator", now)?;
-                insert_credential(connection, &moderator, "moderator", "hash", Role::Contributor, now)?;
-                Ok((contributor, outsider, moderator))
+            let connection = database.connection_mut();
+            let now = Timestamp::now();
+            create_subject_group(
+                connection,
+                None,
+                "Science",
+                &["physics".to_owned(), "chemistry".to_owned()],
+                0,
+                None,
+                now,
+            )?;
+            create_subject_group(
+                connection,
+                None,
+                "Humanities",
+                &["history".to_owned()],
+                0,
+                None,
+                now,
+            )?;
+            let contributor = create_user(connection, "contributor", now)?;
+            insert_credential(
+                connection,
+                &contributor,
+                "writer",
+                "hash",
+                Role::Contributor,
+                now,
+            )?;
+            let outsider = create_user(connection, "outsider", now)?;
+            insert_credential(connection, &outsider, "outsider", "hash", Role::User, now)?;
+            let moderator = create_user(connection, "moderator", now)?;
+            insert_credential(
+                connection,
+                &moderator,
+                "moderator",
+                "hash",
+                Role::Contributor,
+                now,
+            )?;
+            Ok((contributor, outsider, moderator))
         })
         .await
         .expect("seed users");
@@ -259,12 +270,7 @@ fn permissions(items: &[AgentPermission]) -> BTreeSet<AgentPermission> {
 }
 
 impl Env {
-    async fn mint(
-        &self,
-        user: &UserId,
-        name: &str,
-        items: &[AgentPermission],
-    ) -> String {
+    async fn mint(&self, user: &UserId, name: &str, items: &[AgentPermission]) -> String {
         let user = user.clone();
         let name = name.to_owned();
         let permissions = permissions(items);
@@ -1142,9 +1148,10 @@ async fn agent_batches_must_reference_uploaded_image_blobs() {
                 sensitivity: reinforce_core::primitives::Sensitivity::Normal,
                 export_policy: reinforce_core::primitives::ExportPolicy::Allow,
                 created_at: Timestamp::now(),
-            
+
                 owner_user_id: test_owner_id(),
-                visibility: reinforce_core::Visibility::Public,};
+                visibility: reinforce_core::Visibility::Public,
+            };
             let id = reinforce_core::content_store::store_resource(connection, &resource)?;
             reinforce_core::content_store::record_resource_upload(
                 connection,
@@ -1335,11 +1342,7 @@ async fn question_read_tools_respect_visibility() {
     // Subject caps are gone: a reader token of the contributor account
     // sees the history question exactly like physics.
     let reader = env
-        .mint(
-            &env.contributor,
-            "reader",
-            &[AgentPermission::Read],
-        )
+        .mint(&env.contributor, "reader", &[AgentPermission::Read])
         .await;
     let reader_session = env.session(&reader).await;
     let history = env
@@ -2595,13 +2598,14 @@ async fn revision_moves_self_review_to_the_submitting_account() {
     // The ban follows the account, not the token: the first token may
     // not approve either, even though the second token submitted the
     // revision. An owner's token (another account) may.
-    let same_account = env.call_refused(
-        &first,
-        &first_session,
-        "proposal_approve",
-        json!({"id": id, "expected_updated_at": revised_updated}),
-    )
-    .await;
+    let same_account = env
+        .call_refused(
+            &first,
+            &first_session,
+            "proposal_approve",
+            json!({"id": id, "expected_updated_at": revised_updated}),
+        )
+        .await;
     assert!(
         same_account["error"]["message"]
             .as_str()
@@ -2999,11 +3003,7 @@ async fn question_list_filters_before_it_pages() {
     assert_eq!(published["applied"], json!(300), "{published}");
 
     let capped = env
-        .mint(
-            &env.contributor,
-            "capped-list",
-            &[AgentPermission::Read],
-        )
+        .mint(&env.contributor, "capped-list", &[AgentPermission::Read])
         .await;
     let capped_session = env.session(&capped).await;
     let page = env
@@ -3181,11 +3181,7 @@ async fn question_similarity_matches_chinese_bigrams_across_the_catalogue() {
     // Subject caps are gone: the reader token finds the history
     // near-duplicate by id and by text alike.
     let capped = env
-        .mint(
-            &env.contributor,
-            "capped-similar",
-            &[AgentPermission::Read],
-        )
+        .mint(&env.contributor, "capped-similar", &[AgentPermission::Read])
         .await;
     let capped_session = env.session(&capped).await;
     let capped_by_id = env

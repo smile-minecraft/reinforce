@@ -16,7 +16,6 @@ use reinforce_core::{
 };
 use serde_json::json;
 
-
 fn test_owner_id() -> reinforce_core::UserId {
     "01900000-0000-7000-8000-000000000901"
         .parse()
@@ -74,9 +73,10 @@ fn resource(tag: &str, dimensions: Option<(i64, i64)>) -> Resource {
         sensitivity: Sensitivity::Normal,
         export_policy: ExportPolicy::Allow,
         created_at: Timestamp::now(),
-    
+
         owner_user_id: test_owner_id(),
-        visibility: reinforce_core::Visibility::Public,}
+        visibility: reinforce_core::Visibility::Public,
+    }
 }
 
 fn anchor(resource_id: &reinforce_core::ResourceId) -> Anchor {
@@ -112,9 +112,10 @@ fn knowledge_card(title: &str) -> KnowledgeCard {
         metadata: json!({}),
         created_at: now,
         updated_at: now,
-    
+
         owner_user_id: test_owner_id(),
-        visibility: reinforce_core::Visibility::Public,}
+        visibility: reinforce_core::Visibility::Public,
+    }
 }
 
 fn question_card() -> QuestionCard {
@@ -148,9 +149,10 @@ fn question_card() -> QuestionCard {
         metadata: json!({}),
         created_at: now,
         updated_at: now,
-    
+
         owner_user_id: test_owner_id(),
-        visibility: reinforce_core::Visibility::Public,}
+        visibility: reinforce_core::Visibility::Public,
+    }
 }
 
 fn exam_set(source_kind: SourceKind, expected: Option<u32>, complete: bool) -> ExamSet {
@@ -164,9 +166,10 @@ fn exam_set(source_kind: SourceKind, expected: Option<u32>, complete: bool) -> E
         expected_questions: expected,
         metadata: json!({}),
         is_complete: complete,
-    
+
         owner_user_id: test_owner_id(),
-        visibility: reinforce_core::Visibility::Public,}
+        visibility: reinforce_core::Visibility::Public,
+    }
 }
 
 fn field_paths(errors: &[ValidationError], rule: ValidationRule) -> Vec<String> {
@@ -491,9 +494,10 @@ fn referential_integrity_checks_links_media_aspect_and_edges() {
         status: CardStatus::Draft,
         created_at: Timestamp::now(),
         updated_at: Timestamp::now(),
-    
+
         owner_user_id: test_owner_id(),
-        visibility: reinforce_core::Visibility::Public,};
+        visibility: reinforce_core::Visibility::Public,
+    };
     note.outline.push(OutlineNode::CardRef {
         card_id: valid_linked_id.clone(),
     });

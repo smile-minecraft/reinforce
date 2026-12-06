@@ -99,8 +99,7 @@ pub(crate) fn apply_snapshot(
         ($entries:expr) => {
             for entry in &mut $entries {
                 if fallback.is_none() {
-                    fallback =
-                        Some(crate::db::auth::resolve_content_owner(connection, None)?);
+                    fallback = Some(crate::db::auth::resolve_content_owner(connection, None)?);
                 }
                 entry.value.owner_user_id = fallback.clone().expect("owner resolved above");
             }

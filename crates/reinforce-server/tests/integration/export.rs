@@ -62,7 +62,6 @@ fn fonts(dir: &Path) -> PathBuf {
     fonts
 }
 
-
 fn test_owner_id() -> reinforce_core::UserId {
     "01900000-0000-7000-8000-000000000901"
         .parse()
@@ -262,9 +261,10 @@ fn resource(title: &str, bytes: &[u8], policy: ExportPolicy) -> (Resource, Strin
             sensitivity: Sensitivity::Restricted,
             export_policy: policy,
             created_at: Timestamp::unix_epoch(),
-        
+
             owner_user_id: test_owner_id(),
-            visibility: reinforce_core::Visibility::Public,},
+            visibility: reinforce_core::Visibility::Public,
+        },
         hash_text,
     )
 }
@@ -289,9 +289,10 @@ fn knowledge_card(
         metadata: json!({}),
         created_at: now,
         updated_at: now,
-    
+
         owner_user_id: test_owner_id(),
-        visibility: reinforce_core::Visibility::Public,}
+        visibility: reinforce_core::Visibility::Public,
+    }
 }
 
 fn question_card(id: QuestionCardId) -> QuestionCard {
@@ -327,9 +328,10 @@ fn question_card(id: QuestionCardId) -> QuestionCard {
         metadata: json!({}),
         created_at: now,
         updated_at: now,
-    
+
         owner_user_id: test_owner_id(),
-        visibility: reinforce_core::Visibility::Public,}
+        visibility: reinforce_core::Visibility::Public,
+    }
 }
 
 async fn seed_content(state: &AppState) -> ContentFixture {
@@ -442,9 +444,10 @@ async fn seed_content(state: &AppState) -> ContentFixture {
                 status: CardStatus::Published,
                 created_at: Timestamp::unix_epoch(),
                 updated_at: Timestamp::unix_epoch(),
-            
+
                 owner_user_id: test_owner_id(),
-                visibility: reinforce_core::Visibility::Public,};
+                visibility: reinforce_core::Visibility::Public,
+            };
             let question = question_card(seed_question);
             content_store::insert_knowledge_card(connection, &card)?;
             content_store::insert_knowledge_card(connection, &draft)?;

@@ -14,7 +14,6 @@ use reinforce_core::{
 };
 use serde_json::{Value, json};
 
-
 fn test_owner_id() -> reinforce_core::UserId {
     "01900000-0000-7000-8000-000000000901"
         .parse()
