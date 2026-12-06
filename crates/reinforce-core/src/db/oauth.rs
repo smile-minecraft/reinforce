@@ -551,7 +551,7 @@ pub fn resolve_oauth_access_token(
                    AND g.revoked_at IS NULL"
             ),
             params![token_hash, now],
-            |row| Ok((grant_from_row(row)?, row.get(9)?)),
+            |row| Ok((grant_from_row(row)?, row.get(8)?)),
         )
         .optional()
         .map_err(Error::from)?;
@@ -588,7 +588,7 @@ mod tests {
             &user,
             "owner",
             "pw-hash",
-            Role::Owner,
+            Role::Admin,
             now,
         )
         .expect("credential");
@@ -704,7 +704,6 @@ mod tests {
             client_id: "client-static".to_owned(),
             redirect_uri: "https://example.org/callback".to_owned(),
             permissions: permissions(),
-            subject_group_id: None,
             resource: None,
             code_challenge: "challenge".to_owned(),
             created_at: now(),

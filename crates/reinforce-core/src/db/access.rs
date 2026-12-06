@@ -80,10 +80,14 @@ fn permission_caps(permission: AgentPermission) -> &'static [Capability] {
         ],
         AgentPermission::Upload => &[Capability::Upload],
         AgentPermission::Publish => &[Capability::Publish, Capability::Withdraw],
-        AgentPermission::Comment => &[Capability::Comment],
+        AgentPermission::Comment => &[Capability::Comment, Capability::ResolveCommentAny],
         AgentPermission::Study => &[Capability::Study],
         AgentPermission::Review => &[Capability::Review, Capability::Verify],
-        AgentPermission::Admin => &[Capability::Admin],
+        AgentPermission::Admin => &[
+            Capability::Admin,
+            Capability::DeletePublic,
+            Capability::RevertRevision,
+        ],
     }
 }
 
@@ -599,10 +603,25 @@ impl AccessPolicy {
     }
 
     /// Whether the caller may grant each requested token permission right
-    /// now: the granted capability ceiling must fit inside the caller's
-    /// own role capabilities.
+    /// now. Every checked permission needs its primary capability in the
+    /// caller's live role; the rest of a permission's suite is still
+    /// bounded by the intersection at use time, so granting `write` to a
+    /// plain user's token cannot exceed what a plain user may do.
     pub fn can_grant_agent_permissions(&self, permissions: &BTreeSet<AgentPermission>) -> bool {
-        token_caps(permissions).is_subset(&role_caps(self.base_role))
+        let role = role_caps(self.base_role);
+        permissions.iter().all(|permission| {
+            let primary = match permission {
+                AgentPermission::Read => Capability::ReadPublic,
+                AgentPermission::Write => Capability::WriteOwn,
+                AgentPermission::Upload => Capability::Upload,
+                AgentPermission::Publish => Capability::Publish,
+                AgentPermission::Comment => Capability::Comment,
+                AgentPermission::Study => Capability::Study,
+                AgentPermission::Review => Capability::Review,
+                AgentPermission::Admin => Capability::Admin,
+            };
+            role.contains(&primary)
+        })
     }
 
     /// Whether a token may auto-publish a batch. Publishing requires the
@@ -1700,13 +1719,19 @@ mod tests {
             [C::Publish, C::Withdraw].into()
         );
         assert_eq!(caps(&[AgentPermission::Upload]), [C::Upload].into());
-        assert_eq!(caps(&[AgentPermission::Comment]), [C::Comment].into());
+        assert_eq!(
+            caps(&[AgentPermission::Comment]),
+            [C::Comment, C::ResolveCommentAny].into()
+        );
         assert_eq!(caps(&[AgentPermission::Study]), [C::Study].into());
         assert_eq!(
             caps(&[AgentPermission::Review]),
             [C::Review, C::Verify].into()
         );
-        assert_eq!(caps(&[AgentPermission::Admin]), [C::Admin].into());
+        assert_eq!(
+            caps(&[AgentPermission::Admin]),
+            [C::Admin, C::DeletePublic, C::RevertRevision].into()
+        );
     }
 
     #[test]
@@ -2094,7 +2119,7 @@ mod tests {
         insert_anchor(connection, &anchor).unwrap();
         insert_knowledge_card(
             connection,
-            &card(&alice, Visibility::Public, "Heart", vec![anchor.id.clone()], now),
+            &card(&alice, Visibility::Private, "Heart", vec![anchor.id.clone()], now),
         )
         .unwrap();
 

@@ -1196,6 +1196,7 @@ mod tests {
         let database = Database::open_in_memory().unwrap();
         let conn = database.connection();
         let now = Timestamp::now();
+        let owner = crate::db::auth::create_user(conn, "owner", now).unwrap();
 
         let card_a = KnowledgeCardId::generate();
         let card_b = KnowledgeCardId::generate();
@@ -1221,6 +1222,8 @@ mod tests {
             status: CardStatus::Published,
             created_at: now,
             updated_at: now,
+            owner_user_id: owner,
+            visibility: crate::Visibility::Public,
         };
         insert_note(conn, &note).unwrap();
 

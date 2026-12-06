@@ -127,12 +127,14 @@ impl UserId {
     /// The "unset" owner sentinel used when a legacy proposal payload
     /// predates ownership columns. The write path stamps the real owner
     /// before any row is persisted (`owner_user_id` is NOT NULL in v10).
+    /// The value is UUIDv7-shaped so it survives the id parser on the way
+    /// back in through stored payloads.
     pub fn nil() -> Self {
-        Self(Uuid::nil())
+        Self(Uuid::from_u128(0x0000_0000_0000_7000_8000_0000_0000_0000))
     }
 
     pub fn is_nil(&self) -> bool {
-        self.0.is_nil()
+        self.0.as_u128() == 0x0000_0000_0000_7000_8000_0000_0000_0000
     }
 }
 

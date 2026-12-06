@@ -1237,16 +1237,14 @@ mod tests {
         assert_eq!(renamed.name, "renamed");
         assert_eq!(renamed.permissions, AgentPermission::default_set());
 
+        let narrowed: BTreeSet<AgentPermission> =
+            [AgentPermission::Read, AgentPermission::Study].into_iter().collect();
         let repermissioned = update_agent_token(
             database.connection_mut(),
             "tok-update",
             AgentTokenUpdate {
                 name: None,
-                permissions: Some(
-                    [AgentPermission::Read, AgentPermission::Study]
-                        .into_iter()
-                        .collect(),
-                ),
+                permissions: Some(&narrowed),
             },
         )
         .unwrap()
