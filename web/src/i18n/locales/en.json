@@ -276,6 +276,10 @@
       "startWeaknessTab": "Practice weak spots",
       "wrongVsCorrect_one": "Picked {{wrong}} instead of {{correct}}, {{count}} time",
       "wrongVsCorrect_other": "Picked {{wrong}} instead of {{correct}}, {{count}} times",
+      "pickedOption": "Picked {{key}}",
+      "correctOptionKey": "Answer {{key}}",
+      "pairCount_one": "{{count}} time",
+      "pairCount_other": "{{count}} times",
       "goStudy": "Practice questions",
       "columns": {
         "card": "Card",
@@ -534,6 +538,7 @@
       "expiredDesc": "The session timer reached zero. Finish now to calculate your score.",
       "deferredBanner": "Results and explanations appear after you finish.",
       "recorded": "Answer recorded",
+      "autoAdvancing": "Moving to the next question. Click or press any key to stay here.",
       "submitAnswer": "Submit answer",
       "nextQuestion": "Next question",
       "viewSummary": "View summary",

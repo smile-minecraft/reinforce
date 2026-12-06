@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { useParams } from 'react-router'
 import { useExamSet, useQuestionGroups, useQuestionsBySubject } from '../api/hooks/useQuestions'
 import { ErrorNotice, ListSkeleton } from '../components/Notice'
+import { Pill, PillRow } from '../components/Pill'
 import { InlineExamSetEditor } from '../editor/InlineExamSetEditor.tsx'
 import { useWorkspace } from '../workspace/workspaceContextValue'
 import { canLeaveCurrentPage } from '../workspace/unsavedGuard.ts'
@@ -62,8 +63,10 @@ function ExamSetPageContent({ id }: { id: string | undefined }) {
     <div className="rf-pane-scroll flex-1 overflow-y-auto">
       <div className="mx-auto max-w-3xl space-y-8 px-5 py-6 sm:px-8">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0 space-y-1">
-            <p className="text-xs font-medium text-ink-muted">{examSet.subject}</p>
+          <div className="min-w-0 space-y-2">
+            <PillRow>
+              <Pill tone="accent">{examSet.subject}</Pill>
+            </PillRow>
             <h1 className="text-2xl font-semibold tracking-tight text-ink">{examSet.title}</h1>
           </div>
           {!editing && (

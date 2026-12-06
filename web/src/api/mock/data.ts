@@ -14,28 +14,19 @@ import type {
   UserAccount,
   WeaknessReport,
 } from '../types'
+import {
+  DRAFT_PIN_DRIFT,
+  PHASE_VIEW,
+  buildPhaseDiagramSvg,
+  buildPhaseLabelsSvg,
+  formatPinPosition,
+  phaseAnchorRect,
+  phaseLabelMask,
+  phasePinCoords,
+} from './phaseDiagram.ts'
 
-const PHASE_DIAGRAM_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="500" viewBox="0 0 800 500">
-  <rect width="800" height="500" fill="#f7fafc"/>
-  <line x1="90" y1="430" x2="740" y2="430" stroke="#334155" stroke-width="3"/>
-  <line x1="90" y1="430" x2="90" y2="50" stroke="#334155" stroke-width="3"/>
-  <path d="M90 330 L300 210 L520 260 L740 120" fill="none" stroke="#2563eb" stroke-width="4"/>
-  <path d="M300 210 L470 100 L740 120" fill="none" stroke="#dc2626" stroke-width="4"/>
-  <text x="400" y="470" font-family="sans-serif" font-size="22" fill="#334155">Temperature</text>
-  <text x="20" y="250" font-family="sans-serif" font-size="22" fill="#334155" transform="rotate(-90 20 250)">Pressure</text>
-  <text x="120" y="380" font-family="sans-serif" font-size="20" fill="#0f172a">solid</text>
-  <text x="420" y="370" font-family="sans-serif" font-size="20" fill="#0f172a">liquid</text>
-  <text x="420" y="150" font-family="sans-serif" font-size="20" fill="#0f172a">vapor</text>
-</svg>`
-
-const PHASE_LABELS_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="500" viewBox="0 0 800 500">
-  <circle cx="320" cy="205" r="18" fill="none" stroke="#7c3aed" stroke-width="5"/>
-  <line x1="320" y1="205" x2="430" y2="125" stroke="#7c3aed" stroke-width="3"/>
-  <text x="435" y="130" font-family="sans-serif" font-size="24" fill="#6d28d9">triple point</text>
-  <circle cx="600" cy="125" r="18" fill="none" stroke="#059669" stroke-width="5"/>
-  <line x1="600" y1="125" x2="520" y2="60" stroke="#059669" stroke-width="3"/>
-  <text x="430" y="55" font-family="sans-serif" font-size="24" fill="#047857">critical point</text>
-</svg>`
+const PHASE_DIAGRAM_SVG = buildPhaseDiagramSvg()
+const PHASE_LABELS_SVG = buildPhaseLabelsSvg()
 
 const ADAPTIVE_FLOW_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 160" width="640" height="160">
   <g stroke="currentColor" fill="none" stroke-width="2">
@@ -61,6 +52,15 @@ function svgDataUrl(svg: string): string {
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
 }
 
+function utf8Length(text: string): number {
+  return new TextEncoder().encode(text).byteLength
+}
+
+// SHA-256 of the generated SVGs; phaseDiagram.test.ts fails when a drawing
+// change leaves these behind.
+const PHASE_DIAGRAM_SHA256 = '1a13d39e50f129d2fc4362fe206a40ff39bc152e7b07ed23beeca2d2740e63fa'
+const PHASE_LABELS_SHA256 = '39eb6a13c1c62420fc4e6be3ba75edbce9d9833a80b96da816df1f1266ef76f5'
+
 export const MOCK_BLOB_URLS: Record<string, string> = {
   '01a21714-c98c-7bfe-8cf8-a60b84573f56': svgDataUrl(PHASE_DIAGRAM_SVG),
   '01a21714-c98c-78d5-8550-3d0928b9c9d1': svgDataUrl(PHASE_LABELS_SVG),
@@ -71,11 +71,11 @@ export const MOCK_RESOURCES: Resource[] = [
     id: '01a21714-c98c-7bfe-8cf8-a60b84573f56',
     kind: 'image',
     title: 'phase-diagram.svg',
-    sha256: '22df5f119108ae55882dc11a03d09ba426cf4771ef92eaa418457f8db40cbe4a',
-    byte_size: 983,
+    sha256: PHASE_DIAGRAM_SHA256,
+    byte_size: utf8Length(PHASE_DIAGRAM_SVG),
     page_count: null,
-    width: 800,
-    height: 500,
+    width: PHASE_VIEW.width,
+    height: PHASE_VIEW.height,
     license: 'CC0-1.0',
     attribution_url: null,
     attribution_notice: 'Original diagram created for the Reinforce demo dataset.',
@@ -87,11 +87,11 @@ export const MOCK_RESOURCES: Resource[] = [
     id: '01a21714-c98c-78d5-8550-3d0928b9c9d1',
     kind: 'image',
     title: 'phase-labels.svg',
-    sha256: 'd5115bdba60ace7b71df3758d174dec49382a539f34fd007ee263692f49e5179',
-    byte_size: 619,
+    sha256: PHASE_LABELS_SHA256,
+    byte_size: utf8Length(PHASE_LABELS_SVG),
     page_count: null,
-    width: 800,
-    height: 500,
+    width: PHASE_VIEW.width,
+    height: PHASE_VIEW.height,
     license: 'CC0-1.0',
     attribution_url: null,
     attribution_notice: 'Original label overlay created for the Reinforce demo dataset.',
@@ -109,7 +109,7 @@ export const MOCK_ANCHORS: Anchor[] = [
     pdf_page: null,
     printed_page: 42,
     legend_pdf_page: null,
-    rect: { x: 0.28, y: 0.24, w: 0.34, h: 0.32 },
+    rect: phaseAnchorRect('triple'),
     media_span: null,
   },
   {
@@ -119,7 +119,7 @@ export const MOCK_ANCHORS: Anchor[] = [
     pdf_page: null,
     printed_page: 43,
     legend_pdf_page: null,
-    rect: { x: 0.56, y: 0.1, w: 0.34, h: 0.32 },
+    rect: phaseAnchorRect('critical'),
     media_span: null,
   },
 ]
@@ -203,10 +203,7 @@ export const MOCK_KNOWLEDGE_CARDS: KnowledgeCard[] = [
         pins: [
           {
             no: 1,
-            x: 0.4,
-            y: 0.41,
-            label_x: 0.54,
-            label_y: 0.25,
+            ...phasePinCoords('triple'),
             term_primary: '三相點',
             term_secondary: 'triple point',
             detail: '固、液、氣三相達成熱力學平衡共存的唯一溫度與壓力點。',
@@ -215,10 +212,7 @@ export const MOCK_KNOWLEDGE_CARDS: KnowledgeCard[] = [
           },
           {
             no: 2,
-            x: 0.75,
-            y: 0.25,
-            label_x: 0.54,
-            label_y: 0.12,
+            ...phasePinCoords('critical'),
             term_primary: '臨界點',
             term_secondary: 'critical point',
             detail: '超過此溫度與壓力後，液相與氣相的邊界消失，形成超臨界流體。',
@@ -231,9 +225,9 @@ export const MOCK_KNOWLEDGE_CARDS: KnowledgeCard[] = [
         type: 'image_occlusion',
         resource_id: '01a21714-c98c-7bfe-8cf8-a60b84573f56',
         masks: [
-          { group_id: 'solid', rect: { x: 0.13, y: 0.71, w: 0.11, h: 0.08 } },
-          { group_id: 'liquid', rect: { x: 0.5, y: 0.69, w: 0.12, h: 0.08 } },
-          { group_id: 'vapor', rect: { x: 0.5, y: 0.25, w: 0.12, h: 0.08 } },
+          { group_id: 'solid', rect: phaseLabelMask('solid') },
+          { group_id: 'liquid', rect: phaseLabelMask('liquid') },
+          { group_id: 'vapor', rect: phaseLabelMask('vapor') },
         ],
       },
     ],
@@ -488,10 +482,7 @@ export const MOCK_QUESTIONS: QuestionCard[] = [
         pins: [
           {
             no: 1,
-            x: 0.4,
-            y: 0.41,
-            label_x: 0.54,
-            label_y: 0.25,
+            ...phasePinCoords('triple'),
             term_primary: '三相點',
             term_secondary: 'triple point',
             detail: '三條相邊界交會處',
@@ -502,7 +493,7 @@ export const MOCK_QUESTIONS: QuestionCard[] = [
       },
     ],
     explanation_blocks: [
-      { type: 'markdown', text: '三相點位於溫度與壓力相圖中三條相界線交會處（x=0.40, y=0.41）。' },
+      { type: 'markdown', text: `三相點位於溫度與壓力相圖中三條相界線交會處（${formatPinPosition('triple')}）。` },
     ],
     anchor_ids: ['01a21714-c98d-7814-a2c2-b8efc8433c2c'],
     question_type: 'pin_locate',
@@ -536,10 +527,7 @@ export const MOCK_QUESTIONS: QuestionCard[] = [
         pins: [
           {
             no: 2,
-            x: 0.75,
-            y: 0.25,
-            label_x: 0.54,
-            label_y: 0.12,
+            ...phasePinCoords('critical'),
             term_primary: '臨界點',
             term_secondary: 'critical point',
             detail: '汽化曲線終點',
@@ -670,10 +658,8 @@ export const MOCK_PROPOSALS: Proposal[] = [
                 pins: [
                   {
                     no: 1,
-                    x: 0.37,
-                    y: 0.44,
-                    label_x: 0.56,
-                    label_y: 0.28,
+                    // Off target on purpose, for drag calibration practice.
+                    ...phasePinCoords('triple', DRAFT_PIN_DRIFT),
                     term_primary: '三相點',
                     term_secondary: 'triple point',
                     detail: '固、液、氣三相達平衡共存的唯一 (T, P) 點。',
@@ -682,10 +668,7 @@ export const MOCK_PROPOSALS: Proposal[] = [
                   },
                   {
                     no: 2,
-                    x: 0.72,
-                    y: 0.28,
-                    label_x: 0.58,
-                    label_y: 0.14,
+                    ...phasePinCoords('critical', DRAFT_PIN_DRIFT),
                     term_primary: '臨界點',
                     term_secondary: 'critical point',
                     detail: '高於臨界溫度與壓力即形成超臨界流體。',

@@ -4,6 +4,7 @@ import { Fragment, type ReactNode } from 'react'
 import { useCardQuestions } from '../api/hooks/useKnowledgeCards'
 import type { ContentBlock, KnowledgeCard } from '../api/types'
 import { BlockRenderer } from '../blocks/BlockRenderer'
+import { Pill, PillRow } from './Pill'
 import { useWorkspace } from '../workspace/workspaceContextValue'
 
 export function KnowledgeCardView({
@@ -47,27 +48,27 @@ export function KnowledgeCardView({
     size === 'page' ? 'text-2xl tracking-tight' : size === 'small' ? 'text-base' : 'text-lg'
   const hasSources = card.anchor_ids.length > 0 && Boolean(onOpenAnchor)
 
+  const tags = [...(size === 'page' ? [card.subject] : []), ...card.topics]
+
   return (
-    <article id={`card-${card.id}`}>
-      <header className="flex items-start gap-1">
-        <div className="min-w-0 flex-1">
+    <article id={`card-${card.id}`} className="rf-kcard" data-size={size}>
+      <header className="rf-kcard-head">
+        <div className="min-w-0 flex-1 space-y-2">
           {titleEditor ?? (
             <Heading
-              className={`${headingSize} font-semibold ${checked ? 'text-ink-muted line-through' : 'text-ink'}`}
+              className={`${headingSize} leading-snug font-semibold ${checked ? 'text-ink-muted line-through' : 'text-ink'}`}
             >
               {card.title}
             </Heading>
           )}
-          <p className="rf-meta mt-0.5">
-            <span>
-              {[...(size === 'page' ? [card.subject] : []), ...card.topics].join(
-                t('common.listSeparator'),
-              )}
-            </span>
-            <span className={card.verification === 'verified' ? '' : 'font-medium text-warn'}>
+          <PillRow>
+            {tags.map((tag, idx) => (
+              <Pill key={`${idx}:${tag}`}>{tag}</Pill>
+            ))}
+            <Pill tone={card.verification === 'verified' ? 'ok' : 'warn'}>
               {card.verification === 'verified' ? t('common.verified') : t('common.unchecked')}
-            </span>
-          </p>
+            </Pill>
+          </PillRow>
         </div>
         {onToggleChecked && (
           <button
@@ -77,14 +78,14 @@ export function KnowledgeCardView({
             onClick={() => onToggleChecked(card.id)}
             aria-label={t('workspace.sidebar.markDone', { title: card.title })}
             title={t('workspace.sidebar.markDoneShort')}
-            className="group -mt-1 -mr-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-lg"
+            className="group -mt-2 -mr-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-lg"
           >
             <CheckMark checked={checked} />
           </button>
         )}
       </header>
 
-      <div className="mt-4 space-y-4">
+      <div className="rf-kcard-body space-y-4">
         {blocksEditor ??
           card.blocks.map((block, idx) => (
             <Fragment key={`${card.id}-block-${idx}`}>
@@ -94,7 +95,7 @@ export function KnowledgeCardView({
       </div>
 
       {(hasSources || onOpenRelatedQuestions || showCardLink) && (
-        <footer className="mt-5 flex flex-wrap items-center gap-2">
+        <footer className="rf-kcard-foot">
           {onOpenRelatedQuestions && (
             <button
               type="button"

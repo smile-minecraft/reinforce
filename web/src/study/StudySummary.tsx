@@ -12,6 +12,7 @@ import type {
 import { BlockRenderer } from '../blocks/BlockRenderer'
 import { plainText } from '../blocks/plainText'
 import { OptionLinkedCards } from './OptionLinkedCards'
+import { Pill } from '../components/Pill'
 
 export interface SessionReviewEntry {
   index: number
@@ -116,9 +117,9 @@ function ReviewEntryItem({
                     <p className="text-ink">
                       {opt.content}
                       {accepted.has(opt.key) && (
-                        <span className="ml-2 text-sm font-medium text-ok">
+                        <Pill tone="ok" className="ml-2 align-middle">
                           {t('study.runner.grading.correctOption')}
-                        </span>
+                        </Pill>
                       )}
                     </p>
                     {opt.explanation && (

@@ -273,7 +273,7 @@ export function TreeItem({
     tree?.ensureActive(id)
   }, [tree, id])
 
-  const indent = Math.min(level - 1, 7) * 14
+  const indent = treeIndent(level)
   const active = tree?.activeId === id
 
   function runPrimaryAction() {
@@ -300,32 +300,32 @@ export function TreeItem({
             tabIndex={-1}
             onClick={() => tree?.toggle(id)}
             aria-label={tree?.toggleLabel(label) ?? label}
-            className="rf-icon-btn h-8 w-8 shrink-0"
+            className="rf-icon-btn h-11 w-11 shrink-0"
           >
             {expanded ? (
-              <ChevronDown className="h-3.5 w-3.5" />
+              <ChevronDown className="h-4 w-4" />
             ) : (
-              <ChevronRight className="h-3.5 w-3.5" />
+              <ChevronRight className="h-4 w-4" />
             )}
           </button>
         ) : (
-          <span aria-hidden className="w-8 shrink-0" />
+          <span aria-hidden className="w-11 shrink-0" />
         )}
 
         <button
           type="button"
           tabIndex={-1}
           onClick={runPrimaryAction}
-          className={`flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 py-1 text-left text-sm transition-colors hover:bg-subtle ${
+          className={`flex min-h-11 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-base transition-colors hover:bg-subtle ${
             muted ? 'text-ink-muted' : 'text-ink'
           }`}
         >
           {Icon && (
-            <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-accent' : 'text-ink-muted'}`} />
+            <Icon className={`h-5 w-5 shrink-0 ${active ? 'text-accent' : 'text-ink-muted'}`} />
           )}
           <span className="min-w-0 flex-1 truncate">{label}</span>
           {secondary && (
-            <span className="hidden shrink-0 text-xs text-ink-muted sm:inline">{secondary}</span>
+            <span className="hidden shrink-0 text-sm text-ink-muted sm:inline">{secondary}</span>
           )}
           {trailing}
         </button>
@@ -334,6 +334,19 @@ export function TreeItem({
       {canExpand && expanded && <div role="group">{children}</div>}
     </div>
   )
+}
+
+/**
+ * Row geometry: 16px text on 44px rows. Each level steps in by 18px, and a
+ * notice inside a folder starts where that level's icons start (the 44px
+ * expand column, the 4px gap and the row's 8px inner padding).
+ */
+const TREE_INDENT_STEP = 18
+const TREE_MAX_INDENT_LEVEL = 7
+const TREE_TEXT_INSET = 44 + 4 + 8
+
+function treeIndent(level: number): number {
+  return Math.min(level - 1, TREE_MAX_INDENT_LEVEL) * TREE_INDENT_STEP
 }
 
 /** A loading, empty, or failed message inside a folder, aligned with its rows. */
@@ -351,8 +364,8 @@ export function TreeNotice({
   return (
     <div
       role="note"
-      className="flex min-h-8 items-center gap-2 py-1 pr-2 text-sm"
-      style={{ paddingLeft: `${Math.min(level - 1, 7) * 14 + 40}px` }}
+      className="flex min-h-11 items-center gap-2 py-1.5 pr-2 text-sm"
+      style={{ paddingLeft: `${treeIndent(level) + TREE_TEXT_INSET}px` }}
     >
       <span className={`min-w-0 break-words ${tone === 'bad' ? 'text-bad' : 'text-ink-muted'}`}>
         {children}

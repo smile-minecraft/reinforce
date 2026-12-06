@@ -270,6 +270,9 @@
       "confusablePairs": "常選錯的選項",
       "startWeaknessTab": "練習弱點",
       "wrongVsCorrect_other": "常誤選 {{wrong}}，正解是 {{correct}}，共 {{count}} 次",
+      "pickedOption": "誤選 {{key}}",
+      "correctOptionKey": "正解 {{key}}",
+      "pairCount_other": "共 {{count}} 次",
       "goStudy": "去做題目",
       "columns": {
         "card": "知識點",
@@ -523,6 +526,7 @@
       "expiredDesc": "作答時間結束，請交卷看成績。",
       "deferredBanner": "交卷後才會公布對錯與解析。",
       "recorded": "已記錄作答",
+      "autoAdvancing": "馬上前往下一題，點一下或按任意鍵可留在這題。",
       "submitAnswer": "送出答案",
       "nextQuestion": "下一題",
       "viewSummary": "查看總結",

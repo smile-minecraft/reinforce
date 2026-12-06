@@ -1,6 +1,7 @@
 import { AlertTriangle } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { ValidationReport } from '../api/types'
+import { Pill } from '../components/Pill'
 
 export function ValidationBanner({
   report,
@@ -44,9 +45,9 @@ export function ValidationBanner({
               <code className="rounded bg-surface/80 px-1.5 py-0.5 font-mono text-xs text-ink">
                 {err.field_path}
               </code>
-              <span className="rounded bg-bad/10 px-1.5 py-0.5 font-mono text-xs opacity-85">
+              <Pill tone="bad" className="self-center font-mono">
                 {err.rule}
-              </span>
+              </Pill>
               <span className="text-ink">{err.message}</span>
             </li>
           )

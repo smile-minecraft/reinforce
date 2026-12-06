@@ -12,6 +12,7 @@ import {
 import { useSubjectGroups } from '../api/hooks/useSubjectGroups'
 import type { CreatedOAuthClient } from '../api/types'
 import { Notice } from '../components/Notice'
+import { Pill } from '../components/Pill'
 import { parseConsentScopes } from '../oauth/oauthLogic'
 import { CopyButton } from './CopyButton'
 import { formatShortTimestamp } from '../triage/proposalHelpers'
@@ -53,15 +54,11 @@ function MetaPanel() {
     <div className="space-y-3 rounded-xl bg-canvas p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-semibold text-ink">{t('oauth.manage.metaTitle')}</h3>
-        <span
-          className={`rounded-full px-2.5 py-1 text-xs font-medium ${
-            meta.data.dcr_enabled ? 'bg-ok-soft text-ok' : 'bg-subtle text-ink-muted'
-          }`}
-        >
+        <Pill tone={meta.data.dcr_enabled ? 'ok' : 'neutral'}>
           {meta.data.dcr_enabled
             ? t('oauth.manage.dcrEnabled')
             : t('oauth.manage.dcrDisabled')}
-        </span>
+        </Pill>
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <code className="min-w-0 flex-1 break-all font-mono text-xs text-ink">
@@ -119,16 +116,12 @@ function GrantPanel({ isOwner }: { isOwner: boolean }) {
                 <div className="min-w-0 space-y-1">
                   <p className="flex flex-wrap items-center gap-2 text-sm font-semibold text-ink">
                     {grant.client_name ?? grant.client_id}
-                    <span className="rounded-full bg-subtle px-2 py-0.5 text-xs font-medium text-ink-muted">
+                    <Pill>
                       {grant.is_dynamic
                         ? t('oauth.manage.dynamic')
                         : t('oauth.manage.static')}
-                    </span>
-                    {grant.revoked_at && (
-                      <span className="rounded-full bg-warn-soft px-2 py-0.5 text-xs font-medium text-warn">
-                        {t('oauth.manage.revoked')}
-                      </span>
-                    )}
+                    </Pill>
+                    {grant.revoked_at && <Pill tone="warn">{t('oauth.manage.revoked')}</Pill>}
                   </p>
                   <p className="break-all font-mono text-xs text-ink-muted">{grant.client_id}</p>
                   <p className="text-sm text-ink-muted">
@@ -255,9 +248,7 @@ function ClientPanel({ isOwner }: { isOwner: boolean }) {
                 <p className="flex flex-wrap items-center gap-2 text-sm font-semibold text-ink">
                   {client.name}
                   {client.is_confidential && (
-                    <span className="rounded-full bg-subtle px-2 py-0.5 text-xs font-medium text-ink-muted">
-                      {t('oauth.manage.confidential')}
-                    </span>
+                    <Pill>{t('oauth.manage.confidential')}</Pill>
                   )}
                 </p>
                 <p className="break-all font-mono text-xs text-ink-muted">{client.client_id}</p>

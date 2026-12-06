@@ -8,6 +8,7 @@ import { useQuestionTitles } from '../api/hooks/useQuestions'
 import { useCreateSession, useWeaknessReport } from '../api/hooks/useStudySession'
 import { EmptyState, ListSkeleton, Notice } from '../components/Notice'
 import { PageHeader } from '../components/PageHeader'
+import { Pill, PillRow } from '../components/Pill'
 import { saveSessionConfig } from '../study/sessionConfig'
 import { useWorkspace } from '../workspace/workspaceContextValue'
 
@@ -158,13 +159,24 @@ export function AnalyticsPage() {
                   {report.confusable_pairs.map((pair, idx) => (
                     <li key={`${pair.question_id}-${idx}`} className="py-3">
                       <p className="line-clamp-2 text-ink">{questionLabel(pair.question_id)}</p>
-                      <p className="mt-0.5 text-sm text-ink-muted tabular-nums">
-                        {t('workspace.analytics.wrongVsCorrect', {
+                      <PillRow
+                        className="mt-1.5"
+                        label={t('workspace.analytics.wrongVsCorrect', {
                           wrong: pair.wrong_option,
                           correct: pair.correct_option,
                           count: pair.count,
                         })}
-                      </p>
+                      >
+                        <Pill tone="bad">
+                          {t('workspace.analytics.pickedOption', { key: pair.wrong_option })}
+                        </Pill>
+                        <Pill tone="ok">
+                          {t('workspace.analytics.correctOptionKey', { key: pair.correct_option })}
+                        </Pill>
+                        <span className="text-sm text-ink-muted tabular-nums">
+                          {t('workspace.analytics.pairCount', { count: pair.count })}
+                        </span>
+                      </PillRow>
                     </li>
                   ))}
                 </ul>
