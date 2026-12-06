@@ -28,6 +28,7 @@ import { useSubjectGroups } from '../api/hooks/useSubjectGroups'
 import type { ExamSet, QuestionCard, SessionMode, SubjectGroup } from '../api/types'
 import { plainText } from '../blocks/plainText'
 import { EmptyState, ListSkeleton, Notice } from '../components/Notice'
+import { Pill, PillToggle } from '../components/Pill'
 import { SubjectGroupTree } from '../components/SubjectGroupTree'
 import { SubjectTree, TreeItem, TreeNotice } from '../components/SubjectTree'
 import { saveSessionConfig } from '../study/sessionConfig'
@@ -352,16 +353,14 @@ export function ReadingHomePage() {
 
             {!hasSearch && activeGroup && (
               <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  aria-pressed
+                <PillToggle
+                  pressed
                   onClick={() => setSelectedGroupId(null)}
                   aria-label={t('workspace.groups.clearNamed', { name: activeGroup.name })}
-                  className="rf-chip"
                 >
                   {activeGroup.name}
-                  <X className="h-3.5 w-3.5" />
-                </button>
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </PillToggle>
               </div>
             )}
           </div>
@@ -411,9 +410,9 @@ export function ReadingHomePage() {
                             className="rf-row"
                           >
                             <span className="min-w-0 font-medium text-ink">{hit.title}</span>
-                            <span className="shrink-0 text-sm text-ink-muted">
+                            <Pill tone={isNote ? 'accent' : 'info'}>
                               {isNote ? t('reading.kindNote') : t('reading.kindCard')}
-                            </span>
+                            </Pill>
                           </button>
                         </li>
                       )
@@ -427,9 +426,7 @@ export function ReadingHomePage() {
                         <span className="line-clamp-2 min-w-0 text-ink">
                           {previewText || t('reading.kindQuestion')}
                         </span>
-                        <span className="shrink-0 text-sm text-ink-muted">
-                          {t('reading.kindQuestion')}
-                        </span>
+                        <Pill>{t('reading.kindQuestion')}</Pill>
                       </li>
                     )
                   })}
@@ -460,7 +457,7 @@ export function ReadingHomePage() {
             <EmptyState>{t('home.tree.empty')}</EmptyState>
           ) : (
             <section aria-labelledby="reading-tree-heading" className="space-y-2">
-              <h2 id="reading-tree-heading" className="text-base font-semibold text-ink">
+              <h2 id="reading-tree-heading" className="text-lg font-semibold text-ink">
                 {t('home.tree.heading')}
               </h2>
               <SubjectTree
@@ -490,7 +487,7 @@ export function ReadingHomePage() {
 }
 
 function TreeCount({ text }: { text: string }) {
-  return <span className="shrink-0 text-xs text-ink-muted tabular-nums">{text}</span>
+  return <span className="shrink-0 text-sm text-ink-muted tabular-nums">{text}</span>
 }
 
 function SubjectQuestions({

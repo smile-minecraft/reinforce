@@ -12,6 +12,7 @@ import {
   proposalHasInteractivePins,
 } from '../triage/proposalHelpers'
 import { getVisibleOpCounts } from '../workspace/workbenchModel.ts'
+import { Pill, PillRow, PillToggle } from '../components/Pill'
 
 const STATUS_TABS: ProposalStatus[] = ['pending', 'approved', 'rejected']
 
@@ -110,25 +111,20 @@ export function TriageListPage() {
       </div>
 
       {/* Content type filter */}
-      <div className="rf-segments" role="group" aria-label={t('triage.filterTitle')}>
-        <button
-          type="button"
-          aria-pressed={kindFilter === 'all'}
-          onClick={() => setKindFilter('all')}
-        >
-          <span>{t('triage.filterAll')}</span>
-        </button>
+      <PillRow label={t('triage.filterTitle')}>
+        <PillToggle pressed={kindFilter === 'all'} onClick={() => setKindFilter('all')}>
+          {t('triage.filterAll')}
+        </PillToggle>
         {visibleKinds.map((kind) => (
-          <button
+          <PillToggle
             key={kind}
-            type="button"
-            aria-pressed={kindFilter === kind}
+            pressed={kindFilter === kind}
             onClick={() => setKindFilter(kind)}
           >
-            <span>{t(`triage.ops.${kind}`)}</span>
-          </button>
+            {t(`triage.ops.${kind}`)}
+          </PillToggle>
         ))}
-      </div>
+      </PillRow>
 
       {/* Proposal list */}
       {isLoading ? (
@@ -167,24 +163,27 @@ export function TriageListPage() {
                   to={`/triage/${encodeURIComponent(proposal.id)}`}
                   className="group -mx-3 flex flex-col gap-3 rounded-lg px-3 py-4 transition-colors hover:bg-subtle/60 sm:flex-row sm:items-center sm:justify-between"
                 >
-                  <div className="min-w-0 flex-1 space-y-1">
+                  <div className="min-w-0 flex-1 space-y-2">
                     <h2 className="line-clamp-2 text-base font-semibold text-ink group-hover:text-accent">
                       {title}
                     </h2>
 
-                    <p className="rf-meta">
-                      <span>
-                        {opCounts
-                          .map(({ op, count }) => `${t(`triage.ops.${op}`)} ${count}`)
-                          .join(t('common.listSeparator'))}
-                      </span>
-                      {hasPins && <span>{t('triage.hasPins')}</span>}
-                      <span>{t('triage.submittedBy', { actor: proposal.submitted_by })}</span>
+                    <PillRow>
+                      {opCounts.map(({ op, count }) => (
+                        <Pill key={op} tone="accent">
+                          {t(`triage.ops.${op}`)}
+                          <span className="rf-pill-count">{count}</span>
+                        </Pill>
+                      ))}
+                      {hasPins && <Pill tone="info">{t('triage.hasPins')}</Pill>}
+                      <Pill>{t('triage.submittedBy', { actor: proposal.submitted_by })}</Pill>
                       {proposal.reviewed_by_name && (
-                        <span>{t('triage.reviewedBy', { name: proposal.reviewed_by_name })}</span>
+                        <Pill>{t('triage.reviewedBy', { name: proposal.reviewed_by_name })}</Pill>
                       )}
-                      <span>{formatShortTimestamp(proposal.updated_at)}</span>
-                    </p>
+                      <span className="text-xs text-ink-muted tabular-nums">
+                        {formatShortTimestamp(proposal.updated_at)}
+                      </span>
+                    </PillRow>
 
                     {proposal.review_note && (
                       <p className="line-clamp-2 text-sm text-bad">{proposal.review_note}</p>

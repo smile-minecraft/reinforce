@@ -11,6 +11,7 @@ import {
 import { useCreateSession } from '../api/hooks/useStudySession'
 import { AnchorDrawer } from '../components/AnchorDrawer'
 import { KnowledgeCardView } from '../components/KnowledgeCardView'
+import { CardTagRow } from '../components/Pill'
 import { ErrorNotice, Notice } from '../components/Notice'
 import { InlineCardEditor } from '../editor/InlineCardEditor.tsx'
 import { saveSessionConfig } from '../study/sessionConfig'
@@ -136,7 +137,6 @@ export function CardPage() {
 }
 
 function RelatedCards({ ids }: { ids: string[] }) {
-  const { t } = useTranslation()
   const { openTab } = useWorkspace()
   const queries = useKnowledgeCardsByIds(ids)
   return (
@@ -158,11 +158,9 @@ function RelatedCards({ ids }: { ids: string[] }) {
               }
               className="rf-row"
             >
-              <span className="min-w-0 space-y-0.5">
+              <span className="min-w-0 space-y-1.5">
                 <span className="block font-medium text-ink">{related.title}</span>
-                <span className="line-clamp-1 text-sm text-ink-muted">
-                  {[related.subject, ...related.topics].join(t('common.listSeparator'))}
-                </span>
+                <CardTagRow subject={related.subject} topics={related.topics} />
               </span>
             </button>
           </li>

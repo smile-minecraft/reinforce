@@ -44,6 +44,8 @@ import type {
 import { BlockRenderer } from '../blocks/BlockRenderer'
 import { AnchorDrawer } from '../components/AnchorDrawer'
 import { Notice } from '../components/Notice'
+import { Pill, PillRow } from '../components/Pill'
+import { decideAfterSubmit, type AdvanceDecision } from '../study/autoAdvance'
 import { OptionLinkedCards } from '../study/OptionLinkedCards'
 import { answerPinNos, nextPinNo, placePin, stemMedia } from '../study/pinLogic'
 import { PracticalCanvas } from '../study/PracticalCanvas'
@@ -99,6 +101,17 @@ interface SubmittedFeedback {
   submission: AnswerSubmission
   grading: GradingOutcome | null
   timedOut?: boolean
+}
+
+/** A correct answer waiting to move on, tied to the unit it was given on. */
+interface PendingAdvance {
+  unitKey: number
+  delayMs: number
+}
+
+/** Scrolls without animation when the learner asked for reduced motion. */
+function scrollBehavior(): ScrollBehavior {
+  return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
 }
 
 interface LegacyReviewingState {
@@ -157,6 +170,12 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
   const [activeAnchorId, setActiveAnchorId] = useState<string | null>(null)
   const [confirmingFinish, setConfirmingFinish] = useState(false)
   const [finishResult, setFinishResult] = useState<FinishSessionResponse | null>(null)
+  const [pendingAdvance, setPendingAdvance] = useState<PendingAdvance | null>(null)
+  // A fresh object per request, so asking for the same target twice still moves focus.
+  const [focusRequest, setFocusRequest] = useState<{ target: 'next' | 'finish' } | null>(null)
+  const nextButtonRef = useRef<HTMLButtonElement | null>(null)
+  const finishButtonRef = useRef<HTMLButtonElement | null>(null)
+  const headerFinishRef = useRef<HTMLButtonElement | null>(null)
 
   const autoPausedByVisibilityRef = useRef(false)
   const [visibilityPausedNotice, setVisibilityPausedNotice] = useState(false)
@@ -302,10 +321,11 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
       if (targetUnitIndex < 0 || targetUnitIndex >= units.length) return
       const targetUnit = units[targetUnitIndex]
       setActiveUnitIdx(targetUnitIndex)
+      setPendingAdvance(null)
       setConfirmingFinish(false)
       setActionError(null)
       setMobileRightOpen(false)
-      scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
+      scrollContainerRef.current?.scrollTo({ top: 0, behavior: scrollBehavior() })
       if (perQuestionLimitSecs !== null) {
         setQuestionRemainingSecs(perQuestionLimitSecs)
       }
@@ -338,9 +358,10 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
     }
     if (legacyReviewing) {
       setLegacyReviewing(null)
+      setPendingAdvance(null)
       setConfirmingFinish(false)
       setActionError(null)
-      scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
+      scrollContainerRef.current?.scrollTo({ top: 0, behavior: scrollBehavior() })
       if (perQuestionLimitSecs !== null) {
         setQuestionRemainingSecs(perQuestionLimitSecs)
       }
@@ -354,6 +375,52 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
     perQuestionLimitSecs,
     refetchSession,
   ])
+
+  // The delayed advance runs whichever handler is current when it fires.
+  const handleNextUnitRef = useRef(handleNextUnit)
+  useEffect(() => {
+    handleNextUnitRef.current = handleNextUnit
+  }, [handleNextUnit])
+
+  const currentUnitKey = currentUnit?.items[0]?.sessionIndex ?? null
+  const autoAdvanceArmed =
+    pendingAdvance !== null &&
+    pendingAdvance.unitKey === currentUnitKey &&
+    sessionState?.status === 'in_progress' &&
+    !finishResult
+
+  // A correct answer moves on by itself unless the learner clicks, types or leaves the page first.
+  // Every way off the unit (navigating, pausing, hiding the page) clears the pending advance.
+  useEffect(() => {
+    if (!pendingAdvance || !autoAdvanceArmed) return
+    const cancel = () => setPendingAdvance(null)
+    const onVisibilityChange = () => {
+      if (document.hidden) cancel()
+    }
+    const timer = window.setTimeout(() => {
+      setPendingAdvance(null)
+      void handleNextUnitRef.current()
+    }, pendingAdvance.delayMs)
+    window.addEventListener('pointerdown', cancel, true)
+    window.addEventListener('keydown', cancel, true)
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => {
+      window.clearTimeout(timer)
+      window.removeEventListener('pointerdown', cancel, true)
+      window.removeEventListener('keydown', cancel, true)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+    }
+  }, [pendingAdvance, autoAdvanceArmed])
+
+  // After a submit that stays put, hand the keyboard the next step.
+  useEffect(() => {
+    if (!focusRequest) return
+    const target =
+      focusRequest.target === 'next'
+        ? nextButtonRef.current
+        : (finishButtonRef.current ?? headerFinishRef.current)
+    target?.focus()
+  }, [focusRequest])
 
   const handleFinish = useCallback(async () => {
     setConfirmingFinish(false)
@@ -552,6 +619,27 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
     })
   }, [currentUnit, draftsByIndex, feedbackByIndex, isFullExam, sessionState?.status, legacyReviewing])
 
+  function applyAdvanceDecision(decision: AdvanceDecision) {
+    switch (decision.kind) {
+      case 'advance_after_delay':
+        if (currentUnitKey !== null) {
+          setPendingAdvance({ unitKey: currentUnitKey, delayMs: decision.delayMs })
+        }
+        break
+      case 'advance_now':
+        void navigateToUnit(clampedUnitIdx + 1)
+        break
+      case 'focus_next':
+        setFocusRequest({ target: 'next' })
+        break
+      case 'focus_finish':
+        setFocusRequest({ target: 'finish' })
+        break
+      case 'stay':
+        break
+    }
+  }
+
   async function handleSubmitCurrentUnit() {
     if (!currentUnit || submittableItems.length === 0) return
     setActionError(null)
@@ -561,6 +649,7 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
     try {
       let lastRes: Awaited<ReturnType<typeof submitMutation.mutateAsync>> | null = null
       let lastSubmitted: { sessionIndex: number; question: QuestionCard } | null = null
+      const submittedNow = new Map<number, SubmittedFeedback>()
 
       for (const { sessionIndex, question } of submittableItems) {
         const submission = buildSubmissionFor(question, draftsByIndex[sessionIndex] ?? EMPTY_DRAFT)
@@ -575,14 +664,13 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
         lastRes = res
         lastSubmitted = { sessionIndex, question }
 
-        setLocalFeedbackByIndex((prev) => ({
-          ...prev,
-          [sessionIndex]: {
-            question: res.revealed_question ?? question,
-            submission,
-            grading: res.grading,
-          },
-        }))
+        const feedback: SubmittedFeedback = {
+          question: res.revealed_question ?? question,
+          submission,
+          grading: res.grading,
+        }
+        submittedNow.set(sessionIndex, feedback)
+        setLocalFeedbackByIndex((prev) => ({ ...prev, [sessionIndex]: feedback }))
       }
 
       if (isFullListMode) {
@@ -591,14 +679,34 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
           window.setTimeout(() => setStatusToast(null), 1600)
         }
         await refetchSession()
+        if (lastRes) {
+          applyAdvanceDecision(
+            decideAfterSubmit({
+              items: currentUnit.items.map(({ sessionIndex }) => {
+                const fb = submittedNow.get(sessionIndex) ?? feedbackByIndex[sessionIndex]
+                return { answered: Boolean(fb), grading: fb?.grading ?? null }
+              }),
+              deferredGrading: lastRes.grading === null,
+              hasNextUnit: clampedUnitIdx < units.length - 1,
+            }),
+          )
+        }
       } else if (lastRes && lastSubmitted) {
         if (lastRes.grading !== null) {
-          // Legacy single-question server already advanced state.index; keep feedback visible until user clicks Next
+          // Legacy single-question server already advanced state.index; keep feedback visible until the runner moves on
           setLegacyReviewing({
             sessionIndex: lastSubmitted.sessionIndex,
             question: lastRes.revealed_question ?? lastSubmitted.question,
             nextState: lastRes.state,
           })
+          applyAdvanceDecision(
+            decideAfterSubmit({
+              items: [{ answered: true, grading: lastRes.grading }],
+              deferredGrading: false,
+              hasNextUnit:
+                lastRes.state.status === 'in_progress' || lastRes.state.status === 'paused',
+            }),
+          )
         } else {
           // Legacy full_exam deferred grading: advance to next question cleanly
           setStatusToast(t('study.runner.recorded'))
@@ -865,6 +973,7 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
               </button>
             )}
             <button
+              ref={headerFinishRef}
               type="button"
               onClick={requestFinish}
               disabled={finishMutation.isPending}
@@ -979,25 +1088,23 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
                     key={`${activeQ.id}-${sessionIndex}`}
                     className="space-y-5 border-border [article+&]:border-t [article+&]:pt-8"
                   >
-                    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
                       <h2 className="text-base font-semibold text-ink">
                         {t('workspace.sidebar.questionNumber', {
                           no: activeQ.question_no ?? sessionIndex + 1,
                         })}
                       </h2>
-                      <span className="text-sm text-ink-muted">
-                        {t(`study.runner.questionTypes.${activeQ.question_type}`)}
-                      </span>
-                      {activeQ.grading_mode === 'any_accepted' && (
-                        <span className="text-sm font-medium text-warn">
-                          {t('study.runner.grading.anyAccepted')}
-                        </span>
-                      )}
-                      {activeQ.grading_mode === 'voided' && (
-                        <span className="text-sm text-ink-muted">
-                          {t('study.runner.grading.voided')}
-                        </span>
-                      )}
+                      <PillRow>
+                        <Pill tone="info">
+                          {t(`study.runner.questionTypes.${activeQ.question_type}`)}
+                        </Pill>
+                        {activeQ.grading_mode === 'any_accepted' && (
+                          <Pill tone="warn">{t('study.runner.grading.anyAccepted')}</Pill>
+                        )}
+                        {activeQ.grading_mode === 'voided' && (
+                          <Pill tone="bad">{t('study.runner.grading.voided')}</Pill>
+                        )}
+                      </PillRow>
                     </div>
 
                     {/* Stem Blocks */}
@@ -1123,11 +1230,12 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
                                     {opt.content}
                                   </span>
                                   {verdict && (
-                                    <span
-                                      className={`shrink-0 pt-1 text-sm font-medium ${isCorrectOpt ? 'text-ok' : isWrongSelected ? 'text-bad' : 'text-ink-muted'}`}
+                                    <Pill
+                                      tone={isCorrectOpt ? 'ok' : isWrongSelected ? 'bad' : 'neutral'}
+                                      className="mt-0.5"
                                     >
                                       {verdict}
-                                    </span>
+                                    </Pill>
                                   )}
                                 </button>
 
@@ -1385,6 +1493,12 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
             </div>
           ) : (
             <>
+              {autoAdvanceArmed && (
+                <p role="status" className="text-center text-sm text-ink-muted">
+                  {t('study.runner.autoAdvancing')}
+                </p>
+              )}
+
               {!unitDone && (
                 <div
                   className="rf-segments flex w-full"
@@ -1420,6 +1534,7 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
                 {unitDone ? (
                   hasNextUnit ? (
                     <button
+                      ref={nextButtonRef}
                       type="button"
                       onClick={() => void handleNextUnit()}
                       className="rf-btn rf-btn-primary flex-1"
@@ -1428,6 +1543,7 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
                     </button>
                   ) : (
                     <button
+                      ref={finishButtonRef}
                       type="button"
                       disabled={finishMutation.isPending}
                       onClick={requestFinish}

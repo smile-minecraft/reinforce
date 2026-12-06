@@ -5,6 +5,7 @@ import { useParams } from 'react-router'
 import { useExamSet, useQuestionGroup, useQuestionsBySubject } from '../api/hooks/useQuestions'
 import type { QuestionCard } from '../api/types'
 import { ErrorNotice, ListSkeleton } from '../components/Notice'
+import { Pill, PillRow } from '../components/Pill'
 import { InlineQuestionGroupEditor } from '../editor/InlineQuestionGroupEditor.tsx'
 import { SharedStemSection } from './readers/QuestionGroupReading'
 import { useWorkspace } from '../workspace/workspaceContextValue'
@@ -153,18 +154,16 @@ export function QuestionRow({ question }: { question: QuestionCard }) {
       }
       className="rf-row"
     >
-      <span className="min-w-0 space-y-0.5">
+      <span className="min-w-0 space-y-1.5">
         <span className="block font-medium text-ink">{questionTitle(question)}</span>
-        <span className="line-clamp-1 text-sm text-ink-muted">
-          {[
-            question.question_no !== null
-              ? t('workspace.sidebar.questionNumber', { no: question.question_no })
-              : null,
-            t(`study.runner.questionTypes.${question.question_type}`),
-          ]
-            .filter(Boolean)
-            .join(t('common.listSeparator'))}
-        </span>
+        <PillRow>
+          {question.question_no !== null && (
+            <span className="text-sm text-ink-muted tabular-nums">
+              {t('workspace.sidebar.questionNumber', { no: question.question_no })}
+            </span>
+          )}
+          <Pill tone="info">{t(`study.runner.questionTypes.${question.question_type}`)}</Pill>
+        </PillRow>
       </span>
     </button>
   )

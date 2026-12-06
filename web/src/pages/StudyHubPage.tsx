@@ -10,6 +10,7 @@ import { useSubjectGroups } from '../api/hooks/useSubjectGroups'
 import type { CreateSessionRequest, SessionMode } from '../api/types'
 import { Notice } from '../components/Notice'
 import { PageHeader } from '../components/PageHeader'
+import { PillToggle } from '../components/Pill'
 import { SubjectGroupTree } from '../components/SubjectGroupTree'
 import { saveSessionConfig } from '../study/sessionConfig'
 import { RightSidebarSlot } from '../workspace/WorkspaceContext'
@@ -203,16 +204,14 @@ export function StudyHubPage({ defaultMode }: { defaultMode?: SessionMode }) {
             }
             actions={
               activeGroup && (
-                <button
-                  type="button"
+                <PillToggle
+                  pressed
                   onClick={() => setSelectedGroupId(null)}
                   aria-label={t('workspace.groups.clearNamed', { name: activeGroup.name })}
-                  aria-pressed
-                  className="rf-chip"
                 >
                   {activeGroup.name}
-                  <X className="h-3.5 w-3.5" />
-                </button>
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </PillToggle>
               )
             }
           />

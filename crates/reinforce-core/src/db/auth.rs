@@ -603,6 +603,21 @@ pub fn delete_user_sessions(connection: &Connection, user_id: &UserId) -> Result
     Ok(deleted)
 }
 
+/// Revokes every session of `user_id` except the one identified by
+/// `keep_token_hash`, so a password change can sign out other devices without
+/// signing out the caller.
+pub fn delete_user_sessions_except(
+    connection: &Connection,
+    user_id: &UserId,
+    keep_token_hash: &str,
+) -> Result<usize> {
+    let deleted = connection.execute(
+        "DELETE FROM sessions WHERE user_id = ?1 AND token_hash <> ?2",
+        params![user_id, keep_token_hash],
+    )?;
+    Ok(deleted)
+}
+
 pub fn delete_expired_sessions(connection: &Connection, now: Timestamp) -> Result<()> {
     connection.execute("DELETE FROM sessions WHERE expires_at <= ?1", params![now])?;
     Ok(())
@@ -1075,6 +1090,46 @@ mod tests {
     }
 
     #[test]
+    fn session_revocation_can_keep_the_calling_session() {
+        let database = Database::open_in_memory().unwrap();
+        let now = Timestamp::now();
+        let alice = create_user(database.connection(), "alice", now).unwrap();
+        insert_credential(
+            database.connection(),
+            &alice,
+            "alice",
+            "hash",
+            Role::User,
+            now,
+        )
+        .unwrap();
+        let bob = create_user(database.connection(), "bob", now).unwrap();
+        insert_credential(database.connection(), &bob, "bob", "hash", Role::User, now).unwrap();
+        for (token, user) in [("keep", &alice), ("revoke", &alice), ("bob-session", &bob)] {
+            insert_session(database.connection(), token, user, now, now.plus_days(1.0)).unwrap();
+        }
+
+        let revoked = delete_user_sessions_except(database.connection(), &alice, "keep").unwrap();
+        assert_eq!(revoked, 1);
+        assert!(
+            session_by_token_hash(database.connection(), "keep", now)
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            session_by_token_hash(database.connection(), "revoke", now)
+                .unwrap()
+                .is_none()
+        );
+        // Sessions of other accounts are untouched.
+        assert!(
+            session_by_token_hash(database.connection(), "bob-session", now)
+                .unwrap()
+                .is_some()
+        );
+    }
+
+    #[test]
     fn invite_applies_role_on_registration() {
         let mut database = Database::open_in_memory().unwrap();
         let now = Timestamp::now();
@@ -1250,8 +1305,9 @@ mod tests {
         assert_eq!(renamed.name, "renamed");
         assert_eq!(renamed.permissions, AgentPermission::default_set());
 
-        let narrowed: BTreeSet<AgentPermission> =
-            [AgentPermission::Read, AgentPermission::Study].into_iter().collect();
+        let narrowed: BTreeSet<AgentPermission> = [AgentPermission::Read, AgentPermission::Study]
+            .into_iter()
+            .collect();
         let repermissioned = update_agent_token(
             database.connection_mut(),
             "tok-update",
