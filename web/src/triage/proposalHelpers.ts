@@ -99,3 +99,8 @@ export function formatShortTimestamp(iso: string): string {
     minute: '2-digit',
   }).format(date)
 }
+
+/** The tag tone a review status reads as: waiting, accepted or turned down. */
+export function proposalStatusTone(status: Proposal['status']): 'warn' | 'ok' | 'bad' {
+  return status === 'pending' ? 'warn' : status === 'approved' ? 'ok' : 'bad'
+}

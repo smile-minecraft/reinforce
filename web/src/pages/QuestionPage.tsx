@@ -7,6 +7,7 @@ import { useExamSet, useQuestion, useQuestionGroup } from '../api/hooks/useQuest
 import type { QuestionCard } from '../api/types'
 import { AnchorDrawer } from '../components/AnchorDrawer'
 import { ErrorNotice } from '../components/Notice'
+import { CardTagRow, Pill, PillRow } from '../components/Pill'
 import { InlineQuestionEditor } from '../editor/InlineQuestionEditor.tsx'
 import { useEditingMode } from '../workspace/editQuery.ts'
 import { QuestionReading } from './readers/QuestionReading'
@@ -65,9 +66,9 @@ function QuestionPageContent({ id }: { id: string | undefined }) {
             <h1 className="truncate text-sm font-semibold text-ink">
               {breadcrumb.join(' / ')}
             </h1>
-            <p className="text-xs text-ink-muted">
-              {t(`study.runner.questionTypes.${question.question_type}`)}
-            </p>
+            <PillRow>
+              <Pill tone="info">{t(`study.runner.questionTypes.${question.question_type}`)}</Pill>
+            </PillRow>
           </div>
           {!editing && (
             <button
@@ -178,11 +179,9 @@ function LinkedKnowledgePoints({ question }: { question: QuestionCard }) {
               }
               className="rf-row"
             >
-              <span className="min-w-0 space-y-0.5">
+              <span className="min-w-0 space-y-1.5">
                 <span className="block font-medium text-ink">{card.title}</span>
-                <span className="line-clamp-1 text-sm text-ink-muted">
-                  {[card.subject, ...card.topics].join(t('common.listSeparator'))}
-                </span>
+                <CardTagRow subject={card.subject} topics={card.topics} />
               </span>
             </button>
           </li>

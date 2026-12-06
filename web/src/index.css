@@ -21,6 +21,8 @@
   --color-bad-soft: var(--rf-bad-soft);
   --color-warn: var(--rf-warn);
   --color-warn-soft: var(--rf-warn-soft);
+  --color-info: var(--rf-info);
+  --color-info-soft: var(--rf-info-soft);
 }
 
 :root {
@@ -41,6 +43,8 @@
   --rf-bad-soft: #fcebe9;
   --rf-warn: #8f4f06;
   --rf-warn-soft: #fdf3e3;
+  --rf-info: #2b63a8;
+  --rf-info-soft: #e9f1fb;
   color-scheme: light;
 }
 
@@ -62,6 +66,8 @@
   --rf-bad-soft: #3a1717;
   --rf-warn: #fbbf24;
   --rf-warn-soft: #35250c;
+  --rf-info: #7fb2ee;
+  --rf-info-soft: #14243a;
   color-scheme: dark;
 }
 
@@ -418,9 +424,197 @@
   .rf-meta {
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
     column-gap: 0.75rem;
+    row-gap: 0.375rem;
     color: var(--rf-ink-muted);
     font-size: 0.875rem;
+  }
+
+  /* Tags: a pill outline with a dot on the left. The dot carries the tone,
+     the label carries the meaning. */
+  .rf-pill {
+    --pill-dot: var(--rf-control);
+    --pill-bg: var(--rf-canvas);
+    --pill-line: var(--rf-border);
+    display: inline-flex;
+    max-width: 100%;
+    min-height: 1.5rem;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 0.375rem;
+    border: 1px solid var(--pill-line);
+    border-radius: 9999px;
+    background-color: var(--pill-bg);
+    padding: 0.125rem 0.625rem 0.125rem 0.5rem;
+    color: var(--rf-ink);
+    font-size: 0.75rem;
+    font-weight: 500;
+    line-height: 1.25;
+    text-align: left;
+    overflow-wrap: break-word;
+  }
+
+  .rf-pill::before {
+    content: '';
+    width: 0.4375rem;
+    height: 0.4375rem;
+    flex-shrink: 0;
+    border-radius: 9999px;
+    background-color: var(--pill-dot);
+  }
+
+  .rf-pill[data-tone='info'] {
+    --pill-dot: var(--rf-info);
+    --pill-bg: var(--rf-info-soft);
+    --pill-line: color-mix(in srgb, var(--rf-info) 24%, var(--rf-border));
+  }
+
+  .rf-pill[data-tone='ok'] {
+    --pill-dot: var(--rf-ok);
+    --pill-bg: var(--rf-ok-soft);
+    --pill-line: color-mix(in srgb, var(--rf-ok) 24%, var(--rf-border));
+  }
+
+  .rf-pill[data-tone='warn'] {
+    --pill-dot: var(--rf-warn);
+    --pill-bg: var(--rf-warn-soft);
+    --pill-line: color-mix(in srgb, var(--rf-warn) 26%, var(--rf-border));
+  }
+
+  .rf-pill[data-tone='bad'] {
+    --pill-dot: var(--rf-bad);
+    --pill-bg: var(--rf-bad-soft);
+    --pill-line: color-mix(in srgb, var(--rf-bad) 24%, var(--rf-border));
+  }
+
+  .rf-pill[data-tone='accent'] {
+    --pill-dot: var(--rf-accent);
+    --pill-bg: var(--rf-accent-soft);
+    --pill-line: color-mix(in srgb, var(--rf-accent) 24%, var(--rf-border));
+  }
+
+  .rf-pill-count {
+    color: var(--rf-ink-muted);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .rf-pill-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.375rem;
+  }
+
+  /* A tag that filters: same shape, a hollow dot that fills when it is on. */
+  .rf-pill-toggle {
+    min-height: 2.25rem;
+    cursor: pointer;
+    gap: 0.5rem;
+    background-color: var(--rf-surface);
+    border-color: var(--rf-border);
+    padding-inline: 0.75rem 0.875rem;
+    color: var(--rf-ink-muted);
+    font-size: 0.8125rem;
+    transition:
+      background-color 140ms ease-out,
+      border-color 140ms ease-out,
+      color 140ms ease-out,
+      transform 100ms ease-out;
+  }
+
+  .rf-pill-toggle::before {
+    width: 0.5rem;
+    height: 0.5rem;
+    background-color: transparent;
+    box-shadow: inset 0 0 0 1.5px var(--rf-control);
+    transition:
+      background-color 140ms ease-out,
+      box-shadow 140ms ease-out;
+  }
+
+  .rf-pill-toggle:hover:not(:disabled) {
+    border-color: var(--rf-control);
+    color: var(--rf-ink);
+  }
+
+  .rf-pill-toggle:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+
+  .rf-pill-toggle[aria-pressed='true'] {
+    border-color: color-mix(in srgb, var(--pill-dot) 55%, var(--rf-border));
+    background-color: var(--pill-bg);
+    color: var(--rf-ink);
+    font-weight: 600;
+  }
+
+  .rf-pill-toggle[aria-pressed='true']::before {
+    background-color: var(--pill-dot);
+    box-shadow: none;
+  }
+
+  .rf-pill-toggle:disabled {
+    cursor: not-allowed;
+    opacity: 0.55;
+  }
+
+  @media (max-width: 63.99rem), (pointer: coarse) {
+    .rf-pill-toggle {
+      min-height: 2.75rem;
+    }
+  }
+
+  /* One knowledge card: its own surface, a tinted head and a closing edge, so
+     consecutive cards never run together. */
+  .rf-kcard {
+    --kcard-radius: 1rem;
+    --kcard-pad: 1.25rem;
+    border: 1px solid var(--rf-border);
+    border-radius: var(--kcard-radius);
+    background-color: var(--rf-surface);
+    box-shadow:
+      0 1px 2px rgb(30 28 25 / 4%),
+      0 6px 16px -10px rgb(30 28 25 / 12%);
+  }
+
+  .dark .rf-kcard {
+    box-shadow: 0 1px 2px rgb(0 0 0 / 30%);
+  }
+
+  .rf-kcard[data-size='small'] {
+    --kcard-radius: 0.875rem;
+    --kcard-pad: 1rem;
+  }
+
+  .rf-kcard-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.5rem;
+    border-bottom: 1px solid var(--rf-border);
+    border-radius: calc(var(--kcard-radius) - 1px) calc(var(--kcard-radius) - 1px) 0 0;
+    background-color: color-mix(in srgb, var(--rf-subtle) 55%, var(--rf-surface));
+    padding: 0.875rem var(--kcard-pad) 0.75rem;
+  }
+
+  .rf-kcard-body {
+    padding: var(--kcard-pad);
+  }
+
+  .rf-kcard-foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 0.5rem;
+    border-top: 1px solid var(--rf-border);
+    padding: 0.5rem calc(var(--kcard-pad) - 0.75rem);
+  }
+
+  @media (max-width: 40rem) {
+    .rf-kcard {
+      --kcard-pad: 1rem;
+    }
   }
 }
 

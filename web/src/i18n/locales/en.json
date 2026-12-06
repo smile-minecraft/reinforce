@@ -276,6 +276,10 @@
       "startWeaknessTab": "Practice weak spots",
       "wrongVsCorrect_one": "Picked {{wrong}} instead of {{correct}}, {{count}} time",
       "wrongVsCorrect_other": "Picked {{wrong}} instead of {{correct}}, {{count}} times",
+      "pickedOption": "Picked {{key}}",
+      "correctOptionKey": "Answer {{key}}",
+      "pairCount_one": "{{count}} time",
+      "pairCount_other": "{{count}} times",
       "goStudy": "Practice questions",
       "columns": {
         "card": "Card",

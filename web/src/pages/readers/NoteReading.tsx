@@ -3,6 +3,7 @@ import { useKnowledgeCardsByIds } from '../../api/hooks/useKnowledgeCards'
 import type { KnowledgeCard, Note } from '../../api/types'
 import { MarkdownBlock } from '../../blocks/MarkdownBlock'
 import { KnowledgeCardView } from '../../components/KnowledgeCardView'
+import { Pill, PillRow } from '../../components/Pill'
 import { flattenOutlineIntoChapters } from './noteOutline'
 
 /**
@@ -29,15 +30,17 @@ export function NoteReading({
 
   return (
     <article className="space-y-6">
-      <header className="space-y-1">
-        <p className="text-xs font-medium text-ink-muted">{note.subject}</p>
+      <header className="space-y-2">
+        <PillRow>
+          <Pill tone="accent">{note.subject}</Pill>
+        </PillRow>
         <h3 className="text-2xl font-semibold tracking-tight text-ink">{note.title}</h3>
       </header>
 
       {chapters.map((chapter) => {
         const Heading = chapter.depth === 0 ? 'h4' : 'h5'
         return (
-          <section key={chapter.id} className="space-y-3">
+          <section key={chapter.id} className="space-y-4">
             <Heading
               className={
                 chapter.depth === 0

@@ -12,6 +12,7 @@ import { MarkdownBlock } from '../blocks/MarkdownBlock'
 import { AnchorDrawer } from '../components/AnchorDrawer'
 import { CheckMark, KnowledgeCardView } from '../components/KnowledgeCardView'
 import { ErrorNotice, ListSkeleton, Notice } from '../components/Notice'
+import { Pill, PillRow } from '../components/Pill'
 import { InlineNoteEditor } from '../editor/InlineNoteEditor.tsx'
 import { saveSessionConfig } from '../study/sessionConfig'
 import { RightSidebarSlot } from '../workspace/WorkspaceContext'
@@ -195,7 +196,7 @@ function NotePageContent({ id }: { id: string | undefined }) {
         inert={isCardCollapsed(isChecked, showChecked)}
       >
         <div className="rf-collapse-inner">
-          <div className="pt-8">
+          <div className="pt-6">
             {!queryEntry || queryEntry.loading ? (
               <ListSkeleton rows={1} label={t('common.loading')} />
             ) : queryEntry.error || !queryEntry.card ? (
@@ -318,13 +319,10 @@ function NotePageContent({ id }: { id: string | undefined }) {
       <div className="rf-pane-scroll flex-1 overflow-y-auto">
         <div className="rf-page">
           <header className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
-            <div className="min-w-0 flex-1">
+            <div className="min-w-0 flex-[1_1_16rem]">
               {!editing && (
                 <h1 className="text-2xl font-semibold tracking-tight text-ink">{note.title}</h1>
               )}
-              <p className="mt-1 text-sm text-ink-muted">
-                {allTags.join(t('common.listSeparator'))}
-              </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               {!editing && (
@@ -353,6 +351,15 @@ function NotePageContent({ id }: { id: string | undefined }) {
                 {t('nav.exportShort')}
               </button>
             </div>
+            {allTags.length > 0 && (
+              <PillRow className="basis-full">
+                {allTags.map((tag, idx) => (
+                  <Pill key={`${idx}:${tag}`} tone={idx === 0 ? 'accent' : 'neutral'}>
+                    {tag}
+                  </Pill>
+                ))}
+              </PillRow>
+            )}
           </header>
 
           {reviewError && (

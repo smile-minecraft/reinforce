@@ -5,6 +5,7 @@ import type { AgentPermission } from '../api/types'
 import { useAuthStatus } from '../api/hooks/useAuth'
 import { useOAuthAuthorizeContext, useSubmitOAuthAuthorization } from '../api/hooks/useOAuth'
 import { Notice } from '../components/Notice'
+import { Pill } from '../components/Pill'
 import {
   buildOAuthAuthorizationRequest,
   consentScopes,
@@ -106,11 +107,11 @@ export function OAuthConsentPage() {
                     {data.client.client_id}
                   </p>
                 </div>
-                <span className="rounded-full bg-subtle px-2.5 py-1 text-xs font-medium text-ink-muted">
+                <Pill>
                   {data.client.is_dynamic
                     ? t('oauth.consent.dynamic')
                     : t('oauth.consent.static')}
-                </span>
+                </Pill>
               </div>
               <p className="text-sm text-ink-muted">
                 {t('oauth.consent.redirectOrigin', { origin: data.client.redirect_origin })}
@@ -153,9 +154,7 @@ export function OAuthConsentPage() {
                         <span className="flex flex-wrap items-center gap-2 text-sm font-medium text-ink">
                           {t(`settings.permission.${scope}.name`)}
                           {SENSITIVE_PERMISSIONS.includes(scope) && (
-                            <span className="rounded-full bg-warn-soft px-2 py-0.5 text-xs font-medium text-warn">
-                              {t('oauth.consent.sensitive')}
-                            </span>
+                            <Pill tone="warn">{t('oauth.consent.sensitive')}</Pill>
                           )}
                         </span>
                         <span className="block text-xs text-ink-muted">
