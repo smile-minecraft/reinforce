@@ -11,13 +11,19 @@ import {
 import { useCreateSession } from '../api/hooks/useStudySession'
 import { AnchorDrawer } from '../components/AnchorDrawer'
 import { KnowledgeCardView } from '../components/KnowledgeCardView'
-import { CardTagRow } from '../components/Pill'
+import { CardTagRow, PillRow } from '../components/Pill'
 import { ErrorNotice, Notice } from '../components/Notice'
-import { InlineCardEditor } from '../editor/InlineCardEditor.tsx'
+import { LiveCardEditor } from '../editor/live/LiveCardEditor.tsx'
+import { blocksToMarkdown } from '../editor/live/documentModel.ts'
+import { UnsavedDraftNotice } from '../editor/live/DraftNotices.tsx'
 import { saveSessionConfig } from '../study/sessionConfig'
 import { useWorkspace } from '../workspace/workspaceContextValue'
 import { canLeaveCurrentPage } from '../workspace/unsavedGuard.ts'
 import { useEditingMode } from '../workspace/editQuery.ts'
+import { canOf } from '../api/access'
+import { AccessPills } from '../library/AccessPills'
+import { useDirectWriteAdapter } from '../library/directWrite'
+import type { KnowledgeCard } from '../api/types'
 
 export function CardPage() {
   const { id } = useParams()
@@ -30,6 +36,7 @@ export function CardPage() {
   const [activeAnchorId, setActiveAnchorId] = useState<string | null>(null)
   const [drillError, setDrillError] = useState<string | null>(null)
   const [editing, setEditing] = useEditingMode()
+  const saveAdapter = useDirectWriteAdapter<KnowledgeCard>('knowledge_card', id ?? '')
 
   useEffect(() => {
     if (id && card?.title) {
@@ -91,8 +98,11 @@ export function CardPage() {
     <div className="rf-pane-scroll flex-1 overflow-y-auto">
       <div className="rf-page space-y-10">
         <div className="space-y-4">
-          <div className="flex justify-end">
-            {!editing && (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <PillRow label={t('access.label')}>
+              <AccessPills entity={card} />
+            </PillRow>
+            {!editing && canOf(card).edit && (
               <button
                 type="button"
                 onClick={() => setEditing(true)}
@@ -104,9 +114,18 @@ export function CardPage() {
             )}
           </div>
           {drillError && <Notice tone="warn">{drillError}</Notice>}
+          {!editing && canOf(card).edit && (
+            <UnsavedDraftNotice
+              kind="card"
+              id={card.id}
+              opened={{ title: card.title, markdown: blocksToMarkdown(card.blocks) }}
+              onContinue={() => setEditing(true)}
+            />
+          )}
           {editing ? (
-            <InlineCardEditor
+            <LiveCardEditor
               card={card}
+              saveAdapter={saveAdapter}
               onDone={() => {
                 if (canLeaveCurrentPage()) setEditing(false)
               }}

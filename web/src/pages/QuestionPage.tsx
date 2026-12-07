@@ -10,6 +10,9 @@ import { ErrorNotice } from '../components/Notice'
 import { CardTagRow, Pill, PillRow } from '../components/Pill'
 import { InlineQuestionEditor } from '../editor/InlineQuestionEditor.tsx'
 import { useEditingMode } from '../workspace/editQuery.ts'
+import { canOf } from '../api/access'
+import { AccessPills } from '../library/AccessPills'
+import { useDirectWriteAdapter } from '../library/directWrite'
 import { QuestionReading } from './readers/QuestionReading'
 import { useWorkspace } from '../workspace/workspaceContextValue'
 import { canLeaveCurrentPage } from '../workspace/unsavedGuard.ts'
@@ -27,6 +30,7 @@ function QuestionPageContent({ id }: { id: string | undefined }) {
   const { data: examSet } = useExamSet(question?.exam_set_id ?? undefined)
   const { data: group } = useQuestionGroup(question?.question_group_id ?? undefined)
   const [editing, setEditing] = useEditingMode()
+  const saveAdapter = useDirectWriteAdapter<QuestionCard>('question_card', id ?? '')
   const [activeAnchorId, setActiveAnchorId] = useState<string | null>(null)
 
   const tabTitle = question ? questionTitle(question) : null
@@ -68,9 +72,10 @@ function QuestionPageContent({ id }: { id: string | undefined }) {
             </h1>
             <PillRow>
               <Pill tone="info">{t(`study.runner.questionTypes.${question.question_type}`)}</Pill>
+              <AccessPills entity={question} />
             </PillRow>
           </div>
-          {!editing && (
+          {!editing && canOf(question).edit && (
             <button
               type="button"
               onClick={() => setEditing(true)}
@@ -85,6 +90,7 @@ function QuestionPageContent({ id }: { id: string | undefined }) {
         {editing ? (
           <InlineQuestionEditor
             question={question}
+            saveAdapter={saveAdapter}
             onDone={() => {
               if (canLeaveCurrentPage()) setEditing(false)
             }}

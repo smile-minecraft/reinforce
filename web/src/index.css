@@ -245,6 +245,11 @@
     opacity: 0.4;
   }
 
+  /* One row of a sidebar tree: 40px under a mouse, a 44px target on touch. */
+  .rf-tree-row {
+    min-height: 2.5rem;
+  }
+
   /* A list row that opens something. Bleeds so its text keeps the page edge. */
   .rf-row {
     display: flex;
@@ -415,6 +420,10 @@
       height: 2.75rem;
     }
 
+    .rf-tree-row {
+      min-height: 2.75rem;
+    }
+
     /* iOS zooms the page when a focused field is under 16px. */
     .rf-field {
       font-size: 1rem;
@@ -570,6 +579,11 @@
      column opens each card, its title sits right under the rule, and the
      space before the next rule closes it, so consecutive cards stay apart
      without a frame. Blocks inside keep their own surfaces. */
+  /* The empty "Mine" guide shares the knowledge-card rule instead of a box. */
+  .rf-mine-empty {
+    border-top: 2px solid color-mix(in srgb, var(--rf-ink) 78%, transparent);
+  }
+
   .rf-kcard {
     --kcard-rule: color-mix(in srgb, var(--rf-ink) 78%, transparent);
     --kcard-rule-width: 2px;
@@ -1025,5 +1039,182 @@
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+}
+
+/* Live preview Markdown editor (CodeMirror 6). Colors come from the theme
+   tokens, so light and dark follow the rest of the app. */
+.rf-live-surface .cm-editor {
+  background: transparent;
+  color: var(--rf-ink);
+  font-size: 0.96875rem;
+  line-height: 1.75;
+}
+
+.rf-live-surface .cm-editor.cm-focused {
+  outline: none;
+}
+
+.rf-live-surface .cm-scroller {
+  font-family: inherit;
+  line-height: inherit;
+}
+
+.rf-live-surface .cm-content {
+  min-height: 12rem;
+  padding: 0.75rem 0 2.5rem;
+  caret-color: var(--rf-accent);
+}
+
+.rf-live-surface .cm-line {
+  padding: 0 0.125rem;
+}
+
+.rf-live-surface .cm-cursor {
+  border-left-color: var(--rf-accent);
+}
+
+.rf-live-surface .cm-selectionBackground,
+.rf-live-surface .cm-editor.cm-focused .cm-selectionBackground,
+.rf-live-surface .cm-content ::selection {
+  background: color-mix(in srgb, var(--rf-accent) 22%, transparent);
+}
+
+.rf-live-surface .cm-placeholder {
+  color: var(--rf-ink-muted);
+}
+
+.rf-live-surface .cm-rf-heading {
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  line-height: 1.35;
+  padding-top: 0.75rem;
+}
+
+.rf-live-surface .cm-rf-h1 { font-size: 1.5rem; }
+.rf-live-surface .cm-rf-h2 { font-size: 1.25rem; }
+.rf-live-surface .cm-rf-h3 { font-size: 1.0625rem; }
+
+.rf-live-surface .cm-rf-quote {
+  border-left: 3px solid var(--rf-border);
+  padding-left: 0.875rem;
+  color: var(--rf-ink-muted);
+}
+
+.rf-live-surface .cm-rf-bullet {
+  color: var(--rf-ink-muted);
+  padding-right: 0.125rem;
+}
+
+.rf-live-surface .cm-rf-link {
+  color: var(--rf-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* Source lines of a structured block while the cursor is inside it. */
+.rf-live-surface .cm-rf-source {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.8125rem;
+  background: var(--rf-subtle);
+}
+
+.rf-live-surface .cm-rf-block,
+.rf-live-surface .cm-rf-html,
+.rf-live-surface .cm-rf-embed {
+  position: relative;
+  margin: 0.5rem 0;
+  cursor: text;
+}
+
+.rf-live-surface .cm-rf-block {
+  border-radius: 0.625rem;
+  padding: 0.25rem 0;
+}
+
+.rf-live-surface .cm-rf-block:hover,
+.rf-live-surface .cm-rf-embed:hover {
+  box-shadow: 0 0 0 1px var(--rf-border);
+}
+
+.rf-live-surface .cm-rf-block-edit {
+  position: absolute;
+  top: 0.25rem;
+  right: 0.25rem;
+  min-height: 2.75rem;
+  padding: 0 0.875rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--rf-border);
+  background: var(--rf-surface);
+  color: var(--rf-ink);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.rf-live-surface .cm-rf-block-edit:hover {
+  border-color: var(--rf-accent);
+  color: var(--rf-accent);
+}
+
+.rf-live-surface .cm-rf-block-edit:focus-visible {
+  outline: 2px solid var(--rf-accent);
+  outline-offset: 2px;
+}
+
+.rf-live-surface .cm-rf-math-inline .katex {
+  font-size: 1.05em;
+}
+
+.rf-live-surface .cm-tooltip {
+  border: 1px solid var(--rf-border);
+  border-radius: 0.625rem;
+  background: var(--rf-surface);
+  color: var(--rf-ink);
+  box-shadow: 0 8px 24px -12px rgb(0 0 0 / 0.35);
+  overflow: hidden;
+}
+
+.rf-live-surface .cm-tooltip-autocomplete > ul {
+  font-family: inherit;
+  max-height: 18rem;
+}
+
+.rf-live-surface .cm-tooltip-autocomplete > ul > li {
+  min-height: 2.75rem;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0 0.75rem;
+}
+
+.rf-live-surface .cm-tooltip-autocomplete > ul > li[aria-selected] {
+  background: var(--rf-accent-soft);
+  color: var(--rf-ink);
+}
+
+.rf-live-surface .cm-completionDetail {
+  margin-left: auto;
+  font-style: normal;
+  color: var(--rf-ink-muted);
+  font-size: 0.75rem;
+}
+
+.rf-live-surface .cm-tooltip,
+.rf-live-surface .cm-tooltip-autocomplete > ul {
+  font-family: inherit;
+}
+
+/* On a phone the edit button sits under the block instead of covering it. */
+@media (max-width: 40rem) {
+  .rf-live-surface .cm-rf-block {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .rf-live-surface .cm-rf-block-edit {
+    position: static;
+    align-self: flex-end;
+    margin-top: 0.25rem;
   }
 }

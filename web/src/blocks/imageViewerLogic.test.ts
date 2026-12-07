@@ -132,6 +132,7 @@ describe('what a pin picture may show', () => {
       showLabels: true,
       showOverlay: true,
       showTermControls: true,
+      showPinInspection: true,
       showPinSwitch: true,
     })
   })
@@ -141,6 +142,30 @@ describe('what a pin picture may show', () => {
     assert.equal(overlay.showPins, false)
     assert.equal(overlay.showLabels, false)
     assert.equal(overlay.showOverlay, false)
+  })
+
+  it('takes the pin prompt and the detail bar away with the hidden pins, and gives them back', () => {
+    const hidden = pinOverlay({ pinsHiddenByUser: true, hasOverlay: true })
+    assert.equal(hidden.showPins, false)
+    assert.equal(hidden.showPinInspection, false)
+
+    // The same switch, pressed again, brings the prompt and the detail bar back.
+    const shownAgain = pinOverlay({ pinsHiddenByUser: false, hasOverlay: true })
+    assert.equal(shownAgain.showPins, true)
+    assert.equal(shownAgain.showPinInspection, true)
+  })
+
+  it('never explains a pin that practice or exam mode keeps hidden', () => {
+    for (const options of [
+      { hideTermsByMode: true },
+      { hidePinsByMode: true },
+      { hideTermsByMode: true, hidePinsByMode: true },
+    ]) {
+      for (const pinsHiddenByUser of [false, true]) {
+        const overlay = pinOverlay({ ...options, pinsHiddenByUser, hasOverlay: true })
+        assert.equal(overlay.showPinInspection, false, JSON.stringify({ options, pinsHiddenByUser }))
+      }
+    }
   })
 
   it('never lets a practice or exam question show terms or the answer overlay', () => {
@@ -155,6 +180,7 @@ describe('what a pin picture may show', () => {
       assert.equal(overlay.showTermControls, false)
       assert.equal(overlay.showLabels, false)
       assert.equal(overlay.showOverlay, false)
+      assert.equal(overlay.showPinInspection, false)
     }
   })
 

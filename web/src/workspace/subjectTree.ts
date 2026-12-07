@@ -51,6 +51,26 @@ export function buildSubjectFolders(
   return buildSubjectGroupTree(groups).map(toFolder)
 }
 
+/**
+ * Ids of the folders a reader can see right now, in the order the tree shows
+ * them: a closed folder keeps its children out of the list, exactly as the
+ * sidebar renders it. The roving tab stop needs this to know which rows exist.
+ */
+export function visibleSubjectFolderIds(
+  nodes: readonly SubjectFolderNode[],
+  isCollapsed: (id: string) => boolean,
+): string[] {
+  const ids: string[] = []
+  const walk = (list: readonly SubjectFolderNode[]) => {
+    for (const node of list) {
+      ids.push(node.id)
+      if (!isCollapsed(node.id)) walk(node.children)
+    }
+  }
+  walk(nodes)
+  return ids
+}
+
 /** Depth-first folder order; works for both folder shapes the trees read. */
 export function flattenSubjectFolders<T extends { children: T[] }>(nodes: T[]): T[] {
   const out: T[] = []

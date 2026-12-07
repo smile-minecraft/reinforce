@@ -18,7 +18,15 @@ import {
   User,
   X,
 } from 'lucide-react'
-import { useEffect, useRef, useState, type ComponentType, type PointerEvent as ReactPointerEvent } from 'react'
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+  type ComponentType,
+  type PointerEvent as ReactPointerEvent,
+} from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, Outlet, useLocation } from 'react-router'
 import { isMockMode } from '../api/client'
@@ -26,6 +34,9 @@ import { useAuthSession, useAuthStatus, useMeta } from '../api/hooks/useAuth'
 import { deriveManageAccess } from '../settings/permissions'
 import { useWorkspace } from '../workspace/workspaceContextValue'
 import { documentTitleFor, type WorkspaceTabKind } from '../workspace/workspaceLogic'
+
+// Loaded only in mock mode, so the mock accounts never reach a production bundle.
+const MockPersonaSwitcher = lazy(() => import('./MockPersonaSwitcher'))
 
 function tabIcon(kind: WorkspaceTabKind): ComponentType<{ className?: string }> {
   switch (kind) {
@@ -289,6 +300,11 @@ export function AppShell() {
             <div className="rounded-lg bg-warn-soft px-2.5 py-1.5 text-xs font-medium text-warn">
               {t('app.mockActive')}
             </div>
+          )}
+          {mockActive && (
+            <Suspense fallback={null}>
+              <MockPersonaSwitcher />
+            </Suspense>
           )}
         </div>
       </nav>
