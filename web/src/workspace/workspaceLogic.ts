@@ -203,7 +203,7 @@ export function kindTitleKey(kind: WorkspaceTabKind): string {
 }
 
 export function persistedTab(tab: WorkspaceTab): WorkspaceTab {
-  const { title, ...rest } = tab;
+  const { title: _title, ...rest } = tab;
   return { ...rest, title: '' };
 }
 

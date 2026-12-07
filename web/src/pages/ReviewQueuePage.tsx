@@ -559,7 +559,7 @@ function ApproveConfirm({
   onCancel: () => void
   onConfirm: () => void
 }) {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   const headingId = useId()
   const cancelRef = useRef<HTMLButtonElement>(null)
   useEffect(() => {

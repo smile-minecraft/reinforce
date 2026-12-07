@@ -21,7 +21,7 @@ const STATUSES: ProposalStatus[] = ['pending', 'rejected', 'withdrawn', 'approve
  * requests can be withdrawn; returned ones can be sent again.
  */
 export function MyRequestsPage() {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   const { data: authStatus } = useAuthStatus()
   const { data: session } = useAuthSession(Boolean(authStatus?.authenticated))
   const [status, setStatus] = useState<ProposalStatus>('pending')
@@ -107,7 +107,7 @@ function RequestRow({
   viewerId: string | null
   onDone: (text: string, tone: 'ok' | 'bad', moveTo?: ProposalStatus) => void
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const withdraw = useWithdrawProposal()
   const publish = usePublishEntity()
   const target = parseProposalTarget(proposal.target)

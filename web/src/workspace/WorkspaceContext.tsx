@@ -211,7 +211,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       setTabState((prev) => {
         const route = routeToTabDescriptor(tab.path)
         const merged: WorkspaceTab = mergeTabTitleFields(
-          { id: tab.id, kind: tab.kind, path: tab.path, title: '', ...route },
+          { ...route, id: tab.id, kind: tab.kind, path: tab.path, title: '' },
           titleInput,
         )
         const result = openOrFocusTab(prev.tabs, { ...merged, id: tab.id, kind: tab.kind, path: tab.path })
@@ -299,7 +299,11 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
   // Derive localized tab titles at render time (no setState inside useEffect)
   const displayTabs = useMemo<WorkspaceTab[]>(
-    () => tabState.tabs.map((tab) => ({ ...tab, title: resolveTabTitle(tab, t) })),
+    () =>
+      tabState.tabs.map((tab) => ({
+        ...tab,
+        title: resolveTabTitle(tab, (key, opts) => (opts ? t(key, opts) : t(key))),
+      })),
     [tabState.tabs, t],
   )
 

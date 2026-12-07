@@ -136,7 +136,7 @@ function PendingInvites({ groups }: { groups: SubjectGroupOption[] }) {
 }
 
 function InviteSection({ groups, subjects }: AccessCatalog) {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   const createInvite = useCreateInvite()
   const [form, setForm] = useState(defaultInviteForm)
   const [created, setCreated] = useState<CreatedInvite | null>(null)
@@ -251,7 +251,7 @@ function MemberEditor({
   onSaved: () => void
   onCancel: () => void
 }) {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   const updateUser = useUpdateUser()
   const revokeSessions = useRevokeUserSessions()
   const [form, setForm] = useState(() => toUserForm(user))
@@ -337,7 +337,7 @@ function MemberEditor({
 }
 
 function MemberSection({ groups, subjects }: AccessCatalog) {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   const usersQuery = useUsers(true)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const userQuery = useUser(selectedId, Boolean(selectedId))
@@ -411,7 +411,7 @@ function MemberSection({ groups, subjects }: AccessCatalog) {
 }
 
 export function AccessManagementPage() {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   const { data: status } = useAuthStatus()
   const { data: session } = useAuthSession(Boolean(status?.authenticated))
   const route = deriveAccessRoute(

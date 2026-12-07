@@ -425,7 +425,7 @@ export function ReadingHomePage() {
                           className="rf-row"
                         >
                           <span className="line-clamp-2 min-w-0 font-medium text-ink">
-                            {title}
+                            {target.title ?? t(target.untitledKey)}
                           </span>
                           <Pill tone={target.kind === 'note' ? 'accent' : 'info'}>
                             {t(target.labelKey)}
