@@ -386,3 +386,73 @@ async fn a_demoted_contributors_review_token_stops_working_immediately() {
     assert_eq!(session["role"], "user");
     assert_eq!(caps(&session), expected(&USER_CAPS));
 }
+
+#[tokio::test]
+async fn a_contributor_write_token_can_probe_archived_rows_in_a_subject() {
+    let dir = TempDir::new();
+    let (app, state) = invite_app(&dir).await;
+    let owner = setup_owner(&app, &state).await;
+    let contributor = invite_and_register(&app, &owner, "contributor", "kit").await;
+    let learner = invite_and_register(&app, &owner, "user", "learner").await;
+
+    let writer = expect_json(
+        &app,
+        Method::POST,
+        "/api/auth/agent-tokens",
+        Some(json!({
+            "name": "kit",
+            "permissions": ["read", "write", "upload"]
+        })),
+        Some(&contributor),
+        StatusCode::OK,
+    )
+    .await;
+    let writer = writer["token"].as_str().expect("writer token").to_owned();
+    let learner_token = expect_json(
+        &app,
+        Method::POST,
+        "/api/auth/agent-tokens",
+        Some(json!({
+            "name": "learner",
+            "permissions": ["read", "write", "upload"]
+        })),
+        Some(&learner),
+        StatusCode::OK,
+    )
+    .await;
+    let learner_token = learner_token["token"]
+        .as_str()
+        .expect("learner token")
+        .to_owned();
+
+    // No subject: archived stays a reviewer view, and this token has no review.
+    let (status, body) = read_json(
+        call(
+            &app,
+            Method::GET,
+            "/api/knowledge_cards?status=archived",
+            None,
+            None,
+            Some(&writer),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "unscoped archived: {body}");
+
+    // Kit's absence probe. A 403 here is what makes a new push look hidden.
+    for path in [
+        "/api/knowledge_cards?subject=physiology&status=archived&limit=1",
+        "/api/questions?subject=physiology&status=archived&limit=1",
+        "/api/notes?subject=physiology&status=archived&limit=1",
+    ] {
+        let (status, body) =
+            read_json(call(&app, Method::GET, path, None, None, Some(&writer)).await).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {body}");
+        assert_eq!(body, json!([]), "{path}: {body}");
+
+        let (status, body) =
+            read_json(call(&app, Method::GET, path, None, None, Some(&learner_token)).await).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "learner {path}: {body}");
+    }
+}

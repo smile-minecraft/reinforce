@@ -185,11 +185,20 @@ fn requested_status(query: &ListQuery, policy: &AccessPolicy) -> ApiResult<Optio
     let status = CardStatus::from_str(raw)
         .map_err(|error| ApiError::bad_request("status", error.to_string()))?;
     // Status is not visibility: published rows are readable by everyone,
-    // unfinished rows are a contributor's staging view.
+    // unfinished rows are a contributor's staging view. An archived list
+    // with no subject stays a reviewer view. Kit proves a missing id is
+    // really absent by listing `?subject=…&status=archived`; a contributor
+    // write token has no review capability, but it can read archived rows
+    // in a subject (the same rule as a single-card read). Row visibility
+    // is still applied after this gate. Requiring review for that probe
+    // makes every new push look hidden.
     let allowed = match status {
         CardStatus::Published => true,
         CardStatus::Draft | CardStatus::Staging => policy.base_role >= Role::Contributor,
-        CardStatus::Archived => policy.can_review_any_proposal(),
+        CardStatus::Archived => {
+            policy.can_review_any_proposal()
+                || (query.subject.is_some() && policy.base_role >= Role::Contributor)
+        }
     };
     if !allowed {
         return Err(ApiError::forbidden(
