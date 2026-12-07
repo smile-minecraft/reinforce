@@ -145,6 +145,66 @@ pub fn list_subject_groups(connection: &Connection) -> Result<Vec<SubjectGroup>>
     Ok(groups)
 }
 
+impl SubjectGroup {
+    /// Whether this viewer may see the folder: the shared public tree is
+    /// open to everyone, a personal folder only to its owner.
+    pub fn is_visible_to(&self, viewer: &UserId) -> bool {
+        self.owner_user_id
+            .as_ref()
+            .is_none_or(|owner| owner == viewer)
+    }
+}
+
+/// Lists every folder this viewer may see: the shared public tree plus their
+/// own private folders. `None` keeps every folder (CLI and desktop).
+pub fn list_subject_groups_for(
+    connection: &Connection,
+    viewer: Option<&UserId>,
+) -> Result<Vec<SubjectGroup>> {
+    let mut statement = connection.prepare(
+        "SELECT id, parent_id, name, sort_order, created_at, updated_at, owner_user_id
+         FROM subject_groups
+         WHERE (?1 IS NULL OR owner_user_id IS NULL OR owner_user_id = ?1)
+         ORDER BY sort_order, name, id",
+    )?;
+    let mut subjects = subjects_by_group(connection)?;
+    let rows = statement.query_map(params![viewer], |row| {
+        Ok(SubjectGroup {
+            id: row.get(0)?,
+            parent_id: row.get(1)?,
+            name: row.get(2)?,
+            sort_order: row.get(3)?,
+            subjects: Vec::new(),
+            created_at: row.get(4)?,
+            updated_at: row.get(5)?,
+            owner_user_id: row.get(6)?,
+        })
+    })?;
+    let mut groups = Vec::new();
+    for row in rows {
+        let mut group = row?;
+        group.subjects = subjects.remove(&group.id.as_str()).unwrap_or_default();
+        groups.push(group);
+    }
+    Ok(groups)
+}
+
+/// Moves every child of `id` up to the deleted folder's parent, so deleting a
+/// personal folder never takes its children with it.
+pub fn reparent_children(
+    connection: &Connection,
+    id: &SubjectGroupId,
+    parent_id: Option<&SubjectGroupId>,
+    now: Timestamp,
+) -> Result<usize> {
+    let moved = connection.execute(
+        "UPDATE subject_groups SET parent_id = ?2, updated_at = ?3
+         WHERE parent_id = ?1",
+        params![id, parent_id, now],
+    )?;
+    Ok(moved)
+}
+
 pub fn get_subject_group(
     connection: &Connection,
     id: &SubjectGroupId,

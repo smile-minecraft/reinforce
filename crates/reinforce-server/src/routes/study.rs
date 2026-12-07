@@ -6,7 +6,6 @@ use axum::Router;
 use axum::extract::State;
 use axum::routing::{get, post};
 use reinforce_core::access::AccessPolicy;
-use reinforce_core::auth::Role;
 use reinforce_core::db::{
     content as content_store, quiz as quiz_store, study as study_store,
     subject_groups as subject_groups_store,
@@ -190,28 +189,22 @@ fn build_session(
 
     if let Some(exam_set_id) = &request.exam_set_id
         && let Some(set) = content_store::get_exam_set(connection, exam_set_id)?
-        && !policy.can_read_subject(&set.subject)
+        && !policy.can_read(&set.owner_user_id, set.visibility)
     {
-        return Err(ApiError::forbidden(
-            "you do not have permission to study this exam set",
-        ));
+        return Err(ApiError::not_found("exam set"));
     }
     for card_id in &request.knowledge_card_ids {
         if let Some(card) = content_store::get_knowledge_card(connection, card_id)?
-            && !policy.can_read_card_status(&card.subject, card.status)
+            && !policy.can_read(&card.owner_user_id, card.visibility)
         {
-            return Err(ApiError::forbidden(
-                "you do not have permission to study one or more requested knowledge cards",
-            ));
+            return Err(ApiError::not_found("knowledge card"));
         }
     }
     for question_id in &request.question_ids {
         if let Some(question) = content_store::get_question_card(connection, question_id)?
-            && !policy.can_read_card_status(&question.subject, question.status)
+            && !policy.can_read(&question.owner_user_id, question.visibility)
         {
-            return Err(ApiError::forbidden(
-                "you do not have permission to study one or more requested questions",
-            ));
+            return Err(ApiError::not_found("question"));
         }
     }
 
@@ -739,29 +732,29 @@ async fn weakness_report(
     let report = state
         .with_db(move |database| {
             let connection = database.connection();
-            if policy.base_role >= Role::Contributor {
-                return weakness::build_report(connection, &user_id, limit).map_err(Into::into);
-            }
+            // A report covers every attempt the account logged, so it can
+            // mention cards that are no longer readable: each entry is gated by
+            // the card's own visibility, never by the caller's role.
             let mut report = weakness::build_report(connection, &user_id, 10_000)?;
             report.knowledge_cards.retain(|entry| {
                 content_store::get_knowledge_card(connection, &entry.card_id)
                     .ok()
                     .flatten()
-                    .is_some_and(|card| policy.can_read_card_status(&card.subject, card.status))
+                    .is_some_and(|card| policy.can_read(&card.owner_user_id, card.visibility))
             });
             report.knowledge_cards.truncate(limit);
             report.questions.retain_mut(|entry| {
                 let visible = content_store::get_question_card(connection, &entry.question_id)
                     .ok()
                     .flatten()
-                    .is_some_and(|card| policy.can_read_card_status(&card.subject, card.status));
+                    .is_some_and(|card| policy.can_read(&card.owner_user_id, card.visibility));
                 if visible {
                     entry.linked_card_ids.retain(|card_id| {
                         content_store::get_knowledge_card(connection, card_id)
                             .ok()
                             .flatten()
                             .is_some_and(|card| {
-                                policy.can_read_card_status(&card.subject, card.status)
+                                policy.can_read(&card.owner_user_id, card.visibility)
                             })
                     });
                 }
@@ -772,7 +765,7 @@ async fn weakness_report(
                 content_store::get_question_card(connection, &pair.question_id)
                     .ok()
                     .flatten()
-                    .is_some_and(|card| policy.can_read_card_status(&card.subject, card.status))
+                    .is_some_and(|card| policy.can_read(&card.owner_user_id, card.visibility))
             });
             report.confusable_pairs.truncate(limit);
             Ok(report)

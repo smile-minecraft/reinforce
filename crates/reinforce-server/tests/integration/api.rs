@@ -557,7 +557,7 @@ async fn invite_mode_enforces_owner_boundaries_and_resource_policy() {
         )
         .await
         .status(),
-        StatusCode::FORBIDDEN
+        StatusCode::NOT_FOUND
     );
     assert_eq!(
         json_call(
@@ -569,7 +569,7 @@ async fn invite_mode_enforces_owner_boundaries_and_resource_policy() {
         )
         .await
         .status(),
-        StatusCode::FORBIDDEN
+        StatusCode::NOT_FOUND
     );
 }
 
@@ -3376,9 +3376,9 @@ async fn members_cannot_manage_subject_groups() {
             text: "Hidden draft stem".to_owned(),
         }],
         owner_user_id: test_owner_id(),
-        // Seeded private so the draft-only group stays invisible to the
-        // member through both the visibility and the status gates.
-        visibility: reinforce_core::Visibility::Private,
+        // Public visibility so the seeded owner (a different account)
+        // exercises the status gate; the member must still not see it.
+        visibility: reinforce_core::Visibility::Public,
     };
     let draft_question = reinforce_core::QuestionCard {
         id: reinforce_core::QuestionCardId::generate(),
