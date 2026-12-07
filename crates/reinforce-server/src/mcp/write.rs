@@ -7,12 +7,9 @@
 use std::str::FromStr;
 
 use base64::Engine;
+use reinforce_core::ProposalId;
 use reinforce_core::primitives::{ExportPolicy, ResourceKind, Sensitivity};
-use reinforce_core::proposal::{
-    AutoSubmitOutcome, BatchCheck, EditOptions, ReviseOutcome, SubmitOptions, WithdrawOutcome,
-    check_batch, revise_pending_proposal, submit_batch_with_options, withdraw_pending_proposal,
-};
-use reinforce_core::{ProposalId, Timestamp, content_store};
+use reinforce_core::proposal::{BatchCheck, check_batch};
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, Extensions};
 use rmcp::schemars::JsonSchema;
@@ -22,13 +19,14 @@ use serde_json::{Value, json};
 
 use super::McpServer;
 use super::support::{
-    batch_lines_to_operations, hidden, mcp_error, parse_id, parse_timestamp, success,
-    validation_failed,
+    batch_lines_to_operations, mcp_error, parse_id, parse_timestamp, success, validation_failed,
 };
+use crate::config::AuthMode;
 use crate::error::{ApiError, ApiResult};
 use crate::upload::{
     self, MAX_INLINE_UPLOAD_BYTES, StagedWriter, UploadCaller, UploadMetadata, check_stored_mime,
 };
+use crate::write_flow::{self, Caller};
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct BatchLine {
@@ -121,13 +119,31 @@ pub struct ProposalWithdrawParams {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
-pub struct ProposalReviseParams {
-    /// UUIDv7 of the pending proposal to revise.
+pub struct EntityCreateParams {
+    /// Entity kind: knowledge_card, note, exam_set, question_group or question_card.
+    pub kind: String,
+    /// Fields to set on the new private record.
+    pub data: Value,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct EntityUpdateParams {
+    /// Entity kind: knowledge_card, note, question_card, exam_set or question_group.
+    pub kind: String,
+    /// UUIDv7 of the existing entity.
     pub id: String,
-    /// The updated_at the caller last saw; a newer row is a conflict.
-    pub expected_updated_at: String,
-    /// Replacement batch lines; the full submit gate runs again.
-    pub operations: Vec<BatchLine>,
+    /// The updated_at the caller last saw. Required for kinds that carry one.
+    pub expected_updated_at: Option<String>,
+    /// Fields to replace. Identity and visibility are ignored.
+    pub data: Value,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct EntityRefParams {
+    /// Entity kind: knowledge_card, note, question_card, exam_set or question_group.
+    pub kind: String,
+    /// UUIDv7 of the entity.
+    pub id: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -154,6 +170,32 @@ fn parse_sensitivity(value: Option<&str>) -> ApiResult<Sensitivity> {
 
 fn parse_export_policy(value: Option<&str>) -> ApiResult<ExportPolicy> {
     upload::parse_export_policy(value)
+}
+
+pub(super) fn caller_from(server: &McpServer, auth: &super::McpAuth) -> Caller {
+    Caller {
+        actor: McpServer::actor_from_auth(auth),
+        user_id: auth.policy.user_id.clone(),
+        policy: auth.policy.clone(),
+        token: McpServer::token_identity(auth),
+        record_account: server.state.auth_mode != AuthMode::Single,
+    }
+}
+
+pub(super) fn flow_result(result: ApiResult<Value>) -> Result<CallToolResult, ErrorData> {
+    match result {
+        Ok(value) => success(value),
+        Err(error) if error.code == "validation_failed" => {
+            let Some(details) = error.details else {
+                return Err(mcp_error(error));
+            };
+            match serde_json::from_value::<reinforce_core::ValidationReport>(details) {
+                Ok(report) => validation_failed(report),
+                Err(error) => Err(mcp_error(ApiError::internal(error.to_string()))),
+            }
+        }
+        Err(error) => Err(mcp_error(error)),
+    }
 }
 
 fn forbidden_upload(policy: &reinforce_core::access::AccessPolicy) -> Option<ErrorData> {
@@ -322,16 +364,20 @@ impl McpServer {
         let actor = Self::actor_from_auth(&auth);
         let policy = auth.policy;
         let blobs = self.state.blobs.clone();
+        if !write_flow::can_attempt_write(&policy) {
+            return Err(mcp_error(ApiError::forbidden(
+                "this token cannot validate a write",
+            )));
+        }
         let result = self
             .state
             .with_db(move |database| {
-                let connection = database.connection();
-                if !policy.can_submit_operations_with_db(connection, &operations)? {
-                    return Err(ApiError::forbidden(
-                        "agent token lacks propose permission for one or more target subjects or referenced resources",
-                    ));
-                }
-                Ok(check_batch(connection, actor, operations, Some(&blobs))?)
+                Ok(check_batch(
+                    database.connection(),
+                    actor,
+                    operations,
+                    Some(&blobs),
+                )?)
             })
             .await
             .map_err(mcp_error)?;
@@ -346,7 +392,7 @@ impl McpServer {
     }
 
     #[tool(
-        description = "Submit an atomic batch as an agent proposal; validation errors are returned as a structured report. Image material must have been uploaded first. Authorized tokens may publish directly when review is disabled."
+        description = "Import an atomic batch. Every target must be writable by the caller, or the whole batch is a publish request. Image material must have been uploaded first. A direct write applies immediately; a publish request waits for review unless review is off and the caller may edit public content."
     )]
     pub async fn proposal_submit_batch(
         &self,
@@ -355,49 +401,24 @@ impl McpServer {
     ) -> Result<CallToolResult, ErrorData> {
         let auth = self.auth_from_extensions(&extensions);
         let operations = batch_lines_to_operations(params.operations)?;
-        let actor = Self::actor_from_auth(&auth);
-        let policy = auth.policy.clone();
-        let user_id = policy.user_id.clone();
-        let token = Self::token_identity(&auth);
+        let caller = caller_from(self, &auth);
         let blobs = self.state.blobs.clone();
         let outcome = self
             .state
             .with_db(move |database| {
-                if !policy.can_submit_operations_with_db(database.connection(), &operations)? {
-                    return Err(ApiError::forbidden(
-                        "agent token lacks propose permission for one or more target subjects or referenced resources",
-                    ));
-                }
-                Ok(submit_batch_with_options(
+                write_flow::submit_batch(
                     database.connection_mut(),
-                    SubmitOptions {
-                        actor: &actor,
-                        submitted_by_user_id: Some(&user_id),
-                        policy: Some(&policy),
-                        token: token.as_ref(),
-                        blobs_root: Some(&blobs),
-                    },
+                    &caller,
+                    Some(blobs.as_path()),
                     operations,
-                )?)
+                )
             })
-            .await
-            .map_err(mcp_error)?;
-        match outcome {
-            AutoSubmitOutcome::Accepted {
-                proposal,
-                published,
-                applied,
-            } => success(json!({
-                "proposal": proposal,
-                "published": published,
-                "applied": applied,
-            })),
-            AutoSubmitOutcome::Rejected { errors } => validation_failed(errors),
-        }
+            .await;
+        flow_result(outcome)
     }
 
     #[tool(
-        description = "Withdraw one of your own pending proposals. Needs the propose capability and read access to the existing proposal, plus the updated_at you last saw. The row moves to the withdrawn status with a withdrawal note."
+        description = "Withdraw one of your own pending publish requests. The row moves to withdrawn and can no longer be approved. Pass the updated_at you last saw."
     )]
     pub async fn proposal_withdraw(
         &self,
@@ -407,283 +428,171 @@ impl McpServer {
         let auth = self.auth_from_extensions(&extensions);
         let id = parse_id::<ProposalId>(&params.id, "id")?;
         let expected = parse_timestamp(&params.expected_updated_at, "expected_updated_at")?;
-        let user_id = auth.policy.user_id.clone();
-        let token = Self::token_identity(&auth);
-        let actor_name = auth.agent_name.clone();
-        let policy = auth.policy;
+        let caller = caller_from(self, &auth);
         let outcome = self
             .state
             .with_db(move |database| {
-                Ok(withdraw_pending_proposal(
+                let proposal = write_flow::withdraw_proposal(
                     database.connection_mut(),
+                    &caller,
                     &id,
-                    expected,
-                    EditOptions {
-                        user_id: &user_id,
-                        policy: &policy,
-                        token: token.as_ref(),
-                        actor_name: &actor_name,
-                    },
-                )?)
+                    Some(expected),
+                )?;
+                Ok(json!({ "proposal": proposal, "withdrawn": true }))
             })
-            .await
-            .map_err(mcp_error)?;
-        match outcome {
-            WithdrawOutcome::Withdrawn { proposal } => {
-                success(json!({ "proposal": proposal, "withdrawn": true }))
-            }
-            WithdrawOutcome::NotFound | WithdrawOutcome::NotOwned => Err(hidden("proposal")),
-            WithdrawOutcome::NotPending => Err(mcp_error(ApiError::conflict(
-                "only a pending proposal can be withdrawn",
-            ))),
-            WithdrawOutcome::Conflict { .. } => Err(mcp_error(ApiError::conflict(
-                "the proposal changed since expected_updated_at; read it again",
-            ))),
-        }
+            .await;
+        flow_result(outcome)
     }
 
     #[tool(
-        description = "Replace the operations of your own pending proposal. Needs the propose capability and read access to the existing proposal, re-runs the full submit gate, records the current token and moves updated_at so stale reviewers conflict."
+        description = "Create a private record owned by the caller. kind is knowledge_card, note, exam_set, question_group or question_card. data holds the fields to set; identity and visibility are assigned by the server."
     )]
-    pub async fn proposal_revise(
+    pub async fn entity_create(
         &self,
         extensions: Extensions,
-        Parameters(params): Parameters<ProposalReviseParams>,
+        Parameters(params): Parameters<EntityCreateParams>,
     ) -> Result<CallToolResult, ErrorData> {
         let auth = self.auth_from_extensions(&extensions);
-        let id = parse_id::<ProposalId>(&params.id, "id")?;
-        let expected = parse_timestamp(&params.expected_updated_at, "expected_updated_at")?;
-        let operations = batch_lines_to_operations(params.operations)?;
-        let actor = Self::actor_from_auth(&auth);
-        let policy = auth.policy.clone();
-        let user_id = policy.user_id.clone();
-        let token = Self::token_identity(&auth);
+        let caller = caller_from(self, &auth);
         let blobs = self.state.blobs.clone();
+        let kind = params.kind;
+        let data = params.data;
         let outcome = self
             .state
             .with_db(move |database| {
-                Ok(revise_pending_proposal(
+                write_flow::create_entity(
                     database.connection_mut(),
-                    SubmitOptions {
-                        actor: &actor,
-                        submitted_by_user_id: Some(&user_id),
-                        policy: Some(&policy),
-                        token: token.as_ref(),
-                        blobs_root: Some(&blobs),
-                    },
-                    &id,
-                    expected,
-                    operations,
-                )?)
+                    &caller,
+                    Some(blobs.as_path()),
+                    &kind,
+                    &data,
+                )
             })
-            .await
-            .map_err(mcp_error)?;
-        match outcome {
-            ReviseOutcome::Revised { proposal } => {
-                success(json!({ "proposal": proposal, "revised": true }))
-            }
-            ReviseOutcome::NotFound | ReviseOutcome::NotOwned => Err(hidden("proposal")),
-            ReviseOutcome::NotPending => Err(mcp_error(ApiError::conflict(
-                "only a pending proposal can be revised",
-            ))),
-            ReviseOutcome::Conflict { .. } => Err(mcp_error(ApiError::conflict(
-                "the proposal changed since expected_updated_at; read it again",
-            ))),
-            ReviseOutcome::NotEligible => Err(mcp_error(ApiError::forbidden(
-                "this token may not resubmit these operations",
-            ))),
-            ReviseOutcome::Rejected { errors } => validation_failed(errors),
-        }
+            .await;
+        flow_result(outcome)
     }
 
     #[tool(
-        description = "Read an existing entity, apply only the given fields and submit the result as a proposal. Never writes directly; refuses id and verification changes and reports a conflict on a stale updated_at."
+        description = "Replace fields on a record the caller may edit and apply the change immediately. expected_updated_at is required when the record has one; a mismatch is a conflict. This does not publish a private record."
+    )]
+    pub async fn entity_update(
+        &self,
+        extensions: Extensions,
+        Parameters(params): Parameters<EntityUpdateParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.edit_entity(
+            extensions,
+            params.kind,
+            params.id,
+            params.expected_updated_at,
+            params.data,
+        )
+        .await
+    }
+
+    #[tool(
+        description = "Read an existing entity, apply only the given fields and write the result directly. Refuses unknown fields and reports a conflict on a stale updated_at. Same rules as entity_update."
     )]
     pub async fn entity_patch(
         &self,
         extensions: Extensions,
         Parameters(params): Parameters<EntityPatchParams>,
     ) -> Result<CallToolResult, ErrorData> {
+        self.edit_entity(
+            extensions,
+            params.kind,
+            params.id,
+            params.expected_updated_at,
+            params.patch,
+        )
+        .await
+    }
+
+    #[tool(
+        description = "Delete a record. A private record can be deleted by its owner; a public record only by an administrator."
+    )]
+    pub async fn entity_delete(
+        &self,
+        extensions: Extensions,
+        Parameters(params): Parameters<EntityRefParams>,
+    ) -> Result<CallToolResult, ErrorData> {
         let auth = self.auth_from_extensions(&extensions);
-        let policy = auth.policy.clone();
-        let kind = params.kind.trim().to_ascii_lowercase();
-        let expected = params
-            .expected_updated_at
-            .as_deref()
-            .map(|value| parse_timestamp(value, "expected_updated_at"))
-            .transpose()?;
-        let patch = params.patch;
-        if !patch.is_object() {
-            return Err(ErrorData::invalid_params("patch must be an object", None));
-        }
-        let entity_id = params.id.clone();
-        let actor = Self::actor_from_auth(&auth);
-        let user_id = policy.user_id.clone();
-        let token = Self::token_identity(&auth);
+        let caller = caller_from(self, &auth);
+        let outcome = self
+            .state
+            .with_db(move |database| {
+                write_flow::remove_entity(
+                    database.connection_mut(),
+                    &caller,
+                    &params.kind,
+                    &params.id,
+                )
+            })
+            .await;
+        flow_result(outcome)
+    }
+
+    #[tool(
+        description = "Ask to publish one private record you own. Referenced private cards and resources of the same owner travel with it. The request waits for someone else to approve it, unless review is off and you may edit public content."
+    )]
+    pub async fn entity_publish(
+        &self,
+        extensions: Extensions,
+        Parameters(params): Parameters<EntityRefParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let auth = self.auth_from_extensions(&extensions);
+        let caller = caller_from(self, &auth);
         let blobs = self.state.blobs.clone();
         let outcome = self
             .state
             .with_db(move |database| {
-                let connection = database.connection();
-                let (operation_kind, mut entity) =
-                    load_patchable(connection, &policy, &kind, &entity_id)?;
-                let has_updated_at = entity.get("updated_at").is_some();
-                if has_updated_at {
-                    let Some(expected) = expected else {
-                        return Err(ApiError::bad_request(
-                            "expected_updated_at",
-                            "is required for this entity kind",
-                        ));
-                    };
-                    let current = entity
-                        .get("updated_at")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .parse::<Timestamp>()
-                        .map_err(|error: reinforce_core::Error| ApiError::from(error))?;
-                    if current != expected {
-                        return Err(ApiError::conflict(
-                            "the entity changed since expected_updated_at; read it again",
-                        ));
-                    }
-                } else if expected.is_some() {
-                    return Err(ApiError::bad_request(
-                        "expected_updated_at",
-                        "is not supported for this entity kind",
-                    ));
-                }
-                let Some(fields) = entity.as_object_mut() else {
-                    return Err(ApiError::internal("stored entity is not an object"));
-                };
-                let Some(patch_fields) = patch.as_object() else {
-                    return Err(ApiError::bad_request("patch", "must be an object"));
-                };
-                for (key, value) in patch_fields {
-                    if key == "id" || key == "verification" {
-                        return Err(ApiError::bad_request(
-                            key.clone(),
-                            "cannot be patched through entity_patch",
-                        ));
-                    }
-                    if !fields.contains_key(key) {
-                        return Err(ApiError::bad_request(
-                            key.clone(),
-                            "is not a field of this entity; call schema_get for the field list",
-                        ));
-                    }
-                    fields.insert(key.clone(), value.clone());
-                }
-                if fields.contains_key("updated_at") {
-                    fields.insert("updated_at".to_owned(), json!(Timestamp::now().as_str()));
-                }
-                let operations = vec![reinforce_core::proposal::BatchOperation::new(
-                    operation_kind,
-                    None,
-                    entity,
-                )];
-                if !policy.can_submit_operations_with_db(connection, &operations)? {
-                    return Err(ApiError::forbidden(
-                        "you do not have permission to submit changes for this entity",
-                    ));
-                }
-                Ok(submit_batch_with_options(
+                let proposal = write_flow::publish_entity(
                     database.connection_mut(),
-                    SubmitOptions {
-                        actor: &actor,
-                        submitted_by_user_id: Some(&user_id),
-                        policy: Some(&policy),
-                        token: token.as_ref(),
-                        blobs_root: Some(&blobs),
-                    },
-                    operations,
-                )?)
+                    &caller,
+                    Some(blobs.as_path()),
+                    &params.kind,
+                    &params.id,
+                )?;
+                Ok(json!({ "proposal": proposal }))
             })
-            .await
-            .map_err(mcp_error)?;
-        match outcome {
-            AutoSubmitOutcome::Accepted {
-                proposal,
-                published,
-                applied,
-            } => success(json!({
-                "proposal": proposal,
-                "published": published,
-                "applied": applied,
-            })),
-            AutoSubmitOutcome::Rejected { errors } => validation_failed(errors),
-        }
+            .await;
+        flow_result(outcome)
     }
 }
 
-/// Loads one patchable entity as JSON and checks that this caller may read it.
-fn load_patchable(
-    connection: &rusqlite::Connection,
-    policy: &reinforce_core::access::AccessPolicy,
-    kind: &str,
-    id: &str,
-) -> ApiResult<(reinforce_core::proposal::OperationKind, Value)> {
-    use reinforce_core::proposal::OperationKind;
-    match kind {
-        "knowledge_card" => {
-            let card_id = id
-                .parse::<reinforce_core::KnowledgeCardId>()
-                .map_err(|_| ApiError::bad_request("id", "invalid knowledge card id"))?;
-            let card = content_store::get_knowledge_card(connection, &card_id)?
-                .ok_or_else(|| ApiError::not_found("knowledge_card"))?;
-            if !policy.can_read_card_status(&card.subject, card.status) {
-                return Err(ApiError::not_found("knowledge_card"));
-            }
-            Ok((OperationKind::KnowledgeCard, serde_json::to_value(card)?))
+impl McpServer {
+    async fn edit_entity(
+        &self,
+        extensions: Extensions,
+        kind: String,
+        id: String,
+        expected_updated_at: Option<String>,
+        data: Value,
+    ) -> Result<CallToolResult, ErrorData> {
+        let auth = self.auth_from_extensions(&extensions);
+        let expected = expected_updated_at
+            .as_deref()
+            .map(|value| parse_timestamp(value, "expected_updated_at"))
+            .transpose()?;
+        if !data.is_object() {
+            return Err(ErrorData::invalid_params("data must be an object", None));
         }
-        "note" => {
-            let note_id = id
-                .parse::<reinforce_core::NoteId>()
-                .map_err(|_| ApiError::bad_request("id", "invalid note id"))?;
-            let note = content_store::get_note(connection, &note_id)?
-                .ok_or_else(|| ApiError::not_found("note"))?;
-            if !policy.can_read_card_status(&note.subject, note.status) {
-                return Err(ApiError::not_found("note"));
-            }
-            Ok((OperationKind::Note, serde_json::to_value(note)?))
-        }
-        "question_card" => {
-            let question_id = id
-                .parse::<reinforce_core::QuestionCardId>()
-                .map_err(|_| ApiError::bad_request("id", "invalid question card id"))?;
-            let card = content_store::get_question_card(connection, &question_id)?
-                .ok_or_else(|| ApiError::not_found("question_card"))?;
-            if !policy.can_read_card_status(&card.subject, card.status) {
-                return Err(ApiError::not_found("question_card"));
-            }
-            Ok((OperationKind::QuestionCard, serde_json::to_value(card)?))
-        }
-        "exam_set" => {
-            let set_id = id
-                .parse::<reinforce_core::ExamSetId>()
-                .map_err(|_| ApiError::bad_request("id", "invalid exam set id"))?;
-            let set = content_store::get_exam_set(connection, &set_id)?
-                .ok_or_else(|| ApiError::not_found("exam_set"))?;
-            if !policy.can_view_exam_set_with_db(connection, &set)? {
-                return Err(ApiError::not_found("exam_set"));
-            }
-            Ok((OperationKind::ExamSet, serde_json::to_value(set)?))
-        }
-        "question_group" => {
-            let group_id = id
-                .parse::<reinforce_core::QuestionGroupId>()
-                .map_err(|_| ApiError::bad_request("id", "invalid question group id"))?;
-            let group = content_store::get_question_group(connection, &group_id)?
-                .ok_or_else(|| ApiError::not_found("question_group"))?;
-            if !policy.can_view_question_group_with_db(connection, &group_id)? {
-                return Err(ApiError::not_found("question_group"));
-            }
-            Ok((OperationKind::QuestionGroup, serde_json::to_value(group)?))
-        }
-        other => Err(ApiError::bad_request(
-            "kind",
-            format!(
-                "unknown patchable kind {other}; use knowledge_card, note, question_card, exam_set or question_group"
-            ),
-        )),
+        let caller = caller_from(self, &auth);
+        let blobs = self.state.blobs.clone();
+        let outcome = self
+            .state
+            .with_db(move |database| {
+                write_flow::update_entity(
+                    database.connection_mut(),
+                    &caller,
+                    Some(blobs.as_path()),
+                    &kind,
+                    &id,
+                    expected,
+                    &data,
+                )
+            })
+            .await;
+        flow_result(outcome)
     }
 }

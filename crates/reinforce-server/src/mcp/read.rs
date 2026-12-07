@@ -395,7 +395,7 @@ impl McpServer {
             .unwrap_or_else(|| "all".to_owned())
             .trim()
             .to_ascii_lowercase();
-        let value = match section.as_str() {
+        let mut value = match section.as_str() {
             "all" => document,
             "operations" => json!({
                 "format": document["format"],
@@ -416,6 +416,9 @@ impl McpServer {
                 ));
             }
         };
+        if matches!(section.as_str(), "all" | "rules") {
+            crate::write_flow::attach_schema_guidance(&mut value);
+        }
         success(value)
     }
 
