@@ -245,6 +245,11 @@
     opacity: 0.4;
   }
 
+  /* One row of a sidebar tree: 40px under a mouse, a 44px target on touch. */
+  .rf-tree-row {
+    min-height: 2.5rem;
+  }
+
   /* A list row that opens something. Bleeds so its text keeps the page edge. */
   .rf-row {
     display: flex;
@@ -413,6 +418,10 @@
     .rf-icon-btn {
       width: 2.75rem;
       height: 2.75rem;
+    }
+
+    .rf-tree-row {
+      min-height: 2.75rem;
     }
 
     /* iOS zooms the page when a focused field is under 16px. */

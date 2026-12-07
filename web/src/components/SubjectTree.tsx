@@ -18,12 +18,10 @@ import {
   writeExpandedIds,
   type KeyValueStore,
 } from '../workspace/subjectTree'
+import { applyTreeKey } from '../workspace/treeKeyboard'
 
-/** What the tree container asks one row when the reader presses an arrow key. */
+/** What the tree container asks one row when a key runs that row's action. */
 interface TreeItemControl {
-  hasChildren: boolean
-  isExpanded: boolean
-  toggle: () => void
   activate: (() => void) | null
 }
 
@@ -119,67 +117,16 @@ export function SubjectTree({
     setActiveId(first?.dataset.treeId ?? null)
   }, [expandedIds])
 
+  // The sidebar's subject-group tree reads the same keys through this module,
+  // so both trees move and open alike.
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     const root = rootRef.current
     if (!root) return
-    const items = Array.from(root.querySelectorAll<HTMLElement>('[role="treeitem"]'))
-    if (items.length === 0) return
-
-    const focused = document.activeElement
-    const currentItem =
-      focused instanceof HTMLElement && root.contains(focused)
-        ? focused.closest<HTMLElement>('[role="treeitem"]')
-        : null
-    const index = currentItem ? items.indexOf(currentItem) : -1
-    const id = currentItem?.dataset.treeId ?? null
-    const control = id ? controls.current.get(id)?.() : undefined
-
-    const focusItem = (target: HTMLElement | undefined | null) => {
-      if (!target) return
-      event.preventDefault()
-      target.focus()
-    }
-
-    switch (event.key) {
-      case 'ArrowDown':
-        focusItem(items[Math.min(Math.max(index + 1, 0), items.length - 1)])
-        break
-      case 'ArrowUp':
-        focusItem(items[Math.max(index - 1, 0)])
-        break
-      case 'Home':
-        focusItem(items[0])
-        break
-      case 'End':
-        focusItem(items[items.length - 1])
-        break
-      case 'ArrowRight':
-        if (!control?.hasChildren) break
-        event.preventDefault()
-        if (!control.isExpanded) control.toggle()
-        else focusItem(currentItem?.querySelector<HTMLElement>('[role="group"] [role="treeitem"]'))
-        break
-      case 'ArrowLeft':
-        if (!currentItem) break
-        event.preventDefault()
-        if (control?.hasChildren && control.isExpanded) control.toggle()
-        else focusItem(currentItem.parentElement?.closest<HTMLElement>('[role="treeitem"]'))
-        break
-      case 'Enter':
-        if (!control) break
-        event.preventDefault()
-        if (control.activate) control.activate()
-        else if (control.hasChildren) control.toggle()
-        break
-      case ' ':
-        if (!control) break
-        event.preventDefault()
-        if (control.hasChildren) control.toggle()
-        else control.activate?.()
-        break
-      default:
-        break
-    }
+    const used = applyTreeKey(root, event.key, {
+      toggle,
+      activate: (rowId) => controls.current.get(rowId)?.().activate?.(),
+    })
+    if (used) event.preventDefault()
   }
 
   const toggleLabel = useCallback(
@@ -256,15 +203,7 @@ export function TreeItem({
 
   // Rolling a few hundred rows means the per-row cost matters: the control is
   // the only thing re-registered, and only when the row actually changed.
-  const control = useMemo<TreeItemControl>(
-    () => ({
-      hasChildren: canExpand,
-      isExpanded: expanded,
-      toggle: () => tree?.toggle(id),
-      activate: onActivate ?? null,
-    }),
-    [canExpand, expanded, tree, id, onActivate],
-  )
+  const control = useMemo<TreeItemControl>(() => ({ activate: onActivate ?? null }), [onActivate])
 
   useEffect(() => {
     if (!tree) return
@@ -290,10 +229,16 @@ export function TreeItem({
       ref={rowRef}
       role="treeitem"
       data-tree-id={id}
+      data-tree-action={onActivate ? 'true' : undefined}
       aria-level={level}
       aria-expanded={canExpand ? expanded : undefined}
       tabIndex={active ? 0 : -1}
-      onFocus={() => tree?.setActiveId(id)}
+      onFocus={(event) => {
+        // Rows nest, and focus events bubble: only the innermost row that holds
+        // focus becomes the tab stop, not every ancestor on the way out.
+        event.stopPropagation()
+        tree?.setActiveId(id)
+      }}
       className="min-w-0"
     >
       <div className="flex min-w-0 items-center gap-1" style={{ paddingLeft: `${indent}px` }}>
