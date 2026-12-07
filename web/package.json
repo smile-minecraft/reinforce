@@ -8,7 +8,7 @@
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b",
     "lint": "oxlint",
-    "test": "node --test src/**/*.test.ts",
+    "test": "node --test \"src/**/*.test.ts\"",
     "preview": "vite preview",
     "verify": "pnpm typecheck && pnpm lint && pnpm test && pnpm build"
   },
