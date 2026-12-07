@@ -69,6 +69,12 @@
 "reading.selectNotePrompt" = "請從左側選擇筆記或知識卡開始閱讀。";
 "reading.personalNote" = "個人筆記";
 "reading.personalNotePlaceholder" = "記下自己的記憶口訣或重點…";
+"reading.subjectsMine" = "我的科目";
+"reading.subjectsPublic" = "公共科目";
+"reading.subjectsMineEmpty" = "目前沒有屬於你的科目。";
+"reading.subjectsPublicEmpty" = "目前沒有可讀的公共科目。";
+"reading.drillMine" = "刷我的題目";
+"reading.drillPublic" = "刷公共題目";
 "reading.starCard" = "收藏卡片";
 "reading.unstarCard" = "取消收藏";
 

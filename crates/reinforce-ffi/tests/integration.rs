@@ -985,3 +985,300 @@ fn subject_groups_topic_links_and_indexed_answers_round_trip() {
         Err(FfiError::InvalidInput { .. })
     ));
 }
+
+/// A synced snapshot must keep the ownership and audience the server recorded:
+/// account A's private rows stay A's alone, and a subject name that exists in
+/// both audiences is two scopes rather than one merged row.
+#[test]
+fn synced_private_and_public_content_stay_apart_per_account() {
+    let temp = TempDir::new();
+    let database = temp.open();
+    let account_a = database.create_user("Account A".to_owned()).unwrap();
+    let account_b = database.create_user("Account B".to_owned()).unwrap();
+
+    let exam_set_id = Uuid::now_v7().to_string();
+    let private_question_id = Uuid::now_v7().to_string();
+    let public_question_id = Uuid::now_v7().to_string();
+    let private_card_id = Uuid::now_v7().to_string();
+    let public_card_id = Uuid::now_v7().to_string();
+
+    let knowledge_card = |id: &str, title: &str, owner: &str, visibility: &str| {
+        json!({
+            "op": "knowledge_card",
+            "data": {
+                "id": id,
+                "subject": "physics",
+                "topics": [],
+                "title": title,
+                "blocks": [{"type": "markdown", "text": title}],
+                "anchor_ids": [],
+                "status": "published",
+                "verification": "verified",
+                "unsure_count": 0,
+                "metadata": {},
+                "created_at": NOW,
+                "updated_at": NOW,
+                "owner_user_id": owner,
+                "visibility": visibility
+            }
+        })
+    };
+    let question = |id: &str, number: i64, title: &str, owner: &str, visibility: &str| {
+        json!({
+            "op": "question_card",
+            "data": {
+                "id": id,
+                "exam_set_id": exam_set_id,
+                "question_group_id": null,
+                "question_no": number,
+                "subject": "physics",
+                "topics": [],
+                "stem_blocks": [{"type": "markdown", "text": title}],
+                "explanation_blocks": [],
+                "anchor_ids": [],
+                "question_type": "single_choice",
+                "grading_mode": "exact",
+                "options": [{"key": "A", "content": "yes", "explanation": null, "linked_card_ids": []}],
+                "answer": ["A"],
+                "accepted_answers": [],
+                "answer_source_kind": "official",
+                "answer_basis": null,
+                "duplicate_question_id": null,
+                "status": "published",
+                "verification": "verified",
+                "unsure_count": 0,
+                "metadata": {},
+                "created_at": NOW,
+                "updated_at": NOW,
+                "owner_user_id": owner,
+                "visibility": visibility
+            }
+        })
+    };
+
+    let snapshot = [
+        json!({
+            "op": "exam_set",
+            "data": {
+                "id": exam_set_id,
+                "subject": "physics",
+                "title": "shared set",
+                "source_kind": "original",
+                "exam_year": null,
+                "source_resource_id": null,
+                "expected_questions": null,
+                "metadata": {},
+                "is_complete": true,
+                "owner_user_id": account_a,
+                "visibility": "public"
+            }
+        })
+        .to_string(),
+        knowledge_card(&private_card_id, "A private card", &account_a, "private").to_string(),
+        knowledge_card(&public_card_id, "A public card", &account_a, "public").to_string(),
+        question(
+            &private_question_id,
+            1,
+            "A private question",
+            &account_a,
+            "private",
+        )
+        .to_string(),
+        question(
+            &public_question_id,
+            2,
+            "A public question",
+            &account_a,
+            "public",
+        )
+        .to_string(),
+    ]
+    .join("\n");
+
+    let summary = database.import_content_snapshot(snapshot, None).unwrap();
+    assert_eq!(summary.applied, 5, "every row of the snapshot lands");
+
+    // The device keeps the audience the server stored instead of republishing
+    // the private rows.
+    let private_question = database.question_card(private_question_id.clone()).unwrap();
+    assert!(matches!(
+        private_question.visibility,
+        reinforce_ffi::types::Visibility::Private
+    ));
+    assert_eq!(private_question.owner_user_id, account_a);
+    let public_question = database.question_card(public_question_id.clone()).unwrap();
+    assert!(matches!(
+        public_question.visibility,
+        reinforce_ffi::types::Visibility::Public
+    ));
+
+    // Account A sees one private scope and one public scope of "physics".
+    let for_a = database.subjects_for(account_a.clone()).unwrap();
+    assert_eq!(
+        for_a.len(),
+        2,
+        "private and public are separate scopes: {for_a:?}"
+    );
+    let a_private = for_a
+        .iter()
+        .find(|summary| {
+            matches!(
+                summary.visibility,
+                Some(reinforce_ffi::types::Visibility::Private)
+            )
+        })
+        .expect("A owns a private physics scope");
+    assert_eq!(a_private.owner_user_id.as_deref(), Some(account_a.as_str()));
+    assert_eq!(a_private.knowledge_card_count, 1);
+    assert_eq!(a_private.question_card_count, 1);
+    assert_eq!(
+        a_private.exam_set_count, 0,
+        "the exam set is public, so it counts in the public scope"
+    );
+    let a_public = for_a
+        .iter()
+        .find(|summary| {
+            matches!(
+                summary.visibility,
+                Some(reinforce_ffi::types::Visibility::Public)
+            )
+        })
+        .expect("the public physics scope is visible");
+    assert_eq!(a_public.knowledge_card_count, 1);
+    assert_eq!(a_public.question_card_count, 1);
+    assert_eq!(a_public.exam_set_count, 1);
+
+    // Both sections hold their own readable rows.
+    let cards_private = database
+        .knowledge_cards_for(account_a.clone(), Some("physics".to_owned()), 50)
+        .unwrap();
+    assert_eq!(
+        cards_private.len(),
+        2,
+        "A reads its private card and the public one"
+    );
+    let questions_private = database
+        .question_cards_for(account_a.clone(), exam_set_id.clone(), 50)
+        .unwrap();
+    assert_eq!(questions_private.len(), 2);
+
+    // A can drill either section.
+    let private_exam = database
+        .create_viewer_subject_exam_session(
+            account_a.clone(),
+            vec!["physics".to_owned()],
+            options(),
+        )
+        .unwrap();
+    assert_eq!(
+        private_exam.questions().unwrap().len(),
+        2,
+        "A's subject paper holds both readable questions"
+    );
+    let due_for_a = database
+        .due_questions_for_viewer(
+            account_a.clone(),
+            account_a.clone(),
+            NOW.to_owned(),
+            50,
+            200,
+        )
+        .unwrap();
+    assert_eq!(
+        due_for_a.len(),
+        2,
+        "the due count matches the questions A's session selects"
+    );
+    let due_for_b = database
+        .due_questions_for_viewer(
+            account_b.clone(),
+            account_b.clone(),
+            NOW.to_owned(),
+            50,
+            200,
+        )
+        .unwrap();
+    assert_eq!(due_for_b.len(), 1, "B's due queue is public-only");
+    let daily = database
+        .create_viewer_daily_due_session(
+            account_a.clone(),
+            account_a.clone(),
+            NOW.to_owned(),
+            options(),
+        )
+        .unwrap();
+    assert_eq!(daily.questions().unwrap().len(), 2);
+    assert_eq!(
+        daily.mode().unwrap(),
+        reinforce_ffi::types::SessionMode::DailyDue
+    );
+    let empty_scope = database
+        .create_viewer_subject_exam_session(String::new(), Vec::new(), options())
+        .is_err();
+    assert!(empty_scope, "an empty viewer id is rejected");
+
+    // Account B only ever sees the public scope of A's library.
+    let for_b = database.subjects_for(account_b.clone()).unwrap();
+    assert_eq!(for_b.len(), 1, "B sees only the public scope: {for_b:?}");
+    assert!(matches!(
+        for_b[0].visibility,
+        Some(reinforce_ffi::types::Visibility::Public)
+    ));
+    assert_eq!(for_b[0].owner_user_id.as_deref(), Some(account_a.as_str()));
+
+    let cards_for_b = database
+        .knowledge_cards_for(account_b.clone(), Some("physics".to_owned()), 50)
+        .unwrap();
+    assert_eq!(cards_for_b.len(), 1);
+    assert_eq!(cards_for_b[0].id, public_card_id);
+
+    let questions_for_b = database
+        .question_cards_for(account_b.clone(), exam_set_id.clone(), 50)
+        .unwrap();
+    assert_eq!(questions_for_b.len(), 1);
+    assert_eq!(questions_for_b[0].id, public_question_id);
+    assert!(
+        !questions_for_b
+            .iter()
+            .any(|question| question.id == private_question_id),
+        "A's private question stays out of B's library"
+    );
+
+    let exam_for_b = database
+        .create_viewer_subject_exam_session(
+            account_b.clone(),
+            vec!["physics".to_owned()],
+            options(),
+        )
+        .unwrap();
+    let ids: Vec<String> = exam_for_b
+        .questions()
+        .unwrap()
+        .into_iter()
+        .map(|question| question.id)
+        .collect();
+    assert_eq!(
+        ids,
+        vec![public_question_id.clone()],
+        "B's paper is public-only"
+    );
+    let daily_for_b = database
+        .create_viewer_daily_due_session(
+            account_b.clone(),
+            account_b.clone(),
+            NOW.to_owned(),
+            options(),
+        )
+        .unwrap();
+    let daily_ids: Vec<String> = daily_for_b
+        .questions()
+        .unwrap()
+        .into_iter()
+        .map(|question| question.id)
+        .collect();
+    assert_eq!(daily_ids, vec![public_question_id.clone()]);
+
+    // The owner-agnostic aggregates still answer for the whole store.
+    assert_eq!(database.subjects().unwrap().len(), 1);
+    assert!(database.notes_for(account_b, None, 50).unwrap().is_empty());
+}

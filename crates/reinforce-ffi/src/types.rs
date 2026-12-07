@@ -6,6 +6,7 @@ use reinforce_core::primitives::{
     CardStatus as CoreCardStatus, Confidence as CoreConfidence, GradingMode as CoreGradingMode,
     QuestionType as CoreQuestionType, SchedulingState as CoreSchedulingState,
     SessionMode as CoreSessionMode, SourceKind as CoreSourceKind, Verification as CoreVerification,
+    Visibility as CoreVisibility,
 };
 use reinforce_core::quiz::build::BuildOptions as CoreBuildOptions;
 use reinforce_core::quiz::grade::AnswerSubmission as CoreAnswerSubmission;
@@ -60,6 +61,22 @@ impl From<CoreCardStatus> for CardStatus {
             CoreCardStatus::Staging => Self::Staging,
             CoreCardStatus::Published => Self::Published,
             CoreCardStatus::Archived => Self::Archived,
+        }
+    }
+}
+
+/// Who may read one row: its owner alone, or every account on the store.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum Visibility {
+    Private,
+    Public,
+}
+
+impl From<CoreVisibility> for Visibility {
+    fn from(value: CoreVisibility) -> Self {
+        match value {
+            CoreVisibility::Private => Self::Private,
+            CoreVisibility::Public => Self::Public,
         }
     }
 }
@@ -299,6 +316,8 @@ pub struct Note {
     pub status: CardStatus,
     pub created_at: String,
     pub updated_at: String,
+    pub owner_user_id: String,
+    pub visibility: Visibility,
 }
 
 impl From<CoreNote> for Note {
@@ -311,6 +330,8 @@ impl From<CoreNote> for Note {
             status: value.status.into(),
             created_at: stamp(&value.created_at),
             updated_at: stamp(&value.updated_at),
+            owner_user_id: value.owner_user_id.as_str(),
+            visibility: value.visibility.into(),
         }
     }
 }
@@ -329,6 +350,8 @@ pub struct KnowledgeCard {
     pub metadata_json: String,
     pub created_at: String,
     pub updated_at: String,
+    pub owner_user_id: String,
+    pub visibility: Visibility,
 }
 
 impl From<CoreKnowledgeCard> for KnowledgeCard {
@@ -346,6 +369,8 @@ impl From<CoreKnowledgeCard> for KnowledgeCard {
             metadata_json: json(&value.metadata),
             created_at: stamp(&value.created_at),
             updated_at: stamp(&value.updated_at),
+            owner_user_id: value.owner_user_id.as_str(),
+            visibility: value.visibility.into(),
         }
     }
 }
@@ -361,6 +386,8 @@ pub struct ExamSet {
     pub expected_questions: Option<u32>,
     pub metadata_json: String,
     pub is_complete: bool,
+    pub owner_user_id: String,
+    pub visibility: Visibility,
 }
 
 impl From<CoreExamSet> for ExamSet {
@@ -375,6 +402,8 @@ impl From<CoreExamSet> for ExamSet {
             expected_questions: value.expected_questions,
             metadata_json: json(&value.metadata),
             is_complete: value.is_complete,
+            owner_user_id: value.owner_user_id.as_str(),
+            visibility: value.visibility.into(),
         }
     }
 }
@@ -385,6 +414,8 @@ pub struct QuestionGroup {
     pub exam_set_id: Option<String>,
     pub title: Option<String>,
     pub shared_stem_blocks_json: String,
+    pub owner_user_id: String,
+    pub visibility: Visibility,
 }
 
 impl From<CoreQuestionGroup> for QuestionGroup {
@@ -396,6 +427,8 @@ impl From<CoreQuestionGroup> for QuestionGroup {
             shared_stem_blocks_json: json(
                 &serde_json::to_value(&value.shared_stem_blocks).unwrap_or_default(),
             ),
+            owner_user_id: value.owner_user_id.as_str(),
+            visibility: value.visibility.into(),
         }
     }
 }
@@ -409,6 +442,8 @@ pub struct SubjectGroup {
     pub subjects: Vec<String>,
     pub created_at: String,
     pub updated_at: String,
+    /// Owning account of a personal folder; `None` is the shared public tree.
+    pub owner_user_id: Option<String>,
 }
 
 impl From<CoreSubjectGroup> for SubjectGroup {
@@ -421,6 +456,7 @@ impl From<CoreSubjectGroup> for SubjectGroup {
             subjects: value.subjects,
             created_at: stamp(&value.created_at),
             updated_at: stamp(&value.updated_at),
+            owner_user_id: value.owner_user_id.map(|id| id.as_str()),
         }
     }
 }
@@ -472,6 +508,8 @@ pub struct QuestionCard {
     pub metadata_json: String,
     pub created_at: String,
     pub updated_at: String,
+    pub owner_user_id: String,
+    pub visibility: Visibility,
 }
 
 impl From<CoreQuestionCard> for QuestionCard {
@@ -505,6 +543,8 @@ impl From<CoreQuestionCard> for QuestionCard {
             metadata_json: json(&value.metadata),
             created_at: stamp(&value.created_at),
             updated_at: stamp(&value.updated_at),
+            owner_user_id: value.owner_user_id.as_str(),
+            visibility: value.visibility.into(),
         }
     }
 }

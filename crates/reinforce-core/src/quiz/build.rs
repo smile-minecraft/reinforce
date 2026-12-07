@@ -114,10 +114,25 @@ fn load(
     ids: Vec<QuestionCardId>,
     subjects: Option<&[String]>,
 ) -> Result<Vec<QuestionCard>> {
+    load_for(connection, ids, subjects, None)
+}
+
+/// Loads the questions of a built session, skipping rows the viewer may not
+/// read and rows that stopped being published or fell out of the subject scope.
+fn load_for(
+    connection: &Connection,
+    ids: Vec<QuestionCardId>,
+    subjects: Option<&[String]>,
+    viewer: Option<&UserId>,
+) -> Result<Vec<QuestionCard>> {
     ids.into_iter()
         .filter_map(|id| match store::get_question_card(connection, &id) {
             Ok(Some(card))
                 if card.status == crate::primitives::CardStatus::Published
+                    && viewer.is_none_or(|viewer| {
+                        card.visibility == crate::Visibility::Public
+                            || &card.owner_user_id == viewer
+                    })
                     && subjects.is_none_or(|subjects| {
                         subjects.iter().any(|subject| subject == &card.subject)
                     }) =>
@@ -138,14 +153,26 @@ pub fn build_daily_due(
     now: Timestamp,
     options: &BuildOptions,
 ) -> Result<QuizSession> {
+    build_daily_due_for(connection, user_id, now, None, options)
+}
+
+/// The daily recall queue of the questions one viewer may read.
+pub fn build_daily_due_for(
+    connection: &Connection,
+    user_id: &UserId,
+    now: Timestamp,
+    viewer: Option<&UserId>,
+    options: &BuildOptions,
+) -> Result<QuizSession> {
     validate(options)?;
-    let ids = quiz_store::due_questions_scoped(
+    let ids = quiz_store::due_questions_for(
         connection,
         user_id,
         now,
         options.new_card_limit,
         options.question_limit,
         options.subject_scope(),
+        viewer,
     )?
     .into_iter()
     .map(|due| due.id)
@@ -153,7 +180,7 @@ pub fn build_daily_due(
     session(
         connection,
         SessionMode::DailyDue,
-        load(connection, ids, options.subject_scope())?,
+        load_for(connection, ids, options.subject_scope(), viewer)?,
         options,
         None,
         None,
@@ -193,16 +220,30 @@ pub fn build_subject_exam(
     subjects: &[String],
     options: &BuildOptions,
 ) -> Result<QuizSession> {
+    build_subject_exam_for(connection, subjects, None, options)
+}
+
+/// The same paper, restricted to the questions one viewer may read.
+///
+/// `viewer: None` keeps every published question (CLI and desktop). A viewer
+/// only gets public questions and its own private ones, so a shared subject
+/// name never mixes two accounts' private questions in one session.
+pub fn build_subject_exam_for(
+    connection: &Connection,
+    subjects: &[String],
+    viewer: Option<&UserId>,
+    options: &BuildOptions,
+) -> Result<QuizSession> {
     validate(options)?;
     let ids = if subjects.is_empty() {
         Vec::new()
     } else {
-        quiz_store::subject_question_ids(connection, subjects, options.question_limit)?
+        quiz_store::subject_question_ids_for(connection, subjects, options.question_limit, viewer)?
     };
     session(
         connection,
         SessionMode::FullExam,
-        load(connection, ids, Some(subjects))?,
+        load_for(connection, ids, Some(subjects), viewer)?,
         options,
         options.total_time_secs,
         None,

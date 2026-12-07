@@ -297,6 +297,28 @@ pub fn create_user(connection: &Connection, display_name: &str, now: Timestamp) 
     Ok(id)
 }
 
+/// Makes sure a store that imported another store's content can point at the
+/// account that owns it.
+///
+/// Content snapshots keep the `owner_user_id` the server recorded, and the
+/// ownership columns are foreign keys, so a device that syncs a shared library
+/// needs a local row per remote owner. The placeholder carries no credential:
+/// the account still cannot sign in on this device, it only names the owner.
+/// Accounts that already exist locally are left untouched.
+pub fn ensure_remote_owner(connection: &Connection, owner: &UserId) -> Result<()> {
+    if user_by_id(connection, owner)?.is_some() {
+        return Ok(());
+    }
+    insert_user(
+        connection,
+        &User {
+            id: owner.clone(),
+            display_name: owner.as_str(),
+            created_at: Timestamp::now(),
+        },
+    )
+}
+
 pub fn insert_credential(
     connection: &Connection,
     user_id: &UserId,

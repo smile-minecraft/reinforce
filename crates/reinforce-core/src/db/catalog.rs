@@ -37,9 +37,16 @@ fn count_of(value: i64) -> u32 {
 /// carry no status of their own, so `exam_set_count` counts every set of the
 /// subject and [`ExamSetSummary`] reports how many of its questions are
 /// published.
+///
+/// `owner_user_id` and `visibility` scope one row to a single owner and
+/// audience, which is what [`list_subjects_for`] returns: two accounts holding
+/// a subject of the same name are two rows. The aggregate [`list_subjects`]
+/// leaves both `None` because it merges every owner and both visibilities.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SubjectSummary {
     pub subject: String,
+    pub owner_user_id: Option<UserId>,
+    pub visibility: Option<Visibility>,
     pub note_count: u32,
     pub knowledge_card_count: u32,
     pub exam_set_count: u32,
@@ -89,10 +96,70 @@ pub fn list_subjects(connection: &Connection) -> Result<Vec<SubjectSummary>> {
     let rows = statement.query_map([], |row| {
         Ok(SubjectSummary {
             subject: row.get(0)?,
+            owner_user_id: None,
+            visibility: None,
             note_count: count_of(row.get(1)?),
             knowledge_card_count: count_of(row.get(2)?),
             exam_set_count: count_of(row.get(3)?),
             question_card_count: count_of(row.get(4)?),
+        })
+    })?;
+    rows.collect::<std::result::Result<Vec<_>, rusqlite::Error>>()
+        .map_err(Into::into)
+}
+
+/// Every subject scope this viewer may read.
+///
+/// A scope is one `(subject, visibility, owner)` triple, so a private subject
+/// of the viewer and a public subject of another account with the same name
+/// are two separate rows instead of one merged total. `None` keeps every scope
+/// (CLI and desktop).
+pub fn list_subjects_for(
+    connection: &Connection,
+    viewer: Option<&UserId>,
+) -> Result<Vec<SubjectSummary>> {
+    let mut statement = connection.prepare(
+        "WITH scopes(subject, owner_user_id, visibility) AS (
+             SELECT subject, owner_user_id, visibility FROM notes
+             UNION SELECT subject, owner_user_id, visibility FROM knowledge_cards
+             UNION SELECT subject, owner_user_id, visibility FROM exam_sets
+             UNION SELECT subject, owner_user_id, visibility FROM question_cards
+         )
+         SELECT scopes.subject,
+             scopes.owner_user_id,
+             scopes.visibility,
+             (SELECT COUNT(*) FROM notes n
+                 WHERE n.subject = scopes.subject
+                   AND n.owner_user_id = scopes.owner_user_id
+                   AND n.visibility = scopes.visibility
+                   AND n.status = 'published'),
+             (SELECT COUNT(*) FROM knowledge_cards k
+                 WHERE k.subject = scopes.subject
+                   AND k.owner_user_id = scopes.owner_user_id
+                   AND k.visibility = scopes.visibility
+                   AND k.status = 'published'),
+             (SELECT COUNT(*) FROM exam_sets e
+                 WHERE e.subject = scopes.subject
+                   AND e.owner_user_id = scopes.owner_user_id
+                   AND e.visibility = scopes.visibility),
+             (SELECT COUNT(*) FROM question_cards q
+                 WHERE q.subject = scopes.subject
+                   AND q.owner_user_id = scopes.owner_user_id
+                   AND q.visibility = scopes.visibility
+                   AND q.status = 'published')
+         FROM scopes
+         WHERE (?1 IS NULL OR scopes.visibility = 'public' OR scopes.owner_user_id = ?1)
+         ORDER BY scopes.subject, scopes.visibility, scopes.owner_user_id",
+    )?;
+    let rows = statement.query_map(params![viewer], |row| {
+        Ok(SubjectSummary {
+            subject: row.get(0)?,
+            owner_user_id: row.get(1)?,
+            visibility: row.get(2)?,
+            note_count: count_of(row.get(3)?),
+            knowledge_card_count: count_of(row.get(4)?),
+            exam_set_count: count_of(row.get(5)?),
+            question_card_count: count_of(row.get(6)?),
         })
     })?;
     rows.collect::<std::result::Result<Vec<_>, rusqlite::Error>>()

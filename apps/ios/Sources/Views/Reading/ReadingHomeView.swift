@@ -282,19 +282,131 @@ struct ReadingHomeView: View {
             )
 
             if !store.subjects.isEmpty {
+                subjectSections
+            }
+        }
+    }
+
+    /// The library splits into the viewer's own scopes and the shared public
+    /// ones, because a synced device holds both audiences. Each section drills
+    /// only the questions its viewer may read.
+    @ViewBuilder
+    private var subjectSections: some View {
+        Button {
+            store.selectedSubject = nil
+        } label: {
+            Text(l10n.t("common.allSubjects"))
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(store.selectedSubject == nil ? ReinforceTheme.accent : ReinforceTheme.inkMuted)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 36)
+                .background(store.selectedSubject == nil ? ReinforceTheme.accentSoft : ReinforceTheme.surface)
+                .clipShape(Capsule())
+                .overlay(
+                    Capsule().stroke(
+                        store.selectedSubject == nil ? ReinforceTheme.accent : ReinforceTheme.border,
+                        lineWidth: 1
+                    )
+                )
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("subject-chip-all")
+
+        subjectSection(
+            title: l10n.t("reading.subjectsMine"),
+            empty: l10n.t("reading.subjectsMineEmpty"),
+            scopes: store.mySubjects,
+            drillTitle: l10n.t("reading.drillMine")
+        )
+
+        subjectSection(
+            title: l10n.t("reading.subjectsPublic"),
+            empty: l10n.t("reading.subjectsPublicEmpty"),
+            scopes: store.publicSubjects,
+            drillTitle: l10n.t("reading.drillPublic")
+        )
+    }
+
+    private func subjectSection(
+        title: String,
+        empty: String,
+        scopes: [SubjectSummary],
+        drillTitle: String
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text(title)
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(ReinforceTheme.inkMuted)
+                    .accessibilityIdentifier("subject-section-\(title)")
+                Text("\(scopes.count)")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(ReinforceTheme.inkMuted)
+                Spacer(minLength: 0)
+                if !scopes.isEmpty {
+                    Button {
+                        startSectionExam(scopes: scopes, title: title)
+                    } label: {
+                        Label(drillTitle, systemImage: "play.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(ReinforceTheme.accent)
+                            .padding(.horizontal, 10)
+                            .frame(minHeight: 32)
+                            .background(ReinforceTheme.accentSoft)
+                            .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!canReadQuestions(in: scopes))
+                    .accessibilityIdentifier("subject-section-drill-\(title)")
+                }
+            }
+
+            if scopes.isEmpty {
+                Text(empty)
+                    .font(.caption)
+                    .foregroundStyle(ReinforceTheme.inkMuted)
+            } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        subjectChip(title: l10n.t("common.allSubjects"), selected: store.selectedSubject == nil) {
-                            store.selectedSubject = nil
-                        }
-                        ForEach(store.subjects, id: \.subject) { summary in
-                            subjectChip(title: summary.subject, selected: store.selectedSubject == summary.subject) {
+                        // Two scopes may share a subject name across the
+                        // sections, so the identity is the whole scope instead
+                        // of the bare name.
+                        ForEach(scopes, id: \.self) { summary in
+                            subjectChip(
+                                title: summary.subject,
+                                selected: store.selectedSubject == summary.subject
+                            ) {
                                 store.selectedSubject = summary.subject
                             }
+                            .accessibilityIdentifier(
+                                "subject-chip-\(AppStore.subjectScopeID(summary))"
+                            )
                         }
                     }
                 }
             }
+        }
+    }
+
+    /// A scope is drillable when it still carries published questions the
+    /// viewer may read.
+    private func canReadQuestions(in scopes: [SubjectSummary]) -> Bool {
+        scopes.contains { $0.questionCardCount > 0 }
+    }
+
+    private func startSectionExam(scopes: [SubjectSummary], title: String) {
+        launchError = nil
+        let subjects = Array(Set(scopes.map(\.subject))).sorted()
+        do {
+            let launched = try store.startSubjectExam(
+                subjects: subjects,
+                title: title
+            )
+            if !launched {
+                launchError = l10n.t("study.options.emptySessionError")
+            }
+        } catch {
+            launchError = error.localizedDescription
         }
     }
 
