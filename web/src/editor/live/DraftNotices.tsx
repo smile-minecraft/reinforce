@@ -1,8 +1,22 @@
 import { History, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { formatShortTimestamp } from '../../triage/proposalHelpers.ts'
 import { clearDraft, draftDiffers, loadDraft, type DraftKind, type LocalDraft } from './draftStore.ts'
+
+/** The draft's time in the interface language, not the browser's. */
+function useDraftTime(): (iso: string) => string {
+  const { i18n } = useTranslation()
+  return (iso) => {
+    const date = new Date(iso)
+    if (Number.isNaN(date.getTime())) return iso
+    return new Intl.DateTimeFormat(i18n.language, {
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(date)
+  }
+}
 
 export function DraftOffer({
   draft,
@@ -16,6 +30,7 @@ export function DraftOffer({
   onDiscard: () => void
 }) {
   const { t } = useTranslation()
+  const formatTime = useDraftTime()
   const moved = Boolean(draft.baseUpdatedAt && currentUpdatedAt && draft.baseUpdatedAt !== currentUpdatedAt)
   return (
     <div role="status" className="rounded-xl border border-info/40 bg-info-soft p-3 text-sm text-ink">
@@ -23,7 +38,7 @@ export function DraftOffer({
         <History className="mt-0.5 h-4 w-4 shrink-0 text-info" aria-hidden />
         <div className="min-w-0 flex-1">
           <p className="font-medium">
-            {t('editor.live.draftFound', { time: formatShortTimestamp(draft.savedAt) })}
+            {t('editor.live.draftFound', { time: formatTime(draft.savedAt) })}
           </p>
           {moved && <p className="mt-1 text-ink-muted">{t('editor.live.draftOutdated')}</p>}
           <div className="mt-2 flex flex-wrap gap-2">
@@ -66,13 +81,14 @@ export function UnsavedDraftNotice({
   onContinue: () => void
 }) {
   const { t } = useTranslation()
+  const formatTime = useDraftTime()
   const [draft, setDraft] = useState(() => loadDraft(kind, id))
   if (!draft || (opened && !draftDiffers(draft, opened))) return null
   return (
     <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-info/40 bg-info-soft px-3 py-2 text-sm text-ink">
       <History className="h-4 w-4 shrink-0 text-info" aria-hidden />
       <span className="min-w-0 flex-1">
-        {t('editor.live.draftFound', { time: formatShortTimestamp(draft.savedAt) })}
+        {t('editor.live.draftFound', { time: formatTime(draft.savedAt) })}
       </span>
       <button
         type="button"

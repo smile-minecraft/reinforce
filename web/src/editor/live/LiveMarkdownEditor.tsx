@@ -185,6 +185,11 @@ export function LiveMarkdownEditor({
           markdown({ base: markdownLanguage }),
           syntaxHighlighting(highlight),
           EditorView.lineWrapping,
+          // The default theme sets the completion list in a monospace font.
+          EditorView.theme({
+            '.cm-tooltip.cm-tooltip-autocomplete > ul': { fontFamily: 'inherit' },
+            '.cm-tooltip.cm-tooltip-autocomplete > ul > li': { minHeight: '2.75rem' },
+          }),
           EditorView.contentAttributes.of({
             'aria-labelledby': labelId,
             'aria-multiline': 'true',
@@ -336,6 +341,8 @@ export function LiveMarkdownEditor({
           <button
             type="button"
             className={toolButton}
+            aria-label={t('editor.live.embedCard')}
+            title={t('editor.live.embedCard')}
             onClick={() =>
               withView((view) => {
                 insertParagraph(view, '![[]]', 3)
@@ -344,7 +351,7 @@ export function LiveMarkdownEditor({
             }
           >
             <Link2 className="h-4 w-4" />
-            <span className="whitespace-nowrap">{t('editor.live.embedCard')}</span>
+            <span className="hidden whitespace-nowrap sm:inline">{t('editor.live.embedCard')}</span>
           </button>
         )}
       </div>
