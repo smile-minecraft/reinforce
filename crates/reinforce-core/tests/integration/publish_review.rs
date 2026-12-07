@@ -897,8 +897,10 @@ fn a_review_token_cannot_release_media_its_holder_cannot_open() {
     .expect("review");
     assert!(matches!(outcome, AgentReviewOutcome::Ineligible { .. }));
 
-    // Same proposal, now from someone other than the owner: an owner's token
-    // can open the file and may approve.
+    // Same proposal, now from someone other than the owner. The owner's token
+    // can open the file, but the file is the owner's private upload: public
+    // content submitted by another account may not carry it, so nothing is
+    // written.
     fixture
         .database
         .connection()
@@ -908,6 +910,37 @@ fn a_review_token_cannot_release_media_its_holder_cannot_open() {
         )
         .expect("reassign");
     let policy = fixture.policy(&fixture.owner, &permissions);
+    let refused = review_proposal_as_agent(
+        fixture.database.connection_mut(),
+        review_params(
+            AgentReviewDecision::Approve,
+            &policy,
+            &fixture.owner,
+            &proposal.id,
+            proposal.updated_at,
+            None,
+        ),
+    );
+    assert!(
+        refused.is_err(),
+        "another account's private file is refused"
+    );
+    let file_id = image_resource_of(&proposal);
+    let file = content_store::get_resource(fixture.database.connection(), &file_id)
+        .expect("read resource")
+        .expect("resource exists");
+    assert_eq!(file.visibility, reinforce_core::Visibility::Private);
+
+    // Once the file belongs to the submitter, approving publishes the card
+    // and the submitter's own upload along with it.
+    fixture
+        .database
+        .connection()
+        .execute(
+            "UPDATE resources SET owner_user_id = ?1 WHERE id = ?2",
+            params![fixture.reviewer, file_id],
+        )
+        .expect("hand the file to the submitter");
     let outcome = review_proposal_as_agent(
         fixture.database.connection_mut(),
         review_params(
@@ -921,6 +954,56 @@ fn a_review_token_cannot_release_media_its_holder_cannot_open() {
     )
     .expect("review");
     assert!(matches!(outcome, AgentReviewOutcome::Approved { .. }));
+    let file = content_store::get_resource(fixture.database.connection(), &file_id)
+        .expect("read resource")
+        .expect("resource exists");
+    assert_eq!(file.visibility, reinforce_core::Visibility::Public);
+}
+
+fn image_resource_of(proposal: &reinforce_core::Proposal) -> reinforce_core::ResourceId {
+    fn find(value: &Value) -> Option<&str> {
+        match value {
+            Value::Object(map) => {
+                if map.get("type").and_then(Value::as_str) == Some("image") {
+                    return map.get("resource_id").and_then(Value::as_str);
+                }
+                map.values().find_map(find)
+            }
+            Value::Array(items) => items.iter().find_map(find),
+            _ => None,
+        }
+    }
+    find(&proposal.payload)
+        .expect("image block")
+        .parse()
+        .expect("resource id")
+}
+
+#[test]
+fn applied_content_is_public_whatever_the_payload_claims() {
+    let mut fixture = Fixture::new();
+    settings_store::set_review_required(fixture.database.connection(), false).expect("setting");
+    let mut entity = card(ANATOMY, "Claims To Be Private", Verification::Unchecked);
+    entity.visibility = reinforce_core::Visibility::Private;
+    let id = entity.id.clone();
+    let outcome = fixture.submit_as_token(
+        fixture.reviewer.clone(),
+        &[
+            AgentPermission::Read,
+            AgentPermission::Write,
+            AgentPermission::Publish,
+        ],
+        vec![card_operation(&entity)],
+    );
+    assert!(outcome.is_published());
+    let stored = content_store::get_knowledge_card(fixture.database.connection(), &id)
+        .expect("read card")
+        .expect("card exists");
+    assert_eq!(
+        stored.visibility,
+        reinforce_core::Visibility::Public,
+        "private writes are not open yet, so a payload cannot create a private row"
+    );
 }
 
 #[test]

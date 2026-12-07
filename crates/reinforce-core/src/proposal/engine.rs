@@ -102,6 +102,9 @@ pub(crate) fn apply_snapshot(
                     fallback = Some(crate::db::auth::resolve_content_owner(connection, None)?);
                 }
                 entry.value.owner_user_id = fallback.clone().expect("owner resolved above");
+                // Private writes arrive with the write engine; until then every
+                // applied row is public, whatever the payload claims.
+                entry.value.visibility = crate::Visibility::Public;
             }
         };
     }
@@ -145,7 +148,94 @@ pub(crate) fn apply_snapshot(
         store::upsert_edge(connection, &entry.value)?;
         applied += 1;
     }
+    let owner = match fallback {
+        Some(owner) => owner,
+        None => crate::db::auth::resolve_content_owner(connection, None)?,
+    };
+    publish_referenced_resources(connection, snapshot, &owner)?;
     Ok(applied)
+}
+
+/// Applied content is public, so every resource it references must be
+/// public too. A private resource owned by the applying account is published
+/// along with the content (the owner is publishing their own upload); another
+/// account's private resource is refused as if it did not exist.
+fn publish_referenced_resources(
+    connection: &Connection,
+    snapshot: &Snapshot,
+    owner: &crate::UserId,
+) -> Result<()> {
+    use serde_json::Value;
+    use std::collections::BTreeSet;
+
+    const BLOCK_FIELDS: [&str; 4] = [
+        "blocks",
+        "stem_blocks",
+        "explanation_blocks",
+        "shared_stem_blocks",
+    ];
+    let mut resource_ids = BTreeSet::new();
+    let mut anchor_ids = BTreeSet::new();
+    let mut visit = |value: Value| {
+        for field in ["resource_id", "source_resource_id"] {
+            if let Some(id) = value.get(field).and_then(Value::as_str) {
+                resource_ids.insert(id.to_owned());
+            }
+        }
+        if let Some(ids) = value.get("anchor_ids").and_then(Value::as_array) {
+            anchor_ids.extend(ids.iter().filter_map(Value::as_str).map(str::to_owned));
+        }
+        for field in BLOCK_FIELDS {
+            let mut refs = Vec::new();
+            crate::db::access::collect_block_resource_refs(value.get(field), &mut refs);
+            resource_ids.extend(refs);
+        }
+    };
+    for entry in &snapshot.anchors {
+        visit(serde_json::to_value(&entry.value)?);
+    }
+    for entry in &snapshot.exam_sets {
+        visit(serde_json::to_value(&entry.value)?);
+    }
+    for entry in &snapshot.question_groups {
+        visit(serde_json::to_value(&entry.value)?);
+    }
+    for entry in &snapshot.knowledge_cards {
+        visit(serde_json::to_value(&entry.value)?);
+    }
+    for entry in &snapshot.question_cards {
+        visit(serde_json::to_value(&entry.value)?);
+    }
+    for id in &anchor_ids {
+        let Ok(anchor_id) = id.parse::<crate::AnchorId>() else {
+            continue;
+        };
+        if let Some(anchor) = store::get_anchor(connection, &anchor_id)? {
+            resource_ids.insert(anchor.resource_id.to_string());
+        }
+    }
+    for id in &resource_ids {
+        let Ok(resource_id) = id.parse::<crate::ResourceId>() else {
+            continue;
+        };
+        let Some(resource) = store::get_resource(connection, &resource_id)? else {
+            continue;
+        };
+        if resource.visibility == crate::Visibility::Public {
+            continue;
+        }
+        if &resource.owner_user_id != owner {
+            return Err(Error::InvalidValue(
+                "resource_id",
+                format!("referenced resource {id} does not exist"),
+            ));
+        }
+        connection.execute(
+            "UPDATE resources SET visibility = 'public' WHERE id = ?1",
+            rusqlite::params![resource_id],
+        )?;
+    }
+    Ok(())
 }
 
 fn promote_verification(snapshot: &mut Snapshot) {

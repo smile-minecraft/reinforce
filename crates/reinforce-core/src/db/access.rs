@@ -18,6 +18,7 @@ use crate::content::{ContentBlock, EdgeEndpoint, Proposal};
 use crate::db::auth::{AgentPermission, Role, credential_by_user_id};
 use crate::db::content as content_store;
 use crate::db::subject_groups::SubjectGroup;
+use crate::primitives::ProposalKind;
 use crate::primitives::{
     AnchorId, CardStatus, EdgeId, ExamSetId, ExportPolicy, KnowledgeCardId, NoteId, ProposalStatus,
     QuestionCardId, QuestionGroupId, ResourceId, Result, SubjectGroupId, UserId, Visibility,
@@ -559,14 +560,19 @@ impl AccessPolicy {
     /// Reviewers must be able to inspect its uploaded media even while the
     /// underlying `resource` row is still private, but only when the row
     /// belongs to the submitting account and the request actually references
-    /// it. Another account's private row is never unlocked this way.
+    /// it. Another account's private row is never unlocked this way, and
+    /// only a pending publish request does it: direct writes and settled
+    /// requests get no such exception.
     fn reviewer_can_inspect_submitted_media(
         &self,
         connection: &Connection,
         proposal: &Proposal,
         resource_id: &ResourceId,
     ) -> Result<bool> {
-        if !self.has(Capability::Review) && !self.has(Capability::EditPublicAny) {
+        if proposal.status != ProposalStatus::Pending
+            || proposal.kind != ProposalKind::PublishRequest
+            || !self.has(Capability::Review)
+        {
             return Ok(false);
         }
         let Some(submitter) = proposal.submitted_by_user_id.as_ref() else {
@@ -635,7 +641,9 @@ impl AccessPolicy {
         if scope.mutates_existing_resource {
             return Ok(false);
         }
-        self.can_reference_existing_media(connection, &scope, Some(proposal))
+        // A direct write only references media its writer can already
+        // preview; the reviewer exception belongs to publish requests.
+        self.can_reference_existing_media(connection, &scope, None)
     }
 
     /// Whether the caller may submit a batch of operations as a proposal,
@@ -1011,7 +1019,7 @@ fn blocks_json_references_resource(blocks_json: &str, target: &ResourceId) -> bo
     blocks_reference_resource(&blocks, target)
 }
 
-fn collect_block_resource_refs(value: Option<&Value>, out: &mut Vec<String>) {
+pub(crate) fn collect_block_resource_refs(value: Option<&Value>, out: &mut Vec<String>) {
     let Some(blocks) = value.and_then(Value::as_array) else {
         return;
     };
