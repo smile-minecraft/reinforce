@@ -1,6 +1,7 @@
 import type {
   BatchOperation,
   Proposal,
+  ProposalSubmitter,
   ValidationErrorItem,
   ValidationReport,
 } from '../api/types'
@@ -100,7 +101,71 @@ export function formatShortTimestamp(iso: string): string {
   }).format(date)
 }
 
-/** The tag tone a review status reads as: waiting, accepted or turned down. */
-export function proposalStatusTone(status: Proposal['status']): 'warn' | 'ok' | 'bad' {
-  return status === 'pending' ? 'warn' : status === 'approved' ? 'ok' : 'bad'
+/** The tag tone a review status reads as: waiting, accepted, turned down or taken back. */
+export function proposalStatusTone(status: Proposal['status']): 'warn' | 'ok' | 'bad' | 'neutral' {
+  switch (status) {
+    case 'pending':
+      return 'warn'
+    case 'approved':
+      return 'ok'
+    case 'rejected':
+      return 'bad'
+    default:
+      return 'neutral'
+  }
+}
+
+const UUID_LIKE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/**
+ * Who sent a request, as something a person can read. Servers before the
+ * contract send `agent:<name>` or `user:<uuid>`; a bare id is never shown, so
+ * an account without a name comes back with an empty `display_name`.
+ */
+export function submitterOf(proposal: Pick<Proposal, 'submitted_by'>): ProposalSubmitter {
+  const raw = proposal.submitted_by
+  if (raw && typeof raw === 'object') {
+    const name = raw.display_name?.trim() ?? ''
+    return { id: raw.id, display_name: UUID_LIKE.test(name) ? '' : name, via_token: Boolean(raw.via_token) }
+  }
+  const text = String(raw ?? '').trim()
+  const separator = text.indexOf(':')
+  const prefix = separator > 0 ? text.slice(0, separator) : ''
+  const rest = separator > 0 ? text.slice(separator + 1).trim() : text
+  const name = UUID_LIKE.test(rest) ? '' : rest
+  if (prefix === 'agent' || prefix === 'token') {
+    return { id: text, display_name: name, via_token: true }
+  }
+  return { id: prefix === 'user' ? rest : text, display_name: name, via_token: false }
+}
+
+/** True when the signed-in account sent this request, through any of its tokens. */
+export function isOwnProposal(
+  proposal: Pick<Proposal, 'submitted_by'>,
+  userId: string | null | undefined,
+): boolean {
+  if (!userId) return false
+  return submitterOf(proposal).id === userId
+}
+
+/** The record an operation writes, so a request can be matched to its targets. */
+export function operationKey(op: BatchOperation): string | null {
+  const id = op.id ?? (op.data as { id?: string }).id
+  return id ? `${op.op}:${id}` : null
+}
+
+/**
+ * The record as it was before the request, when the request changes
+ * something that already exists; `null` when the record is new.
+ */
+export function baseOperationFor(proposal: Proposal, op: BatchOperation): BatchOperation | null {
+  const key = operationKey(op)
+  if (!key) return null
+  const base = proposal.base_payload?.operations ?? []
+  return base.find((candidate) => operationKey(candidate) === key) ?? null
+}
+
+/** A request is a change when any of its records already existed. */
+export function proposalChangesExisting(proposal: Proposal): boolean {
+  return getProposalOperations(proposal).some((op) => baseOperationFor(proposal, op) !== null)
 }
