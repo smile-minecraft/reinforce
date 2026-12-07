@@ -12,6 +12,12 @@
 //! 5. record the proposal before and after the request so an interrupted run
 //!    never sends the same batch twice.
 //!
+//! Workspace content is a publication. Content operations are sent with
+//! `visibility: public`, which is also what a missing field means in the
+//! canonical comparison. A token without `publish` is refused. Creating or
+//! first publishing stays a review request while review is required; editing
+//! content that is already public is a direct write and applies at once.
+//!
 //! A conflict is reported as exit code 4 and nothing is sent in that run.
 //! `status` performs the same comparison without writing to the server.
 
@@ -584,7 +590,7 @@ fn reconcile(client: &Client, server: &mut ServerState, report: &mut SyncReport)
         .collect();
     for (id, record) in open {
         let path = format!("/api/proposals/{id}");
-        match client.get::<Proposal>(&path)? {
+        match fetched_proposal(client.get(&path)?)? {
             Fetched::Found(proposal) => {
                 let status = proposal.status.as_str().to_owned();
                 let note = proposal.review_note.clone();
@@ -1963,7 +1969,10 @@ fn build_batches(
                 .resource
                 .as_ref()
                 .map(|resource| format!("$r_{}", resource.sha256.as_str()));
-            let data = rewrite_aliases(&item.local.data, &published, &in_batch);
+            let data = with_publication_visibility(
+                item.local.kind,
+                rewrite_aliases(&item.local.data, &published, &in_batch),
+            );
             operations.push(BatchOperation::new(
                 item.local.kind.operation(),
                 temp_ref,
@@ -2406,7 +2415,7 @@ fn submit(
     state.put_server(origin, server.clone());
     state.save()?;
 
-    let proposal: Proposal = client.post_json("/api/proposals", &body)?;
+    let proposal = decode_proposal(client.post_json("/api/proposals", &body)?)?;
     let id = proposal.id.as_str().to_owned();
     let status = proposal.status.as_str().to_owned();
     let note = proposal.review_note.clone();
@@ -2515,8 +2524,8 @@ fn find_submitted(
     // submission must at least be newer than the recorded intent.
     let submitted_at = intent.created_at.parse::<Timestamp>().ok();
     for status in ["pending", "approved", "rejected"] {
-        let proposals: Vec<Proposal> =
-            client.get_list(&format!("/api/proposals?status={status}"))?;
+        let proposals =
+            decode_proposals(client.get_list(&format!("/api/proposals?status={status}"))?)?;
         for proposal in proposals {
             match server.token_id.as_deref() {
                 Some(token) if proposal.submitted_by_token_id.as_deref() != Some(token) => continue,
@@ -2540,27 +2549,101 @@ fn find_submitted(
     Ok(None)
 }
 
-/// Compares the server's prepared payload with the intended batch: an id the
-/// server resolved is accepted where the intent holds a `$r_<sha>` alias, and
-/// volatile fields are ignored.
+/// Content kinds that carry `visibility`. Anchors and edges do not.
+fn carries_visibility(kind: Kind) -> bool {
+    matches!(
+        kind,
+        Kind::Resource
+            | Kind::KnowledgeCard
+            | Kind::Note
+            | Kind::ExamSet
+            | Kind::QuestionGroup
+            | Kind::QuestionCard
+    )
+}
+
+/// Stamps `public` on a content operation that did not name a visibility.
+///
+/// The compiler omits the field (it is managed, not hand-written). The
+/// canonical form then defaults it to public, while the server treats a
+/// missing field as private unless the token may publish. Sending `public`
+/// keeps the two sides on the publication contract: the write is a publish
+/// request, or a direct edit of a row that is already public.
+fn with_publication_visibility(kind: Kind, mut data: Value) -> Value {
+    if carries_visibility(kind)
+        && let Some(object) = data.as_object_mut()
+        && !object.contains_key("visibility")
+    {
+        object.insert("visibility".to_owned(), json!("public"));
+    }
+    data
+}
+
+/// Reads one proposal view. `submitted_by` is either the legacy string or
+/// `{ id, display_name, via_token }`. A wrapped `{ proposal, applied }` body
+/// is accepted too.
+fn decode_proposal(mut value: Value) -> Result<Proposal> {
+    if value.get("id").is_none()
+        && let Some(inner) = value.get("proposal").cloned()
+        && inner.get("id").is_some()
+    {
+        value = inner;
+    }
+    if let Some(object) = value.as_object_mut()
+        && let Some(submitted) = object.get("submitted_by").cloned()
+        && !submitted.is_string()
+    {
+        let name = submitted
+            .get("display_name")
+            .or_else(|| submitted.get("id"))
+            .and_then(Value::as_str)
+            .unwrap_or("unknown")
+            .to_owned();
+        object.insert("submitted_by".to_owned(), Value::String(name));
+    }
+    serde_json::from_value(value).map_err(|error| {
+        Error::Environment(format!("the server proposal could not be read: {error}"))
+    })
+}
+
+fn decode_proposals(values: Vec<Value>) -> Result<Vec<Proposal>> {
+    values.into_iter().map(decode_proposal).collect()
+}
+
+fn fetched_proposal(fetched: Fetched<Value>) -> Result<Fetched<Proposal>> {
+    match fetched {
+        Fetched::Found(value) => Ok(Fetched::Found(decode_proposal(value)?)),
+        Fetched::Missing => Ok(Fetched::Missing),
+        Fetched::Denied(message) => Ok(Fetched::Denied(message)),
+    }
+}
+
+/// Compares the server's prepared payload with the intended batch.
+///
+/// An id the server resolved is accepted where the intent holds a `$r_<sha>`
+/// alias, and volatile fields are ignored. A public batch may also end with
+/// resource or card operations the server carried in, so a private upload can
+/// be published together with the rows that reference it.
 fn payload_matches(payload: &BatchPayload, intended: &[BatchOperation]) -> bool {
-    if payload.operations.len() != intended.len() {
+    if payload.operations.len() < intended.len() {
         return false;
     }
-    payload
-        .operations
-        .iter()
-        .zip(intended)
-        .all(|(stored, intended)| {
-            stored.op == intended.kind()
-                && match (
-                    canonical_local(kind_of(stored.op), &stored.data),
-                    canonical_local(kind_of(intended.kind()), intended.data()),
-                ) {
-                    (Ok(stored), Ok(intended)) => values_align(&intended, &stored),
-                    _ => false,
-                }
-        })
+    let (head, carried) = payload.operations.split_at(intended.len());
+    head.iter().zip(intended).all(|(stored, intended)| {
+        stored.op == intended.kind()
+            && match (
+                canonical_local(kind_of(stored.op), &stored.data),
+                canonical_local(kind_of(intended.kind()), intended.data()),
+            ) {
+                (Ok(stored), Ok(intended)) => values_align(&intended, &stored),
+                _ => false,
+            }
+    }) && carried.iter().all(|operation| {
+        matches!(
+            operation.op,
+            OperationKind::Resource | OperationKind::KnowledgeCard
+        )
+    })
 }
 
 /// Compares two canonical operations where an intended `$r_<sha>` alias may be
@@ -2682,6 +2765,71 @@ mod tests {
             "created_at": "2026-01-01T00:00:00Z",
             "updated_at": updated_at
         })
+    }
+
+    #[test]
+    fn proposal_views_accept_a_submitter_object_or_a_string() {
+        let id = "00000000-0000-7000-8000-000000000010";
+        let card = "00000000-0000-7000-8000-000000000011";
+        let mut view = json!({
+            "id": id,
+            "target": { "knowledge_card": card },
+            "payload": { "operations": [] },
+            "submitted_by": {
+                "id": "00000000-0000-7000-8000-000000000012",
+                "display_name": "member",
+                "via_token": true
+            },
+            "submitted_by_user_id": "00000000-0000-7000-8000-000000000012",
+            "submitted_by_token_id": "token-1",
+            "status": "pending",
+            "kind": "publish_request",
+            "review_note": null,
+            "outdated": false,
+            "created_at": "2026-01-01T00:00:00Z",
+            "updated_at": "2026-01-01T00:00:00Z",
+            "sync_cursor": 1
+        });
+        let proposal = decode_proposal(view.clone()).expect("object submitter");
+        assert_eq!(proposal.submitted_by, "member");
+        assert_eq!(proposal.submitted_by_token_id.as_deref(), Some("token-1"));
+        assert_eq!(proposal.status.as_str(), "pending");
+
+        view["submitted_by"] = json!("agent:kit");
+        let legacy = decode_proposal(view).expect("string submitter");
+        assert_eq!(legacy.submitted_by, "agent:kit");
+
+        let wrapped = decode_proposal(json!({
+            "proposal": {
+                "id": id,
+                "target": { "knowledge_card": card },
+                "payload": { "operations": [] },
+                "submitted_by": { "id": "member", "display_name": "Member", "via_token": false },
+                "status": "approved",
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-01T00:00:00Z",
+                "sync_cursor": 2
+            },
+            "applied": 1,
+            "published": false
+        }))
+        .expect("wrapped proposal");
+        assert_eq!(wrapped.id.as_str(), id);
+        assert_eq!(wrapped.submitted_by, "Member");
+        assert_eq!(wrapped.status.as_str(), "approved");
+    }
+
+    #[test]
+    fn a_content_operation_is_sent_as_public() {
+        let data = with_publication_visibility(Kind::KnowledgeCard, json!({"title": "Membrane"}));
+        assert_eq!(data["visibility"], "public");
+        let explicit = with_publication_visibility(
+            Kind::Note,
+            json!({"title": "Kept", "visibility": "private"}),
+        );
+        assert_eq!(explicit["visibility"], "private");
+        let edge = with_publication_visibility(Kind::Edge, json!({"edge_type": "tests"}));
+        assert!(edge.get("visibility").is_none());
     }
 
     #[test]

@@ -384,16 +384,20 @@ mod tests {
     fn tool_schemas_expose_descriptions_and_required_fields() {
         let tools = McpServer::tools();
         let tools = tools.list_all();
-        assert_eq!(tools.len(), 32);
+        assert_eq!(tools.len(), 40);
         let submit = tools
             .iter()
             .find(|tool| tool.name == "proposal_submit_batch")
             .expect("submit tool");
+        // The description must say what the write contract does: a direct
+        // write applies at once, a publish request waits for review.
         assert!(
             submit
                 .description
                 .as_deref()
-                .is_some_and(|text| text.contains("agent proposal"))
+                .is_some_and(|text| text.contains("publish request")),
+            "the submit tool describes the direct-versus-review split: {:?}",
+            submit.description
         );
         let schema = submit
             .input_schema
@@ -450,7 +454,7 @@ mod tests {
     #[test]
     fn tool_input_schemas_are_plain_object_schemas() {
         let tools = McpServer::tools().list_all();
-        assert_eq!(tools.len(), 32);
+        assert_eq!(tools.len(), 40);
         for tool in &tools {
             let name = tool.name.as_ref();
             assert_eq!(
