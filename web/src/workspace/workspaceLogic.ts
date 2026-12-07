@@ -22,6 +22,7 @@ export type WorkspaceTabKind =
   | 'session'
   | 'analytics'
   | 'triage'
+  | 'requests'
   | 'export'
   | 'agents'
   | 'access'
@@ -92,6 +93,8 @@ export function localizedBuiltinTitle(
       return t('workspace.tabs.analytics')
     case 'export':
       return t('workspace.tabs.export')
+    case 'requests':
+      return t('workspace.tabs.requests')
     case 'agents':
       return t('nav.agents')
     case 'access':
@@ -189,6 +192,9 @@ export function routeToTabDescriptor(
       path: pathname,
       title: entityTabTitle(t('workspace.tabs.triage'), id),
     }
+  }
+  if (pathname === '/requests') {
+    return { id: 'requests', kind: 'requests', path: '/requests', title: t('workspace.tabs.requests') }
   }
   const draftMatch = pathname.match(/^\/drafts\/([^/]+)$/)
   if (draftMatch) {
