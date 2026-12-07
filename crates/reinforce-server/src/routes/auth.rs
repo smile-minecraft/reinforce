@@ -1,26 +1,30 @@
 use std::collections::BTreeSet;
+use std::time::Duration;
 
 use axum::Json;
 use axum::extract::State;
-use axum::http::{HeaderMap, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
+use axum::response::Response;
 use axum::routing::{delete, get, post};
 use axum::{Router, response::IntoResponse};
 use reinforce_core::auth::{
     AgentPermission, AgentTokenScope, InviteGrantSpec, NewInvite, Role, credential_by_user_id,
-    credential_by_username, delete_invite_by_id, delete_session, delete_user_sessions, get_account,
-    get_agent_token_by_id, get_setting, insert_credential, insert_invite_with_template,
-    insert_session, list_accounts, list_invites, owner_exists, register_with_invite,
-    replace_user_grants_in_tx, set_account_disabled, update_account_role, update_password_hash,
+    credential_by_username, delete_invite_by_id, delete_session, delete_user_sessions,
+    delete_user_sessions_except, get_account, get_agent_token_by_id, get_setting,
+    insert_credential, insert_invite_with_template, insert_session, list_accounts, list_invites,
+    owner_exists, register_with_invite, replace_user_grants_in_tx, set_account_disabled,
+    update_account_role, update_password_hash,
 };
 use reinforce_core::{SubjectGroupId, Timestamp, UserId, subject_groups_store};
 use serde::Deserialize;
 use serde_json::json;
 
 use crate::auth::{
-    AgentTokenSummary, OptionalPrincipal, Principal, SESSION_COOKIE, create_agent_token_for_user,
-    expired_cookie, hash_password, hash_token, list_agent_tokens, list_user_agent_tokens,
-    random_token, revoke_agent_token_by_id_for_user, revoke_agent_token_for_user, session_cookie,
-    session_ttl, update_agent_token_record, verify_password,
+    AgentTokenSummary, OptionalPrincipal, PeerAddr, Principal, SESSION_COOKIE,
+    create_agent_token_for_user, dummy_password_hash, expired_cookie, hash_password, hash_token,
+    list_agent_tokens, list_user_agent_tokens, random_token, revoke_agent_token_by_id_for_user,
+    revoke_agent_token_for_user, session_cookie, session_ttl, update_agent_token_record,
+    verify_password,
 };
 use crate::config::AuthMode;
 use crate::error::{ApiError, ApiResult, JsonBody, PathParam, QueryParams};
@@ -457,19 +461,43 @@ async fn register(
 
 async fn login(
     State(state): State<AppState>,
+    headers: HeaderMap,
+    uri: Uri,
+    peer: PeerAddr,
     JsonBody(request): JsonBody<Login>,
-) -> ApiResult<impl IntoResponse> {
+) -> ApiResult<Response> {
     if state.auth_mode != AuthMode::Invite {
         return Err(ApiError::forbidden(
             "login is only available in invite auth mode",
         ));
     }
+    let account_key = login_account_key(&request.username);
+    let ip_key = format!("ip:{}", client_address(state.trust_proxy, &headers, peer));
+    if let Err(retry_after) = state.login_account_limit.peek(&account_key) {
+        return Ok(too_many_requests(retry_after));
+    }
+    if let Err(retry_after) = state.login_ip_limit.peek(&ip_key) {
+        return Ok(too_many_requests(retry_after));
+    }
     let username = request.username.clone();
     let credential = state
         .with_db(move |database| Ok(credential_by_username(database.connection(), &username)?))
-        .await?
-        .ok_or_else(ApiError::unauthorized)?;
-    if !verify_password(request.password.clone(), credential.password_hash.clone()).await {
+        .await?;
+    // An unknown account still pays one Argon2 verification against a fixed
+    // hash, so response time cannot reveal whether the username exists.
+    let stored_hash = credential
+        .as_ref()
+        .map(|credential| credential.password_hash.clone())
+        .unwrap_or_else(|| dummy_password_hash().to_owned());
+    let password_ok = verify_password(request.password.clone(), stored_hash).await;
+    let Some(credential) = credential else {
+        let _ = state.login_account_limit.record(&account_key);
+        let _ = state.login_ip_limit.record(&ip_key);
+        return Err(ApiError::unauthorized());
+    };
+    if !password_ok {
+        let _ = state.login_account_limit.record(&account_key);
+        let _ = state.login_ip_limit.record(&ip_key);
         return Err(ApiError::unauthorized());
     }
     if credential.disabled_at.is_some() {
@@ -492,13 +520,22 @@ async fn login(
             Ok(())
         })
         .await?;
+    // A successful login clears the account's failure window; the address
+    // window keeps counting failures from other accounts.
+    state.login_account_limit.reset(&account_key);
+    let secure = request_is_https(state.trust_proxy, &uri, &headers);
     Ok((
-        [(header::SET_COOKIE, session_cookie(&token))],
+        [(header::SET_COOKIE, session_cookie(&token, secure))],
         Json(json!({ "user_id": user_id, "role": credential.role.as_str() })),
-    ))
+    )
+        .into_response())
 }
 
-async fn logout(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<impl IntoResponse> {
+async fn logout(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    uri: Uri,
+) -> ApiResult<impl IntoResponse> {
     if let Some(token) = cookie_from_headers(&headers) {
         let token_hash = hash_token(&token);
         state
@@ -508,14 +545,16 @@ async fn logout(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<
             })
             .await?;
     }
+    let secure = request_is_https(state.trust_proxy, &uri, &headers);
     Ok((
-        [(header::SET_COOKIE, expired_cookie())],
+        [(header::SET_COOKIE, expired_cookie(secure))],
         Json(json!({ "ok": true })),
     ))
 }
 
 async fn change_password(
     State(state): State<AppState>,
+    headers: HeaderMap,
     principal: Principal,
     JsonBody(request): JsonBody<ChangePassword>,
 ) -> ApiResult<Json<serde_json::Value>> {
@@ -535,9 +574,22 @@ async fn change_password(
     }
     let new_hash = hash_password(request.new_password).await?;
     let user_id = principal.user_id;
+    // The caller's own session survives the change; every other device is
+    // signed out because it may hold a session opened with the old password.
+    let current_session = cookie_from_headers(&headers).map(|token| hash_token(&token));
     state
         .with_db(move |database| {
-            update_password_hash(database.connection(), &user_id, &new_hash)?;
+            let transaction = database.transaction()?;
+            update_password_hash(&transaction, &user_id, &new_hash)?;
+            match current_session.as_deref() {
+                Some(current) => {
+                    delete_user_sessions_except(&transaction, &user_id, current)?;
+                }
+                None => {
+                    delete_user_sessions(&transaction, &user_id)?;
+                }
+            }
+            transaction.commit()?;
             Ok(())
         })
         .await?;
@@ -941,4 +993,78 @@ fn cookie_from_headers(headers: &HeaderMap) -> Option<String> {
             let (key, value) = entry.trim().split_once('=')?;
             (key == SESSION_COOKIE).then(|| value.trim().to_owned())
         })
+}
+
+/// Key for the per-account login window. The username is client-controlled, so
+/// it is bounded before it becomes a limiter key.
+fn login_account_key(username: &str) -> String {
+    let bounded: String = username.trim().chars().take(128).collect();
+    format!("account:{bounded}")
+}
+
+fn forwarded_proto(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get("x-forwarded-proto")
+        .and_then(|value| value.to_str().ok())
+        .map(|value| {
+            value
+                .split(',')
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .to_ascii_lowercase()
+        })
+        .filter(|value| !value.is_empty())
+}
+
+/// Client address forwarded by the proxy.
+///
+/// The rightmost hop is the one our own proxy appended, so it is the only hop
+/// the proxy itself vouches for: an attacker can prepend arbitrary entries to
+/// `X-Forwarded-For`, and reading the leftmost one would hand them a fresh
+/// rate-limit bucket per request.
+fn forwarded_for(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get("x-forwarded-for")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(',').next_back())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+}
+
+/// Source address for login rate limiting: the first forwarded hop only when
+/// the proxy is trusted, otherwise the TCP peer address.
+fn client_address(trust_proxy: bool, headers: &HeaderMap, peer: PeerAddr) -> String {
+    if trust_proxy && let Some(forwarded) = forwarded_for(headers) {
+        return forwarded;
+    }
+    peer.0
+        .map(|address| address.ip().to_string())
+        .unwrap_or_else(|| "unknown".to_owned())
+}
+
+/// Whether the browser reached the server over HTTPS, either directly (the
+/// request URI carries the scheme) or through a trusted proxy that forwarded
+/// `X-Forwarded-Proto: https`. Plain HTTP stays insecure so local development
+/// keeps working.
+fn request_is_https(trust_proxy: bool, uri: &Uri, headers: &HeaderMap) -> bool {
+    if uri.scheme_str() == Some("https") {
+        return true;
+    }
+    trust_proxy && forwarded_proto(headers).as_deref() == Some("https")
+}
+
+fn too_many_requests(retry_after: Duration) -> Response {
+    let seconds = retry_after.as_secs().max(1).to_string();
+    let mut response = ApiError::new(
+        StatusCode::TOO_MANY_REQUESTS,
+        "too_many_requests",
+        "too many login attempts; try again later",
+    )
+    .into_response();
+    if let Ok(value) = HeaderValue::from_str(&seconds) {
+        response.headers_mut().insert(header::RETRY_AFTER, value);
+    }
+    response
 }

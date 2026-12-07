@@ -25,6 +25,16 @@ pub const SESSION_IDLE_SECONDS: u64 = 30 * 60;
 const REGISTRATION_LIMIT: u32 = 10;
 const REGISTRATION_WINDOW: Duration = Duration::from_secs(60);
 
+/// Failed logins allowed per account before it is answered with 429.
+pub const LOGIN_ACCOUNT_LIMIT: u32 = 5;
+/// Failed logins allowed per source address before it is answered with 429.
+pub const LOGIN_IP_LIMIT: u32 = 20;
+const LOGIN_WINDOW: Duration = Duration::from_secs(15 * 60);
+
+/// Ceiling for tracked keys before expired windows are swept, so a client that
+/// rotates keys cannot grow the map without bound.
+const MAX_TRACKED_KEYS: usize = 10_000;
+
 /// Fixed-window rate limiter keyed by caller address.
 ///
 /// Every window is one counter with the instant it opened, so the map holds at
@@ -50,20 +60,86 @@ impl RateLimiter {
         Self::new(REGISTRATION_LIMIT, REGISTRATION_WINDOW)
     }
 
+    pub fn login_account() -> Self {
+        Self::new(LOGIN_ACCOUNT_LIMIT, LOGIN_WINDOW)
+    }
+
+    pub fn login_ip() -> Self {
+        Self::new(LOGIN_IP_LIMIT, LOGIN_WINDOW)
+    }
+
+    /// Keeps the map bounded when keys are attacker-chosen: expired windows are
+    /// dropped first, and at the ceiling the oldest live window makes room.
+    fn sweep(&self, windows: &mut HashMap<String, (Instant, u32)>, now: Instant) {
+        if windows.len() < MAX_TRACKED_KEYS {
+            return;
+        }
+        windows.retain(|_, (started, _)| now.duration_since(*started) < self.window);
+        if windows.len() >= MAX_TRACKED_KEYS
+            && let Some(oldest) = windows
+                .iter()
+                .min_by_key(|(_, (started, _))| *started)
+                .map(|(key, _)| key.clone())
+        {
+            windows.remove(&oldest);
+        }
+    }
+
     /// Counts one attempt against `key` and reports whether it stays within the
     /// current window. A poisoned lock refuses the attempt instead of granting
     /// an unbounded number of registrations.
     pub fn check(&self, key: &str) -> bool {
+        self.record(key).is_ok()
+    }
+
+    /// Counts one attempt against `key`, returning how long the caller must
+    /// wait when the window budget is already spent. A poisoned lock refuses
+    /// the attempt for one full window.
+    pub fn record(&self, key: &str) -> Result<(), Duration> {
         let now = Instant::now();
         let Ok(mut windows) = self.windows.lock() else {
-            return false;
+            return Err(self.window);
         };
+        self.sweep(&mut windows, now);
         let entry = windows.entry(key.to_owned()).or_insert((now, 0));
         if now.duration_since(entry.0) >= self.window {
             *entry = (now, 0);
         }
         entry.1 += 1;
-        entry.1 <= self.limit
+        if entry.1 <= self.limit {
+            Ok(())
+        } else {
+            Err(self.retry_after(entry, now))
+        }
+    }
+
+    /// Reports whether `key` may still attempt without counting anything.
+    pub fn peek(&self, key: &str) -> Result<(), Duration> {
+        let now = Instant::now();
+        let Ok(windows) = self.windows.lock() else {
+            return Err(self.window);
+        };
+        let Some(entry) = windows.get(key) else {
+            return Ok(());
+        };
+        if now.duration_since(entry.0) >= self.window || entry.1 < self.limit {
+            Ok(())
+        } else {
+            Err(self.retry_after(entry, now))
+        }
+    }
+
+    fn retry_after(&self, entry: &(Instant, u32), now: Instant) -> Duration {
+        self.window
+            .saturating_sub(now.duration_since(entry.0))
+            .max(Duration::from_secs(1))
+    }
+
+    /// Forgets the window for `key`, so the next attempt starts fresh.
+    pub fn reset(&self, key: &str) {
+        if let Ok(mut windows) = self.windows.lock() {
+            windows.remove(key);
+        }
     }
 }
 
@@ -121,6 +197,11 @@ pub struct AppState {
     /// Whether RFC 7591 dynamic client registration is open.
     pub oauth_dcr: bool,
     pub oauth_register_limit: Arc<RateLimiter>,
+    /// Whether `X-Forwarded-*` headers come from a reverse proxy we operate.
+    /// Off by default: without it those headers are client-controlled.
+    pub trust_proxy: bool,
+    pub login_account_limit: Arc<RateLimiter>,
+    pub login_ip_limit: Arc<RateLimiter>,
     pub sessions: Arc<Mutex<HashMap<String, SessionSlot>>>,
 }
 
@@ -172,6 +253,9 @@ impl AppState {
             public_url: None,
             oauth_dcr: true,
             oauth_register_limit: Arc::new(RateLimiter::registration()),
+            trust_proxy: false,
+            login_account_limit: Arc::new(RateLimiter::login_account()),
+            login_ip_limit: Arc::new(RateLimiter::login_ip()),
             sessions: Arc::new(Mutex::new(HashMap::new())),
         })
     }
@@ -318,5 +402,24 @@ mod tests {
         assert!(!limiter.check("203.0.113.7"));
         // Another address keeps its own budget.
         assert!(limiter.check("203.0.113.8"));
+    }
+
+    #[test]
+    fn login_limiter_peeks_records_and_resets() {
+        let limiter = RateLimiter::new(2, Duration::from_secs(60));
+        assert!(limiter.peek("alice").is_ok());
+        assert!(limiter.record("alice").is_ok());
+        assert!(limiter.peek("alice").is_ok());
+        assert!(limiter.record("alice").is_ok());
+        // The budget is spent: peeking reports the wait without counting.
+        let retry = limiter.peek("alice").expect_err("window is spent");
+        assert!(retry.as_secs() >= 1);
+        assert!(limiter.record("alice").is_err());
+        // A successful login clears the account window.
+        limiter.reset("alice");
+        assert!(limiter.peek("alice").is_ok());
+        assert!(limiter.record("alice").is_ok());
+        // Other keys were never affected.
+        assert!(limiter.peek("bob").is_ok());
     }
 }
