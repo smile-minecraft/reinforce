@@ -39,7 +39,7 @@ function useReviewer() {
   const { data: session, isLoading } = useAuthSession(Boolean(status?.authenticated))
   const ready = Boolean(status) && (!status?.authenticated || !isLoading)
   const canReview = session
-    ? Boolean(session.can_review) || session.role === 'owner' || session.role === 'reviewer'
+    ? Boolean(session.caps?.includes('review'))
     : status?.auth_mode !== 'invite'
   return { ready, canReview, viewerId: session?.user_id ?? null }
 }

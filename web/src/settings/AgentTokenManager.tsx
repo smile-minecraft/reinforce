@@ -7,16 +7,19 @@ import {
   useRevokeAgentToken,
   useUpdateAgentToken,
 } from '../api/hooks/useAgentTokens'
-import { useSubjectGroups } from '../api/hooks/useSubjectGroups'
+import { useAuthSession } from '../api/hooks/useAuth'
+import { formatDateTimeFull } from '../lib/format'
 import type { AgentTokenSummary, CreatedAgentToken } from '../api/types'
-import { formatShortTimestamp } from '../triage/proposalHelpers'
+
 import { CopyButton } from './CopyButton'
 import { TokenPermissionFields } from './TokenPermissionFields'
-import { AGENT_PERMISSIONS, DEFAULT_PERMISSIONS, SENSITIVE_PERMISSIONS, samePermissions } from './permissions'
+import { AGENT_PERMISSIONS, constrainPermissions, grantablePermissions, permissionLabelKey, type AgentPermission } from './permissions'
 import { buildHttpConfig } from './settingsLogic'
 
-export function AgentTokenManager({ origin, isOwner }: { origin: string; isOwner: boolean }) {
+export function AgentTokenManager({ origin }: { origin: string }) {
   const { t } = useTranslation()
+  const { data: session } = useAuthSession(true)
+  const caps = session?.caps
   const tokens = useAgentTokens(true)
   const [creating, setCreating] = useState(false)
   const [created, setCreated] = useState<CreatedAgentToken | null>(null)
@@ -42,7 +45,7 @@ export function AgentTokenManager({ origin, isOwner }: { origin: string; isOwner
 
       {creating && (
         <CreateTokenForm
-          isOwner={isOwner}
+          caps={caps}
           onCancel={() => setCreating(false)}
           onCreated={(token) => {
             setCreated(token)
@@ -103,7 +106,7 @@ export function AgentTokenManager({ origin, isOwner }: { origin: string; isOwner
             <TokenRow
               key={token.id}
               token={token}
-              isOwner={isOwner}
+              caps={caps}
               open={openId === token.id}
               onToggle={() => setOpenId((id) => (id === token.id ? null : token.id))}
               onRevoked={() => {
@@ -118,11 +121,11 @@ export function AgentTokenManager({ origin, isOwner }: { origin: string; isOwner
 }
 
 function CreateTokenForm({
-  isOwner,
+  caps,
   onCancel,
   onCreated,
 }: {
-  isOwner: boolean
+  caps: readonly string[] | undefined
   onCancel: () => void
   onCreated: (token: CreatedAgentToken) => void
 }) {
@@ -130,8 +133,9 @@ function CreateTokenForm({
   const nameId = useId()
   const create = useCreateAgentToken()
   const [name, setName] = useState('')
-  const [permissions, setPermissions] = useState(DEFAULT_PERMISSIONS)
-  const [groupId, setGroupId] = useState<string | null>(null)
+  const [permissions, setPermissions] = useState<AgentPermission[]>(() =>
+    constrainPermissions(caps as never, grantablePermissions(caps as never)),
+  )
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -139,8 +143,7 @@ function CreateTokenForm({
     create.mutate(
       {
         ...(trimmed ? { name: trimmed } : {}),
-        ...(groupId ? { subject_group_id: groupId } : {}),
-        permissions,
+        permissions: constrainPermissions(caps as never, permissions),
       },
       { onSuccess: onCreated },
     )
@@ -163,13 +166,7 @@ function CreateTokenForm({
           className="rf-field max-w-sm"
         />
       </div>
-      <TokenPermissionFields
-        permissions={permissions}
-        groupId={groupId}
-        isOwner={isOwner}
-        onPermissions={setPermissions}
-        onGroup={setGroupId}
-      />
+      <TokenPermissionFields permissions={permissions} caps={caps as never} onPermissions={setPermissions} />
       {create.isError && (
         <p role="alert" className="text-sm text-bad">
           {t('settings.tokens.createFailed', { message: create.error.message })}
@@ -189,24 +186,19 @@ function CreateTokenForm({
 
 function TokenRow({
   token,
-  isOwner,
+  caps,
   open,
   onToggle,
   onRevoked,
 }: {
   token: AgentTokenSummary
-  isOwner: boolean
+  caps: readonly string[] | undefined
   open: boolean
   onToggle: () => void
   onRevoked: () => void
 }) {
-  const { t } = useTranslation()
-  const groups = useSubjectGroups()
+  const { t, i18n } = useTranslation()
   const label = token.name ?? t('settings.tokens.unnamed')
-  const groupName = token.subject_group_id
-    ? (groups.data?.find((group) => group.id === token.subject_group_id)?.name ??
-      t('settings.tokens.limitedGroup'))
-    : t('settings.tokens.allSubjects')
 
   return (
     <li className="py-4">
@@ -218,21 +210,15 @@ function TokenRow({
               (permission, index) => (
               <span key={permission}>
                 {index > 0 && t('settings.tokens.separator')}
-                <span
-                  className={
-                    SENSITIVE_PERMISSIONS.includes(permission) ? 'font-medium text-warn' : ''
-                  }
-                >
-                  {t(`settings.permission.${permission}.name`)}
+                <span>
+                  {t(permissionLabelKey(permission))}
                 </span>
               </span>
             ))}
           </p>
           <p className="text-xs text-ink-muted tabular-nums">
-            {groupName}
-            {t('settings.tokens.separator')}
             {token.last_used_at
-              ? t('settings.tokens.lastUsed', { time: formatShortTimestamp(token.last_used_at) })
+              ? t('settings.tokens.lastUsed', { time: formatDateTimeFull(token.last_used_at, i18n.language) })
               : t('settings.tokens.neverUsed')}
           </p>
         </div>
@@ -250,7 +236,7 @@ function TokenRow({
         <EditTokenForm
           key={token.id}
           token={token}
-          isOwner={isOwner}
+          caps={caps}
           onDone={onToggle}
           onRevoked={onRevoked}
         />
@@ -261,12 +247,12 @@ function TokenRow({
 
 function EditTokenForm({
   token,
-  isOwner,
+  caps,
   onDone,
   onRevoked,
 }: {
   token: AgentTokenSummary
-  isOwner: boolean
+  caps: readonly string[] | undefined
   onDone: () => void
   onRevoked: () => void
 }) {
@@ -274,17 +260,17 @@ function EditTokenForm({
   const nameId = useId()
   const update = useUpdateAgentToken()
   const revoke = useRevokeAgentToken()
-  const originalGroup = token.subject_group_id ?? null
   const [name, setName] = useState(token.name ?? '')
-  const [permissions, setPermissions] = useState(token.permissions)
-  const [groupId, setGroupId] = useState(originalGroup)
+  const [permissions, setPermissions] = useState<AgentPermission[]>(token.permissions)
   const [confirming, setConfirming] = useState(false)
 
   const trimmed = name.trim()
+  const samePermissions =
+    permissions.length === token.permissions.length &&
+    permissions.every((item) => token.permissions.includes(item))
   const body = {
     ...(trimmed && trimmed !== token.name ? { name: trimmed } : {}),
-    ...(samePermissions(permissions, token.permissions) ? {} : { permissions }),
-    ...(groupId === originalGroup ? {} : { subject_group_id: groupId }),
+    ...(samePermissions ? {} : { permissions: constrainPermissions(caps as never, permissions) }),
   }
   const changed = Object.keys(body).length > 0
 
@@ -308,14 +294,7 @@ function EditTokenForm({
           className="rf-field max-w-sm"
         />
       </div>
-      <TokenPermissionFields
-        permissions={permissions}
-        groupId={groupId}
-        isOwner={isOwner}
-        lockGroup={!isOwner && token.permissions.includes('review')}
-        onPermissions={setPermissions}
-        onGroup={setGroupId}
-      />
+      <TokenPermissionFields permissions={permissions} caps={caps as never} onPermissions={setPermissions} />
       {(update.isError || revoke.isError) && (
         <p role="alert" className="text-sm text-bad">
           {t('settings.saveFailed', { message: (update.error ?? revoke.error)?.message })}

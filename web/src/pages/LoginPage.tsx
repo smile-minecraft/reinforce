@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useNavigate } from 'react-router'
-import { asApiErrorTranslator, localizedErrorMessage } from '../api/errors'
+import { Link, useNavigate } from 'react-router'
+import { asApiErrorTranslator, localizedErrorMessageFor, retryAfterSeconds } from '../api/errors'
 import { useAuthStatus, useLogin, useRegister } from '../api/hooks/useAuth'
 import { Notice } from '../components/Notice'
 import { resolveLoginRedirect } from '../oauth/oauthLogic'
@@ -33,10 +33,12 @@ export function LoginPage() {
     inviteCodeFromUrl() ? t('auth.invitePrefilled') : null,
   )
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
+  const [retryIn, setRetryIn] = useState<number | null>(null)
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault()
     setErrorMsg(null)
+    setRetryIn(null)
     setNotice(null)
     try {
       if (mode === 'login') {
@@ -48,12 +50,17 @@ export function LoginPage() {
         void navigate(loginRedirect.path, { replace: true })
       } else {
         await register.mutateAsync({ invite_code: inviteCode, username, password })
-        setNotice(t('auth.registeredSuccess'))
-        setMode('login')
-        setInviteCode('')
+        // Server auto-signs-in after registration; go straight in.
+        if (loginRedirect.kind === 'full_page') {
+          window.location.assign(loginRedirect.path)
+          return
+        }
+        void navigate(loginRedirect.path, { replace: true })
       }
     } catch (err) {
-      setErrorMsg(localizedErrorMessage(err, asApiErrorTranslator(t)))
+      const secs = retryAfterSeconds(err)
+      setRetryIn(secs)
+      setErrorMsg(localizedErrorMessageFor(err, asApiErrorTranslator(t), { seconds: secs ?? undefined }))
     }
   }
 
@@ -77,6 +84,14 @@ export function LoginPage() {
 
         {errorMsg && (
           <div className="mt-4"><Notice tone="bad">{errorMsg}</Notice></div>
+        )}
+
+        {mode === 'login' && (
+          <div className="mt-3 text-right text-sm">
+            <Link to="/reset-password" className="text-accent hover:underline">
+              {t('auth.forgotPassword')}
+            </Link>
+          </div>
         )}
 
         <form onSubmit={handleSubmit} className="mt-5 space-y-4">
@@ -124,6 +139,12 @@ export function LoginPage() {
           >
             {mode === 'login' ? t('auth.submitSignIn') : t('auth.submitRegister')}
           </button>
+
+          {retryIn !== null && (
+            <p className="text-sm text-warn" aria-live="polite">
+              {t('common.errors.rateLimited', { seconds: retryIn })}
+            </p>
+          )}
         </form>
 
         <button

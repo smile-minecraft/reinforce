@@ -4,6 +4,10 @@ import type {
   AgentTokenSummary,
   ChangePasswordRequest,
   CreatedInvite,
+  PasswordResetLink,
+  RedeemResetRequest,
+  RedeemResetResponse,
+  SetupRequest,
   CreateInviteRequest,
   CreateAgentTokenRequest,
   InviteList,
@@ -82,18 +86,28 @@ import type {
   LibraryTreeResponse,
   UpdateEntityRequest,
   UpdateLibraryFolderRequest,
+  SetupStatus,
 } from './types'
 import { parseSessionState, parseTickOutcome } from './types'
 
 export class ApiError extends Error {
+  retryAfter?: number | null
   status: number
   code: string
   details?: unknown
 
-  constructor(status: number, code: string, message: string, details?: unknown) {
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    details?: unknown,
+    retryAfter?: number | null,
+  ) {
     super(message)
     this.name = 'ApiError'
     this.status = status
+    this.retryAfter = retryAfter ?? null
+    Object.setPrototypeOf(this, ApiError.prototype)
     this.code = code
     this.details = details
   }
@@ -240,6 +254,13 @@ interface ErrorEnvelope {
   }
 }
 
+function parseRetryAfter(response: Response): number | null {
+  const raw = response.headers.get('Retry-After')
+  if (!raw) return null
+  const secs = Number(raw)
+  return Number.isFinite(secs) ? Math.max(0, Math.ceil(secs)) : null
+}
+
 async function parseErrorResponse(response: Response): Promise<ApiError> {
   let code = `http_${response.status}`
   let message = response.statusText || 'Request failed'
@@ -254,7 +275,7 @@ async function parseErrorResponse(response: Response): Promise<ApiError> {
   } catch {
     // Fall back to HTTP status text when response is not JSON.
   }
-  return new ApiError(response.status, code, message, details)
+  return new ApiError(response.status, code, message, details, parseRetryAfter(response))
 }
 
 /** Thrown when the caller cancels an upload, so the surface can stay quiet. */
@@ -410,6 +431,12 @@ export const api = {
   getMeta: () => apiFetch<ApiMeta>('/api/meta'),
   getAuthStatus: () => apiFetch<AuthStatus>('/api/auth/status'),
   getAuthSession: () => apiFetch<AuthSession>('/api/auth/session'),
+  getSetupStatus: () => apiFetch<SetupStatus>('/api/auth/setup'),
+  setupAdmin: (body: SetupRequest) =>
+    apiFetch<AuthSession>('/api/auth/setup', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   login: (body: { username: string; password: string }) =>
     apiFetch<AuthSession>('/api/auth/login', {
       method: 'POST',
@@ -417,6 +444,15 @@ export const api = {
     }),
   register: (body: { invite_code: string; username: string; password: string }) =>
     apiFetch<{ user_id: string }>('/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  createPasswordResetLink: (id: string) =>
+    apiFetch<PasswordResetLink>(`/api/admin/users/${encodeURIComponent(id)}/password-reset`, {
+      method: 'POST',
+    }),
+  redeemPasswordReset: (body: RedeemResetRequest) =>
+    apiFetch<RedeemResetResponse>('/api/auth/reset-password', {
       method: 'POST',
       body: JSON.stringify(body),
     }),

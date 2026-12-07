@@ -39,7 +39,7 @@ function errorBody(code: string, message: string, status: number): MockResult {
 }
 
 export function canUploadAs(role: UserRole): boolean {
-  return role === 'owner' || role === 'reviewer' || role === 'contributor'
+  return role === 'admin' || role === 'contributor'
 }
 
 function baseMime(mime: string): string {

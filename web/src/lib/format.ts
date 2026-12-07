@@ -11,14 +11,28 @@ export function formatDateTime(iso: string, language: string | undefined): strin
 
 export function formatDateTimeFull(
   value: string | null | undefined,
-  language: string | undefined,
+  language: string | string[] | undefined,
+  fallback = '-',
 ): string {
-  if (!value) return '-';
+  if (!value) return fallback;
   const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
+  if (Number.isNaN(date.getTime())) return fallback === '-' ? value : fallback;
   return new Intl.DateTimeFormat(language, {
     dateStyle: 'medium',
     timeStyle: 'short',
+  }).format(date);
+}
+
+export function formatDate(
+  value: string | null | undefined,
+  language: string | string[] | undefined,
+  fallback = '—',
+): string {
+  if (!value) return fallback;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return fallback;
+  return new Intl.DateTimeFormat(language, {
+    dateStyle: 'medium',
   }).format(date);
 }
 

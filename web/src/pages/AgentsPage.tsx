@@ -4,15 +4,15 @@ import { PageHeader } from '../components/PageHeader'
 import { AgentTokenManager } from '../settings/AgentTokenManager'
 import { ConnectionSamples } from '../settings/ConnectionSamples'
 import { OAuthManager } from '../settings/OAuthManager'
-import { deriveManageAccess } from '../settings/permissions'
+import { deriveManageAccess } from '../lib/authLogic'
 import { deriveSettingsAccess } from '../settings/settingsLogic'
 
 export function AgentsPage() {
   const { t } = useTranslation()
   const { data: status, isLoading } = useAuthStatus()
   const { data: session } = useAuthSession(Boolean(status?.authenticated))
-  const access = deriveSettingsAccess(status)
-  const manage = deriveManageAccess(status, session)
+  const access = deriveSettingsAccess(status, session?.caps)
+  const manage = deriveManageAccess(status, session?.caps)
   const origin = window.location.origin
 
   return (
@@ -26,7 +26,7 @@ export function AgentsPage() {
         ) : (
           <div className="divide-y divide-border">
             {access.isInviteMode ? (
-              <AgentTokenManager origin={origin} isOwner={access.isOwner} />
+              <AgentTokenManager origin={origin} />
             ) : (
               <p className="max-w-[65ch] py-6 text-sm text-ink-muted">
                 {t('settings.mcp.tokensSingleMode')}

@@ -21,22 +21,21 @@ import {
 } from './accessLogic.ts'
 
 describe('access management permission', () => {
-  it('allows only an authenticated invite-mode owner', () => {
-    assert.equal(canManageAccess('invite', true, 'owner'), true)
-    assert.equal(canManageAccess('invite', true, 'reviewer'), false)
-    assert.equal(canManageAccess('invite', false, 'owner'), false)
-    assert.equal(canManageAccess('single', true, 'owner'), false)
-    assert.equal(canManageAccess(undefined, true, 'owner'), false)
+  it('allows only sessions holding manage_users', () => {
+    assert.equal(canManageAccess(['read', 'manage_users']), true)
+    assert.equal(canManageAccess(['read', 'review']), false)
+    assert.equal(canManageAccess(['read']), false)
+    assert.equal(canManageAccess(null), false)
+    assert.equal(canManageAccess(undefined), false)
   })
 })
 
 describe('invite form', () => {
-  it('defaults to a seven-day member invite without grants', () => {
+  it('defaults to a seven-day user invite', () => {
     assert.deepEqual(defaultInviteForm(), {
-      role: 'member',
+      role: 'user',
       expiresInSecs: 604_800,
       note: '',
-      grants: [],
     })
   })
 
@@ -56,99 +55,27 @@ describe('invite form', () => {
     assert.equal(INVITE_DURATIONS.some((duration) => duration.secs === DEFAULT_INVITE_SECS), true)
   })
 
-  it('rejects owner role, invalid expiry and malformed grants', () => {
-    assert.equal(validateInviteForm({ ...defaultInviteForm(), role: 'owner' as never }), 'role')
+  it('rejects invalid role and expiry', () => {
+    assert.equal(validateInviteForm({ ...defaultInviteForm(), role: 'bogus' as never }), 'role')
     assert.equal(validateInviteForm({ ...defaultInviteForm(), expiresInSecs: 59 }), 'expires_in_secs')
     assert.equal(validateInviteForm({ ...defaultInviteForm(), expiresInSecs: 60 }), null)
-    assert.equal(
-      validateInviteForm({
-        ...defaultInviteForm(),
-        grants: [{ scope_kind: 'subject_group', scope_id: ' ', role: 'member' }],
-      }),
-      'grants',
-    )
     assert.equal(validateInviteForm(defaultInviteForm()), null)
   })
 
-  it('accepts a subject scope when no group exists', () => {
-    assert.equal(
-      validateInviteForm({
-        ...defaultInviteForm(),
-        grants: [{ scope_kind: 'subject', scope_id: 'physics', role: 'contributor' }],
-      }),
-      null,
-    )
-  })
-
-  it('sends scope_kind grants and drops empty notes', () => {
-    const request = buildInviteRequest({
-      role: 'contributor',
-      expiresInSecs: 3600,
-      note: '  cohort A  ',
-      grants: [
-        { scope_kind: 'subject_group', scope_id: ' group-a ', role: 'reviewer' },
-        { scope_kind: 'subject', scope_id: ' calculus ', role: 'member' },
-      ],
-    })
-    assert.deepEqual(request, {
-      role: 'contributor',
-      expires_in_secs: 3600,
-      grants: [
-        { scope_kind: 'subject_group', scope_id: 'group-a', role: 'reviewer' },
-        { scope_kind: 'subject', scope_id: 'calculus', role: 'member' },
-      ],
-      note: 'cohort A',
-    })
+  it('builds invite requests with role only and drops empty notes', () => {
+    const request = buildInviteRequest({ role: 'contributor', expiresInSecs: 3600, note: '  cohort A  ' })
+    assert.deepEqual(request, { role: 'contributor', expires_in_secs: 3600, note: 'cohort A' })
+    assert.deepEqual(buildInviteRequest({ role: 'user', expiresInSecs: 3600, note: ' ' }), { role: 'user', expires_in_secs: 3600 })
   })
 })
 
 describe('user form', () => {
-  it('round-trips both grant scopes so editing never deletes access', () => {
-    const user = {
-      role: 'member' as const,
-      disabled_at: '2026-01-02T00:00:00Z',
-      grants: [
-        { scope_kind: 'subject_group' as const, scope_id: 'g1', role: 'contributor' as const },
-        { scope_kind: 'subject' as const, scope_id: 'physics', role: 'reviewer' as const },
-      ],
-    }
-    const form = toUserForm(user)
-    assert.deepEqual(form, { role: 'member', disabled: true, grants: user.grants })
-    assert.deepEqual(buildUserRequest(form), {
-      role: 'member',
-      disabled: true,
-      grants: user.grants,
-    })
-  })
-
-  it('rejects grants without a scope before saving', () => {
-    const form = toUserForm({
-      role: 'reviewer',
-      disabled_at: null,
-      grants: [{ scope_kind: 'subject_group', scope_id: 'g1', role: 'member' }],
-    })
+  it('round-trips role and disabled state without grants', () => {
+    const form = toUserForm({ role: 'contributor', disabled_at: '2026-01-02T00:00:00Z' })
+    assert.deepEqual(form, { role: 'contributor', disabled: true })
+    assert.deepEqual(buildUserRequest(form), { role: 'contributor', disabled: true })
     assert.equal(validateUserForm(form), null)
-    assert.equal(
-      validateUserForm({ ...form, grants: [{ scope_kind: 'subject_group', scope_id: ' ', role: 'member' }] }),
-      'grants',
-    )
-    assert.equal(
-      validateUserForm({ ...form, grants: [{ scope_kind: 'subject', scope_id: '', role: 'member' }] }),
-      'grants',
-    )
     assert.equal(validateUserForm({ ...form, role: 'bogus' as never }), 'role')
-  })
-
-  it('accepts a subject scope without a subject group', () => {
-    const form = toUserForm({
-      role: 'none',
-      disabled_at: null,
-      grants: [{ scope_kind: 'subject', scope_id: 'calculus', role: 'member' }],
-    })
-    assert.equal(validateUserForm(form), null)
-    assert.deepEqual(buildUserRequest(form).grants, [
-      { scope_kind: 'subject', scope_id: 'calculus', role: 'member' },
-    ])
   })
 
   it('names a grant by its group or by the subject itself', () => {

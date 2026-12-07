@@ -19,9 +19,9 @@ const context: OAuthAuthorizeContext = {
     redirect_uri: 'http://localhost:3000/callback',
     redirect_origin: 'http://localhost:3000',
   },
-  requested_scopes: ['read', 'propose', 'upload', 'study'],
-  allowed_scopes: ['read', 'study', 'propose', 'upload', 'publish', 'review'],
-  default_scopes: ['read', 'propose', 'upload', 'study', 'publish'],
+  requested_scopes: ['read', 'write', 'upload'],
+  allowed_scopes: ['read', 'write', 'upload', 'export', 'review', 'admin'],
+  default_scopes: ['read', 'write', 'upload'],
   subject_groups: [{ id: 'group-1', name: 'Medicine' }],
   resource: 'http://127.0.0.1:3000/mcp',
   state: 'state-1',
@@ -29,30 +29,30 @@ const context: OAuthAuthorizeContext = {
 }
 
 describe('OAuth consent scopes', () => {
-  it('defaults to read, propose, upload and study when they are allowed', () => {
-    assert.deepEqual(consentScopes(context), ['read', 'propose', 'upload', 'study'])
+  it('defaults to read, write and upload when they are allowed', () => {
+    assert.deepEqual(consentScopes(context), ['read', 'write', 'upload'])
   })
 
   it('never selects a default scope the client is not allowed to request', () => {
     assert.deepEqual(
       consentScopes({
-        allowed_scopes: ['read', 'study'],
-        default_scopes: ['read', 'propose', 'upload', 'study'],
+        allowed_scopes: ['read', 'export'],
+        default_scopes: ['read', 'write', 'upload'],
       }),
-      ['read', 'study'],
+      ['read'],
     )
   })
 
   it('ignores unknown scopes and keeps review out when it is not offered', () => {
-    assert.deepEqual(parseConsentScopes(['read', 'write', 'review']), ['read', 'review'])
-    assert.deepEqual(parseConsentScopes(['read', 'write']), ['read'])
+    assert.deepEqual(parseConsentScopes(['read', 'write', 'review']), ['read', 'write', 'review'])
+    assert.deepEqual(parseConsentScopes(['read', 'bogus']), ['read'])
   })
 
   it('toggles only scopes on the allowed list', () => {
     const allowed = parseConsentScopes(context.allowed_scopes)
-    assert.deepEqual(toggleConsentScope(['read'], 'study', allowed), ['read', 'study'])
-    assert.deepEqual(toggleConsentScope(['read', 'study'], 'study', allowed), ['read'])
-    assert.deepEqual(toggleConsentScope(['read'], 'review', ['read', 'study']), ['read'])
+    assert.deepEqual(toggleConsentScope(['read'], 'export', allowed), ['read', 'export'])
+    assert.deepEqual(toggleConsentScope(['read', 'export'], 'export', allowed), ['read'])
+    assert.deepEqual(toggleConsentScope(['read'], 'review', ['read', 'export']), ['read'])
   })
 })
 
@@ -62,7 +62,7 @@ describe('OAuth authorization request', () => {
       buildOAuthAuthorizationRequest({
         context,
         decision: 'approve',
-        permissions: ['study', 'read'],
+        permissions: ['export', 'read'],
         subjectGroupId: 'group-1',
       }),
       {
@@ -73,7 +73,7 @@ describe('OAuth authorization request', () => {
         code_challenge: 'challenge-1',
         code_challenge_method: 'S256',
         resource: 'http://127.0.0.1:3000/mcp',
-        permissions: ['read', 'study'],
+        permissions: ['read', 'export'],
         subject_group_id: 'group-1',
       },
     )

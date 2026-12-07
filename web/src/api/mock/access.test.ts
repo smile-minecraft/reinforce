@@ -16,94 +16,48 @@ describe('mock access handlers', () => {
 
     const created = await handleMockRequest('/api/auth/invites', {
       method: 'POST',
-      body: JSON.stringify({
-        role: 'contributor',
-        expires_in_secs: 3600,
-        grants: [{ scope_kind: 'subject_group', scope_id: GROUP_ID, role: 'reviewer' }],
-      }),
+      body: JSON.stringify({ role: 'contributor', expires_in_secs: 3600 }),
     })
     assert.equal(created.status, 200)
     assert.match(String(body(created).code), /^mock-code-/)
-    await handleMockRequest(`/api/auth/invites/${encodeURIComponent(body(created).id)}`, {
-      method: 'DELETE',
-    })
+    assert.ok(body(created).token_hint)
+    await handleMockRequest(`/api/auth/invites/${encodeURIComponent(body(created).id)}`, { method: 'DELETE' })
 
     const after = await handleMockRequest('/api/auth/invites')
     assert.equal(body(after).invites.some((invite: { id: string }) => invite.id === body(created).id), false)
   })
 
-  it('rejects owner invites and unknown subject groups', async () => {
-    const owner = await handleMockRequest('/api/auth/invites', {
+  it('rejects invalid roles', async () => {
+    const bad = await handleMockRequest('/api/auth/invites', {
       method: 'POST',
-      body: JSON.stringify({ role: 'owner' }),
+      body: JSON.stringify({ role: 'bogus' }),
     })
-    assert.equal(owner.status, 400)
-
-    const missingGroup = await handleMockRequest('/api/auth/invites', {
-      method: 'POST',
-      body: JSON.stringify({
-        grants: [{ scope_kind: 'subject_group', scope_id: 'missing-group', role: 'member' }],
-      }),
-    })
-    assert.equal(missingGroup.status, 400)
+    assert.equal(bad.status, 400)
   })
 
-  it('updates a member role, disabled state and grants', async () => {
+  it('updates a user role and disabled state', async () => {
     const userId = '01a21714-0000-7000-8000-000000000002'
     const updated = await handleMockRequest(`/api/auth/users/${userId}`, {
       method: 'PATCH',
-      body: JSON.stringify({
-        role: 'reviewer',
-        disabled: true,
-        grants: [{ scope_kind: 'subject_group', scope_id: GROUP_ID, role: 'reviewer' }],
-      }),
+      body: JSON.stringify({ role: 'contributor', disabled: true }),
     })
     assert.equal(updated.status, 200)
-    assert.equal(body(updated).role, 'reviewer')
+    assert.equal(body(updated).role, 'contributor')
     assert.ok(body(updated).disabled_at)
-    assert.equal(body(updated).grants.length, 1)
 
-    const sessions = await handleMockRequest(`/api/auth/users/${userId}/sessions`, {
-      method: 'DELETE',
-    })
+    const sessions = await handleMockRequest(`/api/auth/users/${userId}/sessions`, { method: 'DELETE' })
     assert.equal(body(sessions).ok, true)
     assert.equal(body(sessions).revoked, 2)
   })
 
-  it('keeps subject-scope grants, which need no existing subject group', async () => {
-    const userId = '01a21714-0000-7000-8000-000000000002'
-    const updated = await handleMockRequest(`/api/auth/users/${userId}`, {
+  it('rejects demoting the last admin', async () => {
+    const adminId = '01a21714-0000-7000-8000-000000000001'
+    const res = await handleMockRequest(`/api/auth/users/${adminId}`, {
       method: 'PATCH',
-      body: JSON.stringify({
-        grants: [{ scope_kind: 'subject', scope_id: 'calculus', role: 'member' }],
-      }),
+      body: JSON.stringify({ role: 'user' }),
     })
-    assert.equal(updated.status, 200)
-    assert.deepEqual(body(updated).grants, [
-      {
-        id: `${userId}-grant-0`,
-        user_id: userId,
-        scope_kind: 'subject',
-        scope_id: 'calculus',
-        role: 'member',
-        granted_by: '01a21714-0000-7000-8000-000000000001',
-        created_at: body(updated).grants[0].created_at,
-      },
-    ])
-
-    const created = await handleMockRequest('/api/auth/invites', {
-      method: 'POST',
-      body: JSON.stringify({
-        grants: [{ scope_kind: 'subject', scope_id: 'not-yet-written', role: 'reviewer' }],
-      }),
-    })
-    assert.equal(created.status, 200)
-    assert.deepEqual(body(created).grants, [
-      { scope_kind: 'subject', scope_id: 'not-yet-written', role: 'reviewer' },
-    ])
-    await handleMockRequest(`/api/auth/invites/${encodeURIComponent(body(created).id)}`, {
-      method: 'DELETE',
-    })
+    assert.equal(res.status, 400)
+    assert.equal(body(res).error.code, 'last_admin_required')
   })
 
   it('checks password length and the demo current password', async () => {
@@ -132,6 +86,7 @@ describe('mock access handlers', () => {
   })
 })
 
+
 describe('mock entity revise handlers', () => {
   const CARD_ID = '01a21714-c98d-716e-9b53-ead7c8ee810f'
   const reviseUrl = `/api/entities/knowledge_card/${CARD_ID}/revise`
@@ -152,7 +107,7 @@ describe('mock entity revise handlers', () => {
 
     const published = await handleMockRequest(reviseUrl, {
       method: 'POST',
-      headers: { 'x-mock-role': 'reviewer' },
+      headers: { 'x-mock-role': 'admin' },
       body: JSON.stringify({
         expected_updated_at: before.updated_at,
         publish_now: true,
@@ -174,7 +129,7 @@ describe('mock entity revise handlers', () => {
     assert.equal(result.entity.id, CARD_ID)
     assert.equal(result.entity.created_at, before.created_at)
     assert.deepEqual(result.entity.anchor_ids, before.anchor_ids)
-    assert.equal(result.entity.verification, 'unchecked')
+    assert.equal(result.entity.verification, before.verification)
     assert.equal(result.entity.unsure_count, before.unsure_count)
     assert.equal(result.entity.title, 'Published revision')
     assert.notEqual(result.entity.updated_at, before.updated_at)
@@ -193,7 +148,7 @@ describe('mock entity revise handlers', () => {
 
     const reviewer = await handleMockRequest(url, {
       method: 'POST',
-      headers: { 'x-mock-role': 'reviewer' },
+      headers: { 'x-mock-role': 'admin' },
       body: JSON.stringify({
         expected_updated_at: before.updated_at,
         publish_now: true,
@@ -201,18 +156,18 @@ describe('mock entity revise handlers', () => {
       }),
     })
     assert.equal(reviewer.status, 200)
-    assert.equal(body(reviewer).entity.verification, 'unchecked')
+    assert.equal(body(reviewer).entity.verification, before.verification)
     assert.notEqual(before.verification, 'unchecked')
     assert.equal(body(reviewer).entity.unsure_count, before.unsure_count)
     assert.equal(body(reviewer).entity.id, target.id)
 
     const afterReviewer = body(await handleMockRequest(`/api/knowledge_cards/${target.id}`))
-    assert.equal(afterReviewer.verification, 'unchecked')
+    assert.equal(afterReviewer.verification, before.verification)
     assert.equal(afterReviewer.unsure_count, before.unsure_count)
 
     const owner = await handleMockRequest(url, {
       method: 'POST',
-      headers: { 'x-mock-role': 'owner' },
+      headers: { 'x-mock-role': 'admin' },
       body: JSON.stringify({
         expected_updated_at: afterReviewer.updated_at,
         publish_now: true,
@@ -228,7 +183,7 @@ describe('mock entity revise handlers', () => {
     const before = body(await handleMockRequest(`/api/knowledge_cards/${CARD_ID}`))
     const conflict = await handleMockRequest(reviseUrl, {
       method: 'POST',
-      headers: { 'x-mock-role': 'reviewer' },
+      headers: { 'x-mock-role': 'admin' },
       body: JSON.stringify({
         expected_updated_at: '1970-01-01T00:00:00.000000Z',
         data: { title: 'Stale revision' },
@@ -240,7 +195,7 @@ describe('mock entity revise handlers', () => {
 
     const ownerConflict = await handleMockRequest(reviseUrl, {
       method: 'POST',
-      headers: { 'x-mock-role': 'owner' },
+      headers: { 'x-mock-role': 'admin' },
       body: JSON.stringify({
         expected_updated_at: '1970-01-01T00:00:00.000000Z',
         data: { title: 'Stale owner revision' },
@@ -280,7 +235,7 @@ describe('mock entity revise handlers', () => {
     const before = body(await handleMockRequest(`/api/knowledge_cards/${CARD_ID}`))
     const forbidden = await handleMockRequest(reviseUrl, {
       method: 'POST',
-      headers: { 'x-mock-role': 'member' },
+      headers: { 'x-mock-role': 'user' },
       body: JSON.stringify({
         expected_updated_at: before.updated_at,
         data: { title: 'Member revision' },
@@ -348,7 +303,7 @@ describe('mock entity revise handlers', () => {
     for (const data of [[], 'not-an-object', 42]) {
       const invalid = await handleMockRequest(reviseUrl, {
         method: 'POST',
-        headers: { 'x-mock-role': 'owner' },
+        headers: { 'x-mock-role': 'admin' },
         body: JSON.stringify({ expected_updated_at: before.updated_at, data }),
       })
       assert.equal(invalid.status, 422)
@@ -368,7 +323,7 @@ describe('mock entity revise handlers', () => {
   it('checks shape and existence before permission, and hides conflicts from members', async () => {
     const badShape = await handleMockRequest(reviseUrl, {
       method: 'POST',
-      headers: { 'x-mock-role': 'member' },
+      headers: { 'x-mock-role': 'user' },
       body: JSON.stringify({ data: { title: 'No version' } }),
     })
     assert.equal(badShape.status, 400)
@@ -377,7 +332,7 @@ describe('mock entity revise handlers', () => {
       '/api/entities/knowledge_card/missing-card/revise',
       {
         method: 'POST',
-        headers: { 'x-mock-role': 'member' },
+        headers: { 'x-mock-role': 'user' },
         body: JSON.stringify({
           expected_updated_at: '2026-01-01T00:00:00.000000Z',
           data: { title: 'Missing' },
@@ -389,7 +344,7 @@ describe('mock entity revise handlers', () => {
 
     const memberStale = await handleMockRequest(reviseUrl, {
       method: 'POST',
-      headers: { 'x-mock-role': 'member' },
+      headers: { 'x-mock-role': 'user' },
       body: JSON.stringify({
         expected_updated_at: '1970-01-01T00:00:00.000000Z',
         data: { title: 'Stale' },
@@ -400,7 +355,7 @@ describe('mock entity revise handlers', () => {
 
     const ownerStale = await handleMockRequest(reviseUrl, {
       method: 'POST',
-      headers: { 'x-mock-role': 'owner' },
+      headers: { 'x-mock-role': 'admin' },
       body: JSON.stringify({
         expected_updated_at: '1970-01-01T00:00:00.000000Z',
         data: { title: 'Stale' },
@@ -416,7 +371,7 @@ describe('mock entity revise handlers', () => {
     const before = body(await handleMockRequest(`/api/notes/${noteId}`))
     const published = await handleMockRequest(`/api/entities/note/${noteId}/revise`, {
       method: 'POST',
-      headers: { 'x-mock-role': 'reviewer' },
+      headers: { 'x-mock-role': 'admin' },
       body: JSON.stringify({
         expected_updated_at: before.updated_at,
         publish_now: true,

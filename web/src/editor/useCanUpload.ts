@@ -10,5 +10,5 @@ import { useAuthSession, useAuthStatus } from '../api/hooks/useAuth'
 export function useCanUpload(): boolean {
   const status = useAuthStatus()
   const session = useAuthSession(Boolean(status.data?.authenticated))
-  return session.data?.can_submit_proposals === true
+  return Boolean(session.data?.caps?.includes('submit'))
 }

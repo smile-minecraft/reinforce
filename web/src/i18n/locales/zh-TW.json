@@ -361,6 +361,7 @@
       "conflict": "此項目在載入後已有變更，請重新載入再試。",
       "validation": "部分資料不正確，請檢查欄位後再試。",
       "network": "無法連線至伺服器，請檢查網路連線後再試。",
+      "rateLimited": "嘗試次數過多，請等待 {{seconds}} 秒後再試。",
       "technicalDetails": "技術細節"
     },
     "notFoundTitle": "找不到此項目",
@@ -382,7 +383,27 @@
     "switchToRegister": "有邀請碼？前往註冊",
     "switchToSignIn": "已有帳號？返回登入",
     "registeredSuccess": "帳號已建立，請以剛才的帳密登入。",
-    "needsOwnerSetup": "此伺服器尚未完成擁有者初始化設定。"
+    "needsOwnerSetup": "此伺服器尚未完成擁有者初始化設定。",
+    "displayName": "顯示名稱",
+    "passwordConfirm": "確認新密碼",
+    "forgotPassword": "忘記密碼？",
+    "setup": {
+      "title": "首次設定",
+      "subtitle": "輸入部署時提供的 setup token，建立第一位管理員帳號。",
+      "token": "Setup token",
+      "submit": "建立管理員帳號"
+    },
+    "reset": {
+      "title": "重設密碼",
+      "subtitle": "使用管理員提供的一次性重設連結設定新密碼。",
+      "token": "重設 token",
+      "submit": "設定新密碼"
+    },
+    "errors": {
+      "setupUnavailable": "首次設定已完成，這個伺服器不再接受新的管理員初始化。",
+      "invalidSetupToken": "Setup token 不正確，請向伺服器管理員確認後再試。",
+      "invalidResetToken": "重設連結已失效或已被使用，請向管理員索取新的連結。"
+    }
   },
   "reading": {
     "title": "閱讀室",
@@ -910,7 +931,45 @@
   },
   "agents": {
     "title": "代理與權杖",
-    "description": "決定哪些 AI 代理能連上題庫，以及各自能做什麼。"
+    "description": "決定哪些 AI 代理能連上題庫，以及各自能做什麼。",
+    "permissionsLegend": "代理權限（八個能力勾選）",
+    "selectAll": "一鍵全選（等同本人權限）",
+    "equalToSelf": "等同本人權限",
+    "effectiveCaps": "有效權限",
+    "notGrantedReason": "你的角色不擁有「{{permission}}」能力，無法勾選。",
+    "permissions": {
+      "read": "讀取",
+      "write": "寫入提案",
+      "upload": "上傳",
+      "export": "匯出",
+      "edit_note_view_settings": "編輯筆記檢視設定",
+      "review": "審核",
+      "manage_topics": "管理主題",
+      "admin": "系統管理"
+    },
+    "permissionHints": {
+      "read": "瀏覽與讀取內容。",
+      "write": "送出內容提案。",
+      "upload": "上傳附件與資源。",
+      "export": "匯出內容。",
+      "edit_note_view_settings": "調整筆記檢視設定。",
+      "review": "核准或退回提案。",
+      "manage_topics": "管理主題與科目樹。",
+      "admin": "系統管理權杖與設定。"
+    },
+    "caps": {
+      "read": "讀取",
+      "submit": "送出提案／上傳",
+      "review": "審核",
+      "export": "匯出",
+      "manage_topics": "管理主題",
+      "edit_note_views": "編輯筆記檢視",
+      "admin": "系統管理",
+      "manage_users": "管理帳號"
+    },
+    "errors": {
+      "ungrantable": "此權杖要求的權限超過你的角色所擁有的能力，請取消未擁有的能力後再試。"
+    }
   },
   "oauth": {
     "consent": {
@@ -981,54 +1040,29 @@
     }
   },
   "access": {
-    "title": "存取權管理",
-    "subtitle": "發邀請連結 → 對方註冊 → 隨時在成員清單調整他能看什麼、做什麼。",
-    "deniedSingle": "存取權管理僅在邀請制模式下可用。單人模式沒有帳號需要管理。",
-    "deniedAnonymous": "請以擁有者身分登入後管理存取權。",
-    "deniedMember": "只有擁有者可以管理存取權。",
-    "scope": {
-      "group": "資料夾",
-      "subject": "科目"
-    },
-    "summary": {
-      "base": "所有內容：{{role}}",
-      "grant": "＋{{scope}}（{{kind}}）：{{role}}",
-      "separator": " · "
-    },
+    "title": "帳號與角色管理",
+    "subtitle": "管理帳號角色、停用狀態與邀請。角色變更後，對方重新整理即依新權限顯示。",
+    "onlyInviteMode": "帳號管理僅在邀請制模式下可用。單人模式沒有帳號需要管理。",
     "roles": {
-      "none": "無存取權",
-      "member": "成員",
+      "user": "使用者",
+
       "contributor": "貢獻者",
-      "reviewer": "審核者",
-      "owner": "擁有者"
+
+      "admin": "管理員"
     },
     "roleHint": {
-      "none": "看不到任何內容，只能靠下面的範圍授權開放。",
-      "member": "閱讀已發佈的筆記、卡片與題目，也能練習與複習。",
-      "contributor": "加上檢視草稿與上傳資源，並提出新增或修改的提案。",
-      "reviewer": "加上審核別人的提案，以及編輯科目群組與筆記檢視設定。",
-      "owner": "再加上帳號、邀請與全站設定的管理權。"
+      "user": "閱讀已發佈內容並練習，不送出提案。",
+      "contributor": "可送出提案、上傳、匯出並管理主題與筆記檢視。",
+      "admin": "再加上審核、系統管理與帳號管理權限。"
     },
     "baseRole": {
-      "legend": "所有內容的基本權限",
-      "hint": "這是所有內容的底線；下面的範圍授權只能在指定的科目或資料夾往上加。",
-      "hintInvite": "對方註冊後對所有內容的底線；下面的範圍授權只能在指定的科目或資料夾往上加。"
-    },
-    "grants": {
-      "legend": "特定範圍再加權限",
-      "hint": "只影響你選的範圍；其他內容仍照上面的基本權限。",
-      "empty": "尚未指定額外範圍。",
-      "unavailable": "目前沒有科目或資料夾可以授權。",
-      "noGroups": "還沒有科目群組（資料夾）；仍可直接授權單一科目。",
-      "add": "新增範圍",
-      "target": "範圍",
-      "role": "範圍權限",
-      "groupOption": "資料夾（含底下全部）",
-      "subjectOption": "單一科目"
+      "legend": "角色",
+      "hint": "角色決定全站權限；邀請時只能選角色。",
+      "hintInvite": "對方註冊後取得的角色；邀請時只能選角色。"
     },
     "invites": {
       "title": "邀請成員",
-      "subtitle": "建立一次性邀請連結，對方註冊後就會以這組權限加入。",
+      "subtitle": "建立一次性邀請連結，只需選擇角色；對方註冊後即以該角色加入。",
       "durationLabel": "連結有效期限",
       "duration": "{{count}} 天",
       "duration_other": "{{count}} 天",
@@ -1048,17 +1082,23 @@
       "unnamed": "未命名邀請"
     },
     "users": {
-      "title": "成員",
-      "subtitle": "隨時調整每位成員的基本權限與特定範圍的加權。",
-      "disabled": "帳號已停用",
-      "statusActive": "啟用",
-      "statusDisabled": "停用",
-      "edit": "編輯",
-      "saved": "成員已更新。",
-      "saveFailed": "無法更新這位成員。",
-      "revokeSessions": "撤銷所有登入工作階段",
-      "sessionsRevoked_other": "已撤銷 {{count}} 個工作階段。",
-      "revokeSessionsFailed": "無法撤銷工作階段。",
+      "title": "帳號",
+      "subtitle": "調整角色、停用狀態、撤銷工作階段，或產生一次性密碼重設連結。",
+      "disabled": "已停用",
+      "you": "你",
+      "roleLabel": "角色",
+      "save": "儲存",
+      "disable": "停用帳號",
+      "enable": "啟用帳號",
+      "revokeSessions": "撤銷登入工作階段",
+      "createResetLink": "產生密碼重設連結",
+      "copyResetLink": "複製重設連結",
+      "resetLinkReady": "一次性密碼重設連結已產生，請交給帳號本人（連結僅顯示一次）。",
+      "resetFailed": "無法產生密碼重設連結。",
+      "lastLogin": "最後登入：{{value}}",
+      "neverLogin": "尚未登入",
+      "lastAdminNote": "這是最後一位管理員，不能降級或停用；請先將其他帳號升為管理員。",
+      "saved": "帳號已更新。對方重新整理後即依新角色顯示。",
       "empty": "目前沒有帳號。"
     },
     "password": {
@@ -1075,14 +1115,18 @@
       "failed": "無法變更密碼，請確認目前密碼是否正確。",
       "hint": "示範模式使用 current-pass 作為目前密碼。"
     },
+    "errors": {
+      "lastAdmin": "無法降級最後一位管理員。請先將其他帳號升為管理員。",
+      "cannotDisableSelf": "不能停用自己的帳號，請由其他管理員操作。"
+    },
     "error": {
       "role": "請選擇有效的角色。",
       "expires_in_secs": "有效期限必須介於 60 與 2592000 秒之間。",
-      "grants": "每筆範圍授權都需要有效的範圍與角色。",
       "createInviteFailed": "無法建立邀請連結。",
       "loadInvitesFailed": "無法載入邀請。",
-      "loadUsersFailed": "無法載入成員。",
-      "loadUserFailed": "無法載入這位成員。"
+      "loadUsersFailed": "無法載入帳號。",
+      "signInToManage": "請先登入後再管理帳號。",
+      "noPermission": "只有管理員可以管理帳號。"
     },
     "private": "私人",
     "public": "公開",

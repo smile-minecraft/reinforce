@@ -16,23 +16,23 @@ describe('deriveSettingsAccess', () => {
     })
   })
 
-  it('treats single mode as owner without token management', () => {
+  it('treats single mode as admin without token management', () => {
     const access = deriveSettingsAccess({
       auth_mode: 'single',
       needs_owner_setup: false,
       authenticated: true,
-      role: 'owner',
+      role: 'admin',
     })
     assert.deepEqual(access, { isOwner: true, isInviteMode: false, canManageTokens: false })
   })
 
-  it('lets only an authenticated invite-mode owner manage tokens', () => {
+  it('lets only an authenticated invite-mode admin manage tokens', () => {
     const base = { auth_mode: 'invite' as const, needs_owner_setup: false }
     assert.equal(
-      deriveSettingsAccess({ ...base, authenticated: true, role: 'owner' }).canManageTokens,
+      deriveSettingsAccess({ ...base, authenticated: true, role: 'admin' }, ['read', 'admin']).canManageTokens,
       true,
     )
-    const learner = deriveSettingsAccess({ ...base, authenticated: true, role: 'member' })
+    const learner = deriveSettingsAccess({ ...base, authenticated: true, role: 'user' }, ['read'])
     assert.equal(learner.canManageTokens, false)
     assert.equal(learner.isOwner, false)
     const anonymous = deriveSettingsAccess({ ...base, authenticated: false, role: null })
