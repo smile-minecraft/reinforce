@@ -115,6 +115,11 @@ export interface PinOverlay {
   showOverlay: boolean
   /** Whether the label and overlay switches may appear at all. */
   showTermControls: boolean
+  /**
+   * The "tap a pin" prompt and the selected pin's detail bar. Both explain a
+   * pin, so they leave with the pins the learner hid and come back with them.
+   */
+  showPinInspection: boolean
   /** Whether the hide-pins switch may appear at all. */
   showPinSwitch: boolean
 }
@@ -140,6 +145,7 @@ export function pinOverlay(options: PinOverlayOptions = {}): PinOverlay {
     showLabels: showTermControls && showPins && labelsShownByUser,
     showOverlay: showTermControls && hasOverlay && overlayShownByUser,
     showTermControls,
+    showPinInspection: showTermControls && showPins,
     showPinSwitch: !hidePinsByMode,
   }
 }

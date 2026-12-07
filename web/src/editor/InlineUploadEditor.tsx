@@ -37,8 +37,12 @@ export function InlineUploadEditor({
   const inputRef = useRef<HTMLInputElement | null>(null)
   const [dragging, setDragging] = useState(false)
   const uploading = phase === 'uploading'
-  // An unfinished upload is a reason to warn before leaving, like unsaved text.
-  useUnsavedGuard(true, uploading)
+  // Leaving mid-upload cancels it, so every way out (a link, the browser tab,
+  // a workspace tab) asks about the upload itself, not about unsaved text.
+  useUnsavedGuard(true, uploading, {
+    message: t('editor.upload.leaveConfirm'),
+    onLeave: cancel,
+  })
 
   const submit = useCallback(
     async (file: File) => {
