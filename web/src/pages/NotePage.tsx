@@ -17,6 +17,7 @@ import { LiveNoteEditor } from '../editor/live/LiveNoteEditor.tsx'
 import { UnsavedDraftNotice } from '../editor/live/DraftNotices.tsx'
 import { canOf } from '../api/access'
 import { AccessPills } from '../library/AccessPills'
+import { PublishAction } from '../library/PublishAction'
 import { useDirectWriteAdapter } from '../library/directWrite'
 import { saveSessionConfig } from '../study/sessionConfig'
 import { RightSidebarSlot } from '../workspace/WorkspaceContext'
@@ -335,6 +336,7 @@ function NotePageContent({ id }: { id: string | undefined }) {
               )}
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              {!editing && <PublishAction root={{ kind: 'note', data: note }} />}
               {!editing && canOf(note).edit && (
                 <button
                   type="button"

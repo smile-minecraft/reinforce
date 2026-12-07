@@ -334,11 +334,13 @@ pub async fn commit(
         sensitivity: metadata.sensitivity,
         export_policy: metadata.export_policy,
         created_at: Timestamp::now(),
+        owner_user_id: caller.user_id.clone(),
+        visibility: reinforce_core::Visibility::Private,
     };
     let target = state.blob_path(resource.sha256.as_str());
     staged.temp.publish(&target).await?;
 
-    let is_owner = caller.policy.is_owner();
+    let is_owner = caller.policy.is_admin_session();
     let policy = caller.policy.clone();
     let user_id = caller.user_id.clone();
     let token_id = caller.token_id.clone();

@@ -227,6 +227,8 @@ fn note_to_markdown(note: &Note, depth: usize) -> String {
                         status: note.status,
                         created_at: note.created_at,
                         updated_at: note.updated_at,
+                        owner_user_id: note.owner_user_id.clone(),
+                        visibility: note.visibility,
                     },
                     level + 1,
                 ));

@@ -136,7 +136,7 @@ export interface MediaSpan {
   end_ms: number
 }
 
-export interface Resource {
+export interface Resource extends ContentAccess {
   id: string
   kind: ResourceKind
   title: string
@@ -704,7 +704,17 @@ export interface AuthSession {
 }
 
 // Proposals & Triage
-export type ProposalStatus = 'pending' | 'approved' | 'rejected'
+export type ProposalStatus = 'pending' | 'approved' | 'rejected' | 'withdrawn'
+
+/** A publish request waits for review; a direct write is only a revision record. */
+export type ProposalKind = 'publish_request' | 'direct'
+
+/** Who sent a request: the account, and whether one of its agent tokens did it. */
+export interface ProposalSubmitter {
+  id: string
+  display_name: string
+  via_token: boolean
+}
 
 export type OperationKind =
   | 'resource'
@@ -774,7 +784,16 @@ export interface Proposal {
   id: string
   target: ProposalTarget
   payload: BatchPayload
-  submitted_by: string
+  /** Older servers send a bare actor string such as `agent:ingestor`. */
+  submitted_by: ProposalSubmitter | string
+  kind?: ProposalKind
+  /**
+   * The targets as they were before this request, for a request that changes
+   * content that already exists. `null` or missing means everything is new.
+   */
+  base_payload?: BatchPayload | null
+  /** The owner changed the private original after sending; it cannot be approved. */
+  outdated?: boolean
   status: ProposalStatus
   review_note: string | null
   reviewed_by_name?: string | null
@@ -782,6 +801,18 @@ export interface Proposal {
   created_at: string
   updated_at: string
   sync_cursor: number
+}
+
+export interface ApproveProposalRequest {
+  /** The request's `updated_at` as the reviewer saw it; a newer one answers 409. */
+  expected_updated_at: string
+  verify: boolean
+}
+
+export interface ListProposalsQuery {
+  status?: ProposalStatus
+  /** `true` lists the caller's own requests; `false` is the review queue. */
+  mine?: boolean
 }
 
 export type ReviseEntityKind =

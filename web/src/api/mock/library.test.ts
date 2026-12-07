@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { afterEach, describe, it } from 'node:test'
 import { handleMockRequest } from './handler.ts'
 import { SEED_IDS, setMockPersonaOverride, type MockPersonaId } from './library.ts'
+import { REVIEW_SEED_IDS } from './reviewSeed.ts'
 
 function body(res: { body: unknown }): any {
   return res.body as any
@@ -15,10 +16,19 @@ async function as(persona: MockPersonaId, path: string, init?: RequestInit) {
 afterEach(() => setMockPersonaOverride(null))
 
 describe('mock personal library', () => {
-  it('starts Avery with an empty "mine" and Blake with private drafts', async () => {
+  it('starts Avery and Blake with only their own private drafts', async () => {
     const avery = body(await as('user-a', '/api/library/tree'))
     assert.equal(avery.mine.folders.length, 0)
-    assert.equal(avery.mine.entries.length, 0)
+    assert.deepEqual(
+      avery.mine.entries.map((e: { id: string }) => e.id).sort(),
+      [
+        REVIEW_SEED_IDS.averyNote,
+        REVIEW_SEED_IDS.averyRuleCard,
+        REVIEW_SEED_IDS.averyFreedomCard,
+        REVIEW_SEED_IDS.averySlopeCard,
+        REVIEW_SEED_IDS.averyVaporCard,
+      ].sort(),
+    )
     assert.ok(avery.public.entries.some((e: { id: string }) => e.id === SEED_IDS.blakePublicNote))
 
     const blake = body(await as('user-b', '/api/library/tree'))

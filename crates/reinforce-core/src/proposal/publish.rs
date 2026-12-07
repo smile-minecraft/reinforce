@@ -132,7 +132,7 @@ pub fn submit_batch_with_options(
     let token = options.token.cloned();
     let transaction =
         connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    let prepared =
+    let mut prepared =
         match engine::check_batch(&transaction, actor.clone(), operations, options.blobs_root)? {
             BatchCheck::Ready(prepared) => *prepared,
             BatchCheck::Invalid(errors) => return Ok(AutoSubmitOutcome::Rejected { errors }),
@@ -164,6 +164,12 @@ pub fn submit_batch_with_options(
         } else {
             ProposalStatus::Pending
         },
+        kind: if auto_publish {
+            crate::ProposalKind::Direct
+        } else {
+            crate::ProposalKind::PublishRequest
+        },
+        base_payload: None,
         review_note: auto_publish.then(|| AUTO_PUBLISH_NOTE.to_owned()),
         reviewed_by_user_id: auto_publish
             .then(|| options.submitted_by_user_id.cloned())
@@ -181,7 +187,11 @@ pub fn submit_batch_with_options(
     };
     store::insert_proposal(&transaction, &proposal)?;
     let applied = if auto_publish {
-        engine::apply_snapshot(&transaction, &prepared.snapshot)?
+        engine::apply_snapshot(
+            &transaction,
+            &mut prepared.snapshot,
+            options.submitted_by_user_id,
+        )?
     } else {
         0
     };
@@ -259,7 +269,7 @@ pub fn publish_pending_proposal_for_user(
             "the pending proposal no longer validates".to_owned(),
         ));
     }
-    let applied = engine::apply_snapshot(&transaction, &snapshot)?;
+    let applied = engine::apply_snapshot(&transaction, &mut snapshot, Some(user_id))?;
     proposal.status = ProposalStatus::Approved;
     proposal.review_note = Some(AUTO_PUBLISH_NOTE.to_owned());
     proposal.reviewed_by_user_id = Some(user_id.clone());

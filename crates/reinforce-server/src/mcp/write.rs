@@ -397,7 +397,7 @@ impl McpServer {
     }
 
     #[tool(
-        description = "Withdraw one of your own pending proposals. Needs the propose capability and read access to the existing proposal, plus the updated_at you last saw. The row keeps the rejected status with a withdrawal note."
+        description = "Withdraw one of your own pending proposals. Needs the propose capability and read access to the existing proposal, plus the updated_at you last saw. The row moves to the withdrawn status with a withdrawal note."
     )]
     pub async fn proposal_withdraw(
         &self,

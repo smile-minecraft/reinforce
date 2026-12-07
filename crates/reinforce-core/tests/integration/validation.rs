@@ -16,6 +16,39 @@ use reinforce_core::{
 };
 use serde_json::json;
 
+fn test_owner_id() -> reinforce_core::UserId {
+    "01900000-0000-7000-8000-000000000901"
+        .parse()
+        .expect("static test owner id")
+}
+
+/// Test databases carry one admin account so owner-stamped writes satisfy
+/// the v10 ownership foreign keys.
+fn test_database() -> Database {
+    let database = Database::open_in_memory().unwrap();
+    let now = Timestamp::now();
+    let owner = test_owner_id();
+    reinforce_core::study_store::insert_user(
+        database.connection(),
+        &reinforce_core::User {
+            id: owner.clone(),
+            display_name: "owner".to_owned(),
+            created_at: now,
+        },
+    )
+    .unwrap();
+    reinforce_core::auth::insert_credential(
+        database.connection(),
+        &owner,
+        "owner",
+        "hash",
+        reinforce_core::auth::Role::Admin,
+        now,
+    )
+    .unwrap();
+    database
+}
+
 fn stage<T>(op_index: usize, value: T) -> Staged<T> {
     Staged {
         op_index,
@@ -40,6 +73,9 @@ fn resource(tag: &str, dimensions: Option<(i64, i64)>) -> Resource {
         sensitivity: Sensitivity::Normal,
         export_policy: ExportPolicy::Allow,
         created_at: Timestamp::now(),
+
+        owner_user_id: test_owner_id(),
+        visibility: reinforce_core::Visibility::Public,
     }
 }
 
@@ -76,6 +112,9 @@ fn knowledge_card(title: &str) -> KnowledgeCard {
         metadata: json!({}),
         created_at: now,
         updated_at: now,
+
+        owner_user_id: test_owner_id(),
+        visibility: reinforce_core::Visibility::Public,
     }
 }
 
@@ -110,6 +149,9 @@ fn question_card() -> QuestionCard {
         metadata: json!({}),
         created_at: now,
         updated_at: now,
+
+        owner_user_id: test_owner_id(),
+        visibility: reinforce_core::Visibility::Public,
     }
 }
 
@@ -124,6 +166,9 @@ fn exam_set(source_kind: SourceKind, expected: Option<u32>, complete: bool) -> E
         expected_questions: expected,
         metadata: json!({}),
         is_complete: complete,
+
+        owner_user_id: test_owner_id(),
+        visibility: reinforce_core::Visibility::Public,
     }
 }
 
@@ -146,7 +191,7 @@ fn assert_json_shape(report: &ValidationReport) {
 
 #[test]
 fn answer_provenance_reports_every_violation_in_one_pass() {
-    let database = Database::open_in_memory().unwrap();
+    let database = test_database();
     let mut snapshot = Snapshot::new(Actor::Owner);
 
     let mut unanswered = question_card();
@@ -185,7 +230,7 @@ fn answer_provenance_reports_every_violation_in_one_pass() {
 
 #[test]
 fn inferred_anchor_and_duplicate_reference_resolve_inside_the_snapshot() {
-    let database = Database::open_in_memory().unwrap();
+    let database = test_database();
     let mut snapshot = Snapshot::new(Actor::Owner);
 
     let base = resource("base", Some((1200, 800)));
@@ -217,7 +262,7 @@ fn inferred_anchor_and_duplicate_reference_resolve_inside_the_snapshot() {
 
 #[test]
 fn original_anti_fabrication_flags_year_past_exam_and_question_number() {
-    let database = Database::open_in_memory().unwrap();
+    let database = test_database();
     let mut snapshot = Snapshot::new(Actor::Owner);
 
     let mut original = exam_set(SourceKind::Original, None, false);
@@ -250,7 +295,7 @@ fn original_anti_fabrication_flags_year_past_exam_and_question_number() {
 
 #[test]
 fn grading_consistency_checks_keys_modes_and_voided_items() {
-    let database = Database::open_in_memory().unwrap();
+    let database = test_database();
     let mut snapshot = Snapshot::new(Actor::Owner);
 
     let mut multi_key = question_card();
@@ -315,7 +360,7 @@ fn grading_consistency_checks_keys_modes_and_voided_items() {
 
 #[test]
 fn count_conservation_requires_contiguous_unique_placeholders() {
-    let database = Database::open_in_memory().unwrap();
+    let database = test_database();
     let mut snapshot = Snapshot::new(Actor::Owner);
     let set = exam_set(SourceKind::PastExam, Some(3), true);
     let set_id = set.id.clone();
@@ -358,7 +403,7 @@ fn count_conservation_requires_contiguous_unique_placeholders() {
 
 #[test]
 fn complete_exam_set_with_unanswered_placeholders_passes() {
-    let database = Database::open_in_memory().unwrap();
+    let database = test_database();
     let mut snapshot = Snapshot::new(Actor::Owner);
     let set = exam_set(SourceKind::PastExam, Some(2), true);
     let set_id = set.id.clone();
@@ -379,7 +424,7 @@ fn complete_exam_set_with_unanswered_placeholders_passes() {
 
 #[test]
 fn referential_integrity_checks_links_media_aspect_and_edges() {
-    let database = Database::open_in_memory().unwrap();
+    let database = test_database();
     let base = resource("base", Some((100, 50)));
     let base_id = base.id.clone();
     let overlay = resource("overlay", Some((200, 200)));
@@ -449,6 +494,9 @@ fn referential_integrity_checks_links_media_aspect_and_edges() {
         status: CardStatus::Draft,
         created_at: Timestamp::now(),
         updated_at: Timestamp::now(),
+
+        owner_user_id: test_owner_id(),
+        visibility: reinforce_core::Visibility::Public,
     };
     note.outline.push(OutlineNode::CardRef {
         card_id: valid_linked_id.clone(),
@@ -515,7 +563,7 @@ fn referential_integrity_checks_links_media_aspect_and_edges() {
 
 #[test]
 fn verification_lock_rejects_non_owner_verified_cards() {
-    let database = Database::open_in_memory().unwrap();
+    let database = test_database();
     let mut snapshot = Snapshot::new(Actor::Agent {
         name: "assistant".to_owned(),
     });
@@ -559,7 +607,7 @@ fn verification_lock_rejects_non_owner_verified_cards() {
 
 #[test]
 fn matching_aspect_ratio_within_tolerance_passes() {
-    let database = Database::open_in_memory().unwrap();
+    let database = test_database();
     let mut snapshot = Snapshot::new(Actor::Owner);
     let base = resource("base", Some((1000, 500)));
     let base_id = base.id.clone();
@@ -612,7 +660,7 @@ fn stored_complete_exam_set(database: &Database, expected: u32) -> (ExamSet, Vec
 
 #[test]
 fn count_conservation_covers_stored_sets_that_a_batch_adds_questions_to() {
-    let database = Database::open_in_memory().unwrap();
+    let database = test_database();
     let (set, _) = stored_complete_exam_set(&database, 2);
 
     let mut snapshot = Snapshot::new(Actor::Owner);
@@ -632,7 +680,7 @@ fn count_conservation_covers_stored_sets_that_a_batch_adds_questions_to() {
 
 #[test]
 fn count_conservation_covers_questions_moved_out_of_a_stored_set() {
-    let database = Database::open_in_memory().unwrap();
+    let database = test_database();
     let (_, cards) = stored_complete_exam_set(&database, 2);
 
     let mut moved = cards[1].clone();
@@ -651,7 +699,7 @@ fn count_conservation_covers_questions_moved_out_of_a_stored_set() {
 
 #[test]
 fn replacing_a_question_inside_a_stored_set_keeps_the_count() {
-    let database = Database::open_in_memory().unwrap();
+    let database = test_database();
     let (_, cards) = stored_complete_exam_set(&database, 2);
 
     let mut revised = cards[0].clone();
@@ -665,7 +713,7 @@ fn replacing_a_question_inside_a_stored_set_keeps_the_count() {
 
 #[test]
 fn image_blocks_require_an_existing_image_resource() {
-    let database = Database::open_in_memory().unwrap();
+    let database = test_database();
     let staged_image = resource("staged image", None);
     let staged_image_id = staged_image.id.clone();
     let mut stored_pdf = resource("stored pdf", None);

@@ -184,21 +184,9 @@ fn build_session(
             ));
         }
         options.subjects = Some(allowed);
-    } else if !policy.has_unrestricted_subject_read() {
-        let mut allowed: Vec<String> = policy
-            .subject_roles
-            .iter()
-            .filter(|(subject, role)| **role >= Role::Member && policy.can_read_subject(subject))
-            .map(|(subject, _)| subject.clone())
-            .collect();
-        allowed.sort();
-        if allowed.is_empty() {
-            return Err(ApiError::forbidden(
-                "you do not have permission to study any subjects",
-            ));
-        }
-        options.subjects = Some(allowed);
     }
+    // Unscoped sessions study every subject; per-card status and
+    // visibility gates apply downstream when the deck is built.
 
     if let Some(exam_set_id) = &request.exam_set_id
         && let Some(set) = content_store::get_exam_set(connection, exam_set_id)?
@@ -751,7 +739,7 @@ async fn weakness_report(
     let report = state
         .with_db(move |database| {
             let connection = database.connection();
-            if policy.has_unrestricted_subject_read() {
+            if policy.base_role >= Role::Contributor {
                 return weakness::build_report(connection, &user_id, limit).map_err(Into::into);
             }
             let mut report = weakness::build_report(connection, &user_id, 10_000)?;

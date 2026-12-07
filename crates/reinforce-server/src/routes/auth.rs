@@ -8,14 +8,13 @@ use axum::response::Response;
 use axum::routing::{delete, get, post};
 use axum::{Router, response::IntoResponse};
 use reinforce_core::auth::{
-    AgentPermission, AgentTokenScope, InviteGrantSpec, NewInvite, Role, credential_by_user_id,
+    AgentPermission, AgentTokenScope, NewInvite, Role, admin_exists, credential_by_user_id,
     credential_by_username, delete_invite_by_id, delete_session, delete_user_sessions,
     delete_user_sessions_except, get_account, get_agent_token_by_id, get_setting,
-    insert_credential, insert_invite_with_template, insert_session, list_accounts, list_invites,
-    owner_exists, register_with_invite, replace_user_grants_in_tx, set_account_disabled,
-    update_account_role, update_password_hash,
+    insert_credential, insert_invite_with_role, insert_session, list_accounts, list_invites,
+    register_with_invite, set_account_disabled, update_account_role, update_password_hash,
 };
-use reinforce_core::{SubjectGroupId, Timestamp, UserId, subject_groups_store};
+use reinforce_core::{Timestamp, UserId};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -87,8 +86,6 @@ struct CreateInvite {
     #[serde(default)]
     role: Option<Role>,
     #[serde(default)]
-    grants: Vec<InviteGrantSpec>,
-    #[serde(default)]
     note: Option<String>,
 }
 
@@ -117,8 +114,6 @@ struct UpdateUser {
     role: Option<Role>,
     #[serde(default)]
     disabled: Option<bool>,
-    #[serde(default)]
-    grants: Option<Vec<InviteGrantSpec>>,
 }
 
 #[derive(Deserialize, Default)]
@@ -138,8 +133,6 @@ struct CreateAgentToken {
     /// `permissions`.
     #[serde(default)]
     scope: Option<AgentTokenScope>,
-    #[serde(default)]
-    subject_group_id: Option<SubjectGroupId>,
 }
 
 #[derive(Deserialize, Default)]
@@ -151,9 +144,6 @@ struct PatchAgentToken {
     permissions: Option<Vec<AgentPermission>>,
     #[serde(default)]
     scope: Option<AgentTokenScope>,
-    /// Missing keeps the cap; `null` removes it.
-    #[serde(default, deserialize_with = "present_or_null")]
-    subject_group_id: Option<Option<SubjectGroupId>>,
 }
 
 #[derive(Deserialize)]
@@ -162,15 +152,6 @@ struct RevokeAgentToken {
     id: Option<String>,
     #[serde(default)]
     token: Option<String>,
-}
-
-fn present_or_null<'de, D>(
-    deserializer: D,
-) -> std::result::Result<Option<Option<SubjectGroupId>>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    Option::<SubjectGroupId>::deserialize(deserializer).map(Some)
 }
 
 fn requested_permissions(
@@ -195,106 +176,22 @@ fn requested_permissions(
     Ok(Some(set))
 }
 
-fn require_owner_for_review(
-    principal: &Principal,
-    permissions: &BTreeSet<AgentPermission>,
-) -> ApiResult<()> {
-    if permissions.contains(&AgentPermission::Review) && !principal.policy.is_owner() {
-        return Err(ApiError::forbidden(
-            "only the owner can grant the review permission",
-        ));
-    }
-    Ok(())
-}
-
-pub(crate) fn validate_subject_group_grant(
-    connection: &rusqlite::Connection,
-    group_id: &SubjectGroupId,
-    policy: &reinforce_core::access::AccessPolicy,
-    permissions: &BTreeSet<AgentPermission>,
-) -> ApiResult<()> {
-    let all_groups = subject_groups_store::list_subject_groups(connection)?;
-    let group = all_groups
-        .iter()
-        .find(|group| &group.id == group_id)
-        .ok_or_else(|| {
-            ApiError::bad_request(
-                "subject_group_id",
-                format!("subject group {group_id} does not exist"),
-            )
-        })?;
-    if !policy.can_view_subject_group(group, &all_groups) {
-        return Err(ApiError::forbidden(
-            "cannot scope an agent token to a subject group you cannot access",
-        ));
-    }
-    if permissions.iter().any(|permission| {
-        matches!(
-            permission,
-            AgentPermission::Propose | AgentPermission::Upload | AgentPermission::Publish
-        )
-    }) {
-        let subjects = subject_groups_store::resolve_group_subjects(connection, group_id)?;
-        let can_write = policy.is_owner()
-            || subjects
-                .iter()
-                .any(|subject| policy.can_submit_proposal_for_subject(subject));
-        if !can_write {
-            return Err(ApiError::forbidden(
-                "cannot scope a write-capable token to a subject group without contributor access",
-            ));
-        }
-    }
-    Ok(())
-}
-
-fn group_subjects(
-    connection: &rusqlite::Connection,
-    group_id: Option<&SubjectGroupId>,
-) -> ApiResult<Option<BTreeSet<String>>> {
-    let Some(group_id) = group_id else {
-        return Ok(None);
-    };
-    Ok(Some(
-        subject_groups_store::resolve_group_subjects(connection, group_id)?
-            .into_iter()
-            .collect(),
-    ))
-}
-
-fn widens_subject_cap(
-    connection: &rusqlite::Connection,
-    current: Option<&SubjectGroupId>,
-    next: Option<&SubjectGroupId>,
-) -> ApiResult<bool> {
-    Ok(
-        match (
-            group_subjects(connection, current)?,
-            group_subjects(connection, next)?,
-        ) {
-            (None, _) => false,
-            (Some(_), None) => true,
-            (Some(current), Some(next)) => !next.is_subset(&current),
-        },
-    )
-}
-
 async fn status(
     State(state): State<AppState>,
     OptionalPrincipal(principal): OptionalPrincipal,
 ) -> ApiResult<Json<serde_json::Value>> {
     let invite_mode = state.auth_mode == AuthMode::Invite;
-    let needs_owner_setup = state
+    let needs_admin_setup = state
         .with_db(move |database| {
             if !invite_mode {
                 return Ok(false);
             }
-            Ok(!owner_exists(database.connection())?)
+            Ok(!admin_exists(database.connection())?)
         })
         .await?;
     Ok(Json(json!({
         "auth_mode": state.auth_mode.as_str(),
-        "needs_owner_setup": needs_owner_setup,
+        "needs_owner_setup": needs_admin_setup,
         "authenticated": principal.is_some(),
         "role": principal.as_ref().map(|value| value.role.as_str()),
     })))
@@ -327,8 +224,8 @@ async fn setup_owner(
     let user_id = state
         .with_db(move |database| {
             let transaction = database.transaction()?;
-            if owner_exists(&transaction)? {
-                return Err(ApiError::conflict("owner is already configured"));
+            if admin_exists(&transaction)? {
+                return Err(ApiError::conflict("an administrator is already configured"));
             }
             let expected = get_setting(&transaction, SETUP_TOKEN_SETTING)?
                 .ok_or_else(ApiError::unauthorized)?;
@@ -341,7 +238,7 @@ async fn setup_owner(
                 &owner_id,
                 &username,
                 &stored_hash,
-                Role::Owner,
+                Role::Admin,
                 now,
             )?;
             reinforce_core::auth::delete_setting(&transaction, SETUP_TOKEN_SETTING)?;
@@ -376,28 +273,26 @@ async fn create_invite(
             "must be between 60 and 2592000 seconds",
         ));
     }
-    let role = request.role.unwrap_or(Role::Member);
-    if role == Role::Owner {
+    let role = request.role.unwrap_or(Role::User);
+    if role == Role::Admin {
         return Err(ApiError::bad_request(
             "role",
-            "invites cannot grant the owner role",
+            "invites cannot grant the administrator role",
         ));
     }
     let code = random_token(18);
     let code_hash = hash_token(&code);
     let owner_id = principal.user_id.clone();
-    let grants = request.grants;
     let note = request.note;
     let summary = state
         .with_db(move |database| {
             let now = Timestamp::now();
             let expires_at = now.plus_days(seconds as f64 / 86_400.0);
-            Ok(insert_invite_with_template(
+            Ok(insert_invite_with_role(
                 database.connection(),
                 &NewInvite {
                     code_hash: &code_hash,
                     role,
-                    grants: &grants,
                     note: note.as_deref(),
                     created_by: &owner_id,
                     created_at: now,
@@ -410,7 +305,6 @@ async fn create_invite(
         "id": summary.id,
         "code": code,
         "role": summary.role.as_str(),
-        "grants": summary.grants,
         "note": summary.note,
         "expires_at": summary.expires_at,
     })))
@@ -627,7 +521,6 @@ async fn update_user_route(
     JsonBody(request): JsonBody<UpdateUser>,
 ) -> ApiResult<Json<serde_json::Value>> {
     require_system_admin(&principal)?;
-    let actor_id = principal.user_id.clone();
     let account = state
         .with_db(move |database| {
             let transaction = database.transaction()?;
@@ -640,15 +533,6 @@ async fn update_user_route(
             if let Some(disabled) = request.disabled {
                 let disabled_at = disabled.then(Timestamp::now);
                 set_account_disabled(&transaction, &id, disabled_at)?;
-            }
-            if let Some(grants) = request.grants {
-                replace_user_grants_in_tx(
-                    &transaction,
-                    &id,
-                    &grants,
-                    Some(&actor_id),
-                    Timestamp::now(),
-                )?;
             }
             let updated =
                 get_account(&transaction, &id)?.ok_or_else(|| ApiError::not_found("user"))?;
@@ -719,33 +603,21 @@ async fn create_agent_token_route(
         Some(AgentPermission::default_set()),
     )?
     .expect("create always has permissions");
-    require_owner_for_review(&principal, &permissions)?;
     if !principal.policy.can_grant_agent_permissions(&permissions) {
         return Err(ApiError::forbidden(
             "the requested permissions exceed your live access",
         ));
     }
-    let subject_group_id = parsed.subject_group_id;
     let name = parsed.name;
     let user_id = principal.user_id.clone();
-    let policy = principal.policy.clone();
 
     let created = state
         .with_db(move |database| {
-            if let Some(group_id) = &subject_group_id {
-                validate_subject_group_grant(
-                    database.connection(),
-                    group_id,
-                    &policy,
-                    &permissions,
-                )?;
-            }
             create_agent_token_for_user(
                 database.connection(),
                 &user_id,
                 name.as_deref(),
                 permissions,
-                subject_group_id.as_ref(),
             )
         })
         .await?;
@@ -756,7 +628,6 @@ async fn create_agent_token_route(
         "token": created.token,
         "permissions": created.permissions,
         "scope": created.scope,
-        "subject_group_id": created.subject_group_id,
         "created_at": created.created_at,
     })))
 }
@@ -803,7 +674,6 @@ async fn update_agent_token_route(
     let is_owner = principal.policy.can_manage_system();
     let policy = principal.policy.clone();
     let name = request.name;
-    let subject_group_update = request.subject_group_id;
 
     let updated = state
         .with_db(move |database| {
@@ -813,53 +683,11 @@ async fn update_agent_token_route(
             if !is_owner && existing.user_id != user_id {
                 return Err(ApiError::forbidden("you do not own this agent token"));
             }
-            let effective_permissions = requested
-                .clone()
-                .unwrap_or_else(|| existing.permissions.clone());
-            if requested.is_some() {
-                let mut newly_requested = effective_permissions.clone();
-                if existing.permissions.contains(&AgentPermission::Review) {
-                    // Already granted by the owner; keeping it grants nothing.
-                    newly_requested.remove(&AgentPermission::Review);
-                }
-                if newly_requested.contains(&AgentPermission::Review) && !is_owner {
-                    return Err(ApiError::forbidden(
-                        "only the owner can grant the review permission",
-                    ));
-                }
-                if !policy.can_grant_agent_permissions(&newly_requested) {
-                    return Err(ApiError::forbidden(
-                        "the requested permissions exceed your live access",
-                    ));
-                }
-            }
-            if let Some(Some(group_id)) = &subject_group_update {
-                validate_subject_group_grant(
-                    database.connection(),
-                    group_id,
-                    &policy,
-                    &effective_permissions,
-                )?;
-                if effective_permissions.contains(&AgentPermission::Review)
-                    && widens_subject_cap(
-                        database.connection(),
-                        existing.subject_group_id.as_ref(),
-                        Some(group_id),
-                    )?
-                    && !policy.is_owner()
-                {
-                    return Err(ApiError::forbidden(
-                        "only the owner may widen the subject cap of a review token",
-                    ));
-                }
-            }
-            if subject_group_update == Some(None)
-                && effective_permissions.contains(&AgentPermission::Review)
-                && existing.subject_group_id.is_some()
-                && !policy.is_owner()
+            if let Some(permissions) = &requested
+                && !policy.can_grant_agent_permissions(permissions)
             {
                 return Err(ApiError::forbidden(
-                    "only the owner may widen the subject cap of a review token",
+                    "the requested permissions exceed your live access",
                 ));
             }
             update_agent_token_record(
@@ -868,7 +696,6 @@ async fn update_agent_token_route(
                 reinforce_core::auth::AgentTokenUpdate {
                     name: name.as_deref(),
                     permissions: requested.as_ref(),
-                    subject_group_id: subject_group_update.as_ref().map(|value| value.as_ref()),
                 },
             )?
             .ok_or_else(|| ApiError::not_found("agent token"))
@@ -945,7 +772,7 @@ fn require_agent_token_manager(principal: &Principal) -> ApiResult<()> {
         Ok(())
     } else {
         Err(ApiError::forbidden(
-            "contributor or owner access is required to manage agent tokens",
+            "an interactive session is required to manage agent tokens",
         ))
     }
 }

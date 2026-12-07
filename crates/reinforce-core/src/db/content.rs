@@ -11,8 +11,8 @@ use crate::content::{
 };
 use crate::hash::ContentHash;
 use crate::primitives::{
-    AnchorKind, CardStatus, EndpointKind, Error, ExportPolicy, ProposalStatus, ProposalTargetKind,
-    ResourceKind, Result, Sensitivity, Verification,
+    AnchorKind, CardStatus, EndpointKind, Error, ExportPolicy, ProposalKind, ProposalStatus,
+    ProposalTargetKind, ResourceKind, Result, Sensitivity, Verification, Visibility,
 };
 use crate::timestamp::Timestamp;
 use crate::{
@@ -57,8 +57,9 @@ pub fn store_resource(connection: &Connection, resource: &Resource) -> Result<Re
     connection.execute(
         "INSERT INTO resources (
             id, kind, title, sha256, byte_size, page_count, width, height, license,
-            attribution_url, attribution_notice, sensitivity, export_policy, created_at
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+            attribution_url, attribution_notice, sensitivity, export_policy, created_at,
+            owner_user_id, visibility
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
         params![
             resource.id,
             resource.kind,
@@ -74,6 +75,8 @@ pub fn store_resource(connection: &Connection, resource: &Resource) -> Result<Re
             resource.sensitivity,
             resource.export_policy,
             resource.created_at,
+            resource.owner_user_id,
+            resource.visibility,
         ],
     )?;
     Ok(resource.id.clone())
@@ -84,8 +87,9 @@ pub fn upsert_resource(connection: &Connection, resource: &Resource) -> Result<(
     connection.execute(
         "INSERT INTO resources (
             id, kind, title, sha256, byte_size, page_count, width, height, license,
-            attribution_url, attribution_notice, sensitivity, export_policy, created_at
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+            attribution_url, attribution_notice, sensitivity, export_policy, created_at,
+            owner_user_id, visibility
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
         ON CONFLICT(id) DO UPDATE SET
             kind = excluded.kind, title = excluded.title, sha256 = excluded.sha256,
             byte_size = excluded.byte_size, page_count = excluded.page_count,
@@ -93,7 +97,7 @@ pub fn upsert_resource(connection: &Connection, resource: &Resource) -> Result<(
             attribution_url = excluded.attribution_url,
             attribution_notice = excluded.attribution_notice,
             sensitivity = excluded.sensitivity, export_policy = excluded.export_policy,
-            created_at = excluded.created_at",
+            created_at = excluded.created_at, visibility = excluded.visibility",
         params![
             resource.id,
             resource.kind,
@@ -109,6 +113,8 @@ pub fn upsert_resource(connection: &Connection, resource: &Resource) -> Result<(
             resource.sensitivity,
             resource.export_policy,
             resource.created_at,
+            resource.owner_user_id,
+            resource.visibility,
         ],
     )?;
     Ok(())
@@ -172,7 +178,8 @@ pub fn find_resource_by_sha256(connection: &Connection, sha256: &str) -> Result<
     connection
         .query_row(
             "SELECT id, kind, title, sha256, byte_size, page_count, width, height, license,
-                    attribution_url, attribution_notice, sensitivity, export_policy, created_at
+                    attribution_url, attribution_notice, sensitivity, export_policy, created_at,
+                    owner_user_id, visibility
              FROM resources WHERE sha256 = ?1",
             params![sha256],
             |row| {
@@ -191,6 +198,8 @@ pub fn find_resource_by_sha256(connection: &Connection, sha256: &str) -> Result<
                     sensitivity: row.get::<_, Sensitivity>(11)?,
                     export_policy: row.get::<_, ExportPolicy>(12)?,
                     created_at: row.get(13)?,
+                    owner_user_id: row.get(14)?,
+                    visibility: row.get::<_, Visibility>(15)?,
                 })
             },
         )
@@ -202,7 +211,8 @@ pub fn get_resource(connection: &Connection, id: &ResourceId) -> Result<Option<R
     connection
         .query_row(
             "SELECT id, kind, title, sha256, byte_size, page_count, width, height, license,
-                    attribution_url, attribution_notice, sensitivity, export_policy, created_at
+                    attribution_url, attribution_notice, sensitivity, export_policy, created_at,
+                    owner_user_id, visibility
              FROM resources WHERE id = ?1",
             params![id],
             |row| {
@@ -221,6 +231,8 @@ pub fn get_resource(connection: &Connection, id: &ResourceId) -> Result<Option<R
                     sensitivity: row.get::<_, Sensitivity>(11)?,
                     export_policy: row.get::<_, ExportPolicy>(12)?,
                     created_at: row.get(13)?,
+                    owner_user_id: row.get(14)?,
+                    visibility: row.get::<_, Visibility>(15)?,
                 })
             },
         )
@@ -329,8 +341,9 @@ pub fn insert_knowledge_card(connection: &Connection, card: &KnowledgeCard) -> R
     connection.execute(
         "INSERT INTO knowledge_cards (
             id, subject, topics_json, title, blocks_json, search_text, anchor_ids_json, status,
-            verification, unsure_count, metadata_json, created_at, updated_at
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+            verification, unsure_count, metadata_json, created_at, updated_at, owner_user_id,
+            visibility
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
         params![
             card.id,
             card.subject,
@@ -345,6 +358,8 @@ pub fn insert_knowledge_card(connection: &Connection, card: &KnowledgeCard) -> R
             to_json(&card.metadata)?,
             card.created_at,
             card.updated_at,
+            card.owner_user_id,
+            card.visibility,
         ],
     )?;
     Ok(())
@@ -355,15 +370,17 @@ pub fn upsert_knowledge_card(connection: &Connection, card: &KnowledgeCard) -> R
     connection.execute(
         "INSERT INTO knowledge_cards (
             id, subject, topics_json, title, blocks_json, search_text, anchor_ids_json, status,
-            verification, unsure_count, metadata_json, created_at, updated_at
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+            verification, unsure_count, metadata_json, created_at, updated_at, owner_user_id,
+            visibility
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
         ON CONFLICT(id) DO UPDATE SET
             subject = excluded.subject, topics_json = excluded.topics_json,
             title = excluded.title, blocks_json = excluded.blocks_json,
             search_text = excluded.search_text, anchor_ids_json = excluded.anchor_ids_json,
             status = excluded.status, verification = excluded.verification,
             unsure_count = excluded.unsure_count, metadata_json = excluded.metadata_json,
-            created_at = excluded.created_at, updated_at = excluded.updated_at",
+            created_at = excluded.created_at, updated_at = excluded.updated_at,
+            visibility = excluded.visibility",
         params![
             card.id,
             card.subject,
@@ -378,6 +395,8 @@ pub fn upsert_knowledge_card(connection: &Connection, card: &KnowledgeCard) -> R
             to_json(&card.metadata)?,
             card.created_at,
             card.updated_at,
+            card.owner_user_id,
+            card.visibility,
         ],
     )?;
     Ok(())
@@ -390,7 +409,8 @@ pub fn get_knowledge_card(
     connection
         .query_row(
             "SELECT id, subject, topics_json, title, blocks_json, anchor_ids_json, status,
-                    verification, unsure_count, metadata_json, created_at, updated_at
+                    verification, unsure_count, metadata_json, created_at, updated_at,
+                    owner_user_id, visibility
              FROM knowledge_cards WHERE id = ?1",
             params![id],
             |row| {
@@ -407,6 +427,8 @@ pub fn get_knowledge_card(
                     metadata: from_json(&row.get::<_, String>(9)?)?,
                     created_at: row.get(10)?,
                     updated_at: row.get(11)?,
+                    owner_user_id: row.get(12)?,
+                    visibility: row.get::<_, Visibility>(13)?,
                 })
             },
         )
@@ -417,8 +439,9 @@ pub fn get_knowledge_card(
 pub fn insert_note(connection: &Connection, note: &Note) -> Result<()> {
     connection.execute(
         "INSERT INTO notes (
-            id, subject, title, outline_json, view_settings_json, status, created_at, updated_at
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            id, subject, title, outline_json, view_settings_json, status, created_at, updated_at,
+            owner_user_id, visibility
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         params![
             note.id,
             note.subject,
@@ -428,6 +451,8 @@ pub fn insert_note(connection: &Connection, note: &Note) -> Result<()> {
             note.status,
             note.created_at,
             note.updated_at,
+            note.owner_user_id,
+            note.visibility,
         ],
     )?;
     Ok(())
@@ -436,13 +461,14 @@ pub fn insert_note(connection: &Connection, note: &Note) -> Result<()> {
 pub fn upsert_note(connection: &Connection, note: &Note) -> Result<()> {
     connection.execute(
         "INSERT INTO notes (
-            id, subject, title, outline_json, view_settings_json, status, created_at, updated_at
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+            id, subject, title, outline_json, view_settings_json, status, created_at, updated_at,
+            owner_user_id, visibility
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
         ON CONFLICT(id) DO UPDATE SET
             subject = excluded.subject, title = excluded.title,
             outline_json = excluded.outline_json, view_settings_json = excluded.view_settings_json,
             status = excluded.status, created_at = excluded.created_at,
-            updated_at = excluded.updated_at",
+            updated_at = excluded.updated_at, visibility = excluded.visibility",
         params![
             note.id,
             note.subject,
@@ -452,6 +478,8 @@ pub fn upsert_note(connection: &Connection, note: &Note) -> Result<()> {
             note.status,
             note.created_at,
             note.updated_at,
+            note.owner_user_id,
+            note.visibility,
         ],
     )?;
     Ok(())
@@ -460,7 +488,8 @@ pub fn upsert_note(connection: &Connection, note: &Note) -> Result<()> {
 pub fn get_note(connection: &Connection, id: &NoteId) -> Result<Option<Note>> {
     connection
         .query_row(
-            "SELECT id, subject, title, outline_json, view_settings_json, status, created_at, updated_at
+            "SELECT id, subject, title, outline_json, view_settings_json, status, created_at, updated_at,
+                    owner_user_id, visibility
              FROM notes WHERE id = ?1",
             params![id],
             |row| {
@@ -473,6 +502,8 @@ pub fn get_note(connection: &Connection, id: &NoteId) -> Result<Option<Note>> {
                     status: row.get::<_, CardStatus>(5)?,
                     created_at: row.get(6)?,
                     updated_at: row.get(7)?,
+                    owner_user_id: row.get(8)?,
+                    visibility: row.get::<_, Visibility>(9)?,
                 })
             },
         )
@@ -484,8 +515,8 @@ pub fn insert_exam_set(connection: &Connection, exam_set: &ExamSet) -> Result<()
     connection.execute(
         "INSERT INTO exam_sets (
             id, subject, title, source_kind, exam_year, source_resource_id,
-            expected_questions, metadata_json, is_complete
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            expected_questions, metadata_json, is_complete, owner_user_id, visibility
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
         params![
             exam_set.id,
             exam_set.subject,
@@ -496,6 +527,8 @@ pub fn insert_exam_set(connection: &Connection, exam_set: &ExamSet) -> Result<()
             exam_set.expected_questions,
             to_json(&exam_set.metadata)?,
             i64::from(exam_set.is_complete),
+            exam_set.owner_user_id,
+            exam_set.visibility,
         ],
     )?;
     Ok(())
@@ -505,14 +538,15 @@ pub fn upsert_exam_set(connection: &Connection, exam_set: &ExamSet) -> Result<()
     connection.execute(
         "INSERT INTO exam_sets (
             id, subject, title, source_kind, exam_year, source_resource_id,
-            expected_questions, metadata_json, is_complete
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+            expected_questions, metadata_json, is_complete, owner_user_id, visibility
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
         ON CONFLICT(id) DO UPDATE SET
             subject = excluded.subject, title = excluded.title,
             source_kind = excluded.source_kind, exam_year = excluded.exam_year,
             source_resource_id = excluded.source_resource_id,
             expected_questions = excluded.expected_questions,
-            metadata_json = excluded.metadata_json, is_complete = excluded.is_complete",
+            metadata_json = excluded.metadata_json, is_complete = excluded.is_complete,
+            visibility = excluded.visibility",
         params![
             exam_set.id,
             exam_set.subject,
@@ -523,6 +557,8 @@ pub fn upsert_exam_set(connection: &Connection, exam_set: &ExamSet) -> Result<()
             exam_set.expected_questions,
             to_json(&exam_set.metadata)?,
             i64::from(exam_set.is_complete),
+            exam_set.owner_user_id,
+            exam_set.visibility,
         ],
     )?;
     Ok(())
@@ -532,7 +568,7 @@ pub fn get_exam_set(connection: &Connection, id: &ExamSetId) -> Result<Option<Ex
     connection
         .query_row(
             "SELECT id, subject, title, source_kind, exam_year, source_resource_id,
-                    expected_questions, metadata_json, is_complete
+                    expected_questions, metadata_json, is_complete, owner_user_id, visibility
              FROM exam_sets WHERE id = ?1",
             params![id],
             |row| {
@@ -546,6 +582,8 @@ pub fn get_exam_set(connection: &Connection, id: &ExamSetId) -> Result<Option<Ex
                     expected_questions: row.get::<_, Option<i64>>(6)?.map(|value| value as u32),
                     metadata: from_json(&row.get::<_, String>(7)?)?,
                     is_complete: row.get::<_, i64>(8)? != 0,
+                    owner_user_id: row.get(9)?,
+                    visibility: row.get::<_, Visibility>(10)?,
                 })
             },
         )
@@ -555,13 +593,16 @@ pub fn get_exam_set(connection: &Connection, id: &ExamSetId) -> Result<Option<Ex
 
 pub fn insert_question_group(connection: &Connection, group: &QuestionGroup) -> Result<()> {
     connection.execute(
-        "INSERT INTO question_groups (id, exam_set_id, title, shared_stem_blocks_json)
-         VALUES (?1, ?2, ?3, ?4)",
+        "INSERT INTO question_groups (id, exam_set_id, title, shared_stem_blocks_json,
+            owner_user_id, visibility)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         params![
             group.id,
             group.exam_set_id,
             group.title,
             to_json(&group.shared_stem_blocks)?,
+            group.owner_user_id,
+            group.visibility,
         ],
     )?;
     Ok(())
@@ -569,16 +610,20 @@ pub fn insert_question_group(connection: &Connection, group: &QuestionGroup) -> 
 
 pub fn upsert_question_group(connection: &Connection, group: &QuestionGroup) -> Result<()> {
     connection.execute(
-        "INSERT INTO question_groups (id, exam_set_id, title, shared_stem_blocks_json)
-         VALUES (?1, ?2, ?3, ?4)
+        "INSERT INTO question_groups (id, exam_set_id, title, shared_stem_blocks_json,
+            owner_user_id, visibility)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
          ON CONFLICT(id) DO UPDATE SET
              exam_set_id = excluded.exam_set_id, title = excluded.title,
-             shared_stem_blocks_json = excluded.shared_stem_blocks_json",
+             shared_stem_blocks_json = excluded.shared_stem_blocks_json,
+             visibility = excluded.visibility",
         params![
             group.id,
             group.exam_set_id,
             group.title,
             to_json(&group.shared_stem_blocks)?,
+            group.owner_user_id,
+            group.visibility,
         ],
     )?;
     Ok(())
@@ -590,7 +635,8 @@ pub fn get_question_group(
 ) -> Result<Option<QuestionGroup>> {
     connection
         .query_row(
-            "SELECT id, exam_set_id, title, shared_stem_blocks_json FROM question_groups WHERE id = ?1",
+            "SELECT id, exam_set_id, title, shared_stem_blocks_json, owner_user_id, visibility
+             FROM question_groups WHERE id = ?1",
             params![id],
             |row| {
                 Ok(QuestionGroup {
@@ -598,6 +644,8 @@ pub fn get_question_group(
                     exam_set_id: row.get(1)?,
                     title: row.get(2)?,
                     shared_stem_blocks: from_json(&row.get::<_, String>(3)?)?,
+                    owner_user_id: row.get(4)?,
+                    visibility: row.get::<_, Visibility>(5)?,
                 })
             },
         )
@@ -612,8 +660,8 @@ pub fn insert_question_card(connection: &Connection, card: &QuestionCard) -> Res
             stem_blocks_json, explanation_blocks_json, search_text, anchor_ids_json, question_type,
             grading_mode, options_json, answer_json, accepted_answers_json, answer_source_kind,
             answer_basis, duplicate_question_id, status, verification, unsure_count, metadata_json,
-            created_at, updated_at
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)",
+            created_at, updated_at, owner_user_id, visibility
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26)",
         params![
             card.id,
             card.exam_set_id,
@@ -639,6 +687,8 @@ pub fn insert_question_card(connection: &Connection, card: &QuestionCard) -> Res
             to_json(&card.metadata)?,
             card.created_at,
             card.updated_at,
+            card.owner_user_id,
+            card.visibility,
         ],
     )?;
     Ok(())
@@ -652,8 +702,8 @@ pub fn upsert_question_card(connection: &Connection, card: &QuestionCard) -> Res
             stem_blocks_json, explanation_blocks_json, search_text, anchor_ids_json, question_type,
             grading_mode, options_json, answer_json, accepted_answers_json, answer_source_kind,
             answer_basis, duplicate_question_id, status, verification, unsure_count, metadata_json,
-            created_at, updated_at
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)
+            created_at, updated_at, owner_user_id, visibility
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26)
         ON CONFLICT(id) DO UPDATE SET
             exam_set_id = excluded.exam_set_id, question_group_id = excluded.question_group_id,
             question_no = excluded.question_no, subject = excluded.subject,
@@ -667,7 +717,7 @@ pub fn upsert_question_card(connection: &Connection, card: &QuestionCard) -> Res
             duplicate_question_id = excluded.duplicate_question_id, status = excluded.status,
             verification = excluded.verification, unsure_count = excluded.unsure_count,
             metadata_json = excluded.metadata_json, created_at = excluded.created_at,
-            updated_at = excluded.updated_at",
+            updated_at = excluded.updated_at, visibility = excluded.visibility",
         params![
             card.id,
             card.exam_set_id,
@@ -693,6 +743,8 @@ pub fn upsert_question_card(connection: &Connection, card: &QuestionCard) -> Res
             to_json(&card.metadata)?,
             card.created_at,
             card.updated_at,
+            card.owner_user_id,
+            card.visibility,
         ],
     )?;
     Ok(())
@@ -708,7 +760,7 @@ pub fn get_question_card(
                     stem_blocks_json, explanation_blocks_json, anchor_ids_json, question_type,
                     grading_mode, options_json, answer_json, accepted_answers_json, answer_source_kind,
                     answer_basis, duplicate_question_id, status, verification, unsure_count,
-                    metadata_json, created_at, updated_at
+                    metadata_json, created_at, updated_at, owner_user_id, visibility
              FROM question_cards WHERE id = ?1",
             params![id],
             |row| {
@@ -736,6 +788,8 @@ pub fn get_question_card(
                     metadata: from_json(&row.get::<_, String>(20)?)?,
                     created_at: row.get(21)?,
                     updated_at: row.get(22)?,
+                    owner_user_id: row.get(23)?,
+                    visibility: row.get::<_, Visibility>(24)?,
                 })
             },
         )
@@ -842,7 +896,7 @@ fn proposal_target(kind: ProposalTargetKind, id: &str) -> Result<ProposalTarget>
 const PROPOSAL_COLUMNS: &str =
     "id, target_kind, target_id, payload_json, submitted_by, submitted_by_user_id,
      submitted_by_token_id, status, review_note, reviewed_by_user_id, reviewed_by_token_id,
-     reviewed_by_name, reviewed_at, created_at, updated_at, sync_cursor";
+     reviewed_by_name, reviewed_at, created_at, updated_at, sync_cursor, kind, base_payload_json";
 
 fn map_proposal_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Proposal> {
     let kind: ProposalTargetKind = row.get(1)?;
@@ -863,6 +917,11 @@ fn map_proposal_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Proposal> {
         created_at: row.get(13)?,
         updated_at: row.get(14)?,
         sync_cursor: row.get(15)?,
+        kind: row.get::<_, Option<ProposalKind>>(16)?.unwrap_or_default(),
+        base_payload: match row.get::<_, Option<String>>(17)? {
+            Some(raw) => Some(from_json(&raw)?),
+            None => None,
+        },
     })
 }
 
@@ -871,8 +930,9 @@ pub fn insert_proposal(connection: &Connection, proposal: &Proposal) -> Result<(
         "INSERT INTO proposals (
             id, target_kind, target_id, payload_json, submitted_by, submitted_by_user_id,
             submitted_by_token_id, status, review_note, reviewed_by_user_id,
-            reviewed_by_token_id, reviewed_by_name, reviewed_at, created_at, updated_at, sync_cursor
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+            reviewed_by_token_id, reviewed_by_name, reviewed_at, created_at, updated_at, sync_cursor,
+            kind, base_payload_json
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
         params![
             proposal.id,
             proposal.target.kind(),
@@ -890,6 +950,8 @@ pub fn insert_proposal(connection: &Connection, proposal: &Proposal) -> Result<(
             proposal.created_at,
             proposal.updated_at,
             proposal.sync_cursor,
+            proposal.kind,
+            proposal.base_payload.as_ref().map(to_json).transpose()?,
         ],
     )?;
     Ok(())
@@ -1134,6 +1196,7 @@ mod tests {
         let database = Database::open_in_memory().unwrap();
         let conn = database.connection();
         let now = Timestamp::now();
+        let owner = crate::db::auth::create_user(conn, "owner", now).unwrap();
 
         let card_a = KnowledgeCardId::generate();
         let card_b = KnowledgeCardId::generate();
@@ -1159,6 +1222,8 @@ mod tests {
             status: CardStatus::Published,
             created_at: now,
             updated_at: now,
+            owner_user_id: owner,
+            visibility: crate::Visibility::Public,
         };
         insert_note(conn, &note).unwrap();
 

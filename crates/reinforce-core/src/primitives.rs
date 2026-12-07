@@ -119,8 +119,24 @@ string_id!(EdgeId, "edge id");
 string_id!(ProposalId, "proposal id");
 string_id!(SubjectGroupId, "subject group id");
 string_id!(UserId, "user id");
+string_id!(CommentId, "comment id");
 string_id!(AttemptId, "attempt id");
 string_id!(CardId, "card id");
+
+impl UserId {
+    /// The "unset" owner sentinel used when a legacy proposal payload
+    /// predates ownership columns. The write path stamps the real owner
+    /// before any row is persisted (`owner_user_id` is NOT NULL in v10).
+    /// The value is UUIDv7-shaped so it survives the id parser on the way
+    /// back in through stored payloads.
+    pub fn nil() -> Self {
+        Self(Uuid::from_u128(0x0000_0000_0000_7000_8000_0000_0000_0000))
+    }
+
+    pub fn is_nil(&self) -> bool {
+        self.0.as_u128() == 0x0000_0000_0000_7000_8000_0000_0000_0000
+    }
+}
 
 impl From<KnowledgeCardId> for CardId {
     fn from(value: KnowledgeCardId) -> Self {
@@ -135,11 +151,14 @@ impl From<QuestionCardId> for CardId {
 }
 
 macro_rules! string_enum {
-    ($name:ident $(#[$doc:meta])* { $($variant:ident => $wire:literal),+ $(,)? }) => {
+    ($(#[$enum_meta:meta])* $name:ident $(#[$doc:meta])* {
+        $($(#[$variant_meta:meta])* $variant:ident => $wire:literal),+ $(,)?
+    }) => {
+        $(#[$enum_meta])*
         $(#[$doc])*
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
         pub enum $name {
-            $($variant),+
+            $($(#[$variant_meta])* $variant),+
         }
 
         impl $name {
@@ -307,7 +326,31 @@ string_enum!(ProposalStatus {
     Pending => "pending",
     Approved => "approved",
     Rejected => "rejected",
+    Withdrawn => "withdrawn",
 });
+
+string_enum!(
+    #[derive(Default)]
+    ProposalKind {
+        #[default]
+        PublishRequest => "publish_request",
+        Direct => "direct",
+    }
+);
+
+string_enum!(Visibility {
+    Private => "private",
+    Public => "public",
+});
+
+/// Legacy proposal payloads and direct engine writes carry no visibility;
+/// they describe content entering the shared store, so public is the
+/// backwards-compatible default for a missing field.
+impl Default for Visibility {
+    fn default() -> Self {
+        Self::Public
+    }
+}
 
 string_enum!(ProposalTargetKind {
     Resource => "resource",

@@ -9,6 +9,39 @@ use reinforce_core::{
 };
 use serde_json::json;
 
+fn test_owner_id() -> reinforce_core::UserId {
+    "01900000-0000-7000-8000-000000000901"
+        .parse()
+        .expect("static test owner id")
+}
+
+/// Test databases carry one admin account so owner-stamped writes satisfy
+/// the v10 ownership foreign keys.
+fn test_database() -> Database {
+    let database = Database::open_in_memory().unwrap();
+    let now = Timestamp::now();
+    let owner = test_owner_id();
+    reinforce_core::study_store::insert_user(
+        database.connection(),
+        &reinforce_core::User {
+            id: owner.clone(),
+            display_name: "owner".to_owned(),
+            created_at: now,
+        },
+    )
+    .unwrap();
+    reinforce_core::auth::insert_credential(
+        database.connection(),
+        &owner,
+        "owner",
+        "hash",
+        reinforce_core::auth::Role::Admin,
+        now,
+    )
+    .unwrap();
+    database
+}
+
 fn knowledge_card(subject: &str, title: &str, status: CardStatus) -> KnowledgeCard {
     let now = Timestamp::now();
     KnowledgeCard {
@@ -26,6 +59,9 @@ fn knowledge_card(subject: &str, title: &str, status: CardStatus) -> KnowledgeCa
         metadata: json!({}),
         created_at: now,
         updated_at: now,
+
+        owner_user_id: test_owner_id(),
+        visibility: reinforce_core::Visibility::Public,
     }
 }
 
@@ -40,6 +76,9 @@ fn note(subject: &str, title: &str, outline: Vec<OutlineNode>, status: CardStatu
         status,
         created_at: now,
         updated_at: now,
+
+        owner_user_id: test_owner_id(),
+        visibility: reinforce_core::Visibility::Public,
     }
 }
 
@@ -54,6 +93,9 @@ fn exam_set(subject: &str, title: &str) -> ExamSet {
         expected_questions: None,
         metadata: json!({}),
         is_complete: true,
+
+        owner_user_id: test_owner_id(),
+        visibility: reinforce_core::Visibility::Public,
     }
 }
 
@@ -65,6 +107,9 @@ fn question_group(exam_set_id: reinforce_core::ExamSetId, title: &str) -> Questi
         shared_stem_blocks: vec![ContentBlock::Markdown {
             text: format!("{title} vignette"),
         }],
+
+        owner_user_id: test_owner_id(),
+        visibility: reinforce_core::Visibility::Public,
     }
 }
 
@@ -107,6 +152,9 @@ fn question_card(
         metadata: json!({}),
         created_at: now,
         updated_at: now,
+
+        owner_user_id: test_owner_id(),
+        visibility: reinforce_core::Visibility::Public,
     }
 }
 
@@ -123,7 +171,7 @@ struct Fixture {
 /// Builds a two-subject store: physics owns published and draft content plus a
 /// scored exam set, chemistry owns a single published card.
 fn fixture() -> Fixture {
-    let database = Database::open_in_memory().unwrap();
+    let database = test_database();
     let connection = database.connection();
 
     let card_published = knowledge_card("physics", "published card", CardStatus::Published);

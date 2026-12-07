@@ -105,7 +105,11 @@ pub fn review_proposal_as_agent(
         if !errors.is_ok() {
             return Ok(AgentReviewOutcome::ValidationFailed { errors });
         }
-        applied = engine::apply_snapshot(&transaction, &snapshot)?;
+        applied = engine::apply_snapshot(
+            &transaction,
+            &mut snapshot,
+            proposal.submitted_by_user_id.as_ref(),
+        )?;
         proposal.status = ProposalStatus::Approved;
     } else {
         proposal.status = ProposalStatus::Rejected;
