@@ -3,6 +3,12 @@ import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
 import { isNotFoundError } from '../api/client'
+import {
+  asApiErrorTranslator,
+  isRetryableApiError,
+  localizedErrorMessage,
+  technicalErrorDetail,
+} from '../api/errors'
 
 const TONES = {
   bad: { box: 'bg-bad-soft text-bad', icon: AlertTriangle },
@@ -72,14 +78,25 @@ export function ErrorNotice({
         <Notice
           tone="bad"
           action={
-            onRetry && (
+            onRetry &&
+            isRetryableApiError(error) && (
               <button type="button" onClick={onRetry} className="rf-btn rf-btn-quiet">
                 {t('common.retry')}
               </button>
             )
           }
         >
-          {t('common.errorGeneric')}
+          <span>{localizedErrorMessage(error, asApiErrorTranslator(t))}</span>
+          {technicalErrorDetail(error) ? (
+            <details className="mt-1 text-xs">
+              <summary className="cursor-pointer opacity-80">
+                {t('common.errors.technicalDetails')}
+              </summary>
+              <span className="mt-1 block break-words font-mono opacity-80">
+                {technicalErrorDetail(error)}
+              </span>
+            </details>
+          ) : null}
         </Notice>
       )}
       {backTo && (

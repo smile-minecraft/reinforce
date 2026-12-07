@@ -353,6 +353,16 @@
       "archived": "已封存"
     },
     "errorGeneric": "發生錯誤，請稍後再試。",
+    "errors": {
+      "unauthorized": "登入已過期，請重新登入後再試。",
+      "forbidden": "你沒有權限執行此操作。",
+      "invalidCredentials": "帳號或密碼不正確，請確認後再試一次。",
+      "notFound": "找不到此項目，它可能已被移除，或連結已經失效。",
+      "conflict": "此項目在載入後已有變更，請重新載入再試。",
+      "validation": "部分資料不正確，請檢查欄位後再試。",
+      "network": "無法連線至伺服器，請檢查網路連線後再試。",
+      "technicalDetails": "技術細節"
+    },
     "notFoundTitle": "找不到此項目",
     "notFoundDesc": "它可能已被移除，或連結已經失效。",
     "listSeparator": "、",
@@ -921,7 +931,7 @@
       "approve": "同意授權",
       "deny": "拒絕",
       "submitting": "送出中…",
-      "loadFailed": "無法載入授權要求：{{message}}"
+      "loadFailed": "無法載入授權要求。"
     },
     "manage": {
       "title": "OAuth 應用程式",

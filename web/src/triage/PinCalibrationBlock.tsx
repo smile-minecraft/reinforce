@@ -2,6 +2,7 @@ import { AlertCircle, Check, GripHorizontal, Layers, Loader2, Tag } from 'lucide
 import { useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { extractValidationReport, resourceBlobUrl } from '../api/client'
+import { asApiErrorTranslator, localizedErrorMessage } from '../api/errors'
 import { useAdjustProposalPins } from '../api/hooks/useProposals'
 import type { Pin, PinAdjustTarget, ValidationReport } from '../api/types'
 import {
@@ -367,7 +368,7 @@ export function PinCalibrationBlock({
       setSaveState('error')
       const report = extractValidationReport(err)
       if (report && onValidationError) onValidationError(report)
-      setErrorMessage(err instanceof Error ? err.message : t('triage.pins.saveError'))
+      setErrorMessage(localizedErrorMessage(err, asApiErrorTranslator(t)))
     } finally {
       pendingSaves.current -= 1
       if (pendingSaves.current === 0 && !saveFailed.current) setSaveState('saved')

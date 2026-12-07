@@ -2,7 +2,7 @@ import { Pencil } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useParams } from 'react-router'
-import { ApiError } from '../api/client'
+import { asApiErrorTranslator, localizedErrorMessage } from '../api/errors'
 import {
   useGraphNeighbors,
   useKnowledgeCard,
@@ -67,7 +67,7 @@ export function CardPage() {
         navState: cfg,
       })
     } catch (err) {
-      setDrillError(err instanceof ApiError ? err.message : t('common.errorGeneric'))
+      setDrillError(localizedErrorMessage(err, asApiErrorTranslator(t)))
     }
   }
 

@@ -16,6 +16,7 @@ import {
   useUpdateSubjectGroup,
 } from '../api/hooks/useSubjectGroups'
 import type { SubjectGroup } from '../api/types'
+import { asApiErrorTranslator, localizedErrorMessage } from '../api/errors'
 import {
   buildSubjectFolders,
   flattenSubjectFolders,
@@ -204,7 +205,7 @@ export function SubjectGroupTree({
       }
       setEditor(null)
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : t('common.errorGeneric'))
+      setFormError(localizedErrorMessage(err, asApiErrorTranslator(t)))
     }
   }
 
@@ -219,7 +220,7 @@ export function SubjectGroupTree({
         onSelectGroup(null)
       }
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : t('common.errorGeneric'))
+      setActionError(localizedErrorMessage(err, asApiErrorTranslator(t)))
     }
   }
 

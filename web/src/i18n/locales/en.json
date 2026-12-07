@@ -360,6 +360,16 @@
       "archived": "Archived"
     },
     "errorGeneric": "Something went wrong. Please try again.",
+    "errors": {
+      "unauthorized": "Your session has ended. Sign in again and try again.",
+      "forbidden": "You do not have permission to do this.",
+      "invalidCredentials": "Incorrect username or password. Check your credentials and try again.",
+      "notFound": "This item could not be found. It may have been removed, or the link may be out of date.",
+      "conflict": "This item changed since you loaded it. Reload and try again.",
+      "validation": "Some information is invalid. Check the fields and try again.",
+      "network": "Could not reach the server. Check your connection and try again.",
+      "technicalDetails": "Technical details"
+    },
     "notFoundTitle": "This item does not exist",
     "notFoundDesc": "It may have been removed, or the link may be out of date.",
     "listSeparator": ", ",
@@ -942,7 +952,7 @@
       "approve": "Approve",
       "deny": "Deny",
       "submitting": "Submitting…",
-      "loadFailed": "Could not load the authorization request: {{message}}"
+      "loadFailed": "Could not load the authorization request."
     },
     "manage": {
       "title": "OAuth applications",
