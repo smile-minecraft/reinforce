@@ -43,14 +43,17 @@ export const refreshEmbeds = StateEffect.define<null>()
 
 class ReactBlockWidget extends WidgetType {
   private cleanup = new WeakMap<HTMLElement, () => void>()
+  readonly block: ContentBlock
+  readonly key: string
+  readonly lineCount: number
+  readonly editable: boolean
 
-  constructor(
-    readonly block: ContentBlock,
-    readonly key: string,
-    readonly lineCount: number,
-    readonly editable: boolean,
-  ) {
+  constructor(block: ContentBlock, key: string, lineCount: number, editable: boolean) {
     super()
+    this.block = block
+    this.key = key
+    this.lineCount = lineCount
+    this.editable = editable
   }
 
   eq(other: ReactBlockWidget): boolean {
@@ -100,12 +103,13 @@ class ReactBlockWidget extends WidgetType {
 
 class EmbedWidget extends WidgetType {
   private cleanup = new WeakMap<HTMLElement, () => void>()
+  readonly target: string
+  readonly version: number
 
-  constructor(
-    readonly target: string,
-    readonly version: number,
-  ) {
+  constructor(target: string, version: number) {
     super()
+    this.target = target
+    this.version = version
   }
 
   eq(other: EmbedWidget): boolean {
@@ -138,11 +142,13 @@ class EmbedWidget extends WidgetType {
 }
 
 class HtmlBlockWidget extends WidgetType {
-  constructor(
-    readonly source: string,
-    readonly lineCount: number,
-  ) {
+  readonly source: string
+  readonly lineCount: number
+
+  constructor(source: string, lineCount: number) {
     super()
+    this.source = source
+    this.lineCount = lineCount
   }
 
   eq(other: HtmlBlockWidget): boolean {
@@ -169,8 +175,11 @@ class HtmlBlockWidget extends WidgetType {
 }
 
 class InlineMathWidget extends WidgetType {
-  constructor(readonly latex: string) {
+  readonly latex: string
+
+  constructor(latex: string) {
     super()
+    this.latex = latex
   }
 
   eq(other: InlineMathWidget): boolean {
