@@ -177,6 +177,42 @@
       "errorExpired": "The upload link expired before the image finished. Try again.",
       "errorPermission": "Your account is no longer allowed to upload. Ask a reviewer for access.",
       "errorUnknown": "The server could not store that image. Try again in a moment."
+    },
+    "live": {
+      "toolbar": "Formatting",
+      "heading": "Heading",
+      "bulletList": "Bulleted list",
+      "numberedList": "Numbered list",
+      "table": "Table",
+      "tableColumn": "Column",
+      "math": "Math",
+      "diagram": "Diagram",
+      "image": "Image",
+      "embedCard": "Embed card",
+      "editBlock": "Edit",
+      "blockTitle": "Edit block",
+      "uploadTitle": "Add an image",
+      "createCard": "Create card “{{title}}”",
+      "cardBody": "Card content",
+      "noteBody": "Note content",
+      "cardPlaceholder": "Write in Markdown. Use the toolbar for math, diagrams and images.",
+      "notePlaceholder": "# Start with a heading, then type [[ to embed a card",
+      "embedMissing": "No card you can see is called “{{target}}”. Type [[ to pick one or create it.",
+      "embedEmpty": "This card is still empty. Open it to write its content.",
+      "draftFound": "Unsaved changes from {{time}} are kept in this browser.",
+      "draftOutdated": "This item was saved again since then. Restoring replaces that version once you save.",
+      "draftRestore": "Restore changes",
+      "draftDiscard": "Discard",
+      "draftContinue": "Continue editing",
+      "conflictBody": "Someone saved this item after you started editing, so your save was not applied. Reload to see the latest version; your edits stay in this browser and you can restore them afterwards.",
+      "issues": "Check these lines",
+      "issuesBlocking": "Fix these lines before saving; saving now would lose that text",
+      "issue": {
+        "invalid_structured": "Line {{line}}: the {{detail}} block is not valid and is kept as plain text.",
+        "unresolved_embed": "Line {{line}}: no card named “{{detail}}”. Pick it with [[ or create it.",
+        "text_outside_section": "Line {{line}}: text before the first heading has no section. Add a heading above it.",
+        "text_after_embed": "Line {{line}}: text after an embedded card needs its own heading."
+      }
     }
   },
   "workspace": {

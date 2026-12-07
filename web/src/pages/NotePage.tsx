@@ -13,7 +13,8 @@ import { AnchorDrawer } from '../components/AnchorDrawer'
 import { CheckMark, KnowledgeCardView } from '../components/KnowledgeCardView'
 import { ErrorNotice, ListSkeleton, Notice } from '../components/Notice'
 import { Pill, PillRow } from '../components/Pill'
-import { InlineNoteEditor } from '../editor/InlineNoteEditor.tsx'
+import { LiveNoteEditor } from '../editor/live/LiveNoteEditor.tsx'
+import { UnsavedDraftNotice } from '../editor/live/DraftNotices.tsx'
 import { canOf } from '../api/access'
 import { AccessPills } from '../library/AccessPills'
 import { useDirectWriteAdapter } from '../library/directWrite'
@@ -398,20 +399,20 @@ function NotePageContent({ id }: { id: string | undefined }) {
             </section>
           )}
 
+          {!editing && canOf(note).edit && (
+            <div className="mt-4">
+              <UnsavedDraftNotice kind="note" id={note.id} onContinue={() => setEditing(true)} />
+            </div>
+          )}
+
           {editing ? (
-            <InlineNoteEditor
+            <LiveNoteEditor
               note={note}
               saveAdapter={saveAdapter}
-              availableCards={uniqueCardIds.map((cardId) => ({
-                id: cardId,
-                title: cardMap.get(cardId)?.card?.title ?? cardId,
-              }))}
-              renderCard={(cardId) => {
-                const entry = chapters
-                  .flatMap((chapter) => chapter.cards)
-                  .find((item) => item.cardId === cardId)
-                return entry ? renderCardView(entry, 3) : null
-              }}
+              referencedCards={uniqueCardIds.flatMap((cardId) => {
+                const card = cardMap.get(cardId)?.card
+                return card ? [{ id: card.id, title: card.title, subject: card.subject }] : []
+              })}
               onDone={() => {
                 if (canLeaveCurrentPage()) setEditing(false)
               }}

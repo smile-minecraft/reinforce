@@ -13,7 +13,9 @@ import { AnchorDrawer } from '../components/AnchorDrawer'
 import { KnowledgeCardView } from '../components/KnowledgeCardView'
 import { CardTagRow, PillRow } from '../components/Pill'
 import { ErrorNotice, Notice } from '../components/Notice'
-import { InlineCardEditor } from '../editor/InlineCardEditor.tsx'
+import { LiveCardEditor } from '../editor/live/LiveCardEditor.tsx'
+import { blocksToMarkdown } from '../editor/live/documentModel.ts'
+import { UnsavedDraftNotice } from '../editor/live/DraftNotices.tsx'
 import { saveSessionConfig } from '../study/sessionConfig'
 import { useWorkspace } from '../workspace/workspaceContextValue'
 import { canLeaveCurrentPage } from '../workspace/unsavedGuard.ts'
@@ -112,8 +114,16 @@ export function CardPage() {
             )}
           </div>
           {drillError && <Notice tone="warn">{drillError}</Notice>}
+          {!editing && canOf(card).edit && (
+            <UnsavedDraftNotice
+              kind="card"
+              id={card.id}
+              opened={{ title: card.title, markdown: blocksToMarkdown(card.blocks) }}
+              onContinue={() => setEditing(true)}
+            />
+          )}
           {editing ? (
-            <InlineCardEditor
+            <LiveCardEditor
               card={card}
               saveAdapter={saveAdapter}
               onDone={() => {
