@@ -1251,3 +1251,9 @@
   text-decoration-color: var(--rf-ok);
   text-underline-offset: 0.2em;
 }
+
+/* Blocks a reader can quote for a comment keep the selection readable
+   under the accent wash the base layer already applies. */
+[data-comment-block] ::selection {
+  background-color: color-mix(in srgb, var(--rf-accent) 32%, transparent);
+}

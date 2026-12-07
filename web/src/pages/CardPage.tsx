@@ -24,6 +24,8 @@ import { canOf } from '../api/access'
 import { AccessPills } from '../library/AccessPills'
 import { PublishAction } from '../library/PublishAction'
 import { useDirectWriteAdapter } from '../library/directWrite'
+import { ReadingPanels } from '../comments/ReadingPanels.tsx'
+import { commentableBlocks } from '../comments/commentableBlocks.ts'
 import type { KnowledgeCard } from '../api/types'
 
 export function CardPage() {
@@ -135,6 +137,22 @@ export function CardPage() {
                 if (canLeaveCurrentPage()) setEditing(false)
               }}
             />
+          ) : card.visibility === 'public' && canOf(card).comment ? (
+            <ReadingPanels
+              kind="knowledge_card"
+              entity={card}
+              blockTexts={commentableBlocks(card).map((block) => block.text)}
+              blocks={commentableBlocks(card)}
+            >
+              <KnowledgeCardView
+                card={card}
+                level={1}
+                size="page"
+                onOpenAnchor={setActiveAnchorId}
+                onOpenRelatedQuestions={() => void drillCard()}
+                openingQuestions={createSession.isPending}
+              />
+            </ReadingPanels>
           ) : (
             <KnowledgeCardView
               card={card}

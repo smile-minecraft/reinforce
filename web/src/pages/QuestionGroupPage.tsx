@@ -16,6 +16,8 @@ import { canOf } from '../api/access'
 import { AccessPills } from '../library/AccessPills'
 import { PublishAction } from '../library/PublishAction'
 import { useDirectWriteAdapter } from '../library/directWrite'
+import { ReadingPanels } from '../comments/ReadingPanels.tsx'
+import { groupCommentableBlocks } from '../comments/commentableBlocks.ts'
 
 export function QuestionGroupPage() {
   const { id } = useParams()
@@ -120,6 +122,36 @@ function QuestionGroupPageContent({ id }: { id: string | undefined }) {
               if (canLeaveCurrentPage()) setEditing(false)
             }}
           />
+        ) : group.visibility === 'public' && canOf(group).comment ? (
+          <ReadingPanels
+            kind="question_group"
+            entity={group}
+            blockTexts={groupCommentableBlocks(group).map((block) => block.text)}
+            blocks={groupCommentableBlocks(group)}
+          >
+            <SharedStemSection blocks={group.shared_stem_blocks} />
+
+            <section>
+              <h2 className="mb-2 text-base font-semibold text-ink">
+                {t('questionPages.group.questionsHeading')}
+              </h2>
+              {questionsQuery.isLoading ? (
+                <ListSkeleton label={t('common.loading')} />
+              ) : questions.length === 0 ? (
+                <p className="rounded-xl bg-canvas px-5 py-6 text-sm text-ink-muted">
+                  {t('questionPages.group.emptyQuestions')}
+                </p>
+              ) : (
+                <ul className="rf-list">
+                  {questions.map((question) => (
+                    <li key={question.id}>
+                      <QuestionRow question={question} />
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          </ReadingPanels>
         ) : (
           <>
             <SharedStemSection blocks={group.shared_stem_blocks} />

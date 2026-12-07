@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import type { ContentBlock } from '../../api/types'
 import { BlockRenderer } from '../../blocks/BlockRenderer'
 import type { ContentPinField } from '../../editor/KnowledgeFieldsEditor.tsx'
@@ -26,9 +26,9 @@ export function ReadingBlocks({
   return (
     <>
       {blocks.map((block, index) => (
-        <Fragment key={`block-${index}`}>
+        <div key={`block-${index}`} data-comment-block={`${field}:${index}`}>
           {renderBlock ? renderBlock(block, index, field) : <BlockRenderer block={block} />}
-        </Fragment>
+        </div>
       ))}
     </>
   )

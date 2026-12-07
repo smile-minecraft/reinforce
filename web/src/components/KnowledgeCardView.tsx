@@ -1,6 +1,6 @@
 import { Check, FileSearch } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { Fragment, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { useCardQuestions } from '../api/hooks/useKnowledgeCards'
 import type { ContentBlock, KnowledgeCard } from '../api/types'
 import { BlockRenderer } from '../blocks/BlockRenderer'
@@ -88,9 +88,9 @@ export function KnowledgeCardView({
       <div className="rf-kcard-body space-y-4">
         {blocksEditor ??
           card.blocks.map((block, idx) => (
-            <Fragment key={`${card.id}-block-${idx}`}>
+            <div key={`${card.id}-block-${idx}`} data-comment-block={`knowledge_card:${card.id}:blocks:${idx}`}>
               {renderBlock ? renderBlock(block, idx) : <BlockRenderer block={block} />}
-            </Fragment>
+            </div>
           ))}
       </div>
 

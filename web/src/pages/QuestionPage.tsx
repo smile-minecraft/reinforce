@@ -15,6 +15,8 @@ import { AccessPills } from '../library/AccessPills'
 import { PublishAction } from '../library/PublishAction'
 import { useDirectWriteAdapter } from '../library/directWrite'
 import { QuestionReading } from './readers/QuestionReading'
+import { ReadingPanels } from '../comments/ReadingPanels.tsx'
+import { questionCommentableBlocks } from '../comments/commentableBlocks.ts'
 import { useWorkspace } from '../workspace/workspaceContextValue'
 import { canLeaveCurrentPage } from '../workspace/unsavedGuard.ts'
 import { questionTitle } from '../workspace/workspaceLogic'
@@ -100,6 +102,46 @@ function QuestionPageContent({ id }: { id: string | undefined }) {
               if (canLeaveCurrentPage()) setEditing(false)
             }}
           />
+        ) : question.visibility === 'public' && canOf(question).comment ? (
+          <ReadingPanels
+            kind="question_card"
+            entity={question}
+            blockTexts={questionCommentableBlocks(question).map((block) => block.text)}
+            blocks={questionCommentableBlocks(question)}
+          >
+            <QuestionReading
+              question={question}
+              group={
+                group
+                  ? {
+                      title: group.title,
+                      blocks: group.shared_stem_blocks,
+                      onOpen: () =>
+                        openTab({
+                          id: `questionGroup:${group.id}`,
+                          kind: 'questionGroup',
+                          path: `/question-groups/${encodeURIComponent(group.id)}`,
+                          title: group.title ?? t('questionPages.group.untitled'),
+                        }),
+                    }
+                  : null
+              }
+              examSetLabel={examSet?.title ?? null}
+              onOpenExamSet={
+                examSet
+                  ? () =>
+                      openTab({
+                        id: `examSet:${examSet.id}`,
+                        kind: 'examSet',
+                        path: `/exam-sets/${encodeURIComponent(examSet.id)}`,
+                        title: examSet.title,
+                      })
+                  : null
+              }
+              onOpenAnchor={setActiveAnchorId}
+            />
+            <LinkedKnowledgePoints question={question} />
+          </ReadingPanels>
         ) : (
           <>
             <QuestionReading
