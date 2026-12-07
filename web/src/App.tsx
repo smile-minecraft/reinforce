@@ -36,6 +36,10 @@ const AccessManagementPage = lazy(() =>
   import('./pages/AccessManagementPage').then((m) => ({ default: m.AccessManagementPage })),
 )
 const LoginPage = lazy(() => import('./pages/LoginPage').then((m) => ({ default: m.LoginPage })))
+const SetupPage = lazy(() => import('./pages/SetupPage').then((m) => ({ default: m.SetupPage })))
+const PasswordResetPage = lazy(() =>
+  import('./pages/PasswordResetPage').then((m) => ({ default: m.PasswordResetPage })),
+)
 const OAuthConsentPage = lazy(() =>
   import('./pages/OAuthConsentPage').then((m) => ({ default: m.OAuthConsentPage })),
 )
@@ -118,6 +122,22 @@ export function App() {
                   <Route path="manage/agents" element={<AgentsPage />} />
                   <Route path="manage/access" element={<AccessManagementPage />} />
                   <Route path="settings" element={<SettingsPage />} />
+                  <Route
+                    path="setup"
+                    element={
+                      <ScrollPane>
+                        <SetupPage />
+                      </ScrollPane>
+                    }
+                  />
+                  <Route
+                    path="reset-password"
+                    element={
+                      <ScrollPane>
+                        <PasswordResetPage />
+                      </ScrollPane>
+                    }
+                  />
                   <Route
                     path="login"
                     element={

@@ -35,28 +35,28 @@ export const MOCK_PERSONAS: Record<MockPersonaId, MockPersona> = {
     user_id: '01a21714-0000-7000-8000-0000000000a1',
     display_name: 'Avery',
     role: 'user',
-    legacyRole: 'contributor',
+    legacyRole: 'user',
   },
   'user-b': {
     id: 'user-b',
     user_id: '01a21714-0000-7000-8000-0000000000b2',
     display_name: 'Blake',
     role: 'user',
-    legacyRole: 'contributor',
+    legacyRole: 'user',
   },
   contributor: {
     id: 'contributor',
     user_id: '01a21714-0000-7000-8000-0000000000c3',
     display_name: 'Casey',
     role: 'contributor',
-    legacyRole: 'reviewer',
+    legacyRole: 'contributor',
   },
   admin: {
     id: 'admin',
     user_id: '01a21714-0000-7000-8000-000000000001',
     display_name: 'Site admin',
     role: 'admin',
-    legacyRole: 'owner',
+    legacyRole: 'admin',
   },
 }
 

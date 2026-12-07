@@ -1,7 +1,6 @@
 import type {
   AssignableRole,
-  ScopeGrantSpec,
-  ScopeKind,
+  CapabilityId,
   UserRole,
 } from '../api/types.ts'
 
@@ -14,7 +13,6 @@ export interface InviteFormState {
   role: AssignableRole
   expiresInSecs: number
   note: string
-  grants: ScopeGrantSpec[]
 }
 
 export interface AccessRouteState {
@@ -23,22 +21,20 @@ export interface AccessRouteState {
   authenticated: boolean
 }
 
-/** Mirrors the server's `require_system_admin`: only an interactive owner session. */
+/** Mirrors the server: manage_users capability from GET /api/auth/session. */
 export function canManageAccess(
-  authMode: 'single' | 'invite' | undefined,
-  authenticated: boolean | undefined,
-  role: string | null | undefined,
+  caps: readonly CapabilityId[] | null | undefined,
 ): boolean {
-  return authMode === 'invite' && authenticated === true && role === 'owner'
+  return Boolean(caps?.includes('manage_users'))
 }
 
 export function deriveAccessRoute(
   authMode: 'single' | 'invite' | undefined,
   authenticated: boolean | undefined,
-  role: string | null | undefined,
+  caps: readonly CapabilityId[] | null | undefined,
 ): AccessRouteState {
   return {
-    canManage: canManageAccess(authMode, authenticated, role),
+    canManage: canManageAccess(caps),
     inviteMode: authMode === 'invite',
     authenticated: authenticated === true,
   }
@@ -57,63 +53,30 @@ export const DEFAULT_INVITE_SECS = 604_800
 
 export function defaultInviteForm(): InviteFormState {
   return {
-    role: 'member',
+    role: 'user',
     expiresInSecs: DEFAULT_INVITE_SECS,
     note: '',
-    grants: [],
   }
 }
 
 export const ASSIGNABLE_ROLES: AssignableRole[] = [
-  'member',
+  'user',
   'contributor',
-  'reviewer',
+  'admin',
 ]
 
 export const USER_ROLES: UserRole[] = [
-  'none',
-  'member',
+  'user',
   'contributor',
-  'reviewer',
-  'owner',
+  'admin',
 ]
-
-export const GRANT_ROLES: AssignableRole[] = ['member', 'contributor', 'reviewer']
-
-/**
- * Scope a grant may target: a subject group (folder, inherited by its
- * descendants) or a single subject name. The server only checks that a group
- * exists; a subject name is taken as given.
- */
-export const GRANT_SCOPE_KINDS: ScopeKind[] = ['subject_group', 'subject']
 
 export function isAssignableRole(role: string): role is AssignableRole {
   return (ASSIGNABLE_ROLES as string[]).includes(role)
 }
 
-function isGrantRole(role: string): role is AssignableRole {
-  return (GRANT_ROLES as string[]).includes(role)
-}
-
-function isScopeKind(kind: string): kind is ScopeKind {
-  return (GRANT_SCOPE_KINDS as string[]).includes(kind)
-}
-
-/** A grant is valid when its scope kind, scope target and role are all usable. */
-function invalidGrant(grant: ScopeGrantSpec): boolean {
-  return (
-    !isScopeKind(grant.scope_kind) ||
-    !isGrantRole(grant.role) ||
-    grant.scope_id.trim().length === 0
-  )
-}
-
-function buildGrantSpecs(grants: ScopeGrantSpec[]): ScopeGrantSpec[] {
-  return grants.map((grant) => ({
-    scope_kind: grant.scope_kind,
-    scope_id: grant.scope_id.trim(),
-    role: grant.role,
-  }))
+export function isUserRole(role: string): role is UserRole {
+  return (USER_ROLES as string[]).includes(role)
 }
 
 export function validateInviteForm(form: InviteFormState): string | null {
@@ -125,7 +88,6 @@ export function validateInviteForm(form: InviteFormState): string | null {
     return 'expires_in_secs'
   }
   if (!isAssignableRole(form.role)) return 'role'
-  if (form.grants.some(invalidGrant)) return 'grants'
   return null
 }
 
@@ -134,7 +96,6 @@ export function buildInviteRequest(form: InviteFormState) {
   return {
     role: form.role,
     expires_in_secs: form.expiresInSecs,
-    grants: buildGrantSpecs(form.grants),
     ...(note ? { note } : {}),
   }
 }
@@ -142,36 +103,21 @@ export function buildInviteRequest(form: InviteFormState) {
 export interface UserFormState {
   role: UserRole
   disabled: boolean
-  grants: ScopeGrantSpec[]
 }
 
-/**
- * The server replaces every grant on save, so the form has to carry all of
- * them: dropping one kind would delete that access on the next edit.
- */
-export function toUserForm(user: {
-  role: UserRole
-  disabled_at: string | null
-  grants: Array<{ scope_kind: ScopeKind; scope_id: string; role: AssignableRole }>
-}): UserFormState {
-  return {
-    role: user.role,
-    disabled: Boolean(user.disabled_at),
-    grants: buildGrantSpecs(user.grants),
-  }
+export function toUserForm(user: { role: UserRole; disabled_at: string | null }): UserFormState {
+  return { role: user.role, disabled: Boolean(user.disabled_at) }
 }
 
 export function buildUserRequest(form: UserFormState) {
   return {
     role: form.role,
     disabled: form.disabled,
-    grants: buildGrantSpecs(form.grants),
   }
 }
 
 export function validateUserForm(form: UserFormState): string | null {
   if (!USER_ROLES.includes(form.role)) return 'role'
-  if (form.grants.some(invalidGrant)) return 'grants'
   return null
 }
 
@@ -182,37 +128,32 @@ export function findGroupName(
   return groups.find((group) => group.id === id)?.name ?? id
 }
 
-/** What a grant points at: a group's name, or the subject name itself. */
+/** @deprecated Subject grants are retired; roles are site-wide. Kept for old imports. */
 export function grantTargetName(
   groups: SubjectGroupOption[],
-  grant: { scope_kind: ScopeKind; scope_id: string },
+  grant: { scope_kind: string; scope_id: string },
 ): string {
   return grant.scope_kind === 'subject_group'
     ? findGroupName(groups, grant.scope_id)
     : grant.scope_id
 }
 
-/**
- * One `<select>` offers both scopes, so a value carries its kind. Group ids are
- * uuids, but a subject name may itself contain a colon, which is why only the
- * first separator splits the value.
- */
 export function scopeSelectValue(grant: {
-  scope_kind: ScopeKind
+  scope_kind: string
   scope_id: string
 }): string {
-  return `${grant.scope_kind}:${grant.scope_id}`
+  return grant.scope_kind + ':' + grant.scope_id
 }
 
 export function parseScopeSelectValue(value: string): {
-  scope_kind: ScopeKind
+  scope_kind: 'subject_group' | 'subject'
   scope_id: string
 } {
   const separator = value.indexOf(':')
   if (separator === -1) return { scope_kind: 'subject', scope_id: value }
   const kind = value.slice(0, separator)
   return {
-    scope_kind: isScopeKind(kind) ? kind : 'subject',
+    scope_kind: kind === 'subject_group' ? 'subject_group' : 'subject',
     scope_id: value.slice(separator + 1),
   }
 }

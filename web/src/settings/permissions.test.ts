@@ -1,60 +1,47 @@
+import type { CapabilityId } from '../api/types.ts'
+import {
+  AGENT_PERMISSIONS,
+  canGrantPermission,
+  constrainPermissions,
+  effectiveCapabilities,
+  grantablePermissions,
+  isFullPermissionSet,
+} from './permissions.ts'
 import assert from 'node:assert/strict'
-import { describe, it } from 'node:test'
-import { canGrant, deriveManageAccess, togglePermission } from './permissions.ts'
+import { describe, test } from 'node:test'
 
-describe('agent permissions', () => {
-  it('keeps read on and lets publish bring propose with it', () => {
-    assert.deepEqual(togglePermission(['read'], 'read'), ['read'])
-    assert.deepEqual(togglePermission(['read'], 'publish'), ['read', 'propose', 'publish'])
+describe('agent permissions (eight server permissions)', () => {
+  test('declares the eight server permissions in order', () => {
+    assert.deepEqual(AGENT_PERMISSIONS, ['read', 'write', 'upload', 'export', 'edit_note_view_settings', 'review', 'manage_topics', 'admin'])
   })
-
-  it('drops publish when propose is removed', () => {
-    assert.deepEqual(togglePermission(['read', 'propose', 'publish'], 'propose'), ['read'])
+  test('user caps cannot grant review or admin', () => {
+    const caps: CapabilityId[] = ['read']
+    assert.equal(canGrantPermission(caps, 'review'), false)
+    assert.equal(canGrantPermission(caps, 'admin'), false)
+    assert.equal(canGrantPermission(caps, 'read'), true)
   })
-
-  it('reserves review for the owner', () => {
-    assert.equal(canGrant('review', false), false)
-    assert.equal(canGrant('publish', false), true)
-    assert.equal(canGrant('review', true), true)
+  test('contributor caps grant the contributor set', () => {
+    const caps: CapabilityId[] = ['read', 'submit', 'export', 'edit_note_views', 'manage_topics']
+    assert.deepEqual(grantablePermissions(caps), ['read', 'write', 'upload', 'export', 'edit_note_view_settings', 'manage_topics'])
+    assert.equal(canGrantPermission(caps, 'review'), false)
   })
-})
-
-describe('management navigation', () => {
-  const status = {
-    auth_mode: 'invite' as const,
-    needs_owner_setup: false,
-    authenticated: true,
-    role: 'member' as const,
-  }
-
-  it('hides every management page from a plain member', () => {
-    assert.deepEqual(deriveManageAccess(status, { user_id: 'u', role: 'member' }), {
-      review: false,
-      agents: false,
-      access: false,
-    })
+  test('admin caps grant everything', () => {
+    const caps: CapabilityId[] = ['read', 'submit', 'review', 'export', 'manage_topics', 'edit_note_views', 'admin', 'manage_users']
+    assert.equal(grantablePermissions(caps).length, 8)
   })
-
-  it('follows per-subject grants, not only the account role', () => {
-    const access = deriveManageAccess(status, {
-      user_id: 'u',
-      role: 'member',
-      can_review: true,
-      can_manage_tokens: true,
-    })
-    assert.deepEqual(access, { review: true, agents: true, access: false })
+  test('full set detection for select-all equals own permissions', () => {
+    const caps: CapabilityId[] = ['read']
+    assert.equal(isFullPermissionSet(caps, ['read']), true)
+    assert.equal(isFullPermissionSet(caps, []), false)
+    const adminCaps: CapabilityId[] = ['read', 'submit', 'review', 'export', 'manage_topics', 'edit_note_views', 'admin']
+    assert.equal(isFullPermissionSet(adminCaps, AGENT_PERMISSIONS), true)
   })
-
-  it('keeps access management owner-only even with elevated session capabilities', () => {
-    const owner = deriveManageAccess(
-      { ...status, role: 'owner' },
-      { user_id: 'u', role: 'owner' },
-    )
-    assert.equal(owner.access, true)
-    const single = deriveManageAccess(
-      { ...status, auth_mode: 'single', role: null },
-      undefined,
-    )
-    assert.equal(single.access, false)
+  test('effective capabilities intersect owner caps with permissions', () => {
+    const caps: CapabilityId[] = ['read', 'submit']
+    assert.deepEqual(effectiveCapabilities(caps, ['read', 'write', 'review']).sort(), ['read', 'submit'])
+    assert.deepEqual(effectiveCapabilities(caps, ['read']).sort(), ['read'])
+  })
+  test('constrain drops ungrantable permissions', () => {
+    assert.deepEqual(constrainPermissions(['read'], ['read', 'review', 'admin']), ['read'])
   })
 })

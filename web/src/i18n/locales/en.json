@@ -368,6 +368,7 @@
       "conflict": "This item changed since you loaded it. Reload and try again.",
       "validation": "Some information is invalid. Check the fields and try again.",
       "network": "Could not reach the server. Check your connection and try again.",
+      "rateLimited": "Too many attempts. Please wait {{seconds}} seconds and try again.",
       "technicalDetails": "Technical details"
     },
     "notFoundTitle": "This item does not exist",
@@ -389,7 +390,27 @@
     "switchToRegister": "Have an invite code? Register",
     "switchToSignIn": "Already have an account? Sign in",
     "registeredSuccess": "Account created. Sign in with your credentials.",
-    "needsOwnerSetup": "Owner setup has not been completed on this server yet."
+    "needsOwnerSetup": "Owner setup has not been completed on this server yet.",
+    "displayName": "Display name",
+    "passwordConfirm": "Confirm new password",
+    "forgotPassword": "Forgot your password?",
+    "setup": {
+      "title": "First-time setup",
+      "subtitle": "Enter the deployment setup token to create the first administrator account.",
+      "token": "Setup token",
+      "submit": "Create administrator account"
+    },
+    "reset": {
+      "title": "Reset password",
+      "subtitle": "Use the one-time reset link from an administrator to set a new password.",
+      "token": "Reset token",
+      "submit": "Set new password"
+    },
+    "errors": {
+      "setupUnavailable": "Setup is already complete; this server no longer accepts a new administrator.",
+      "invalidSetupToken": "Setup token is incorrect. Ask the server administrator to confirm it.",
+      "invalidResetToken": "This reset link is invalid or already used. Ask an administrator for a new link."
+    }
   },
   "reading": {
     "title": "Reading Room",
@@ -931,7 +952,45 @@
   },
   "agents": {
     "title": "Agents and tokens",
-    "description": "Choose which AI agents can reach the library and what each one may do."
+    "description": "Choose which AI agents can reach the library and what each one may do.",
+    "permissionsLegend": "Agent permissions (eight capabilities)",
+    "selectAll": "Select all (equal to my permissions)",
+    "equalToSelf": "Equal to my permissions",
+    "effectiveCaps": "Effective permissions",
+    "notGrantedReason": "Your role does not hold this capability, so it cannot be selected: {{permission}}.",
+    "permissions": {
+      "read": "Read",
+      "write": "Submit proposals",
+      "upload": "Upload",
+      "export": "Export",
+      "edit_note_view_settings": "Edit note view settings",
+      "review": "Review",
+      "manage_topics": "Manage topics",
+      "admin": "System administration"
+    },
+    "permissionHints": {
+      "read": "Browse and read content.",
+      "write": "Submit content proposals.",
+      "upload": "Upload attachments and resources.",
+      "export": "Export content.",
+      "edit_note_view_settings": "Adjust note view settings.",
+      "review": "Approve or return proposals.",
+      "manage_topics": "Manage topics and the subject tree.",
+      "admin": "Administer tokens and system settings."
+    },
+    "caps": {
+      "read": "Read",
+      "submit": "Submit / upload",
+      "review": "Review",
+      "export": "Export",
+      "manage_topics": "Manage topics",
+      "edit_note_views": "Edit note views",
+      "admin": "System administration",
+      "manage_users": "Manage accounts"
+    },
+    "errors": {
+      "ungrantable": "This token asks for permissions beyond your role. Remove capabilities you do not hold and try again."
+    }
   },
   "oauth": {
     "consent": {
@@ -1002,54 +1061,27 @@
     }
   },
   "access": {
-    "title": "Access management",
-    "subtitle": "Send an invite link → they register → adjust what they can see and do from the member list at any time.",
-    "deniedSingle": "Access management is only available in invite mode. A single-user server has no accounts to manage.",
-    "deniedAnonymous": "Sign in as the owner to manage access.",
-    "deniedMember": "Only the owner can manage access.",
-    "scope": {
-      "group": "folder",
-      "subject": "subject"
-    },
-    "summary": {
-      "base": "All content: {{role}}",
-      "grant": "+{{scope}} ({{kind}}): {{role}}",
-      "separator": " · "
-    },
+    "title": "Accounts and roles",
+    "subtitle": "Manage account roles, disabled state and invites. After a role change, the account sees the new permissions on refresh.",
+    "onlyInviteMode": "Account management is only available in invite mode. A single-user server has no accounts to manage.",
     "roles": {
-      "none": "No access",
-      "member": "Member",
+      "user": "User",
       "contributor": "Contributor",
-      "reviewer": "Reviewer",
-      "owner": "Owner"
+      "admin": "Administrator"
     },
     "roleHint": {
-      "none": "Sees nothing until you open a scope below.",
-      "member": "Reads published notes, cards and questions, and can study them.",
-      "contributor": "Also reads drafts, uploads resources and proposes additions or edits.",
-      "reviewer": "Also reviews other people's proposals and edits subject groups and note view settings.",
-      "owner": "Also manages accounts, invites and server settings."
+      "user": "Reads published content and studies; cannot submit proposals.",
+      "contributor": "Can submit proposals, upload, export and manage topics and note views.",
+      "admin": "Also reviews proposals and manages the system and accounts."
     },
     "baseRole": {
-      "legend": "Base access to everything",
-      "hint": "This is the floor for all content; the scope grants below only raise it inside the subjects or folders you pick.",
-      "hintInvite": "What they get on all content once they register; the scope grants below only raise it inside the subjects or folders you pick."
-    },
-    "grants": {
-      "legend": "Extra access in specific scopes",
-      "hint": "Only the scopes you pick change; everything else keeps the base access above.",
-      "empty": "No extra scopes yet.",
-      "unavailable": "There are no subjects or folders to grant yet.",
-      "noGroups": "No subject groups (folders) exist yet; you can still grant a single subject.",
-      "add": "Add scope",
-      "target": "Scope",
-      "role": "Scope role",
-      "groupOption": "Folders (including everything below)",
-      "subjectOption": "Single subject"
+      "legend": "Role",
+      "hint": "The role decides site-wide permissions; invites only pick a role.",
+      "hintInvite": "The role they get after registering; invites only pick a role."
     },
     "invites": {
       "title": "Invite someone",
-      "subtitle": "Create a single-use invite link; they join with the access you pick here when they register.",
+      "subtitle": "Create a single-use invite link; they join with the role you pick when they register.",
       "durationLabel": "Link lifetime",
       "duration": "{{count}} day",
       "duration_one": "{{count}} day",
@@ -1059,7 +1091,9 @@
       "create": "Create invite link",
       "createdTitle": "Invite created.",
       "linkHint": "Send the link to them; opening it switches to registration with the invite code filled in.",
+
       "createdOnce": "The invite code is shown only once, so copy the link first.",
+
       "expiresAt": "Expires {{value}}",
       "copyLink": "Copy invite link",
       "copy": "Copy invite code",
@@ -1070,18 +1104,23 @@
       "unnamed": "Untitled invite"
     },
     "users": {
-      "title": "Members",
-      "subtitle": "Adjust each member's base access and per-scope access at any time.",
-      "disabled": "Account disabled",
-      "statusActive": "Active",
-      "statusDisabled": "Disabled",
-      "edit": "Edit",
-      "saved": "Member updated.",
-      "saveFailed": "Could not update this member.",
-      "revokeSessions": "Revoke all sessions",
-      "sessionsRevoked_one": "Revoked {{count}} session.",
-      "sessionsRevoked_other": "Revoked {{count}} sessions.",
-      "revokeSessionsFailed": "Could not revoke sessions.",
+      "title": "Accounts",
+      "subtitle": "Change roles, disable accounts, revoke sessions, or create one-time password reset links.",
+      "disabled": "Disabled",
+      "you": "You",
+      "roleLabel": "Role",
+      "save": "Save",
+      "disable": "Disable account",
+      "enable": "Enable account",
+      "revokeSessions": "Revoke sessions",
+      "createResetLink": "Create password reset link",
+      "copyResetLink": "Copy reset link",
+      "resetLinkReady": "One-time password reset link created. Hand it to the account holder (shown once).",
+      "resetFailed": "Could not create a password reset link.",
+      "lastLogin": "Last login: {{value}}",
+      "neverLogin": "Never signed in",
+      "lastAdminNote": "This is the last administrator and cannot be demoted or disabled. Promote another account first.",
+      "saved": "Account updated. They will see the new role after refreshing.",
       "empty": "No accounts yet."
     },
     "password": {
@@ -1098,14 +1137,18 @@
       "failed": "Could not change the password. Check your current password.",
       "hint": "Demo mode accepts current-pass as the current password."
     },
+    "errors": {
+      "lastAdmin": "The last administrator cannot be demoted. Promote another account first.",
+      "cannotDisableSelf": "You cannot disable your own account. Ask another administrator."
+    },
     "error": {
       "role": "Choose a valid role.",
       "expires_in_secs": "Expiry must be between 60 and 2592000 seconds.",
-      "grants": "Every scope grant needs a valid scope and role.",
       "createInviteFailed": "Could not create the invite link.",
       "loadInvitesFailed": "Could not load invites.",
-      "loadUsersFailed": "Could not load members.",
-      "loadUserFailed": "Could not load this member."
+      "loadUsersFailed": "Could not load accounts.",
+      "signInToManage": "Sign in to manage accounts.",
+      "noPermission": "Only administrators can manage accounts."
     },
     "private": "Private",
     "public": "Public",

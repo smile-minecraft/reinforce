@@ -3,6 +3,7 @@ import { api } from '../client'
 import type {
   ChangePasswordRequest,
   CreateInviteRequest,
+  RedeemResetRequest,
   UpdateUserRequest,
 } from '../types'
 
@@ -67,6 +68,37 @@ export function useUpdateUser() {
     onSuccess: (user) => {
       void qc.invalidateQueries({ queryKey: accessKeys.users })
       void qc.invalidateQueries({ queryKey: accessKeys.user(user.user_id) })
+    },
+  })
+}
+
+export function useCreatePasswordResetLink() {
+  return useMutation({
+    mutationFn: (id: string) => api.createPasswordResetLink(id),
+  })
+}
+
+export function useRedeemPasswordReset() {
+  return useMutation({
+    mutationFn: (body: RedeemResetRequest) => api.redeemPasswordReset(body),
+  })
+}
+
+export function useSetupStatus(enabled: boolean) {
+  return useQuery({
+    queryKey: ['auth', 'setup'] as const,
+    queryFn: api.getSetupStatus,
+    enabled,
+    retry: false,
+  })
+}
+
+export function useSetupAdmin() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (body: Parameters<typeof api.setupAdmin>[0]) => api.setupAdmin(body),
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: ['auth'] })
     },
   })
 }

@@ -10,15 +10,25 @@ function ApiError(status: number, code: string, message: string) {
 import {
   classifyApiError,
   isNotFoundApiError,
+  isRateLimitedError,
   isRetryableApiError,
   localizedErrorKey,
   localizedErrorMessage,
+  localizedErrorMessageFor,
+  retryAfterSeconds,
   technicalErrorDetail,
 } from './errors.ts'
 
 function translate(en: Record<string, string>, zhTW: Record<string, string>) {
-  return (locale: 'en' | 'zh-TW') => (key: string) =>
-    locale === 'en' ? (en[key] ?? key) : (zhTW[key] ?? key)
+  return (locale: 'en' | 'zh-TW') => (key: string, options?: Record<string, unknown>) => {
+    let text = locale === 'en' ? (en[key] ?? key) : (zhTW[key] ?? key)
+    if (options) {
+      for (const [k, v] of Object.entries(options)) {
+        text = text.replaceAll(`{{${k}}}`, String(v))
+      }
+    }
+    return text
+  }
 }
 
 function flatten(value: unknown, prefix = ''): Record<string, string> {
@@ -85,6 +95,15 @@ describe('classifyApiError', () => {
     assert.equal(isRetryableApiError(ApiError(0, 'network_error', 'offline')), true)
   })
 
+  it('maps 429 to rateLimited and reads wait seconds', () => {
+    const err = Object.assign(new Error('slow down'), { name: 'ApiError', status: 429, code: 'too_many_requests', retryAfter: 42, details: { retry_after_secs: 42 } })
+    assert.equal(classifyApiError(err), 'rateLimited')
+    assert.equal(isRateLimitedError(err), true)
+    assert.equal(retryAfterSeconds(err), 42)
+    assert.equal(localizedErrorKey(err), 'common.errors.rateLimited')
+    assert.ok(localizedErrorMessageFor(err, tr('en'), { seconds: 42 }).includes('42'))
+  })
+
   it('maps other failures to generic', () => {
     const err = ApiError(500, 'internal_error', 'boom')
     assert.equal(classifyApiError(err), 'generic')
@@ -140,6 +159,13 @@ describe('error locale resources', () => {
     'common.errors.validation',
     'common.errors.network',
     'common.errors.technicalDetails',
+    'common.errors.rateLimited',
+    'auth.errors.setupUnavailable',
+    'auth.errors.invalidSetupToken',
+    'auth.errors.invalidResetToken',
+    'agents.errors.ungrantable',
+    'access.errors.lastAdmin',
+    'access.errors.cannotDisableSelf',
   ]
 
   it('provides en and zh-TW copy for every category', () => {

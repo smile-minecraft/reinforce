@@ -36,10 +36,37 @@ export type SessionMode =
 export type Confidence = 'certain' | 'split' | 'guessed'
 export type SchedulingState = 'new' | 'learning' | 'review' | 'relearning'
 export type AuthMode = 'single' | 'invite'
-export type UserRole = 'owner' | 'reviewer' | 'contributor' | 'member' | 'none'
-/** Roles assignable through an invite template or a user-scope grant. */
-export type AssignableRole = Exclude<UserRole, 'none' | 'owner'>
+/** Site-wide roles. The server is the authority; the UI never derives caps. */
+export type CapabilityId =
+  | 'read'
+  | 'submit'
+  | 'review'
+  | 'export'
+  | 'manage_topics'
+  | 'edit_note_views'
+  | 'admin'
+  | 'manage_users'
+
+export type UserRole = 'user' | 'contributor' | 'admin'
+/** Roles assignable through an invite or the account list. */
+export type AssignableRole = UserRole
 export type ScopeKind = 'subject_group' | 'subject'
+
+export interface ScopeGrantCompat {
+  id: string
+  user_id: string
+  scope_kind: 'subject_group' | 'subject'
+  scope_id: string
+  role: UserRole
+  granted_by?: string | null
+  created_at: string
+}
+
+export interface ScopeGrantSpecCompat {
+  scope_kind: 'subject_group' | 'subject'
+  scope_id: string
+  role: UserRole
+}
 
 export interface ScopeGrant {
   id: string
@@ -61,7 +88,7 @@ export interface ScopeGrantSpec {
 export interface InviteSummary {
   id: string
   role: AssignableRole
-  grants: ScopeGrantSpec[]
+  token_hint: string
   note: string | null
   created_by: string
   created_at: string
@@ -73,13 +100,43 @@ export interface UserAccount {
   username: string
   display_name: string
   role: UserRole
+  /** ISO timestamp of the latest login, when the server reports it. */
+  last_login_at?: string | null
   disabled_at: string | null
   created_at: string
-  grants: ScopeGrant[]
+  /** Compatibility field; the server no longer sends subject grants. */
+  grants?: ScopeGrant[]
 }
 
 export interface InviteList {
   invites: InviteSummary[]
+}
+
+export interface SetupRequest {
+  setup_token: string
+  username: string
+  display_name?: string
+  password: string
+}
+
+export interface SetupStatus {
+  needs_setup: boolean
+  authenticated_as_admin: boolean
+}
+
+export interface PasswordResetLink {
+  reset_url: string
+  token: string
+  expires_at: string
+}
+
+export interface RedeemResetRequest {
+  token: string
+  new_password: string
+}
+
+export interface RedeemResetResponse {
+  ok: boolean
 }
 
 export interface UserList {
@@ -91,7 +148,7 @@ export interface CreatedInvite {
   id: string
   code: string
   role: AssignableRole
-  grants: ScopeGrantSpec[]
+  token_hint: string
   note: string | null
   expires_at: string
 }
@@ -99,14 +156,12 @@ export interface CreatedInvite {
 export interface CreateInviteRequest {
   expires_in_secs?: number
   role?: AssignableRole
-  grants?: ScopeGrantSpec[]
   note?: string
 }
 
 export interface UpdateUserRequest {
   role?: UserRole
   disabled?: boolean
-  grants?: ScopeGrantSpec[]
 }
 
 export interface ChangePasswordRequest {
@@ -700,6 +755,8 @@ export interface AuthSession {
   role: UserRole
   /** Shown beside owned content; older servers omit it. */
   display_name?: string
+  /** Capabilities granted by the server for this session (GET /api/auth/session). */
+  caps: CapabilityId[]
   can_manage_tokens?: boolean
   can_review?: boolean
   can_submit_proposals?: boolean
@@ -952,7 +1009,6 @@ export interface SyncPushUserCardMetaResult {
   applied: number
   kept: number
 }
-
 export interface SyncPullUserCardMetaResult {
   user_card_meta: UserCardMeta[]
 }
@@ -980,17 +1036,22 @@ export type SyncContentResponse = SyncContentSnapshot | SyncContentUnchanged
 // MCP agent tokens (invite mode, owner only)
 export type AgentPermission =
   | 'read'
-  | 'propose'
+  | 'write'
   | 'upload'
-  | 'publish'
+  | 'export'
+  | 'edit_note_view_settings'
   | 'review'
-  | 'study'
+  | 'manage_topics'
+  | 'admin'
 
 export interface AgentTokenSummary {
   id: string
   user_id?: string
   name: string | null
   permissions: AgentPermission[]
+  /** Capabilities this token effectively receives (owner caps intersected). */
+  effective_caps?: CapabilityId[]
+  /** Deprecated: subject limits are retired; the field is ignored. */
   subject_group_id?: string | null
   created_at: string
   last_used_at?: string | null

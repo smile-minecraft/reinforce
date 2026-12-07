@@ -39,7 +39,7 @@ describe('mock upload tickets', () => {
   it('refuses a caller without the upload permission', async () => {
     const res = await handleMockRequest('/api/resources/upload-tickets', {
       method: 'POST',
-      headers: { 'x-mock-role': 'member' },
+      headers: { 'x-mock-role': 'user' },
       body: JSON.stringify(ticketBody()),
     })
     assert.equal(res.status, 403)
@@ -134,11 +134,11 @@ describe('mock upload redemption', () => {
 describe('mock session capability', () => {
   it('tells the editor whether this account may upload', async () => {
     const owner = await handleMockRequest('/api/auth/session')
-    assert.equal((owner.body as { can_submit_proposals: boolean }).can_submit_proposals, true)
+    assert.ok((owner.body as { caps: string[] }).caps.includes('submit'))
 
     const member = await handleMockRequest('/api/auth/session', {
-      headers: { 'x-mock-role': 'member' },
+      headers: { 'x-mock-role': 'user' },
     })
-    assert.equal((member.body as { can_submit_proposals: boolean }).can_submit_proposals, false)
+    assert.equal((member.body as { caps: string[] }).caps.includes('submit'), false)
   })
 })

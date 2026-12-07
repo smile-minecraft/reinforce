@@ -45,8 +45,13 @@ export function useLogin() {
 }
 
 export function useRegister() {
+  const qc = useQueryClient()
   return useMutation({
     mutationFn: api.register,
+    onSuccess: async () => {
+      // Server auto-logs-in after register; refresh session so caps show up.
+      await qc.invalidateQueries({ queryKey: ['auth'] })
+    },
   })
 }
 
