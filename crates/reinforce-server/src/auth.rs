@@ -1,7 +1,7 @@
 use argon2::Argon2;
 use argon2::password_hash::phc::PasswordHash;
 use argon2::password_hash::{PasswordHasher, PasswordVerifier};
-use axum::extract::{FromRequestParts, Request, State};
+use axum::extract::{ConnectInfo, FromRequestParts, Request, State};
 use axum::http::request::Parts;
 use axum::http::{
     HeaderMap,
@@ -23,6 +23,8 @@ use reinforce_core::{
 use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
 use std::collections::BTreeSet;
+use std::net::SocketAddr;
+use std::sync::OnceLock;
 use tokio::task::spawn_blocking;
 use uuid::Uuid;
 
@@ -68,6 +70,30 @@ impl FromRequestParts<AppState> for MaybeTokenPrincipal {
         _state: &AppState,
     ) -> Result<Self, Self::Rejection> {
         Ok(Self(parts.extensions.get::<TokenPrincipal>().cloned()))
+    }
+}
+
+/// Peer address of the TCP connection.
+///
+/// `serve` installs connect info, but a `Router` driven directly (unit and
+/// integration tests) has no socket, so the address stays optional instead of
+/// failing the request.
+#[derive(Debug, Clone, Copy)]
+pub struct PeerAddr(pub Option<SocketAddr>);
+
+impl FromRequestParts<AppState> for PeerAddr {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        _state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        Ok(Self(
+            parts
+                .extensions
+                .get::<ConnectInfo<SocketAddr>>()
+                .map(|ConnectInfo(address)| *address),
+        ))
     }
 }
 
@@ -605,14 +631,30 @@ pub async fn verify_password(password: String, stored: String) -> bool {
         .unwrap_or(false)
 }
 
-pub fn session_cookie(token: &str) -> String {
+/// Hash checked when a login names an account that does not exist.
+///
+/// The unknown-account path must cost the same Argon2 work as the
+/// wrong-password path, otherwise response time reveals which usernames are
+/// registered. It is hashed lazily with the same parameters as real
+/// credentials so the two verifications stay comparable.
+pub fn dummy_password_hash() -> &'static str {
+    static DUMMY: OnceLock<String> = OnceLock::new();
+    DUMMY.get_or_init(|| {
+        hash_password_sync("reinforce-dummy-password")
+            .expect("hashing with the default Argon2 parameters cannot fail")
+    })
+}
+
+pub fn session_cookie(token: &str, secure: bool) -> String {
+    let secure = if secure { "; Secure" } else { "" };
     format!(
-        "{SESSION_COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={SESSION_TTL_SECONDS}"
+        "{SESSION_COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={SESSION_TTL_SECONDS}{secure}"
     )
 }
 
-pub fn expired_cookie() -> String {
-    format!("{SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0")
+pub fn expired_cookie(secure: bool) -> String {
+    let secure = if secure { "; Secure" } else { "" };
+    format!("{SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0{secure}")
 }
 
 pub fn session_ttl(now: Timestamp) -> Timestamp {

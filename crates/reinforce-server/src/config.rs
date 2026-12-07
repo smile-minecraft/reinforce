@@ -122,6 +122,18 @@ pub struct OAuthServeArgs {
         action = clap::ArgAction::Set
     )]
     pub oauth_dcr: bool,
+    /// Trust `X-Forwarded-For` and `X-Forwarded-Proto` from a reverse proxy in
+    /// front of this server. Enable it only when every request reaches the
+    /// server through that proxy, because the headers are otherwise
+    /// client-controlled. It also marks forwarded HTTPS requests as secure so
+    /// session cookies get the `Secure` flag.
+    #[arg(
+        long,
+        env = "REINFORCE_TRUST_PROXY",
+        default_value_t = false,
+        action = clap::ArgAction::Set
+    )]
+    pub trust_proxy: bool,
 }
 
 impl Default for OAuthServeArgs {
@@ -129,6 +141,7 @@ impl Default for OAuthServeArgs {
         Self {
             public_url: None,
             oauth_dcr: true,
+            trust_proxy: false,
         }
     }
 }
@@ -282,6 +295,7 @@ mod tests {
             ("demo", "REINFORCE_DEMO"),
             ("public_url", "REINFORCE_PUBLIC_URL"),
             ("oauth_dcr", "REINFORCE_OAUTH_DCR"),
+            ("trust_proxy", "REINFORCE_TRUST_PROXY"),
         ] {
             let arg = serve
                 .get_arguments()
@@ -315,6 +329,7 @@ mod tests {
                 .env("REINFORCE_DEMO", "true")
                 .env("REINFORCE_PUBLIC_URL", "https://reinforce.example.org/")
                 .env("REINFORCE_OAUTH_DCR", "false")
+                .env("REINFORCE_TRUST_PROXY", "true")
                 .output()
                 .expect("spawn isolated env test process");
             assert!(
@@ -344,6 +359,7 @@ mod tests {
             Some("https://reinforce.example.org".to_owned())
         );
         assert!(!command.oauth.oauth_dcr);
+        assert!(command.oauth.trust_proxy);
 
         let overridden = Cli::try_parse_from([
             "reinforce",
@@ -358,6 +374,8 @@ mod tests {
             "http://localhost:2486",
             "--oauth-dcr",
             "true",
+            "--trust-proxy",
+            "false",
         ])
         .expect("CLI flags should override REINFORCE_* env vars");
         let Command::Serve(command) = overridden.command else {
@@ -373,12 +391,14 @@ mod tests {
             Some("http://localhost:2486".to_owned())
         );
         assert!(command.oauth.oauth_dcr);
+        assert!(!command.oauth.trust_proxy);
     }
 
     #[test]
     fn oauth_defaults_enable_dcr_and_derive_the_public_url() {
         let defaults = OAuthServeArgs::default();
         assert!(defaults.oauth_dcr);
+        assert!(!defaults.trust_proxy);
         assert!(defaults.validate().expect("no public url").is_none());
 
         for invalid in [
@@ -391,6 +411,7 @@ mod tests {
             let args = OAuthServeArgs {
                 public_url: Some(invalid.to_owned()),
                 oauth_dcr: true,
+                trust_proxy: false,
             };
             assert!(args.validate().is_err(), "{invalid} must be rejected");
         }
