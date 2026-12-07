@@ -1,27 +1,29 @@
-import type { AuthStatus } from '../api/types.ts'
+import type { AuthStatus, CapabilityId } from '../api/types.ts'
 
 /** Placeholder shown wherever a real agent token would go in a config sample. */
 export const AGENT_TOKEN_PLACEHOLDER = '<agent-token>'
 
 export interface SettingsAccess {
-  /** The caller may use owner-only settings. */
+  /** The caller may use admin-only settings (admin cap). */
   isOwner: boolean
   /** Named agent tokens exist only in invite mode. */
   isInviteMode: boolean
-  /** Owner in invite mode: may create, list and revoke agent tokens. */
+  /** Invite mode with the admin cap: may create, list and revoke agent tokens. */
   canManageTokens: boolean
 }
 
 /**
- * Derives what the settings page may show from `/api/auth/status`. Single mode
- * has no login wall and the server treats every caller as the owner.
+ * Derives what the settings page may show. Invite mode follows the
+ * session caps (admin); single mode has no login wall and the server
+ * treats every caller as admin. Pass session caps when available.
  */
-export function deriveSettingsAccess(status: AuthStatus | undefined): SettingsAccess {
+export function deriveSettingsAccess(
+  status: AuthStatus | undefined,
+  caps?: readonly CapabilityId[] | null,
+): SettingsAccess {
   if (!status) return { isOwner: false, isInviteMode: false, canManageTokens: false }
   const isInviteMode = status.auth_mode === 'invite'
-  const isOwner = isInviteMode
-    ? status.authenticated && status.role === 'owner'
-    : status.role === 'owner' || status.role === null
+  const isOwner = isInviteMode ? status.authenticated && Boolean(caps?.includes('admin')) : true
   return { isOwner, isInviteMode, canManageTokens: isInviteMode && isOwner }
 }
 

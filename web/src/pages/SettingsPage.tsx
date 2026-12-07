@@ -2,7 +2,7 @@ import { LogIn, LogOut, Monitor, Moon, Sun } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
-import { useAuthStatus, useLogout, useMeta } from '../api/hooks/useAuth'
+import { useAuthSession, useAuthStatus, useLogout, useMeta } from '../api/hooks/useAuth'
 import { useTheme, type ThemePreference } from '../components/themeContext'
 import { SUPPORTED_LANGUAGES, type Language } from '../i18n'
 import { PageHeader } from '../components/PageHeader'
@@ -24,7 +24,8 @@ export function SettingsPage() {
   const { data: authStatus } = useAuthStatus()
   const { data: meta } = useMeta()
   const logout = useLogout()
-  const access = deriveSettingsAccess(authStatus)
+  const { data: session } = useAuthSession(Boolean(authStatus?.authenticated))
+  const access = deriveSettingsAccess(authStatus, session?.caps)
 
   const [nameInput, setNameInput] = useState(displayName)
 

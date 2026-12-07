@@ -2,7 +2,7 @@ import { ShieldCheck, ShieldX } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { AgentPermission } from '../api/types'
-import { useAuthStatus } from '../api/hooks/useAuth'
+import { useAuthSession, useAuthStatus } from '../api/hooks/useAuth'
 import { useOAuthAuthorizeContext, useSubmitOAuthAuthorization } from '../api/hooks/useOAuth'
 import { Notice } from '../components/Notice'
 import { asApiErrorTranslator, localizedErrorMessage } from '../api/errors'
@@ -14,7 +14,7 @@ import {
   toggleConsentScope,
 } from '../oauth/oauthLogic'
 import { deriveSettingsAccess } from '../settings/settingsLogic'
-import { SENSITIVE_PERMISSIONS } from '../settings/permissions'
+
 
 interface ConsentSelection {
   key: string
@@ -28,7 +28,8 @@ export function OAuthConsentPage() {
   const context = useOAuthAuthorizeContext(search)
   const submit = useSubmitOAuthAuthorization()
   const { data: status } = useAuthStatus()
-  const isOwner = deriveSettingsAccess(status).isOwner
+  const { data: session } = useAuthSession(Boolean(status?.authenticated))
+  const isOwner = deriveSettingsAccess(status, session?.caps).isOwner
   const [selection, setSelection] = useState<ConsentSelection | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -153,13 +154,13 @@ export function OAuthConsentPage() {
                       />
                       <span className="min-w-0 space-y-1">
                         <span className="flex flex-wrap items-center gap-2 text-sm font-medium text-ink">
-                          {t(`settings.permission.${scope}.name`)}
-                          {SENSITIVE_PERMISSIONS.includes(scope) && (
+                          {t('agents.permissions.' + scope)}
+                          {(scope === 'review' || scope === 'admin') && (
                             <Pill tone="warn">{t('oauth.consent.sensitive')}</Pill>
                           )}
                         </span>
                         <span className="block text-xs text-ink-muted">
-                          {t(`settings.permission.${scope}.hint`)}
+                          {t('agents.permissionHints.' + scope)}
                         </span>
                       </span>
                     </label>

@@ -7,14 +7,16 @@ import type {
 
 export const OAUTH_SCOPE_ORDER: AgentPermission[] = [
   'read',
-  'study',
-  'propose',
+  'write',
   'upload',
-  'publish',
+  'export',
+  'edit_note_view_settings',
   'review',
+  'manage_topics',
+  'admin',
 ]
 
-export const DEFAULT_CONSENT_SCOPES: AgentPermission[] = ['read', 'propose', 'upload', 'study']
+export const DEFAULT_CONSENT_SCOPES: AgentPermission[] = ['read', 'write', 'upload']
 
 /** External scope names are narrowed to the permissions the UI can explain. */
 export function parseConsentScopes(scopes: readonly string[]): AgentPermission[] {

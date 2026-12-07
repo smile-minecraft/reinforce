@@ -77,7 +77,7 @@ function ScopeList({ permissions }: { permissions: readonly string[] }) {
   return (
     <>
       {scopes
-        .map((scope) => t(`settings.permission.${scope}.name`))
+        .map((scope) => t('agents.permissions.' + scope))
         .join(t('settings.tokens.separator'))}
     </>
   )

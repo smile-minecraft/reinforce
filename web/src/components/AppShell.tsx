@@ -29,10 +29,10 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Link, Outlet, useLocation } from 'react-router'
+import { Link, Navigate, Outlet, useLocation } from 'react-router'
 import { isMockMode } from '../api/client'
 import { useAuthSession, useAuthStatus, useMeta } from '../api/hooks/useAuth'
-import { deriveManageAccess } from '../settings/permissions'
+import { deriveManageAccess, resolveUnauthenticatedRoute } from '../lib/authLogic'
 import { useWorkspace } from '../workspace/workspaceContextValue'
 import { documentTitleFor, type WorkspaceTabKind } from '../workspace/workspaceLogic'
 
@@ -95,7 +95,7 @@ export function AppShell() {
   const { data: authStatus } = useAuthStatus()
   const { data: meta } = useMeta()
   const { data: session } = useAuthSession(Boolean(authStatus?.authenticated))
-  const manage = deriveManageAccess(authStatus, session)
+  const manage = deriveManageAccess(authStatus, session?.caps)
   // Anyone who can own private content can send it for review.
   const signedIn = Boolean(authStatus && (authStatus.auth_mode !== 'invite' || authStatus.authenticated))
   const location = useLocation()
@@ -155,6 +155,15 @@ export function AppShell() {
   }, [drawerOpen, setMobileLeftOpen, setMobileRightOpen])
 
   const needsSignIn = authStatus?.auth_mode === 'invite' && !authStatus.authenticated
+  const routeDecision = resolveUnauthenticatedRoute({
+    pathname: location.pathname,
+    authMode: authStatus?.auth_mode,
+    authenticated: authStatus?.authenticated,
+    needsSetup: authStatus?.needs_owner_setup,
+  })
+  if (routeDecision.kind === 'redirect-login' || routeDecision.kind === 'redirect-setup') {
+    return <Navigate to={routeDecision.to ?? '/login'} replace />
+  }
 
   function startResize(side: 'left' | 'right', e: ReactPointerEvent<HTMLDivElement>) {
     e.preventDefault()

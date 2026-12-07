@@ -1,66 +1,100 @@
-import type { AgentPermission, AuthSession, AuthStatus } from '../api/types.ts'
+import type { TFunction } from 'i18next'
+import type { CapabilityId } from '../api/types.ts'
 
-/** Shown in this order; `read` is always on. */
+/**
+ * Agent permissions and the session capability each one maps to.
+ *
+ * The server grants a token permission only when the owning account
+ * holds the matching capability, and rejects creation when the token
+ * asks for more than the owner (400 ungrantable_agent_permission).
+ * read is the baseline every authenticated account holds.
+ */
+export type AgentPermission =
+  | 'read'
+  | 'write'
+  | 'upload'
+  | 'export'
+  | 'edit_note_view_settings'
+  | 'review'
+  | 'manage_topics'
+  | 'admin'
+
 export const AGENT_PERMISSIONS: AgentPermission[] = [
   'read',
-  'study',
-  'propose',
+  'write',
   'upload',
-  'publish',
+  'export',
+  'edit_note_view_settings',
   'review',
+  'manage_topics',
+  'admin',
 ]
 
-export const DEFAULT_PERMISSIONS: AgentPermission[] = ['read', 'study', 'propose', 'upload']
+export const PERMISSION_CAPABILITY: Record<AgentPermission, CapabilityId> = {
+  read: 'read',
+  write: 'submit',
+  upload: 'submit',
+  export: 'export',
+  edit_note_view_settings: 'edit_note_views',
+  review: 'review',
+  manage_topics: 'manage_topics',
+  admin: 'admin',
+}
 
-/** Permissions that let an agent change the library without a person. */
-export const SENSITIVE_PERMISSIONS: AgentPermission[] = ['publish', 'review']
-
-/** Adds or removes one permission and keeps the set consistent. */
-export function togglePermission(
-  current: AgentPermission[],
+export function canGrantPermission(
+  caps: readonly CapabilityId[] | null | undefined,
   permission: AgentPermission,
+): boolean {
+  if (!caps) return false
+  return caps.includes(PERMISSION_CAPABILITY[permission])
+}
+
+export function grantablePermissions(
+  caps: readonly CapabilityId[] | null | undefined,
 ): AgentPermission[] {
-  if (permission === 'read') return current
-  const next = new Set<AgentPermission>(current)
-  if (next.has(permission)) {
-    next.delete(permission)
-    if (permission === 'propose') next.delete('publish')
-  } else {
-    next.add(permission)
-    if (permission === 'publish') next.add('propose')
+  return AGENT_PERMISSIONS.filter((permission) => canGrantPermission(caps, permission))
+}
+
+export function effectiveCapabilities(
+  ownerCaps: readonly CapabilityId[] | null | undefined,
+  permissions: readonly AgentPermission[],
+): CapabilityId[] {
+  const caps = new Set<CapabilityId>(ownerCaps ?? [])
+  caps.add('read')
+  const allowed = new Set<CapabilityId>()
+  for (const permission of permissions) {
+    const capability = PERMISSION_CAPABILITY[permission]
+    if (caps.has(capability)) allowed.add(capability)
   }
-  next.add('read')
-  return AGENT_PERMISSIONS.filter((item) => next.has(item))
+  allowed.add('read')
+  return Array.from(allowed)
 }
 
-/** Only the owner may hand out review; the server enforces the same rule. */
-export function canGrant(permission: AgentPermission, isOwner: boolean): boolean {
-  return isOwner || permission !== 'review'
+export function isFullPermissionSet(
+  ownerCaps: readonly CapabilityId[] | null | undefined,
+  permissions: readonly AgentPermission[],
+): boolean {
+  const grantable = grantablePermissions(ownerCaps)
+  if (grantable.length === 0) return false
+  const selected = new Set<AgentPermission>(permissions)
+  return grantable.every((permission) => selected.has(permission))
 }
 
-export function samePermissions(a: AgentPermission[], b: AgentPermission[]): boolean {
-  return a.length === b.length && a.every((item) => b.includes(item))
+export function constrainPermissions(
+  caps: readonly CapabilityId[] | null | undefined,
+  permissions: readonly AgentPermission[],
+): AgentPermission[] {
+  const selected = new Set<AgentPermission>(permissions)
+  return AGENT_PERMISSIONS.filter(
+    (permission) => selected.has(permission) && canGrantPermission(caps, permission),
+  )
 }
 
-export interface ManageAccess {
-  review: boolean
-  agents: boolean
-  access: boolean
+export function permissionLabelKey(permission: AgentPermission): string {
+  return 'agents.permissions.' + permission
 }
 
-/** Decides which management pages the navigation shows. */
-export function deriveManageAccess(
-  status: AuthStatus | undefined,
-  session: AuthSession | undefined,
-): ManageAccess {
-  if (!status) return { review: false, agents: false, access: false }
-  if (status.auth_mode !== 'invite') return { review: true, agents: true, access: false }
-  if (!status.authenticated) return { review: false, agents: false, access: false }
-  const isOwner = status.role === 'owner'
-  return {
-    // Contributors follow their own proposals on the same page.
-    review: isOwner || Boolean(session?.can_review || session?.can_submit_proposals),
-    agents: isOwner || Boolean(session?.can_manage_tokens),
-    access: isOwner,
-  }
+export function formatCapabilityList(caps: readonly CapabilityId[], t: TFunction): string {
+  return caps.map((cap) => t('agents.caps.' + cap)).join(', ')
 }
+

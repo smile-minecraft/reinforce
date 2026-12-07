@@ -556,12 +556,12 @@ function isReviseEntityKind(value: string): value is ReviseEntityKind {
 function mockRequestRole(init?: RequestInit): UserRole {
   const headers = new Headers(init?.headers)
   const role = headers.get('x-mock-role')
-  return role && ['owner', 'reviewer', 'contributor', 'member', 'none'].includes(role)
+  return role && ['user', 'contributor', 'admin'].includes(role)
     ? (role as UserRole)
-    : 'owner'
+    : 'admin'
 }
 
-const MOCK_ROLES: UserRole[] = ['owner', 'reviewer', 'contributor', 'member', 'none']
+const MOCK_ROLES: UserRole[] = ['user', 'contributor', 'admin']
 
 /**
  * `?mockRole=member` in the dev URL lets a reviewer inspect a permission state;
@@ -580,11 +580,11 @@ function mockRoleOverride(): UserRole | null {
 }
 
 function canSubmitRevision(role: UserRole): boolean {
-  return role === 'owner' || role === 'reviewer' || role === 'contributor'
+  return role === 'admin' || role === 'contributor'
 }
 
 function canPublishRevision(role: UserRole): boolean {
-  return role === 'owner' || role === 'reviewer'
+  return role === 'admin'
 }
 
 function findMockEntity(kind: ReviseEntityKind, id: string): ReviseableEntity | undefined {
@@ -610,7 +610,7 @@ function applyRevisionData(
     if (key in base) merged[key] = structuredClone(base[key])
     else delete merged[key]
   }
-  if (role !== 'owner' && 'verification' in merged) merged.verification = 'unchecked'
+  if (role !== 'admin' && 'verification' in merged) merged.verification = 'unchecked'
   return merged as unknown as ReviseableEntity
 }
 
@@ -1073,10 +1073,16 @@ function validGrantSpec(grant: {
   scope_id: string
   role: string
 }): boolean {
-  if (!['member', 'contributor', 'reviewer'].includes(grant.role)) return false
-  if (grant.scope_kind === 'subject_group') return validScopeGroupExists(grant.scope_id)
-  if (grant.scope_kind === 'subject') return grant.scope_id.trim().length > 0
-  return false
+  void validScopeGroupExists
+  if (!['user', 'contributor', 'admin'].includes(grant.role)) return false
+  return true
+}
+
+function mockCapsForRole(role: string): string[] {
+  if (role === 'admin')
+    return ['read', 'submit', 'review', 'export', 'manage_topics', 'edit_note_views', 'admin', 'manage_users']
+  if (role === 'contributor') return ['read', 'submit', 'export', 'manage_topics', 'edit_note_views']
+  return ['read']
 }
 
 function mockChangePassword(body: string): { status: number; body: unknown } {
@@ -1115,21 +1121,24 @@ async function routeMockRequest(
   if (pathname === '/api/auth/status') {
     return {
       status: 200,
-      body: { auth_mode: 'single', needs_owner_setup: false, authenticated: true, role: 'owner' },
+      body: { auth_mode: 'single', needs_owner_setup: false, authenticated: true, role: 'admin' },
     }
   }
   if (pathname === '/api/auth/session') {
     const persona = currentMockPersona()
     const headerRole = new Headers(init?.headers).has('x-mock-role') ? mockRequestRole(init) : null
-    const role = mockRoleOverride() ?? headerRole ?? persona.legacyRole
+    const role = mockRoleOverride() ?? headerRole ?? persona.role
+    const caps = mockCapsForRole(role)
     return {
       status: 200,
       body: {
         user_id: persona.user_id,
         display_name: persona.display_name,
         role,
-        can_submit_proposals: canUploadAs(role),
-        can_review: role === 'owner' || role === 'reviewer',
+        caps,
+        can_submit_proposals: caps.includes('submit'),
+        can_review: caps.includes('review'),
+        can_manage_tokens: caps.includes('admin'),
       },
     }
   }
@@ -1141,28 +1150,21 @@ async function routeMockRequest(
     }
     if (method === 'POST') {
       const body = JSON.parse(String(init?.body ?? '{}')) as CreateInviteRequest
-      const role = body.role ?? 'member'
+      const role = body.role ?? 'user'
       const expires = body.expires_in_secs ?? 86_400
-      if (!['member', 'contributor', 'reviewer'].includes(role)) {
-        return errorBody('invalid_request', 'role cannot be owner', 400)
+      if (!['user', 'contributor', 'admin'].includes(role)) {
+        return errorBody('invalid_request', 'invalid role', 400)
       }
       if (!Number.isInteger(expires) || expires < 60 || expires > 2_592_000) {
         return errorBody('invalid_request', 'expires_in_secs is out of range', 400)
       }
-      const grants = (body.grants ?? []).map((grant) => ({
-        scope_kind: grant.scope_kind,
-        scope_id: grant.scope_id.trim(),
-        role: grant.role,
-      }))
-      if (grants.some((grant) => !validGrantSpec(grant))) {
-        return errorBody('invalid_request', 'invalid scope grant', 400)
-      }
       const id = `mock-invite-${++mockAccessCounter}`
       const expiresAt = new Date(Date.now() + expires * 1000).toISOString()
+      const code = `mock-code-${mockAccessCounter}-${Math.random().toString(36).slice(2, 10)}`
       const summary: InviteSummary = {
         id,
         role,
-        grants,
+        token_hint: code.slice(0, 8),
         note: body.note?.trim() || null,
         created_by: '01a21714-0000-7000-8000-000000000001',
         created_at: new Date().toISOString(),
@@ -1173,9 +1175,9 @@ async function routeMockRequest(
         status: 200,
         body: {
           id,
-          code: `mock-code-${mockAccessCounter}-${Math.random().toString(36).slice(2, 10)}`,
+          code,
           role,
-          grants,
+          token_hint: summary.token_hint,
           note: summary.note,
           expires_at: expiresAt,
         },
@@ -1204,31 +1206,49 @@ async function routeMockRequest(
     if (method === 'GET') return { status: 200, body: structuredClone(existing) }
     if (method === 'PATCH') {
       const body = JSON.parse(String(init?.body ?? '{}')) as UpdateUserRequest
-      if (body.role && !['none', 'member', 'contributor', 'reviewer', 'owner'].includes(body.role)) {
+      if (body.role && !['user', 'contributor', 'admin'].includes(body.role)) {
         return errorBody('invalid_request', 'invalid role', 400)
       }
-      const grantsInput = body.grants ?? []
-      if (grantsInput.some((grant) => !validGrantSpec(grant))) {
-        return errorBody('invalid_request', 'invalid scope grant', 400)
+      if (existing.role === 'admin' && body.role && body.role !== 'admin') {
+        const admins = mockUsers.filter((u) => u.role === 'admin').length
+        if (admins <= 1) return errorBody('last_admin_required', 'last admin cannot be demoted', 400)
       }
-      const grants = grantsInput.map((grant, index) => ({
-        id: `${id}-grant-${index}`,
-        user_id: id,
-        scope_kind: grant.scope_kind,
-        scope_id: grant.scope_id.trim(),
-        role: grant.role,
-        granted_by: '01a21714-0000-7000-8000-000000000001',
-        created_at: new Date().toISOString(),
-      }))
+      if (body.disabled && id === existing.user_id && mockUsers.filter((u) => u.role === 'admin').length <= 1 && existing.role === 'admin') {
+        return errorBody('last_admin_required', 'last admin cannot be disabled', 400)
+      }
       const updated: UserAccount = {
         ...existing,
         role: body.role ?? existing.role,
         disabled_at: body.disabled === undefined ? existing.disabled_at : body.disabled ? new Date().toISOString() : null,
-        grants,
       }
       mockUsers = mockUsers.map((user) => (user.user_id === id ? updated : user))
       return { status: 200, body: structuredClone(updated) }
     }
+  }
+  if (pathname === '/api/auth/setup' && method === 'GET') {
+    return { status: 200, body: { needs_setup: false, authenticated_as_admin: false } }
+  }
+  if (pathname === '/api/auth/setup' && method === 'POST') {
+    return { status: 200, body: { user_id: '01a21714-0000-7000-8000-000000000001', role: 'admin', caps: mockCapsForRole('admin') } }
+  }
+  if (pathname === '/api/auth/reset-password' && method === 'POST') {
+    return { status: 200, body: { ok: true } }
+  }
+  const adminResetMatch = /^\/api\/admin\/users\/([^/]+)\/password-reset$/.exec(pathname)
+  if (adminResetMatch && method === 'POST') {
+    const token = 'mock-reset-token'
+    return { status: 200, body: { reset_url: '/reset-password?token=' + token, token, expires_at: new Date(Date.now() + 3600000).toISOString() } }
+  }
+  if (pathname.startsWith('/api/admin/users') || pathname.startsWith('/api/admin/invites')) {
+    if (method === 'GET' && pathname === '/api/admin/users') return { status: 200, body: { users: structuredClone(mockUsers) } }
+    if (method === 'GET' && pathname === '/api/admin/invites') return { status: 200, body: { invites: structuredClone(mockInvites) } }
+  }
+  if (pathname === '/api/tokens' && method === 'GET') {
+    return { status: 200, body: { tokens: [] } }
+  }
+  if (pathname === '/api/tokens' && method === 'POST') {
+    const body = JSON.parse(String(init?.body ?? '{}')) as { name?: string; permissions?: string[] }
+    return { status: 200, body: { id: 'mock-token-1', name: body.name ?? null, permissions: body.permissions ?? [], created_at: new Date().toISOString(), token: 'mock-plain-token' } }
   }
   if (pathname === '/api/auth/password' && method === 'POST') {
     return mockChangePassword(String(init?.body ?? '{}'))
