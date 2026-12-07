@@ -2,7 +2,12 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 import { JSDOM, VirtualConsole } from 'jsdom'
-import { registerUploadLeaveGuard } from './uploadLeaveGuard.ts'
+import {
+  canLeaveCurrentPage,
+  registerLeaveGuard,
+  setFallbackLeaveMessage,
+  type LeaveGuard,
+} from './leaveGuard.ts'
 
 /**
  * The guard watches the page it protects, so the test hands it one: a jsdom
@@ -45,28 +50,25 @@ function messages(locale: string): Record<string, string> {
 
 const en = messages('en')
 const zhTW = messages('zh-TW')
+setFallbackLeaveMessage(() => en[UNSAVED_LEAVE_KEY])
 
 function placeholders(value: string): string[] {
   return [...value.matchAll(/{{\s*(\w+)\s*}}/g)].map((match) => match[1]).sort()
 }
 
-function link(id: string): HTMLElement {
-  return document.getElementById(id) as HTMLElement
-}
-
-function click(element: HTMLElement): Event {
+function click(id: string): Event {
   const event = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 })
-  element.dispatchEvent(event)
+  ;(document.getElementById(id) as HTMLElement).dispatchEvent(event)
   return event
 }
 
-function leaveTab(): Event {
+function closeBrowserTab(): Event {
   const event = new Event('beforeunload', { cancelable: true })
   window.dispatchEvent(event)
   return event
 }
 
-/** Answers every confirm() with the learner's choice and records the question. */
+/** Answers every confirm() with the reader's choice and records the question. */
 function answers(answer: boolean): { asked: string[]; restore: () => void } {
   const asked: string[] = []
   const original = window.confirm
@@ -74,22 +76,25 @@ function answers(answer: boolean): { asked: string[]; restore: () => void } {
     asked.push(question ?? '')
     return answer
   }
-  return {
-    asked,
-    restore: () => {
-      window.confirm = original
-    },
-  }
+  return { asked, restore: () => (window.confirm = original) }
+}
+
+let nextId = 0
+function guard(value: LeaveGuard): () => void {
+  return registerLeaveGuard(`test-${++nextId}`, value)
+}
+
+function upload(onLeave: () => void = () => {}): () => void {
+  return guard({ isDirty: () => true, message: () => en[UPLOAD_LEAVE_KEY], onLeave })
 }
 
 describe('leaving while an image is uploading', () => {
   it('asks the upload question, not the unsaved-changes one, before a link leaves', () => {
     const confirm = answers(false)
-    const cleanup = registerUploadLeaveGuard(en[UPLOAD_LEAVE_KEY], () => {})
+    const cleanup = upload()
     try {
-      const event = click(link('inside'))
+      const event = click('inside')
       assert.deepEqual(confirm.asked, [en[UPLOAD_LEAVE_KEY]])
-      assert.notEqual(en[UPLOAD_LEAVE_KEY], en[UNSAVED_LEAVE_KEY])
       assert.equal(event.defaultPrevented, true)
     } finally {
       cleanup()
@@ -97,31 +102,13 @@ describe('leaving while an image is uploading', () => {
     }
   })
 
-  it('keeps the learner on the page and the upload running when they stay', () => {
-    let abandoned = 0
-    const confirm = answers(false)
-    const cleanup = registerUploadLeaveGuard(en[UPLOAD_LEAVE_KEY], () => {
-      abandoned += 1
-    })
-    try {
-      const event = click(link('inside'))
-      assert.equal(event.defaultPrevented, true)
-      assert.equal(abandoned, 0)
-    } finally {
-      cleanup()
-      confirm.restore()
-    }
-  })
-
-  it('cancels the upload when the learner confirms leaving, so no half-made block is left', () => {
+  it('asks the same upload question when the workspace switches or closes a tab', () => {
     let abandoned = 0
     const confirm = answers(true)
-    const cleanup = registerUploadLeaveGuard(en[UPLOAD_LEAVE_KEY], () => {
-      abandoned += 1
-    })
+    const cleanup = upload(() => (abandoned += 1))
     try {
-      const event = click(link('inside'))
-      assert.equal(event.defaultPrevented, false)
+      assert.equal(canLeaveCurrentPage(), true)
+      assert.deepEqual(confirm.asked, [en[UPLOAD_LEAVE_KEY]])
       assert.equal(abandoned, 1)
     } finally {
       cleanup()
@@ -129,14 +116,56 @@ describe('leaving while an image is uploading', () => {
     }
   })
 
+  it('keeps the reader on the page and the upload running when they stay', () => {
+    let abandoned = 0
+    const confirm = answers(false)
+    const cleanup = upload(() => (abandoned += 1))
+    try {
+      assert.equal(click('inside').defaultPrevented, true)
+      assert.equal(canLeaveCurrentPage(), false)
+      assert.equal(abandoned, 0)
+    } finally {
+      cleanup()
+      confirm.restore()
+    }
+  })
+
+  it('cancels the upload when the reader confirms leaving, so no half-made block is left', () => {
+    let abandoned = 0
+    const confirm = answers(true)
+    const cleanup = upload(() => (abandoned += 1))
+    try {
+      assert.equal(click('inside').defaultPrevented, false)
+      assert.equal(abandoned, 1)
+    } finally {
+      cleanup()
+      confirm.restore()
+    }
+  })
+
+  it('asks one question, the upload one, when unsaved text and an upload are both at stake', () => {
+    const confirm = answers(true)
+    let abandoned = 0
+    const text = guard({ isDirty: () => true })
+    const cleanup = upload(() => (abandoned += 1))
+    try {
+      click('inside')
+      assert.deepEqual(confirm.asked, [en[UPLOAD_LEAVE_KEY]])
+      assert.equal(abandoned, 1)
+    } finally {
+      cleanup()
+      text()
+      confirm.restore()
+    }
+  })
+
   it('asks nothing and blocks nothing once the upload has finished', () => {
     const confirm = answers(false)
-    const cleanup = registerUploadLeaveGuard(en[UPLOAD_LEAVE_KEY], () => {})
-    cleanup()
+    upload()()
     try {
-      const event = click(link('inside'))
+      assert.equal(click('inside').defaultPrevented, false)
+      assert.equal(canLeaveCurrentPage(), true)
       assert.deepEqual(confirm.asked, [])
-      assert.equal(event.defaultPrevented, false)
     } finally {
       confirm.restore()
     }
@@ -144,40 +173,37 @@ describe('leaving while an image is uploading', () => {
 
   it('leaves a link to another site alone', () => {
     const confirm = answers(false)
-    const cleanup = registerUploadLeaveGuard(en[UPLOAD_LEAVE_KEY], () => {})
+    const cleanup = upload()
     try {
-      const event = click(link('outside'))
+      assert.equal(click('outside').defaultPrevented, false)
       assert.deepEqual(confirm.asked, [])
-      assert.equal(event.defaultPrevented, false)
     } finally {
       cleanup()
       confirm.restore()
     }
   })
 
-  it('warns before the tab closes while the image is still travelling', () => {
-    const cleanup = registerUploadLeaveGuard(en[UPLOAD_LEAVE_KEY], () => {})
+  it('warns before the browser tab closes while the image is still travelling', () => {
+    const cleanup = upload()
     try {
-      assert.equal(leaveTab().defaultPrevented, true)
+      assert.equal(closeBrowserTab().defaultPrevented, true)
     } finally {
       cleanup()
     }
-    assert.equal(leaveTab().defaultPrevented, false)
+    assert.equal(closeBrowserTab().defaultPrevented, false)
   })
+})
 
-  it('does not ask a second question when another guard already stopped the click', () => {
+describe('leaving with unsaved text only', () => {
+  it('keeps asking the unsaved-changes question', () => {
     const confirm = answers(false)
-    const stop = (event: Event) => event.preventDefault()
-    window.addEventListener('click', stop, true)
-    const cleanup = registerUploadLeaveGuard(en[UPLOAD_LEAVE_KEY], () => {})
+    const text = guard({ isDirty: () => true })
     try {
-      const event = click(link('inside'))
-      assert.deepEqual(confirm.asked, [])
-      assert.equal(event.defaultPrevented, true)
+      assert.equal(canLeaveCurrentPage(), false)
+      assert.deepEqual(confirm.asked, [en[UNSAVED_LEAVE_KEY]])
     } finally {
-      cleanup()
+      text()
       confirm.restore()
-      window.removeEventListener('click', stop, true)
     }
   })
 })
@@ -194,20 +220,10 @@ describe('the upload question itself', () => {
     assert.deepEqual(placeholders(zhTW[UPLOAD_LEAVE_KEY]), placeholders(en[UPLOAD_LEAVE_KEY]))
   })
 
-  it('is the question the upload surface registers, and only a finished upload reaches the page', () => {
-    const source = readFileSync(new URL('./InlineUploadEditor.tsx', import.meta.url), 'utf8')
-    assert.ok(
-      source.includes("t('editor.upload.leaveConfirm')"),
-      'the surface must ask the upload question it added to both locales',
-    )
-    assert.ok(
-      source.includes('registerUploadLeaveGuard(leaveQuestion, cancel)'),
-      'leaving must count as cancelling the upload',
-    )
-    assert.ok(
-      !source.includes('useUnsavedGuard'),
-      'the upload surface must not fall back to the unsaved-changes wording',
-    )
+  it('is what the upload surface registers, with cancelling as the way out', () => {
+    const source = readFileSync(new URL('../editor/InlineUploadEditor.tsx', import.meta.url), 'utf8')
+    assert.ok(source.includes("message: t('editor.upload.leaveConfirm')"))
+    assert.ok(source.includes('onLeave: cancel'))
     assert.ok(
       source.includes('if (resource) onInsert(blockForUpload(target, resource.id))'),
       'a block may only be inserted once the server has stored the image',

@@ -2,8 +2,8 @@ import { AlertTriangle, ImagePlus, Square, Upload, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { ContentBlock } from '../api/types.ts'
+import { useUnsavedGuard } from '../workspace/unsavedGuard.ts'
 import { EditIconButton } from './InlineControls.tsx'
-import { registerUploadLeaveGuard } from './uploadLeaveGuard.ts'
 import { useImageUpload } from './useImageUpload.ts'
 import {
   acceptedImageTypes,
@@ -37,14 +37,12 @@ export function InlineUploadEditor({
   const inputRef = useRef<HTMLInputElement | null>(null)
   const [dragging, setDragging] = useState(false)
   const uploading = phase === 'uploading'
-  const leaveQuestion = t('editor.upload.leaveConfirm')
-
-  // Leaving mid-upload cancels it, so the learner is asked about the upload
-  // itself instead of about unsaved changes that do not exist yet.
-  useEffect(() => {
-    if (!uploading) return
-    return registerUploadLeaveGuard(leaveQuestion, cancel)
-  }, [uploading, leaveQuestion, cancel])
+  // Leaving mid-upload cancels it, so every way out (a link, the browser tab,
+  // a workspace tab) asks about the upload itself, not about unsaved text.
+  useUnsavedGuard(true, uploading, {
+    message: t('editor.upload.leaveConfirm'),
+    onLeave: cancel,
+  })
 
   const submit = useCallback(
     async (file: File) => {
