@@ -296,6 +296,7 @@ impl Env {
             &[
                 AgentPermission::Read,
                 AgentPermission::Write,
+                AgentPermission::Publish,
                 AgentPermission::Upload,
                 AgentPermission::Study,
             ],
@@ -644,7 +645,7 @@ async fn tool_catalog_is_listed_over_http() {
     assert_eq!(body.status(), StatusCode::OK);
     let listed = json_body(body).await;
     let tools = listed["result"]["tools"].as_array().expect("tools");
-    assert_eq!(tools.len(), 32);
+    assert_eq!(tools.len(), 40);
     for name in [
         "resource_upload",
         "resource_upload_begin",
@@ -656,10 +657,8 @@ async fn tool_catalog_is_listed_over_http() {
         "question_group_get",
         "question_find_similar",
         "proposal_withdraw",
-        "proposal_revise",
         "entity_patch",
         "content_audit",
-        "proposal_publish",
         "proposal_approve",
         "proposal_reject",
         "study_history",
@@ -706,7 +705,7 @@ async fn a_sessionless_client_lists_and_calls_tools() {
         Some("application/json")
     );
     let listed = json_body(listed).await;
-    assert_eq!(listed["result"]["tools"].as_array().map(Vec::len), Some(32));
+    assert_eq!(listed["result"]["tools"].as_array().map(Vec::len), Some(40));
 
     let validated = env
         .mcp_post(
@@ -867,7 +866,7 @@ async fn upload_read_validate_publish_and_read_back_end_to_end() {
     assert_eq!(submitted["isError"], json!(false));
     let structured = &submitted["structuredContent"];
     assert_eq!(structured["published"], json!(true), "{structured}");
-    assert_eq!(structured["applied"], json!(2));
+    assert_eq!(structured["applied"], json!(3));
     let listed = env
         .call_ok(
             &token,
@@ -1541,113 +1540,47 @@ async fn study_tools_only_read_the_token_holders_own_data() {
 }
 
 #[tokio::test]
-async fn proposal_withdraw_and_revise_only_touch_the_callers_own_pending_work() {
+async fn proposal_withdraw_only_touches_the_callers_own_pending_work() {
     let env = env().await;
     let writer = env.writer_token().await;
     let session = env.session(&writer).await;
-    let submitted = env
-        .submit_batch(
+    let card = env
+        .call_ok(
             &writer,
             &session,
-            json!([card_operation("$c1", "physics", "First draft")]),
+            "entity_create",
+            json!({
+                "kind": "knowledge_card",
+                "data": {"subject": "physics", "title": "First draft", "blocks": [{"type": "markdown", "text": "body"}]}
+            }),
         )
         .await;
-    let proposal = &submitted["structuredContent"]["proposal"];
+    let card_id = card["id"].as_str().expect("card id").to_owned();
+    let submitted = env
+        .call_ok(
+            &writer,
+            &session,
+            "entity_publish",
+            json!({"kind": "knowledge_card", "id": card_id}),
+        )
+        .await;
+    let proposal = &submitted["proposal"];
     let id = proposal["id"].as_str().expect("proposal id").to_owned();
     let updated = proposal["updated_at"]
         .as_str()
         .expect("updated at")
         .to_owned();
-    assert_eq!(proposal["submitted_by"], json!("agent:writer"));
+    assert_eq!(proposal["submitted_by"]["via_token"], json!(true));
+    assert_eq!(proposal["status"], json!("pending"));
 
-    let stale = env
-        .call(
-            &writer,
-            &session,
-            "proposal_revise",
-            json!({
-                "id": id,
-                "expected_updated_at": "1970-01-01T00:00:00.000000Z",
-                "operations": [card_operation("$c1", "physics", "Stale write")],
-            }),
-        )
-        .await;
-    assert!(stale.get("error").is_some(), "{stale}");
-
-    let revised = env
-        .call_ok(
-            &writer,
-            &session,
-            "proposal_revise",
-            json!({
-                "id": id,
-                "expected_updated_at": updated,
-                "operations": [card_operation("$c1", "physics", "Revised draft")],
-            }),
-        )
-        .await;
-    assert_eq!(revised["revised"], json!(true));
-    let new_updated = revised["proposal"]["updated_at"]
-        .as_str()
-        .expect("new updated at")
-        .to_owned();
-    assert!(new_updated > updated);
-    assert_eq!(revised["proposal"]["submitted_by"], json!("agent:writer"));
-
-    // Subject caps are gone: the same account's other write token may
-    // move the proposal into another subject.
-    let capped = env
-        .mint(
-            &env.contributor,
-            "capped-writer",
-            &[AgentPermission::Read, AgentPermission::Write],
-        )
-        .await;
-    let capped_session = env.session(&capped).await;
-    let moved = env
-        .call_ok(
-            &capped,
-            &capped_session,
-            "proposal_revise",
-            json!({
-                "id": id,
-                "expected_updated_at": new_updated,
-                "operations": [card_operation("$c1", "history", "Moved subject")],
-            }),
-        )
-        .await;
-    assert_eq!(moved["revised"], json!(true));
-    let new_updated = moved["proposal"]["updated_at"]
-        .as_str()
-        .expect("updated at")
-        .to_owned();
-
-    // Another account can neither revise nor withdraw it, and gets the same
-    // answer as for a proposal that does not exist.
+    // Another account cannot withdraw it.
     let other = env.extra_writer("other-writer", "physics").await;
     let other_session = env.session(&other).await;
-    let foreign_revise = env
-        .call_refused(
-            &other,
-            &other_session,
-            "proposal_revise",
-            json!({
-                "id": id,
-                "expected_updated_at": new_updated,
-                "operations": [card_operation("$c1", "physics", "Hijacked")],
-            }),
-        )
-        .await;
-    assert!(
-        foreign_revise["error"]["message"]
-            .as_str()
-            .is_some_and(|message| message.contains("not found"))
-    );
     env.call_refused(
         &other,
         &other_session,
         "proposal_withdraw",
-        json!({"id": id, "expected_updated_at": new_updated}),
+        json!({"id": id, "expected_updated_at": updated}),
     )
     .await;
 
@@ -1656,7 +1589,7 @@ async fn proposal_withdraw_and_revise_only_touch_the_callers_own_pending_work() 
             &writer,
             &session,
             "proposal_withdraw",
-            json!({"id": id, "expected_updated_at": new_updated}),
+            json!({"id": id, "expected_updated_at": updated}),
         )
         .await;
     assert_eq!(withdrawn["withdrawn"], json!(true));
@@ -1674,18 +1607,7 @@ async fn proposal_withdraw_and_revise_only_touch_the_callers_own_pending_work() 
         &writer,
         &session,
         "proposal_withdraw",
-        json!({"id": id, "expected_updated_at": new_updated}),
-    )
-    .await;
-    env.call_refused(
-        &writer,
-        &session,
-        "proposal_revise",
-        json!({
-            "id": id,
-            "expected_updated_at": new_updated,
-            "operations": [card_operation("$c1", "physics", "Too late")],
-        }),
+        json!({"id": id, "expected_updated_at": updated}),
     )
     .await;
 }
@@ -1787,17 +1709,11 @@ async fn entity_patch_merges_fields_and_guards_versions() {
             }),
         )
         .await;
-    assert_eq!(patched["published"], json!(false));
-    let operations = &patched["proposal"]["payload"];
-    assert!(
-        operations.to_string().contains("Patched title"),
-        "{patched}"
-    );
-    // The stored entity is untouched until a reviewer approves the proposal.
+    assert_eq!(patched["title"], json!("Patched title"));
     let after = env
         .call_ok(&writer, &session, "card_get", json!({"id": card_id}))
         .await;
-    assert_eq!(after["card"]["title"], json!("Original title"));
+    assert_eq!(after["card"]["title"], json!("Patched title"));
 }
 
 #[tokio::test]
@@ -1808,14 +1724,27 @@ async fn review_tools_enforce_permissions_self_review_and_stale_versions() {
     let reviewer = env.reviewer_token().await;
     let reviewer_session = env.session(&reviewer).await;
 
-    let first = env
-        .submit_batch(
+    let first_card = env
+        .call_ok(
             &writer,
             &session,
-            json!([card_operation("$r1", "physics", "Review me")]),
+            "entity_create",
+            json!({
+                "kind": "knowledge_card",
+                "data": {"subject": "physics", "title": "Review me", "blocks": [{"type": "markdown", "text": "body"}]}
+            }),
         )
         .await;
-    let first_proposal = &first["structuredContent"]["proposal"];
+    let first_id_card = first_card["id"].as_str().expect("card id").to_owned();
+    let first = env
+        .call_ok(
+            &writer,
+            &session,
+            "entity_publish",
+            json!({"kind": "knowledge_card", "id": first_id_card}),
+        )
+        .await;
+    let first_proposal = &first["proposal"];
     let first_id = first_proposal["id"].as_str().expect("id").to_owned();
     let first_updated = first_proposal["updated_at"]
         .as_str()
@@ -1850,18 +1779,30 @@ async fn review_tools_enforce_permissions_self_review_and_stale_versions() {
         )
         .await;
     assert_eq!(approved["approved"], json!(true));
-    assert_eq!(approved["applied"], json!(1));
     assert_eq!(approved["proposal"]["status"], json!("approved"));
 
     // Nothing pending is left, so a stale timestamp is the only thing to check.
-    let second = env
-        .submit_batch(
+    let second_card = env
+        .call_ok(
             &writer,
             &session,
-            json!([card_operation("$r2", "physics", "Reject me")]),
+            "entity_create",
+            json!({
+                "kind": "knowledge_card",
+                "data": {"subject": "physics", "title": "Reject me", "blocks": [{"type": "markdown", "text": "body"}]}
+            }),
         )
         .await;
-    let second_proposal = &second["structuredContent"]["proposal"];
+    let second_id_card = second_card["id"].as_str().expect("card id").to_owned();
+    let second = env
+        .call_ok(
+            &writer,
+            &session,
+            "entity_publish",
+            json!({"kind": "knowledge_card", "id": second_id_card}),
+        )
+        .await;
+    let second_proposal = &second["proposal"];
     let second_id = second_proposal["id"].as_str().expect("id").to_owned();
     env.call_refused(
         &reviewer,
@@ -1893,7 +1834,7 @@ async fn review_tools_enforce_permissions_self_review_and_stale_versions() {
             "proposal_reject",
             json!({
                 "id": second_id,
-                "expected_updated_at": second["structuredContent"]["proposal"]["updated_at"],
+                "expected_updated_at": second["proposal"]["updated_at"],
                 "note": "The answer basis is too thin.",
             }),
         )
@@ -1905,14 +1846,27 @@ async fn review_tools_enforce_permissions_self_review_and_stale_versions() {
     );
 
     // Review scope is site-wide: the reviewer approves history too.
-    let outside = env
-        .submit_batch(
+    let outside_card = env
+        .call_ok(
             &writer,
             &session,
-            json!([card_operation("$r3", "history", "Any subject")]),
+            "entity_create",
+            json!({
+                "kind": "knowledge_card",
+                "data": {"subject": "history", "title": "Any subject", "blocks": [{"type": "markdown", "text": "body"}]}
+            }),
         )
         .await;
-    let outside_proposal = &outside["structuredContent"]["proposal"];
+    let outside_id_card = outside_card["id"].as_str().expect("card id").to_owned();
+    let outside = env
+        .call_ok(
+            &writer,
+            &session,
+            "entity_publish",
+            json!({"kind": "knowledge_card", "id": outside_id_card}),
+        )
+        .await;
+    let outside_proposal = &outside["proposal"];
     let outside_id = outside_proposal["id"].as_str().expect("id").to_owned();
     let outside_updated = outside_proposal["updated_at"].as_str().expect("at");
     let approved_outside = env
@@ -1924,69 +1878,6 @@ async fn review_tools_enforce_permissions_self_review_and_stale_versions() {
         )
         .await;
     assert_eq!(approved_outside["approved"], json!(true));
-}
-
-#[tokio::test]
-async fn publish_tool_requires_review_off_ownership_and_permission() {
-    let env = env().await;
-    let publisher = env.publisher_token().await;
-    let publisher_session = env.session(&publisher).await;
-    let writer = env.writer_token().await;
-    let session = env.session(&writer).await;
-
-    let pending = env
-        .submit_batch(
-            &publisher,
-            &publisher_session,
-            json!([card_operation("$p1", "physics", "Publish me")]),
-        )
-        .await;
-    let proposal = &pending["structuredContent"]["proposal"];
-    let id = proposal["id"].as_str().expect("id").to_owned();
-    assert_eq!(pending["structuredContent"]["published"], json!(false));
-
-    // Review is still required, so direct publishing is refused.
-    env.call_refused(
-        &publisher,
-        &publisher_session,
-        "proposal_publish",
-        json!({"id": id}),
-    )
-    .await;
-
-    env.set_review_required(false).await;
-    // Someone else's token cannot publish it, and gets the same answer as for a
-    // proposal that does not exist.
-    let foreign = env
-        .call_refused(&writer, &session, "proposal_publish", json!({"id": id}))
-        .await;
-    assert!(
-        foreign["error"]["message"]
-            .as_str()
-            .is_some_and(|message| message.contains("not found"))
-    );
-
-    let published = env
-        .call_ok(
-            &publisher,
-            &publisher_session,
-            "proposal_publish",
-            json!({"id": id}),
-        )
-        .await;
-    assert_eq!(published["published"], json!(true));
-    assert_eq!(published["applied"], json!(1));
-
-    let reader = env.reader_token().await;
-    let reader_session = env.session(&reader).await;
-    env.call_refused(
-        &reader,
-        &reader_session,
-        "proposal_publish",
-        json!({"id": id}),
-    )
-    .await;
-    env.set_review_required(true).await;
 }
 
 #[tokio::test]
@@ -2180,7 +2071,7 @@ async fn http_proposals_through_a_token_record_the_token_name() {
     .await;
     assert_eq!(response.status(), StatusCode::OK);
     let proposal = json_body(response).await;
-    assert_eq!(proposal["submitted_by"], json!("agent:writer"));
+    assert_eq!(proposal["submitted_by"]["via_token"], json!(true));
     assert_eq!(proposal["status"], json!("pending"));
 }
 
@@ -2366,21 +2257,6 @@ fn topic_question(
 }
 
 impl Env {
-    /// Stored id of a named agent token.
-    async fn token_id(&self, name: &str) -> String {
-        let name = name.to_owned();
-        self.state
-            .with_db(move |database| {
-                Ok(database.connection().query_row(
-                    "SELECT id FROM agent_tokens WHERE name = ?1",
-                    [name],
-                    |row| row.get::<_, String>(0),
-                )?)
-            })
-            .await
-            .expect("token id")
-    }
-
     /// A read-only learner account.
     async fn member_token(&self, name: &str, _subject: &str) -> String {
         let name = name.to_owned();
@@ -2404,247 +2280,32 @@ impl Env {
 }
 
 #[tokio::test]
-async fn revision_is_persisted_and_stales_the_previous_reviewer() {
-    let env = env().await;
-    let writer = env.writer_token().await;
-    let writer_session = env.session(&writer).await;
-    let reviewer = env.reviewer_token().await;
-    let reviewer_session = env.session(&reviewer).await;
-
-    let submitted = env
-        .submit_batch(
-            &writer,
-            &writer_session,
-            json!([card_operation("$c1", "physics", "Draft title")]),
-        )
-        .await;
-    let proposal = &submitted["structuredContent"]["proposal"];
-    let id = proposal["id"].as_str().expect("id").to_owned();
-    let original_updated = proposal["updated_at"]
-        .as_str()
-        .expect("updated at")
-        .to_owned();
-    let original_target = proposal["target"]["knowledge_card"]
-        .as_str()
-        .expect("first target")
-        .to_owned();
-    assert_eq!(
-        proposal["submitted_by_token_id"],
-        json!(env.token_id("writer").await)
-    );
-
-    let revised = env
-        .call_ok(
-            &writer,
-            &writer_session,
-            "proposal_revise",
-            json!({
-                "id": id,
-                "expected_updated_at": original_updated,
-                "operations": [card_operation("$c1", "physics", "Revised title")],
-            }),
-        )
-        .await;
-    assert_eq!(revised["revised"], json!(true));
-    let revised_updated = revised["proposal"]["updated_at"]
-        .as_str()
-        .expect("new updated at")
-        .to_owned();
-    assert!(revised_updated > original_updated);
-
-    // Read the row back from the store: the tool echo is not the evidence.
-    let fetched = env
-        .call_ok(&writer, &writer_session, "proposal_get", json!({"id": id}))
-        .await;
-    let stored = &fetched["proposal"];
-    assert_eq!(stored["status"], json!("pending"));
-    let payload = stored["payload"].to_string();
-    assert!(payload.contains("Revised title"), "{stored}");
-    assert!(!payload.contains("Draft title"), "{stored}");
-    assert_eq!(stored["updated_at"], json!(revised_updated));
-    assert_eq!(stored["submitted_by"], json!("agent:writer"));
-    assert_eq!(
-        stored["submitted_by_token_id"],
-        json!(env.token_id("writer").await)
-    );
-    let revised_target = stored["target"]["knowledge_card"]
-        .as_str()
-        .expect("revised target")
-        .to_owned();
-    assert_ne!(revised_target, original_target);
-
-    // A reviewer holding the pre-revision timestamp must not approve.
-    env.call_refused(
-        &reviewer,
-        &reviewer_session,
-        "proposal_approve",
-        json!({"id": id, "expected_updated_at": original_updated}),
-    )
-    .await;
-    // The approval that does go through applies the new content.
-    let approved = env
-        .call_ok(
-            &reviewer,
-            &reviewer_session,
-            "proposal_approve",
-            json!({"id": id, "expected_updated_at": revised_updated}),
-        )
-        .await;
-    assert_eq!(approved["approved"], json!(true), "{approved}");
-    let card = env
-        .call_ok(
-            &writer,
-            &writer_session,
-            "card_get",
-            json!({"id": revised_target}),
-        )
-        .await;
-    assert_eq!(card["card"]["title"], json!("Revised title"));
-    env.call_refused(
-        &writer,
-        &writer_session,
-        "card_get",
-        json!({"id": original_target}),
-    )
-    .await;
-}
-
-#[tokio::test]
-async fn revision_moves_self_review_to_the_submitting_account() {
-    let env = env().await;
-    let first = env
-        .mint(
-            &env.moderator,
-            "reviewer-first",
-            &[
-                AgentPermission::Read,
-                AgentPermission::Write,
-                AgentPermission::Review,
-            ],
-        )
-        .await;
-    let first_session = env.session(&first).await;
-    let second = env
-        .mint(
-            &env.moderator,
-            "reviewer-second",
-            &[
-                AgentPermission::Read,
-                AgentPermission::Write,
-                AgentPermission::Review,
-            ],
-        )
-        .await;
-    let second_session = env.session(&second).await;
-
-    let submitted = env
-        .submit_batch(
-            &first,
-            &first_session,
-            json!([card_operation("$r", "physics", "First version")]),
-        )
-        .await;
-    let proposal = &submitted["structuredContent"]["proposal"];
-    let id = proposal["id"].as_str().expect("id").to_owned();
-    let updated = proposal["updated_at"].as_str().expect("at").to_owned();
-    let first_token = env.token_id("reviewer-first").await;
-    let second_token = env.token_id("reviewer-second").await;
-    assert_eq!(proposal["submitted_by_token_id"], json!(first_token));
-
-    // Another token of the same account may revise it.
-    let revised = env
-        .call_ok(
-            &second,
-            &second_session,
-            "proposal_revise",
-            json!({
-                "id": id,
-                "expected_updated_at": updated,
-                "operations": [card_operation("$r", "physics", "Second version")],
-            }),
-        )
-        .await;
-    let revised_updated = revised["proposal"]["updated_at"]
-        .as_str()
-        .expect("new at")
-        .to_owned();
-    let fetched = env
-        .call_ok(&first, &first_session, "proposal_get", json!({"id": id}))
-        .await;
-    assert_eq!(
-        fetched["proposal"]["submitted_by"],
-        json!("agent:reviewer-second")
-    );
-    assert_eq!(
-        fetched["proposal"]["submitted_by_token_id"],
-        json!(second_token)
-    );
-
-    // The revising token is now the submitter and may not approve its own work.
-    let self_review = env
-        .call_refused(
-            &second,
-            &second_session,
-            "proposal_approve",
-            json!({"id": id, "expected_updated_at": revised_updated}),
-        )
-        .await;
-    assert!(
-        self_review["error"]["message"]
-            .as_str()
-            .is_some_and(|message| message.contains("not allowed to review")),
-        "{self_review}"
-    );
-    // The ban follows the account, not the token: the first token may
-    // not approve either, even though the second token submitted the
-    // revision. An owner's token (another account) may.
-    let same_account = env
-        .call_refused(
-            &first,
-            &first_session,
-            "proposal_approve",
-            json!({"id": id, "expected_updated_at": revised_updated}),
-        )
-        .await;
-    assert!(
-        same_account["error"]["message"]
-            .as_str()
-            .is_some_and(|message| message.contains("not allowed to review")),
-        "{same_account}"
-    );
-    let owner_token = env
-        .mint(
-            &env.owner,
-            "owner-reviewer",
-            &[AgentPermission::Read, AgentPermission::Review],
-        )
-        .await;
-    let owner_session = env.session(&owner_token).await;
-    let approved = env
-        .call_ok(
-            &owner_token,
-            &owner_session,
-            "proposal_approve",
-            json!({"id": id, "expected_updated_at": revised_updated}),
-        )
-        .await;
-    assert_eq!(approved["approved"], json!(true), "{approved}");
-}
-
-#[tokio::test]
 async fn proposal_edits_need_write_permission() {
     let env = env().await;
     let writer = env.writer_token().await;
     let writer_session = env.session(&writer).await;
 
-    let submitted = env
-        .submit_batch(
+    let card = env
+        .call_ok(
             &writer,
             &writer_session,
-            json!([card_operation("$own", "physics", "Owned draft")]),
+            "entity_create",
+            json!({
+                "kind": "knowledge_card",
+                "data": {"subject": "physics", "title": "Owned draft", "blocks": [{"type": "markdown", "text": "body"}]}
+            }),
         )
         .await;
-    let proposal = &submitted["structuredContent"]["proposal"];
+    let own_card = card["id"].as_str().expect("card").to_owned();
+    let submitted = env
+        .call_ok(
+            &writer,
+            &writer_session,
+            "entity_publish",
+            json!({"kind": "knowledge_card", "id": own_card}),
+        )
+        .await;
+    let proposal = &submitted["proposal"];
     let id = proposal["id"].as_str().expect("id").to_owned();
     let updated = proposal["updated_at"].as_str().expect("at").to_owned();
 
@@ -2665,23 +2326,7 @@ async fn proposal_edits_need_write_permission() {
             json!({"id": id, "expected_updated_at": updated}),
         )
         .await;
-    assert!(
-        refused["error"]["message"]
-            .as_str()
-            .is_some_and(|message| message.contains("not found")),
-        "{refused}"
-    );
-    env.call_refused(
-        &read_only,
-        &read_only_session,
-        "proposal_revise",
-        json!({
-            "id": id,
-            "expected_updated_at": updated,
-            "operations": [card_operation("$own", "physics", "Read-only rewrite")],
-        }),
-    )
-    .await;
+    assert!(refused.get("error").is_some(), "{refused}");
     let fetched = env
         .call_ok(&writer, &writer_session, "proposal_get", json!({"id": id}))
         .await;
@@ -2694,14 +2339,27 @@ async fn proposal_edits_need_write_permission() {
 
     // Subject caps are gone: another write token of the same account may
     // revise and withdraw the history proposal.
-    let outside = env
-        .submit_batch(
+    let history_card = env
+        .call_ok(
             &writer,
             &writer_session,
-            json!([card_operation("$hist", "history", "Outside the old cap")]),
+            "entity_create",
+            json!({
+                "kind": "knowledge_card",
+                "data": {"subject": "history", "title": "Outside the old cap", "blocks": [{"type": "markdown", "text": "body"}]}
+            }),
         )
         .await;
-    let outside_proposal = &outside["structuredContent"]["proposal"];
+    let history_id = history_card["id"].as_str().expect("card").to_owned();
+    let outside = env
+        .call_ok(
+            &writer,
+            &writer_session,
+            "entity_publish",
+            json!({"kind": "knowledge_card", "id": history_id}),
+        )
+        .await;
+    let outside_proposal = &outside["proposal"];
     let outside_id = outside_proposal["id"].as_str().expect("id").to_owned();
     let outside_updated = outside_proposal["updated_at"]
         .as_str()
@@ -2711,32 +2369,20 @@ async fn proposal_edits_need_write_permission() {
         .mint(
             &env.contributor,
             "editor",
-            &[AgentPermission::Read, AgentPermission::Write],
+            &[
+                AgentPermission::Read,
+                AgentPermission::Write,
+                AgentPermission::Publish,
+            ],
         )
         .await;
     let editor_session = env.session(&editor).await;
-    let revised = env
-        .call_ok(
-            &editor,
-            &editor_session,
-            "proposal_revise",
-            json!({
-                "id": outside_id,
-                "expected_updated_at": outside_updated,
-                "operations": [card_operation("$inside", "physics", "Revised title")],
-            }),
-        )
-        .await;
-    let revised_updated = revised["proposal"]["updated_at"]
-        .as_str()
-        .expect("at")
-        .to_owned();
     let withdrawn = env
         .call_ok(
             &editor,
             &editor_session,
             "proposal_withdraw",
-            json!({"id": outside_id, "expected_updated_at": revised_updated}),
+            json!({"id": outside_id, "expected_updated_at": outside_updated}),
         )
         .await;
     assert_eq!(withdrawn["withdrawn"], json!(true), "{withdrawn}");

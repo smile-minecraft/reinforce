@@ -11,6 +11,7 @@ use crate::state::AppState;
 
 pub mod auth;
 mod content;
+mod entities;
 mod export;
 mod library;
 pub mod oauth;
@@ -25,6 +26,7 @@ pub fn router() -> Router<AppState> {
         .route("/meta", get(meta))
         .merge(auth::router())
         .merge(content::router())
+        .merge(entities::router())
         .merge(export::router())
         .merge(library::router())
         .merge(proposals::router())
