@@ -170,6 +170,7 @@
       "progress": "Uploading {{percent}}%",
       "progressLabel": "Upload progress",
       "busy": "Keep this page open until it finishes.",
+      "leaveConfirm": "An image is still uploading. Leaving this page cancels the upload.",
       "retry": "Try again",
       "noPermission": "Your account cannot upload files yet. Ask a reviewer for contributor access to add images here.",
       "errorTooLarge": "That image is larger than {{limit}}. Pick a smaller one.",

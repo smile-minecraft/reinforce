@@ -62,6 +62,33 @@ fn fonts(dir: &Path) -> PathBuf {
     fonts
 }
 
+fn test_owner_id() -> reinforce_core::UserId {
+    "01900000-0000-7000-8000-000000000901"
+        .parse()
+        .expect("static test owner id")
+}
+
+/// Directly seeded rows stamp this fixed account as owner; the INSERT
+/// needs the users row to exist for the v10 foreign key. No credential
+/// is seeded: setup flows must still see an unconfigured site.
+async fn seed_test_owner(state: &AppState) {
+    state
+        .with_db(|database| {
+            let now = reinforce_core::Timestamp::now();
+            reinforce_core::study_store::insert_user(
+                database.connection(),
+                &reinforce_core::User {
+                    id: test_owner_id(),
+                    display_name: "owner".to_owned(),
+                    created_at: now,
+                },
+            )?;
+            Ok(())
+        })
+        .await
+        .expect("seed test owner");
+}
+
 async fn state(dir: &Path, mode: AuthMode, fonts_dir: &Path) -> AppState {
     let config = ServeArgs {
         host: "127.0.0.1".to_owned(),
@@ -72,7 +99,9 @@ async fn state(dir: &Path, mode: AuthMode, fonts_dir: &Path) -> AppState {
         auth: mode,
         demo: false,
     };
-    AppState::open(&config).await.expect("open state")
+    let state = AppState::open(&config).await.expect("open state");
+    seed_test_owner(&state).await;
+    state
 }
 
 type TestApp = Router<()>;
@@ -232,6 +261,9 @@ fn resource(title: &str, bytes: &[u8], policy: ExportPolicy) -> (Resource, Strin
             sensitivity: Sensitivity::Restricted,
             export_policy: policy,
             created_at: Timestamp::unix_epoch(),
+
+            owner_user_id: test_owner_id(),
+            visibility: reinforce_core::Visibility::Public,
         },
         hash_text,
     )
@@ -257,6 +289,9 @@ fn knowledge_card(
         metadata: json!({}),
         created_at: now,
         updated_at: now,
+
+        owner_user_id: test_owner_id(),
+        visibility: reinforce_core::Visibility::Public,
     }
 }
 
@@ -293,6 +328,9 @@ fn question_card(id: QuestionCardId) -> QuestionCard {
         metadata: json!({}),
         created_at: now,
         updated_at: now,
+
+        owner_user_id: test_owner_id(),
+        visibility: reinforce_core::Visibility::Public,
     }
 }
 
@@ -406,6 +444,9 @@ async fn seed_content(state: &AppState) -> ContentFixture {
                 status: CardStatus::Published,
                 created_at: Timestamp::unix_epoch(),
                 updated_at: Timestamp::unix_epoch(),
+
+                owner_user_id: test_owner_id(),
+                visibility: reinforce_core::Visibility::Public,
             };
             let question = question_card(seed_question);
             content_store::insert_knowledge_card(connection, &card)?;

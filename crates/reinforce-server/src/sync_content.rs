@@ -119,14 +119,14 @@ fn list_question_cards(
     Ok(questions)
 }
 
-/// Owners receive every exam set; non-owners receive sets in readable subjects
-/// that either carry a visible question or are referenced by visible groups.
+/// Contributors and admins receive every exam set; other snapshots receive
+/// sets that carry a visible question or are referenced by visible groups.
 fn select_exam_sets(
     connection: &Connection,
     policy: &AccessPolicy,
     referenced: &BTreeSet<ExamSetId>,
 ) -> ApiResult<Vec<ExamSet>> {
-    let mut ids = if policy.is_owner() {
+    let mut ids = if policy.base_role >= reinforce_core::auth::Role::Contributor {
         query_ids::<ExamSetId>(connection, "SELECT id FROM exam_sets ORDER BY id")?
     } else {
         query_ids::<ExamSetId>(
@@ -386,9 +386,7 @@ pub fn snapshot(connection: &Connection, viewer_is_owner: bool) -> ApiResult<Con
     } else {
         AccessPolicy {
             user_id: UserId::generate(),
-            base_role: Role::Member,
-            subject_roles: std::collections::HashMap::new(),
-            group_roles: std::collections::HashMap::new(),
+            base_role: Role::User,
             token_restriction: None,
         }
     };
@@ -742,7 +740,7 @@ mod tests {
     };
     use reinforce_core::proposal::{ApprovalOptions, SubmitOutcome, approve_batch, submit_batch};
     use reinforce_core::validation::Actor;
-    use reinforce_core::{Database, ExamSet, QuestionCard, Timestamp};
+    use reinforce_core::{Database, ExamSet, QuestionCard, Timestamp, UserId, Visibility};
     use serde_json::json;
 
     const SET_ONE: &str = "01a21714-c98d-7931-a48a-000000000001";
@@ -762,6 +760,36 @@ mod tests {
     const CARD_DRAFT: &str = "01a21714-c98d-716e-9b53-000000000002";
     const NOTE_ONE: &str = "01a21714-c98d-769f-be7a-000000000001";
 
+    fn owner_id() -> UserId {
+        "01900000-0000-7000-8000-000000000901"
+            .parse()
+            .expect("static test owner id")
+    }
+
+    fn seeded_database() -> Database {
+        let database = Database::open_in_memory().expect("database");
+        let seeded_at = stamp("2026-01-01T00:00:00.000000Z");
+        reinforce_core::study_store::insert_user(
+            database.connection(),
+            &reinforce_core::User {
+                id: owner_id(),
+                display_name: "owner".to_owned(),
+                created_at: seeded_at,
+            },
+        )
+        .expect("owner user");
+        reinforce_core::auth::insert_credential(
+            database.connection(),
+            &owner_id(),
+            "owner",
+            "hash",
+            reinforce_core::auth::Role::Admin,
+            seeded_at,
+        )
+        .expect("owner credential");
+        database
+    }
+
     fn stamp(value: &str) -> Timestamp {
         value.parse().expect("timestamp")
     }
@@ -777,6 +805,8 @@ mod tests {
             expected_questions: Some(expected),
             metadata: json!({}),
             is_complete: true,
+            owner_user_id: owner_id(),
+            visibility: Visibility::Public,
         }
     }
 
@@ -828,6 +858,8 @@ mod tests {
             metadata: json!({}),
             created_at: stamp("2026-01-01T00:00:00.000000Z"),
             updated_at: stamp("2026-01-01T00:00:00.000000Z"),
+            owner_user_id: owner_id(),
+            visibility: Visibility::Public,
         }
     }
 
@@ -847,6 +879,8 @@ mod tests {
             sensitivity: Sensitivity::Restricted,
             export_policy: policy,
             created_at: stamp("2026-01-01T00:00:00.000000Z"),
+            owner_user_id: owner_id(),
+            visibility: Visibility::Public,
         }
     }
 
@@ -882,11 +916,13 @@ mod tests {
             metadata: json!({}),
             created_at: stamp("2026-01-01T00:00:00.000000Z"),
             updated_at: stamp("2026-01-01T00:00:00.000000Z"),
+            owner_user_id: owner_id(),
+            visibility: Visibility::Public,
         }
     }
 
     fn imported_snapshot(bundle: &str) -> Result<usize, String> {
-        let mut database = Database::open_in_memory().expect("database");
+        let mut database = seeded_database();
         let operations: Vec<BatchOperation> = bundle
             .lines()
             .filter(|line| !line.trim().is_empty())
@@ -924,7 +960,7 @@ mod tests {
 
     #[test]
     fn snapshot_of_an_empty_store_is_empty_and_stable() {
-        let database = Database::open_in_memory().unwrap();
+        let database = seeded_database();
         let snapshot = snapshot(database.connection(), false).unwrap();
         assert!(snapshot.bundle_jsonl.is_empty());
         assert!(snapshot.assets.is_empty());
@@ -936,7 +972,7 @@ mod tests {
 
     #[test]
     fn a_partial_exam_set_is_marked_incomplete_for_every_viewer() {
-        let mut database = Database::open_in_memory().expect("database");
+        let mut database = seeded_database();
         {
             let connection = database.connection_mut();
             content_store::insert_exam_set(connection, &exam_set(SET_ONE, 2)).expect("set");
@@ -961,7 +997,7 @@ mod tests {
 
     #[test]
     fn inferred_questions_without_visible_anchors_are_dropped_for_learners() {
-        let mut database = Database::open_in_memory().expect("database");
+        let mut database = seeded_database();
         {
             let connection = database.connection_mut();
             content_store::store_resource(
@@ -1003,7 +1039,7 @@ mod tests {
 
     #[test]
     fn duplicate_questions_are_dropped_when_their_original_is_not_in_the_snapshot() {
-        let mut database = Database::open_in_memory().expect("database");
+        let mut database = seeded_database();
         {
             let connection = database.connection_mut();
             content_store::insert_exam_set(connection, &loose_exam_set(SET_ONE)).expect("set");
@@ -1046,7 +1082,7 @@ mod tests {
 
     #[test]
     fn canvas_layout_only_keeps_cards_that_are_part_of_the_snapshot() {
-        let mut database = Database::open_in_memory().expect("database");
+        let mut database = seeded_database();
         {
             let connection = database.connection_mut();
             content_store::insert_knowledge_card(
@@ -1094,6 +1130,8 @@ mod tests {
                 status: CardStatus::Published,
                 created_at: stamp("2026-01-01T00:00:00.000000Z"),
                 updated_at: stamp("2026-01-01T00:00:00.000000Z"),
+                owner_user_id: owner_id(),
+                visibility: Visibility::Public,
             };
             content_store::insert_note(connection, &note).expect("note");
         }
@@ -1138,7 +1176,7 @@ mod tests {
 
     #[test]
     fn redacted_media_does_not_reveal_its_title() {
-        let mut database = Database::open_in_memory().expect("database");
+        let mut database = seeded_database();
         {
             let connection = database.connection_mut();
             content_store::store_resource(
@@ -1179,7 +1217,7 @@ mod tests {
 
     #[test]
     fn image_block_follows_the_same_sync_redaction_rules() {
-        let mut database = Database::open_in_memory().expect("database");
+        let mut database = seeded_database();
         {
             let connection = database.connection_mut();
             content_store::store_resource(

@@ -17,9 +17,7 @@ use reinforce_core::auth::{
     resolve_agent_token_by_hash, session_by_token_hash, touch_agent_token_last_used,
     update_agent_token,
 };
-use reinforce_core::{
-    AgentTokenIdentity, ContentHash, SubjectGroupId, Timestamp, UserId, oauth_store,
-};
+use reinforce_core::{AgentTokenIdentity, ContentHash, Timestamp, UserId, oauth_store};
 use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
 use std::collections::BTreeSet;
@@ -45,8 +43,9 @@ pub struct Principal {
 }
 
 impl Principal {
-    pub fn is_owner(&self) -> bool {
-        self.policy.is_owner()
+    /// True only for an interactive administrator session.
+    pub fn is_admin_session(&self) -> bool {
+        self.policy.is_admin_session()
     }
 }
 
@@ -122,7 +121,7 @@ impl FromRequestParts<AppState> for Principal {
             let policy = AccessPolicy::owner(state.owner_id.clone());
             return Ok(Self {
                 user_id: state.owner_id.clone(),
-                role: Role::Owner,
+                role: Role::Admin,
                 mode: state.auth_mode,
                 policy,
             });
@@ -137,7 +136,7 @@ impl FromRequestParts<AppState> for Principal {
                     return Ok(None);
                 };
                 let Some(policy) =
-                    AccessPolicy::resolve(database.connection(), &session.user_id, None, None)?
+                    AccessPolicy::resolve(database.connection(), &session.user_id, None)?
                 else {
                     return Ok(None);
                 };
@@ -240,11 +239,11 @@ fn bearer_requirement(
     path: &str,
 ) -> Option<&'static [AgentPermission]> {
     const READ: &[AgentPermission] = &[AgentPermission::Read];
-    const PROPOSE: &[AgentPermission] = &[AgentPermission::Propose];
+    const WRITE: &[AgentPermission] = &[AgentPermission::Write];
     const UPLOAD: &[AgentPermission] = &[AgentPermission::Upload];
     // A contributing token follows its own proposals even without the plain
     // read capability on the content endpoints.
-    const READ_OR_PROPOSE: &[AgentPermission] = &[AgentPermission::Read, AgentPermission::Propose];
+    const READ_OR_WRITE: &[AgentPermission] = &[AgentPermission::Read, AgentPermission::Write];
 
     if path == "/mcp" {
         return Some(READ);
@@ -253,7 +252,7 @@ fn bearer_requirement(
         return match path {
             "/api/resources/upload" => Some(UPLOAD),
             "/api/resources/upload-tickets" => Some(UPLOAD),
-            "/api/proposals" => Some(PROPOSE),
+            "/api/proposals" => Some(WRITE),
             _ => None,
         };
     }
@@ -288,7 +287,7 @@ fn bearer_requirement(
     }
     let proposals = ["/api/proposals", "/api/proposals/{}"];
     if proposals.iter().any(|pattern| path_matches(path, pattern)) {
-        return Some(READ_OR_PROPOSE);
+        return Some(READ_OR_WRITE);
     }
     None
 }
@@ -327,8 +326,6 @@ pub struct AgentTokenSummary {
     pub permissions: BTreeSet<AgentPermission>,
     /// Derived legacy value kept so existing clients keep working.
     pub scope: AgentTokenScope,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub subject_group_id: Option<SubjectGroupId>,
     pub created_at: Timestamp,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_used_at: Option<Timestamp>,
@@ -343,7 +340,6 @@ impl From<AgentTokenRecord> for AgentTokenSummary {
             name: record.name,
             permissions: record.permissions,
             scope,
-            subject_group_id: record.subject_group_id,
             created_at: record.created_at,
             last_used_at: record.last_used_at,
         }
@@ -358,8 +354,6 @@ pub struct CreatedAgentToken {
     pub token: String,
     pub permissions: BTreeSet<AgentPermission>,
     pub scope: AgentTokenScope,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub subject_group_id: Option<SubjectGroupId>,
     pub created_at: Timestamp,
 }
 
@@ -384,10 +378,10 @@ fn validate_agent_token_name(name: Option<&str>) -> ApiResult<String> {
     Ok(trimmed.to_owned())
 }
 
-fn default_owner_user_id(connection: &Connection) -> ApiResult<UserId> {
+fn default_admin_user_id(connection: &Connection) -> ApiResult<UserId> {
     let owner: Option<UserId> = connection
         .query_row(
-            "SELECT user_id FROM credentials WHERE role = 'owner' AND disabled_at IS NULL ORDER BY created_at LIMIT 1",
+            "SELECT user_id FROM credentials WHERE role = 'admin' AND disabled_at IS NULL ORDER BY created_at LIMIT 1",
             [],
             |row| row.get(0),
         )
@@ -402,14 +396,13 @@ fn default_owner_user_id(connection: &Connection) -> ApiResult<UserId> {
     owner.ok_or_else(|| ApiError::internal("no owner user exists in database"))
 }
 
-/// Creates a user-bound MCP agent token with an explicit scope and optional
-/// subject group cap. Only the SHA-256 hash is stored.
+/// Creates a user-bound MCP agent token with an explicit permission set.
+/// Only the SHA-256 hash is stored.
 pub fn create_agent_token_for_user(
     connection: &Connection,
     user_id: &UserId,
     name: Option<&str>,
     permissions: BTreeSet<AgentPermission>,
-    subject_group_id: Option<&SubjectGroupId>,
 ) -> ApiResult<CreatedAgentToken> {
     let name = validate_agent_token_name(name)?;
     let token = random_token(32);
@@ -424,7 +417,6 @@ pub fn create_agent_token_for_user(
             name: &name,
             token_hash: &token_hash,
             permissions,
-            subject_group_id,
             created_at,
         },
     )?;
@@ -436,7 +428,6 @@ pub fn create_agent_token_for_user(
         token,
         permissions: record.permissions,
         scope,
-        subject_group_id: record.subject_group_id,
         created_at: record.created_at,
     })
 }
@@ -446,14 +437,8 @@ pub fn create_named_agent_token(
     connection: &Connection,
     name: Option<&str>,
 ) -> ApiResult<CreatedAgentToken> {
-    let owner_id = default_owner_user_id(connection)?;
-    create_agent_token_for_user(
-        connection,
-        &owner_id,
-        name,
-        AgentPermission::default_set(),
-        None,
-    )
+    let owner_id = default_admin_user_id(connection)?;
+    create_agent_token_for_user(connection, &owner_id, name, AgentPermission::default_set())
 }
 
 /// Creates an owner API token for remote MCP clients. Only its hash is stored.
@@ -535,7 +520,6 @@ pub fn resolve_agent_policy(
         connection,
         &record.user_id,
         Some(record.permissions.clone()),
-        record.subject_group_id.as_ref(),
     )?
     else {
         return Ok(None);
@@ -549,7 +533,7 @@ pub fn resolve_agent_policy(
 /// an OAuth access token.
 ///
 /// Both end up as an [`AccessPolicy`] built from the owning account's live role
-/// plus the credential's own permission set and subject cap, and both report the
+/// intersected with the credential's own permission set, and both report the
 /// identity later recorded as proposal provenance. Keeping one resolver means a
 /// route cannot accept one credential kind and silently skip the other.
 pub fn resolve_bearer_policy(
@@ -565,12 +549,8 @@ pub fn resolve_bearer_policy(
         return Ok(None);
     };
     let grant = &resolved.grant;
-    let Some(policy) = AccessPolicy::resolve(
-        connection,
-        &grant.user_id,
-        Some(grant.permissions.clone()),
-        grant.subject_group_id.as_ref(),
-    )?
+    let Some(policy) =
+        AccessPolicy::resolve(connection, &grant.user_id, Some(grant.permissions.clone()))?
     else {
         return Ok(None);
     };

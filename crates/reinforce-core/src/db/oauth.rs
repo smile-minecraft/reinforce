@@ -17,7 +17,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::Timestamp;
 use crate::db::auth::{AgentPermission, validate_permissions};
-use crate::primitives::{Error, Result, SubjectGroupId, UserId};
+use crate::primitives::{Error, Result, UserId};
 
 pub const ACCESS_TOKEN_KIND: &str = "access";
 pub const REFRESH_TOKEN_KIND: &str = "refresh";
@@ -166,7 +166,6 @@ pub struct OAuthGrant {
     pub client_id: String,
     pub user_id: UserId,
     pub permissions: BTreeSet<AgentPermission>,
-    pub subject_group_id: Option<SubjectGroupId>,
     pub resource: Option<String>,
     pub created_at: Timestamp,
     pub last_used_at: Option<Timestamp>,
@@ -185,7 +184,6 @@ pub struct NewOAuthGrant<'a> {
     pub client_id: &'a str,
     pub user_id: &'a UserId,
     pub permissions: &'a BTreeSet<AgentPermission>,
-    pub subject_group_id: Option<&'a SubjectGroupId>,
     pub resource: Option<&'a str>,
     pub created_at: Timestamp,
 }
@@ -218,21 +216,20 @@ fn grant_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<OAuthGrant> {
         client_id: row.get(1)?,
         user_id: row.get(2)?,
         permissions,
-        subject_group_id: row.get(4)?,
-        resource: row.get(5)?,
-        created_at: row.get(6)?,
-        last_used_at: row.get(7)?,
-        revoked_at: row.get(8)?,
+        resource: row.get(4)?,
+        created_at: row.get(5)?,
+        last_used_at: row.get(6)?,
+        revoked_at: row.get(7)?,
     })
 }
 
-const GRANT_COLUMNS: &str = "id, client_id, user_id, permissions_json, subject_group_id, \
+const GRANT_COLUMNS: &str = "id, client_id, user_id, permissions_json, \
      resource, created_at, last_used_at, revoked_at";
 
 /// The same columns qualified for the joined access-token lookup, where both
 /// `oauth_tokens` and `oauth_clients` also have a `client_id`-bearing shape.
 const GRANT_COLUMNS_JOINED: &str = "g.id, g.client_id, g.user_id, g.permissions_json, \
-     g.subject_group_id, g.resource, g.created_at, g.last_used_at, g.revoked_at";
+     g.resource, g.created_at, g.last_used_at, g.revoked_at";
 
 pub fn insert_oauth_grant(
     connection: &Connection,
@@ -241,15 +238,14 @@ pub fn insert_oauth_grant(
     let permissions_json = serde_json::to_string(grant.permissions)?;
     connection.execute(
         "INSERT INTO oauth_grants (
-             id, client_id, user_id, permissions_json, subject_group_id,
+             id, client_id, user_id, permissions_json,
              resource, created_at, last_used_at, revoked_at
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, NULL)",
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL, NULL)",
         params![
             grant.id,
             grant.client_id,
             grant.user_id,
             permissions_json,
-            grant.subject_group_id,
             grant.resource,
             grant.created_at,
         ],
@@ -259,7 +255,6 @@ pub fn insert_oauth_grant(
         client_id: grant.client_id.to_owned(),
         user_id: grant.user_id.clone(),
         permissions: grant.permissions.clone(),
-        subject_group_id: grant.subject_group_id.cloned(),
         resource: grant.resource.map(str::to_owned),
         created_at: grant.created_at,
         last_used_at: None,
@@ -342,7 +337,6 @@ pub struct OAuthAuthCode {
     pub client_id: String,
     pub redirect_uri: String,
     pub permissions: BTreeSet<AgentPermission>,
-    pub subject_group_id: Option<SubjectGroupId>,
     pub resource: Option<String>,
     pub code_challenge: String,
     pub created_at: Timestamp,
@@ -354,15 +348,14 @@ pub fn insert_oauth_auth_code(connection: &Connection, code: &OAuthAuthCode) -> 
     connection.execute(
         "INSERT INTO oauth_auth_codes (
              code_hash, user_id, client_id, redirect_uri, permissions_json,
-             subject_group_id, resource, code_challenge, created_at, expires_at
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+             resource, code_challenge, created_at, expires_at
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         params![
             code.code_hash,
             code.user_id,
             code.client_id,
             code.redirect_uri,
             permissions_json,
-            code.subject_group_id,
             code.resource,
             code.code_challenge,
             code.created_at,
@@ -384,7 +377,7 @@ pub fn consume_oauth_auth_code(
         .query_row(
             "DELETE FROM oauth_auth_codes WHERE code_hash = ?1 AND expires_at > ?2
              RETURNING code_hash, user_id, client_id, redirect_uri, permissions_json,
-                       subject_group_id, resource, code_challenge, created_at, expires_at",
+                       resource, code_challenge, created_at, expires_at",
             params![code_hash, now],
             |row| {
                 let permissions = permissions_from_column(row.get(4)?, 4)?;
@@ -394,11 +387,10 @@ pub fn consume_oauth_auth_code(
                     client_id: row.get(2)?,
                     redirect_uri: row.get(3)?,
                     permissions,
-                    subject_group_id: row.get(5)?,
-                    resource: row.get(6)?,
-                    code_challenge: row.get(7)?,
-                    created_at: row.get(8)?,
-                    expires_at: row.get(9)?,
+                    resource: row.get(5)?,
+                    code_challenge: row.get(6)?,
+                    created_at: row.get(7)?,
+                    expires_at: row.get(8)?,
                 })
             },
         )
@@ -559,7 +551,7 @@ pub fn resolve_oauth_access_token(
                    AND g.revoked_at IS NULL"
             ),
             params![token_hash, now],
-            |row| Ok((grant_from_row(row)?, row.get(9)?)),
+            |row| Ok((grant_from_row(row)?, row.get(8)?)),
         )
         .optional()
         .map_err(Error::from)?;
@@ -596,7 +588,7 @@ mod tests {
             &user,
             "owner",
             "pw-hash",
-            Role::Owner,
+            Role::Admin,
             now,
         )
         .expect("credential");
@@ -639,7 +631,6 @@ mod tests {
                 client_id: "client-static",
                 user_id: user,
                 permissions: &permissions(),
-                subject_group_id: None,
                 resource: Some("https://reinforce.test/mcp"),
                 created_at: now(),
             },
@@ -713,7 +704,6 @@ mod tests {
             client_id: "client-static".to_owned(),
             redirect_uri: "https://example.org/callback".to_owned(),
             permissions: permissions(),
-            subject_group_id: None,
             resource: None,
             code_challenge: "challenge".to_owned(),
             created_at: now(),

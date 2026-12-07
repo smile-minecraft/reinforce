@@ -1,4 +1,4 @@
-pub const SCHEMA_VERSION: u32 = 9;
+pub const SCHEMA_VERSION: u32 = 10;
 
 pub const SCHEMA: &str = r#"
 -- Content Store: shared, source-grounded entities.
@@ -16,7 +16,9 @@ CREATE TABLE IF NOT EXISTS resources (
     attribution_notice TEXT,
     sensitivity TEXT NOT NULL CHECK (sensitivity IN ('normal','restricted')),
     export_policy TEXT NOT NULL CHECK (export_policy IN ('allow','redact','owner_only')),
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    owner_user_id TEXT NOT NULL REFERENCES users(id),
+    visibility TEXT NOT NULL CHECK (visibility IN ('private','public'))
 );
 
 CREATE TABLE IF NOT EXISTS anchors (
@@ -52,7 +54,9 @@ CREATE TABLE IF NOT EXISTS knowledge_cards (
     unsure_count INTEGER NOT NULL DEFAULT 0 CHECK (unsure_count >= 0),
     metadata_json TEXT NOT NULL DEFAULT '{}',
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    owner_user_id TEXT NOT NULL REFERENCES users(id),
+    visibility TEXT NOT NULL CHECK (visibility IN ('private','public'))
 );
 
 CREATE TABLE IF NOT EXISTS notes (
@@ -63,7 +67,9 @@ CREATE TABLE IF NOT EXISTS notes (
     view_settings_json TEXT NOT NULL DEFAULT '{}',
     status TEXT NOT NULL CHECK (status IN ('draft','staging','published','archived')),
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    owner_user_id TEXT NOT NULL REFERENCES users(id),
+    visibility TEXT NOT NULL CHECK (visibility IN ('private','public'))
 );
 
 CREATE TABLE IF NOT EXISTS exam_sets (
@@ -75,26 +81,32 @@ CREATE TABLE IF NOT EXISTS exam_sets (
     source_resource_id TEXT REFERENCES resources(id),
     expected_questions INTEGER CHECK (expected_questions IS NULL OR expected_questions >= 0),
     metadata_json TEXT NOT NULL DEFAULT '{}',
-    is_complete INTEGER NOT NULL CHECK (is_complete IN (0,1))
+    is_complete INTEGER NOT NULL CHECK (is_complete IN (0,1)),
+    owner_user_id TEXT NOT NULL REFERENCES users(id),
+    visibility TEXT NOT NULL CHECK (visibility IN ('private','public'))
 );
 
 CREATE TABLE IF NOT EXISTS question_groups (
     id TEXT PRIMARY KEY,
     exam_set_id TEXT REFERENCES exam_sets(id),
     title TEXT,
-    shared_stem_blocks_json TEXT NOT NULL DEFAULT '[]'
+    shared_stem_blocks_json TEXT NOT NULL DEFAULT '[]',
+    owner_user_id TEXT NOT NULL REFERENCES users(id),
+    visibility TEXT NOT NULL CHECK (visibility IN ('private','public'))
 );
 
 -- Nested subject folders for the library view. A group owns a sorted set of
 -- subject names; bundles inherit every subject of their descendants so a drill
--- can be scoped to one folder at any depth.
+-- can be scoped to one folder at any depth. A NULL owner is the shared public
+-- tree; a set owner scopes the folder to that account's private tree.
 CREATE TABLE IF NOT EXISTS subject_groups (
     id TEXT PRIMARY KEY,
     parent_id TEXT REFERENCES subject_groups(id) ON DELETE CASCADE,
     name TEXT NOT NULL,
     sort_order INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    owner_user_id TEXT REFERENCES users(id)
 );
 
 CREATE INDEX IF NOT EXISTS subject_groups_parent ON subject_groups (parent_id, sort_order, name);
@@ -136,7 +148,9 @@ CREATE TABLE IF NOT EXISTS question_cards (
     unsure_count INTEGER NOT NULL DEFAULT 0 CHECK (unsure_count >= 0),
     metadata_json TEXT NOT NULL DEFAULT '{}',
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    owner_user_id TEXT NOT NULL REFERENCES users(id),
+    visibility TEXT NOT NULL CHECK (visibility IN ('private','public'))
 );
 
 CREATE TABLE IF NOT EXISTS edges (
@@ -172,7 +186,9 @@ CREATE TABLE IF NOT EXISTS proposals (
     submitted_by TEXT NOT NULL,
     submitted_by_user_id TEXT REFERENCES users(id),
     submitted_by_token_id TEXT,
-    status TEXT NOT NULL CHECK (status IN ('pending','approved','rejected')),
+    status TEXT NOT NULL CHECK (status IN ('pending','approved','rejected','withdrawn')),
+    kind TEXT CHECK (kind IN ('publish_request','direct')),
+    base_payload_json TEXT,
     review_note TEXT,
     reviewed_by_user_id TEXT REFERENCES users(id),
     reviewed_by_token_id TEXT,
@@ -184,6 +200,30 @@ CREATE TABLE IF NOT EXISTS proposals (
 );
 
 CREATE INDEX IF NOT EXISTS proposals_submitted_by_user_id ON proposals (submitted_by_user_id);
+
+-- Sidebar comments on public content. `entity_kind` uses the proposal target
+-- wire names (for example 'knowledge_card'); `anchor_json` is a W3C
+-- TextQuoteSelector and is NULL for whole-document comments. Rows are
+-- soft-deleted (`deleted_at`) and never hard-deleted, so reply threads keep
+-- their structure.
+CREATE TABLE IF NOT EXISTS comments (
+    id TEXT PRIMARY KEY,
+    entity_kind TEXT NOT NULL,
+    entity_id TEXT NOT NULL,
+    parent_id TEXT REFERENCES comments(id) ON DELETE CASCADE,
+    author_user_id TEXT NOT NULL REFERENCES users(id),
+    author_token_id TEXT,
+    body TEXT NOT NULL,
+    anchor_json TEXT,
+    resolved_at TEXT,
+    resolved_by_user_id TEXT REFERENCES users(id),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    deleted_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS comments_entity ON comments (entity_kind, entity_id, created_at, id);
+CREATE INDEX IF NOT EXISTS comments_parent ON comments (parent_id);
 
 -- Who introduced a resource file. A contributor who uploaded a file may
 -- reference it in their own proposals before any card links to it; the row is
@@ -244,7 +284,7 @@ CREATE TABLE IF NOT EXISTS credentials (
     user_id TEXT PRIMARY KEY REFERENCES users(id),
     username TEXT NOT NULL UNIQUE,
     password_hash TEXT NOT NULL,
-    role TEXT NOT NULL CHECK (role IN ('owner','reviewer','contributor','member','none')),
+    role TEXT NOT NULL CHECK (role IN ('user','contributor','admin')),
     created_at TEXT NOT NULL,
     disabled_at TEXT
 );
@@ -261,27 +301,12 @@ CREATE INDEX IF NOT EXISTS sessions_user_id ON sessions (user_id);
 CREATE TABLE IF NOT EXISTS invites (
     code_hash TEXT PRIMARY KEY,
     id TEXT NOT NULL UNIQUE,
-    role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('reviewer','contributor','member','none')),
-    grants_json TEXT NOT NULL DEFAULT '[]',
+    role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('user','contributor')),
     note TEXT,
     created_by TEXT NOT NULL REFERENCES users(id),
     created_at TEXT NOT NULL,
     expires_at TEXT NOT NULL
 );
-
-CREATE TABLE IF NOT EXISTS user_scope_grants (
-    id TEXT PRIMARY KEY,
-    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    scope_kind TEXT NOT NULL CHECK (scope_kind IN ('subject_group','subject')),
-    scope_id TEXT NOT NULL,
-    role TEXT NOT NULL CHECK (role IN ('member','contributor','reviewer')),
-    granted_by TEXT REFERENCES users(id),
-    created_at TEXT NOT NULL,
-    UNIQUE (user_id, scope_kind, scope_id)
-);
-
-CREATE INDEX IF NOT EXISTS user_scope_grants_user ON user_scope_grants (user_id);
-CREATE INDEX IF NOT EXISTS user_scope_grants_scope ON user_scope_grants (scope_kind, scope_id);
 
 CREATE TABLE IF NOT EXISTS agent_tokens (
     id TEXT PRIMARY KEY,
@@ -289,7 +314,6 @@ CREATE TABLE IF NOT EXISTS agent_tokens (
     name TEXT NOT NULL,
     token_hash TEXT NOT NULL UNIQUE,
     permissions_json TEXT NOT NULL,
-    subject_group_id TEXT REFERENCES subject_groups(id) ON DELETE CASCADE,
     created_at TEXT NOT NULL,
     last_used_at TEXT
 );
@@ -315,15 +339,14 @@ CREATE TABLE IF NOT EXISTS oauth_clients (
 
 CREATE INDEX IF NOT EXISTS oauth_clients_created ON oauth_clients (created_at);
 
--- One row per (user, client) consent. A grant carries the permission set and
--- the optional subject-group cap the user approved, so every access token
--- resolves through the same `AccessPolicy` an agent token uses.
+-- One row per (user, client) consent. A grant carries the permission set the
+-- user approved, so every access token resolves through the same
+-- `AccessPolicy` an agent token uses.
 CREATE TABLE IF NOT EXISTS oauth_grants (
     id TEXT PRIMARY KEY,
     client_id TEXT NOT NULL REFERENCES oauth_clients(client_id) ON DELETE CASCADE,
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     permissions_json TEXT NOT NULL,
-    subject_group_id TEXT REFERENCES subject_groups(id) ON DELETE SET NULL,
     resource TEXT,
     created_at TEXT NOT NULL,
     last_used_at TEXT,
@@ -342,7 +365,6 @@ CREATE TABLE IF NOT EXISTS oauth_auth_codes (
     client_id TEXT NOT NULL REFERENCES oauth_clients(client_id) ON DELETE CASCADE,
     redirect_uri TEXT NOT NULL,
     permissions_json TEXT NOT NULL,
-    subject_group_id TEXT REFERENCES subject_groups(id) ON DELETE SET NULL,
     resource TEXT,
     code_challenge TEXT NOT NULL,
     created_at TEXT NOT NULL,

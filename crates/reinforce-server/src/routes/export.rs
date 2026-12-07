@@ -102,7 +102,7 @@ async fn export(
     principal: Principal,
     JsonBody(body): JsonBody<ExportBody>,
 ) -> ApiResult<Response> {
-    let owner = principal.is_owner();
+    let owner = principal.is_admin_session();
     let (scope, scope_name) = scope(&body, principal.user_id.clone())?;
     let web_base_url = web_base_url(body.web_base_url.clone())?;
     let job = match body.format.as_str() {

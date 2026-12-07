@@ -125,7 +125,7 @@ export function InteractivePinsBlock({
 
           {pinSwitch}
         </div>
-        {overlay.showTermControls && (
+        {overlay.showPinInspection && (
           <span className="text-xs text-ink-muted">{t('blocks.pinTapPrompt')}</span>
         )}
       </div>
@@ -226,8 +226,8 @@ export function InteractivePinsBlock({
           })}
       </div>
 
-      {/* Selected pin detail bar */}
-      {!hideLabelsAndTerms && selectedPin && (
+      {/* Selected pin detail bar: it explains a pin, so it goes with the pins. */}
+      {overlay.showPinInspection && selectedPin && (
         <div className="border-t border-border bg-surface p-4">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <div className="flex flex-wrap items-baseline gap-2">
@@ -275,8 +275,8 @@ export function InteractivePinsBlock({
           showPins={overlay.showPins}
           showLabels={overlay.showLabels}
           showOverlay={overlay.showOverlay}
-          selectedNo={selectedNo}
-          onSelectPin={overlay.showTermControls ? selectPin : undefined}
+          selectedNo={overlay.showPinInspection ? selectedNo : null}
+          onSelectPin={overlay.showPinInspection ? selectPin : undefined}
           controls={pinSwitch}
           onClose={() => setViewerTrigger(null)}
           returnFocusTo={viewerTrigger}

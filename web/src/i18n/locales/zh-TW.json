@@ -168,6 +168,7 @@
       "progress": "正在上傳 {{percent}}%",
       "progressLabel": "上傳進度",
       "busy": "上傳完成前請留在本頁。",
+      "leaveConfirm": "圖片仍在上傳中，離開此頁會取消上傳。",
       "retry": "再試一次",
       "noPermission": "你的帳號目前不能上傳檔案。需要在此加入圖片時，請聯絡審查者開通協作者權限。",
       "errorTooLarge": "這張圖片超過 {{limit}}，請改用較小的檔案。",

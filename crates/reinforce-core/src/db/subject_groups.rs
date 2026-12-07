@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
-use crate::primitives::{Error, Result, SubjectGroupId};
+use crate::primitives::{Error, Result, SubjectGroupId, UserId};
 use crate::timestamp::Timestamp;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -22,6 +22,9 @@ pub struct SubjectGroup {
     pub subjects: Vec<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+    /// Owning account for a private-tree folder; `None` is the public tree.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_user_id: Option<UserId>,
 }
 
 fn validated_name(name: &str) -> Result<String> {
@@ -116,7 +119,7 @@ fn subjects_by_group(connection: &Connection) -> Result<HashMap<String, Vec<Stri
 /// Lists every group ordered by `sort_order`, `name` and `id`.
 pub fn list_subject_groups(connection: &Connection) -> Result<Vec<SubjectGroup>> {
     let mut statement = connection.prepare(
-        "SELECT id, parent_id, name, sort_order, created_at, updated_at
+        "SELECT id, parent_id, name, sort_order, created_at, updated_at, owner_user_id
          FROM subject_groups
          ORDER BY sort_order, name, id",
     )?;
@@ -130,6 +133,7 @@ pub fn list_subject_groups(connection: &Connection) -> Result<Vec<SubjectGroup>>
             subjects: Vec::new(),
             created_at: row.get(4)?,
             updated_at: row.get(5)?,
+            owner_user_id: row.get(6)?,
         })
     })?;
     let mut groups = Vec::new();
@@ -147,7 +151,7 @@ pub fn get_subject_group(
 ) -> Result<Option<SubjectGroup>> {
     let group = connection
         .query_row(
-            "SELECT id, parent_id, name, sort_order, created_at, updated_at
+            "SELECT id, parent_id, name, sort_order, created_at, updated_at, owner_user_id
              FROM subject_groups WHERE id = ?1",
             params![id],
             |row| {
@@ -159,6 +163,7 @@ pub fn get_subject_group(
                     subjects: Vec::new(),
                     created_at: row.get(4)?,
                     updated_at: row.get(5)?,
+                    owner_user_id: row.get(6)?,
                 })
             },
         )
@@ -219,6 +224,7 @@ pub fn create_subject_group(
     name: &str,
     subjects: &[String],
     sort_order: i32,
+    owner_user_id: Option<&UserId>,
     now: Timestamp,
 ) -> Result<SubjectGroup> {
     let name = validated_name(name)?;
@@ -234,11 +240,12 @@ pub fn create_subject_group(
         subjects,
         created_at: now,
         updated_at: now,
+        owner_user_id: owner_user_id.cloned(),
     };
     with_savepoint(connection, "create_subject_group", || {
         connection.execute(
-            "INSERT INTO subject_groups (id, parent_id, name, sort_order, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO subject_groups (id, parent_id, name, sort_order, created_at, updated_at, owner_user_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
                 group.id,
                 group.parent_id,
@@ -246,6 +253,7 @@ pub fn create_subject_group(
                 group.sort_order,
                 group.created_at,
                 group.updated_at,
+                group.owner_user_id,
             ],
         )?;
         replace_subjects(connection, &group.id, &group.subjects)?;
@@ -254,15 +262,30 @@ pub fn create_subject_group(
     Ok(group)
 }
 
+/// Values for [`update_subject_group`], grouped so the ownership column can
+/// be changed without growing another positional argument.
+pub struct SubjectGroupUpdate<'a> {
+    pub parent_id: Option<&'a SubjectGroupId>,
+    pub name: &'a str,
+    pub subjects: &'a [String],
+    pub sort_order: i32,
+    pub owner_user_id: Option<&'a UserId>,
+    pub now: Timestamp,
+}
+
 pub fn update_subject_group(
     connection: &Connection,
     id: &SubjectGroupId,
-    parent_id: Option<&SubjectGroupId>,
-    name: &str,
-    subjects: &[String],
-    sort_order: i32,
-    now: Timestamp,
+    update: SubjectGroupUpdate<'_>,
 ) -> Result<SubjectGroup> {
+    let SubjectGroupUpdate {
+        parent_id,
+        name,
+        subjects,
+        sort_order,
+        owner_user_id,
+        now,
+    } = update;
     let existing = get_subject_group(connection, id)?
         .ok_or_else(|| Error::InvalidValue("subject group id", format!("{id} does not exist")))?;
     let name = validated_name(name)?;
@@ -273,9 +296,9 @@ pub fn update_subject_group(
     with_savepoint(connection, "update_subject_group", || {
         connection.execute(
             "UPDATE subject_groups
-             SET parent_id = ?2, name = ?3, sort_order = ?4, updated_at = ?5
+             SET parent_id = ?2, name = ?3, sort_order = ?4, owner_user_id = ?5, updated_at = ?6
              WHERE id = ?1",
-            params![id, parent_id, name, sort_order, now],
+            params![id, parent_id, name, sort_order, owner_user_id, now],
         )?;
         replace_subjects(connection, id, &subjects)?;
         Ok(())
@@ -288,6 +311,7 @@ pub fn update_subject_group(
         subjects,
         created_at: existing.created_at,
         updated_at: now,
+        owner_user_id: owner_user_id.cloned(),
     })
 }
 

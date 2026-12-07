@@ -64,7 +64,6 @@ struct Harness {
     token: String,
     owner_cookie: String,
     member_cookie: String,
-    group_id: String,
     fault: Arc<Fault>,
     server: tokio::task::JoinHandle<()>,
     directory: tempfile::TempDir,
@@ -89,7 +88,7 @@ impl Harness {
             demo: false,
         };
         let state = AppState::open(&config).await.expect("open state");
-        let group_id = state
+        let _group_id = state
             .with_db(|database| {
                 let group = reinforce_core::subject_groups_store::create_subject_group(
                     database.connection(),
@@ -97,6 +96,7 @@ impl Harness {
                     "Medicine",
                     &["physiology".to_owned()],
                     0,
+                    None,
                     reinforce_core::Timestamp::now(),
                 )?;
                 Ok(group.id.as_str().to_owned())
@@ -131,7 +131,6 @@ impl Harness {
             token: String::new(),
             owner_cookie: String::new(),
             member_cookie: String::new(),
-            group_id,
             fault,
             server,
             directory,
@@ -139,7 +138,10 @@ impl Harness {
         harness.owner_cookie = harness.owner_login().await;
         harness.set_review_required(review_required).await;
         harness.member_cookie = harness.register_member().await;
-        harness.token = harness.create_token(&harness.owner_cookie.clone()).await;
+        // Tokens act for their account. Approvals use the owner's session,
+        // so the push token belongs to a different (contributor) account:
+        // self-review is blocked by account identity in the v2 model.
+        harness.token = harness.member_token().await;
         harness
     }
 
@@ -183,15 +185,12 @@ impl Harness {
     }
 
     async fn register_member(&self) -> String {
-        let grants = json!([{
-            "scope_kind": "subject_group",
-            "scope_id": self.group_id,
-            "role": "reviewer"
-        }]);
+        // Global roles replaced subject grants: the pusher is a site-wide
+        // contributor, bounded only by its token capabilities.
         let (status, invite, _) = http(
             "POST",
             &format!("{}/api/auth/invites", self.origin),
-            Some(json!({"role": "none", "grants": grants})),
+            Some(json!({"role": "contributor"})),
             Some(&self.owner_cookie),
             None,
         )
@@ -237,7 +236,7 @@ impl Harness {
     }
 
     async fn create_token(&self, cookie: &str) -> String {
-        self.create_token_with(cookie, &["read", "propose", "upload"])
+        self.create_token_with(cookie, &["read", "write", "upload"])
             .await
     }
 
@@ -954,7 +953,7 @@ async fn a_direct_publish_token_publishes_without_review() {
     server.token = server
         .create_token_with(
             &server.owner_cookie.clone(),
-            &["read", "propose", "upload", "publish"],
+            &["read", "write", "upload", "publish"],
         )
         .await;
     let directory = tempdir("push-direct");
