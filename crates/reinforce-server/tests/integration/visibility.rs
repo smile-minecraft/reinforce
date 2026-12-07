@@ -401,8 +401,7 @@ async fn private_rows_stay_with_their_owner_on_every_read_surface() {
     let admin_cookie = setup_admin(&app, &state).await;
     let (alice_id, alice_cookie) = invite_account(&app, &admin_cookie, "user", "alice").await;
     let (_, bob_cookie) = invite_account(&app, &admin_cookie, "user", "bob").await;
-    let (_, contributor_cookie) =
-        invite_account(&app, &admin_cookie, "contributor", "carol").await;
+    let (_, contributor_cookie) = invite_account(&app, &admin_cookie, "contributor", "carol").await;
     seed_content(&state, &alice_id).await;
 
     let outsiders: Vec<(&str, &String)> = vec![
@@ -474,8 +473,14 @@ async fn private_rows_stay_with_their_owner_on_every_read_surface() {
             ("question_groups", PRIVATE_GROUP),
         ] {
             let page = expect_json(
-                api_call(&app, Method::GET, &format!("/api/{kind}"), None, Some(cookie.as_str()))
-                    .await,
+                api_call(
+                    &app,
+                    Method::GET,
+                    &format!("/api/{kind}"),
+                    None,
+                    Some(cookie.as_str()),
+                )
+                .await,
                 StatusCode::OK,
             )
             .await;
@@ -742,8 +747,7 @@ async fn public_rows_report_owner_visibility_and_capabilities() {
     let admin_cookie = setup_admin(&app, &state).await;
     let (alice_id, alice_cookie) = invite_account(&app, &admin_cookie, "user", "alice").await;
     let (_, bob_cookie) = invite_account(&app, &admin_cookie, "user", "bob").await;
-    let (_, contributor_cookie) =
-        invite_account(&app, &admin_cookie, "contributor", "carol").await;
+    let (_, contributor_cookie) = invite_account(&app, &admin_cookie, "contributor", "carol").await;
     seed_content(&state, &alice_id).await;
 
     let reader_view = expect_json(

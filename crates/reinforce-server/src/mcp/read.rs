@@ -28,7 +28,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::McpServer;
-use super::support::{limit_or, mcp_error, offset_or, parse_id, success};
+use super::support::{endpoint_is_visible, limit_or, mcp_error, offset_or, parse_id, success};
 use crate::error::ApiError;
 use crate::upload::{MAX_IMAGE_CONTENT_BYTES, read_blob_limited, sniff_mime};
 
@@ -259,6 +259,9 @@ fn endpoint_readable(
     endpoint: &EdgeEndpoint,
     policy: &AccessPolicy,
 ) -> std::result::Result<bool, ApiError> {
+    if !endpoint_is_visible(connection, endpoint, policy)? {
+        return Ok(false);
+    }
     let access = match endpoint {
         EdgeEndpoint::Card { id } => content_store::get_knowledge_card(connection, id)?
             .map(|card| (card.owner_user_id, card.visibility)),
