@@ -27,6 +27,9 @@ export function QuestionPage() {
 function QuestionPageContent({ id }: { id: string | undefined }) {
   const { t } = useTranslation()
   const { openTab, setTabTitle } = useWorkspace()
+  // A link carries only an id, and a subject list stops after
+  // QUESTION_LIST_LIMIT rows, so this page reads its own question instead of
+  // looking it up in that list.
   const { data: question, isLoading, error, refetch } = useQuestion(id)
   const { data: examSet } = useExamSet(question?.exam_set_id ?? undefined)
   const { data: group } = useQuestionGroup(question?.question_group_id ?? undefined)

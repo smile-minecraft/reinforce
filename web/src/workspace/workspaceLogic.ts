@@ -1,5 +1,6 @@
 import type {
   Confidence,
+  ContentBlock,
   ExamSetMeta,
   QuestionCard,
   QuestionGroup,
@@ -54,14 +55,22 @@ function entityTabTitle(label: string, id: string): string {
 const STEM_TITLE_LIMIT = 72
 
 /**
+ * The stem text that names a question, cut to the width a tab bar can show.
+ * A search hit carries stem blocks rather than a loaded question, so it reads
+ * its tab title from here as well.
+ */
+export function questionStemTitle(blocks: ContentBlock[]): string {
+  const text = plainText(blocks).trim()
+  return text.length > STEM_TITLE_LIMIT ? `${text.slice(0, STEM_TITLE_LIMIT)}…` : text
+}
+
+/**
  * A question has no title of its own, so its stem names it in the tab bar and
  * in the browser tab. A stem-less question falls back to its number or id.
  */
 export function questionTitle(question: QuestionCard): string {
-  const text = plainText(question.stem_blocks).trim()
-  if (text) {
-    return text.length > STEM_TITLE_LIMIT ? `${text.slice(0, STEM_TITLE_LIMIT)}…` : text
-  }
+  const text = questionStemTitle(question.stem_blocks)
+  if (text) return text
   return question.question_no === null
     ? routeIdHint(question.id)
     : `#${question.question_no}`
