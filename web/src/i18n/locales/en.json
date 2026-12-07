@@ -212,7 +212,8 @@
         "unresolved_embed": "Line {{line}}: no card named “{{detail}}”. Pick it with [[ or create it.",
         "text_outside_section": "Line {{line}}: text before the first heading has no section. Add a heading above it.",
         "text_after_embed": "Line {{line}}: text after an embedded card needs its own heading."
-      }
+      },
+      "titlePlaceholder": "Untitled"
     }
   },
   "workspace": {

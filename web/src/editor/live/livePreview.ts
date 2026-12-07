@@ -284,8 +284,10 @@ function buildDecorations(state: EditorState, embedVersion: number): DecorationS
   const kind = host?.kind ?? 'card'
   const ranges: Array<Range<Decoration>> = []
   const blocked: Array<{ from: number; to: number }> = []
+  // Inside a block widget's lines (not merely overlapping: the document node
+  // overlaps everything and must still be walked).
   const insideBlock = (from: number, to: number) =>
-    blocked.some((range) => from < range.to && to > range.from)
+    blocked.some((range) => from >= range.from && to <= range.to)
 
   // 1. Whole-line blocks: math, diagrams, structured blocks, images, embeds.
   for (const segment of scanDocument(state.doc.toString(), { headings: kind === 'note' })) {
@@ -299,6 +301,9 @@ function buildDecorations(state: EditorState, embedVersion: number): DecorationS
             Decoration.line({ class: 'cm-rf-source' }).range(state.doc.line(line + 1).from),
           )
         }
+      } else {
+        // Show the `![[target]]` source as typed, brackets included.
+        blocked.push(span)
       }
       continue
     }

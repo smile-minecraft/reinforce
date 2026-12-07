@@ -157,15 +157,17 @@ function LiveNoteEditorReady({
           onDiscard={local.discard}
         />
       )}
-      <AutoGrowTextarea
-        label={t('editor.inline.title')}
-        value={draft.title}
-        onChange={(value) => {
-          local.markTouched()
-          revision.setDraft({ ...draft, title: value })
-        }}
-        className="text-2xl font-semibold tracking-tight"
-      />
+      <h1 className="text-2xl font-semibold leading-snug tracking-tight text-ink">
+        <AutoGrowTextarea
+          label={t('editor.inline.title')}
+          value={draft.title}
+          onChange={(value) => {
+            local.markTouched()
+            revision.setDraft({ ...draft, title: value })
+          }}
+          placeholder={t('editor.live.titlePlaceholder')}
+        />
+      </h1>
       <LiveMarkdownEditor
         key={doc.key}
         kind="note"

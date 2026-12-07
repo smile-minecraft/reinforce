@@ -288,6 +288,7 @@ export function LiveMarkdownEditor({
         >
           <Sigma className="h-4 w-4" />
         </button>
+        <span aria-hidden className="mx-1 h-6 w-px bg-border" />
         {kind === 'card' && (
           <>
             <button
@@ -341,7 +342,7 @@ export function LiveMarkdownEditor({
             }
           >
             <Link2 className="h-4 w-4" />
-            <span>{t('editor.live.embedCard')}</span>
+            <span className="whitespace-nowrap">{t('editor.live.embedCard')}</span>
           </button>
         )}
       </div>

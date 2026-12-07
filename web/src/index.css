@@ -1190,3 +1190,8 @@
   color: var(--rf-ink-muted);
   font-size: 0.75rem;
 }
+
+.rf-live-surface .cm-tooltip,
+.rf-live-surface .cm-tooltip-autocomplete > ul {
+  font-family: inherit;
+}

@@ -210,7 +210,8 @@
         "unresolved_embed": "第 {{line}} 行：找不到名為「{{detail}}」的知識卡，請用 [[ 挑選或建立。",
         "text_outside_section": "第 {{line}} 行：第一個標題之前的文字沒有所屬段落，請在上方加一個標題。",
         "text_after_embed": "第 {{line}} 行：嵌入知識卡之後的文字需要另起一個標題。"
-      }
+      },
+      "titlePlaceholder": "未命名"
     }
   },
   "workspace": {
