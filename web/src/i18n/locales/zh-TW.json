@@ -398,6 +398,8 @@
     "kindNote": "筆記",
     "kindCard": "知識卡",
     "kindQuestion": "題目",
+    "kindGroup": "題組",
+    "kindExamSet": "考卷",
     "searchFailed": "搜尋失敗，請再試一次。",
     "notesFailed": "筆記載入失敗。",
     "cardsFailed": "知識卡載入失敗。",
@@ -634,6 +636,8 @@
       "finishUnanswered_other": "還有 {{count}} 題沒作答，交卷後不能再補答。",
       "keepAnswering": "繼續作答",
       "answerLabel": "你的答案",
+      "openQuestionPage": "查看題目頁",
+      "openQuestionPageHint": "以新分頁開啟題目頁（含解答）",
       "unitState": {
         "open": "未作答",
         "answered": "已作答",

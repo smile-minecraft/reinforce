@@ -29,7 +29,6 @@ import type {
   ReviseEntityRequest,
   ReviseableEntity,
   Score,
-  SearchResult,
   SessionMode,
   SessionState,
   SubjectGroup,
@@ -43,6 +42,7 @@ import type {
   UserRole,
   ValidationErrorItem,
 } from '../types'
+import type { SearchHit } from '../../workspace/searchTargets.ts'
 import { isDescendantOrSelf, resolveGroupSubjects } from '../../workspace/workspaceLogic.ts'
 import {
   MOCK_ANCHORS,
@@ -113,6 +113,18 @@ function visibleOne<T extends { visibility?: Note['visibility']; owner?: Note['o
     return { status: 404, body: { error: { code: 'not_found', message: `${label} not found` } } }
   }
   return { status: 200, body: decorate(persona, item) }
+}
+
+/**
+ * The list endpoints answer one page. A request that names a limit stops there,
+ * the way the server's own page does, so a mock subject with more questions
+ * than a page holds behaves like the real one.
+ */
+function limitedPage<T>(items: T[], url: URL): T[] {
+  const raw = url.searchParams.get('limit')
+  if (raw === null) return items
+  const limit = Number(raw)
+  return Number.isFinite(limit) && limit > 0 ? items.slice(0, Math.floor(limit)) : items
 }
 
 function mockLibraryId(): string {
@@ -1426,7 +1438,7 @@ export async function handleMockRequest(
   if (pathname === '/api/questions') {
     const subject = url.searchParams.get('subject')
     const items = subject ? mockQuestions.filter((q) => q.subject === subject) : mockQuestions
-    return { status: 200, body: visibleList(items) }
+    return { status: 200, body: visibleList(limitedPage(items, url)) }
   }
   const qMatch = pathname.match(/^\/api\/questions\/([^/]+)$/)
   if (qMatch) {
@@ -1451,7 +1463,7 @@ export async function handleMockRequest(
   // Search
   if (pathname === '/api/search') {
     const q = (url.searchParams.get('q') ?? '').trim().toLowerCase()
-    const results: SearchResult[] = []
+    const results: SearchHit[] = []
     const searcher = currentMockPersona()
     for (const c of mockKnowledgeCards) {
       if (!isVisibleTo(searcher, c)) continue
@@ -1473,6 +1485,21 @@ export async function handleMockRequest(
         .toLowerCase()
       if (text.includes(q)) {
         results.push({ kind: 'question_card', id: item.id, title: item.stem_blocks })
+      }
+    }
+    // The paper search answers notes, cards and questions; matching exam sets
+    // and question groups here lets a reader try those two links in development.
+    for (const exam of mockExamSets) {
+      if (!isVisibleTo(searcher, exam)) continue
+      if (exam.title.toLowerCase().includes(q)) {
+        results.push({ kind: 'exam_set', id: exam.id, title: exam.title })
+      }
+    }
+    for (const group of mockQuestionGroups) {
+      if (!isVisibleTo(searcher, group)) continue
+      const title = group.title ?? ''
+      if (title.toLowerCase().includes(q)) {
+        results.push({ kind: 'question_group', id: group.id, title: group.title })
       }
     }
     return { status: 200, body: results }
