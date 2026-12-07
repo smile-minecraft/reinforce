@@ -5,6 +5,7 @@ pub mod media;
 pub mod publish;
 pub mod review;
 pub mod revise;
+pub mod write;
 
 pub use batch::{
     BATCH_FORMAT, BatchOperation, BatchPayload, OperationKind, Preparation, PreparedBatch,
@@ -29,4 +30,10 @@ pub use review::{
 pub use revise::{
     ExpectedUpdatedAtIssue, PublishedEntityKind, PublishedEntityRef, ReviseEntityOptions,
     ReviseEntityOutcome, revise_published_entity,
+};
+pub use write::{
+    APPROVED_NOTE, AUTO_PUBLISH_NOTE, DIRECT_NOTE, DeleteOutcome, RESTORE_NOTE, RestoreOutcome,
+    ReviewOptions, ReviewOutcome, WriteKind, WriteOptions, WriteOutcome, approve_request,
+    delete_entity, list_versions, outdated_targets, pre_state, reject_request, restore_version,
+    submit_write,
 };

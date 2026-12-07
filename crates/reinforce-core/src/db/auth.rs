@@ -623,6 +623,121 @@ pub fn delete_expired_sessions(connection: &Connection, now: Timestamp) -> Resul
     Ok(())
 }
 
+/// `app_settings` key prefix for one account's outstanding reset link.
+///
+/// A reset link is short-lived and single-use, so it rides in the existing
+/// key-value settings table instead of a table of its own: one row per account,
+/// replaced by the next generation and deleted the moment it is spent.
+const PASSWORD_RESET_SETTING_PREFIX: &str = "password_reset:";
+
+fn password_reset_setting_key(user_id: &UserId) -> String {
+    format!("{PASSWORD_RESET_SETTING_PREFIX}{user_id}")
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct StoredPasswordReset {
+    user_id: UserId,
+    token_hash: String,
+    expires_at: Timestamp,
+}
+
+/// Stores (or replaces) the one outstanding reset link of an account. Only the
+/// token hash is kept, exactly like a session.
+pub fn set_password_reset_token(
+    connection: &Connection,
+    user_id: &UserId,
+    token_hash: &str,
+    expires_at: Timestamp,
+) -> Result<()> {
+    let stored = StoredPasswordReset {
+        user_id: user_id.clone(),
+        token_hash: token_hash.to_owned(),
+        expires_at,
+    };
+    set_setting(
+        connection,
+        &password_reset_setting_key(user_id),
+        &serde_json::to_string(&stored)?,
+    )
+}
+
+/// Withdraws whatever reset link the account still holds.
+pub fn delete_password_reset_token(connection: &Connection, user_id: &UserId) -> Result<()> {
+    delete_setting(connection, &password_reset_setting_key(user_id))
+}
+
+fn stored_password_resets(connection: &Connection) -> Result<Vec<(String, StoredPasswordReset)>> {
+    let mut statement =
+        connection.prepare("SELECT key, value FROM app_settings WHERE key LIKE ?1 ORDER BY key")?;
+    let rows = statement.query_map(
+        params![format!("{PASSWORD_RESET_SETTING_PREFIX}%")],
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+    )?;
+    let mut resets = Vec::new();
+    for row in rows {
+        let (key, raw) = row?;
+        // A key that no longer parses is a stale row from an older build; it
+        // cannot authenticate anything, so it is skipped rather than fatal.
+        if let Ok(stored) = serde_json::from_str::<StoredPasswordReset>(&raw) {
+            resets.push((key, stored));
+        }
+    }
+    Ok(resets)
+}
+
+/// Drops reset links whose deadline has passed. Callers run it before storing a
+/// new link so abandoned requests cannot accumulate rows.
+pub fn prune_expired_password_resets(connection: &Connection, now: Timestamp) -> Result<usize> {
+    let mut dropped: usize = 0;
+    for (key, stored) in stored_password_resets(connection)? {
+        if stored.expires_at <= now {
+            delete_setting(connection, &key)?;
+            dropped += 1;
+        }
+    }
+    Ok(dropped)
+}
+
+/// Spends a reset link: rewrites the password and revokes every session of the
+/// account in one transaction. Returns `None` when the token is unknown, was
+/// already used, or has expired, so a link can never apply twice.
+pub fn consume_password_reset(
+    connection: &mut Connection,
+    token_hash: &str,
+    now: Timestamp,
+    password_hash: &str,
+) -> Result<Option<UserId>> {
+    let transaction = connection.transaction()?;
+    let matched = {
+        let mut statement = transaction
+            .prepare("SELECT key, value FROM app_settings WHERE key LIKE ?1 ORDER BY key")?;
+        let rows = statement.query_map(
+            params![format!("{PASSWORD_RESET_SETTING_PREFIX}%")],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+        )?;
+        let mut matched: Option<(String, UserId)> = None;
+        for row in rows {
+            let (key, raw) = row?;
+            let Ok(stored) = serde_json::from_str::<StoredPasswordReset>(&raw) else {
+                continue;
+            };
+            if stored.token_hash == token_hash && stored.expires_at > now {
+                matched = Some((key, stored.user_id));
+                break;
+            }
+        }
+        matched
+    };
+    let Some((key, user_id)) = matched else {
+        return Ok(None);
+    };
+    update_password_hash(&transaction, &user_id, password_hash)?;
+    delete_setting(&transaction, &key)?;
+    delete_user_sessions(&transaction, &user_id)?;
+    transaction.commit()?;
+    Ok(Some(user_id))
+}
+
 pub struct NewInvite<'a> {
     pub code_hash: &'a str,
     pub role: Role,
@@ -1322,6 +1437,148 @@ mod tests {
         assert_eq!(
             repermissioned.permissions,
             [AgentPermission::Read, AgentPermission::Study].into()
+        );
+    }
+
+    #[test]
+    fn password_reset_is_single_use_and_revokes_every_session() {
+        let mut database = Database::open_in_memory().unwrap();
+        let now = Timestamp::now();
+        let alice = create_user(database.connection(), "alice", now).unwrap();
+        insert_credential(
+            database.connection(),
+            &alice,
+            "alice",
+            "old-hash",
+            Role::User,
+            now,
+        )
+        .unwrap();
+        for token in ["phone", "laptop"] {
+            insert_session(
+                database.connection(),
+                token,
+                &alice,
+                now,
+                now.plus_days(1.0),
+            )
+            .unwrap();
+        }
+
+        set_password_reset_token(
+            database.connection(),
+            &alice,
+            "reset-hash",
+            now.plus_days(1.0),
+        )
+        .unwrap();
+        let consumed =
+            consume_password_reset(database.connection_mut(), "reset-hash", now, "new-hash")
+                .unwrap();
+        assert_eq!(consumed, Some(alice.clone()));
+        assert_eq!(
+            credential_by_user_id(database.connection(), &alice)
+                .unwrap()
+                .expect("credential")
+                .password_hash,
+            "new-hash"
+        );
+        for token in ["phone", "laptop"] {
+            assert!(
+                session_by_token_hash(database.connection(), token, now)
+                    .unwrap()
+                    .is_none(),
+                "every session must be revoked by a reset"
+            );
+        }
+        // The same link cannot be spent twice, and another attempt changes no
+        // password.
+        assert_eq!(
+            consume_password_reset(database.connection_mut(), "reset-hash", now, "other-hash")
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            credential_by_user_id(database.connection(), &alice)
+                .unwrap()
+                .expect("credential")
+                .password_hash,
+            "new-hash"
+        );
+    }
+
+    #[test]
+    fn expired_password_reset_is_rejected_and_pruned() {
+        let mut database = Database::open_in_memory().unwrap();
+        let now = Timestamp::now();
+        let bob = create_user(database.connection(), "bob", now).unwrap();
+        insert_credential(
+            database.connection(),
+            &bob,
+            "bob",
+            "old-hash",
+            Role::User,
+            now,
+        )
+        .unwrap();
+        set_password_reset_token(
+            database.connection(),
+            &bob,
+            "stale-hash",
+            now.plus_days(-0.01),
+        )
+        .unwrap();
+
+        assert_eq!(
+            consume_password_reset(database.connection_mut(), "stale-hash", now, "new-hash")
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            credential_by_user_id(database.connection(), &bob)
+                .unwrap()
+                .expect("credential")
+                .password_hash,
+            "old-hash"
+        );
+        assert_eq!(
+            prune_expired_password_resets(database.connection(), now).unwrap(),
+            1
+        );
+        assert_eq!(
+            prune_expired_password_resets(database.connection(), now).unwrap(),
+            0
+        );
+    }
+
+    #[test]
+    fn a_new_reset_link_replaces_the_previous_one() {
+        let mut database = Database::open_in_memory().unwrap();
+        let now = Timestamp::now();
+        let carol = create_user(database.connection(), "carol", now).unwrap();
+        insert_credential(
+            database.connection(),
+            &carol,
+            "carol",
+            "old-hash",
+            Role::User,
+            now,
+        )
+        .unwrap();
+        set_password_reset_token(database.connection(), &carol, "first", now.plus_days(1.0))
+            .unwrap();
+        set_password_reset_token(database.connection(), &carol, "second", now.plus_days(1.0))
+            .unwrap();
+
+        assert_eq!(
+            consume_password_reset(database.connection_mut(), "first", now, "first-hash").unwrap(),
+            None,
+            "the superseded link must not work"
+        );
+        assert_eq!(
+            consume_password_reset(database.connection_mut(), "second", now, "second-hash")
+                .unwrap(),
+            Some(carol)
         );
     }
 }

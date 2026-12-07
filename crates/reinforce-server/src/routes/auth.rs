@@ -5,54 +5,50 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::Response;
-use axum::routing::{delete, get, post};
+use axum::routing::{get, post};
 use axum::{Router, response::IntoResponse};
+use reinforce_core::Timestamp;
 use reinforce_core::auth::{
-    AgentPermission, AgentTokenScope, NewInvite, Role, admin_exists, credential_by_user_id,
-    credential_by_username, delete_invite_by_id, delete_session, delete_user_sessions,
-    delete_user_sessions_except, get_account, get_agent_token_by_id, get_setting,
-    insert_credential, insert_invite_with_role, insert_session, list_accounts, list_invites,
-    register_with_invite, set_account_disabled, update_account_role, update_password_hash,
+    AgentPermission, AgentTokenScope, Role, admin_exists, consume_password_reset,
+    credential_by_user_id, credential_by_username, delete_session, delete_user_sessions,
+    delete_user_sessions_except, get_agent_token_by_id, get_setting, insert_credential,
+    insert_session, register_with_invite, update_password_hash,
 };
-use reinforce_core::{Timestamp, UserId};
 use serde::Deserialize;
 use serde_json::json;
 
 use crate::auth::{
     AgentTokenSummary, OptionalPrincipal, PeerAddr, Principal, SESSION_COOKIE,
-    create_agent_token_for_user, dummy_password_hash, expired_cookie, hash_password, hash_token,
-    list_agent_tokens, list_user_agent_tokens, random_token, revoke_agent_token_by_id_for_user,
-    revoke_agent_token_for_user, session_cookie, session_ttl, update_agent_token_record,
-    verify_password,
+    create_agent_token_for_user, dummy_password_hash, effective_capabilities, expired_cookie,
+    hash_password, hash_token, list_agent_tokens, list_user_agent_tokens, random_token,
+    revoke_agent_token_by_id_for_user, revoke_agent_token_for_user, session_cookie, session_ttl,
+    update_agent_token_record, verify_password,
 };
 use crate::config::AuthMode;
 use crate::error::{ApiError, ApiResult, JsonBody, PathParam, QueryParams};
 use crate::state::AppState;
 
 const SETUP_TOKEN_SETTING: &str = "owner_setup_token_hash";
-const DEFAULT_INVITE_SECONDS: i64 = 24 * 60 * 60;
-const MAX_INVITE_SECONDS: i64 = 30 * 24 * 60 * 60;
+/// Longest reset token accepted from a client, in bytes.
+const MAX_RESET_TOKEN_BYTES: usize = 256;
+
+/// Account administration (accounts, invites, roles, reset links) lives in its
+/// own module and is mounted here, so this file stays the single place that
+/// registers the account-management surface.
+#[path = "admin.rs"]
+pub mod admin;
 
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/auth/status", get(status))
-        .route("/auth/owner/setup", post(setup_owner))
-        .route("/auth/invites", get(list_invites_route).post(create_invite))
-        .route("/auth/invites/{id}", delete(revoke_invite_route))
+        .route("/auth/setup", get(setup_status).post(create_admin))
+        .route("/auth/owner/setup", post(create_admin))
         .route("/auth/register", post(register))
         .route("/auth/login", post(login))
         .route("/auth/logout", post(logout))
         .route("/auth/session", get(current_session))
         .route("/auth/password", post(change_password))
-        .route("/auth/users", get(list_users_route))
-        .route(
-            "/auth/users/{id}",
-            get(get_user_route).patch(update_user_route),
-        )
-        .route(
-            "/auth/users/{id}/sessions",
-            delete(revoke_user_sessions_route),
-        )
+        .route("/auth/password/reset", post(reset_password))
         .route(
             "/auth/agent-tokens",
             get(list_agent_tokens_route)
@@ -65,6 +61,7 @@ pub fn router() -> Router<AppState> {
                 .patch(update_agent_token_route)
                 .delete(revoke_agent_token_by_id_route),
         )
+        .merge(admin::router())
 }
 
 #[derive(Deserialize)]
@@ -77,16 +74,6 @@ struct SetupOwner {
 
 fn default_owner_name() -> String {
     "owner".to_owned()
-}
-
-#[derive(Deserialize, Default)]
-struct CreateInvite {
-    #[serde(default)]
-    expires_in_secs: Option<i64>,
-    #[serde(default)]
-    role: Option<Role>,
-    #[serde(default)]
-    note: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -109,11 +96,9 @@ struct ChangePassword {
 }
 
 #[derive(Deserialize)]
-struct UpdateUser {
-    #[serde(default)]
-    role: Option<Role>,
-    #[serde(default)]
-    disabled: Option<bool>,
+struct PasswordReset {
+    token: String,
+    new_password: String,
 }
 
 #[derive(Deserialize, Default)]
@@ -197,17 +182,48 @@ async fn status(
     })))
 }
 
+/// The signed-in identity plus every capability it effectively holds right
+/// now. `caps` is the contract table itself — the live role's capabilities
+/// intersected with the token ceiling — so the client never has to re-derive
+/// what a role may do.
 async fn current_session(principal: Principal) -> Json<serde_json::Value> {
     Json(json!({
         "user_id": principal.user_id,
         "role": principal.role.as_str(),
+        "caps": effective_capabilities(&principal.policy),
         "can_manage_tokens": principal.policy.can_manage_own_agent_tokens(),
         "can_review": principal.policy.can_review_any_proposal(),
         "can_submit_proposals": principal.policy.can_submit_any_proposal(),
     }))
 }
 
-async fn setup_owner(
+/// Whether the first-run setup is still open, and whether the one-time setup
+/// token the server printed at boot is still on file. Public on purpose: it is
+/// the first thing a fresh deployment asks.
+async fn setup_status(State(state): State<AppState>) -> ApiResult<Json<serde_json::Value>> {
+    let invite_mode = state.auth_mode == AuthMode::Invite;
+    let (needs_owner_setup, setup_available) = state
+        .with_db(move |database| {
+            if !invite_mode {
+                return Ok((false, false));
+            }
+            let connection = database.connection();
+            let needs_owner_setup = !admin_exists(connection)?;
+            let setup_available =
+                needs_owner_setup && get_setting(connection, SETUP_TOKEN_SETTING)?.is_some();
+            Ok((needs_owner_setup, setup_available))
+        })
+        .await?;
+    Ok(Json(json!({
+        "auth_mode": state.auth_mode.as_str(),
+        "needs_owner_setup": needs_owner_setup,
+        "setup_available": setup_available,
+    })))
+}
+
+/// Creates the first administrator from the one-time setup token. Reachable
+/// until the store has an active admin, then permanently closed.
+async fn create_admin(
     State(state): State<AppState>,
     JsonBody(request): JsonBody<SetupOwner>,
 ) -> ApiResult<Json<serde_json::Value>> {
@@ -247,79 +263,6 @@ async fn setup_owner(
         })
         .await?;
     Ok(Json(json!({ "user_id": user_id })))
-}
-
-async fn list_invites_route(
-    State(state): State<AppState>,
-    principal: Principal,
-) -> ApiResult<Json<serde_json::Value>> {
-    require_system_admin(&principal)?;
-    let invites = state
-        .with_db(move |database| Ok(list_invites(database.connection(), Timestamp::now())?))
-        .await?;
-    Ok(Json(json!({ "invites": invites })))
-}
-
-async fn create_invite(
-    State(state): State<AppState>,
-    principal: Principal,
-    JsonBody(request): JsonBody<CreateInvite>,
-) -> ApiResult<Json<serde_json::Value>> {
-    require_system_admin(&principal)?;
-    let seconds = request.expires_in_secs.unwrap_or(DEFAULT_INVITE_SECONDS);
-    if !(60..=MAX_INVITE_SECONDS).contains(&seconds) {
-        return Err(ApiError::bad_request(
-            "expires_in_secs",
-            "must be between 60 and 2592000 seconds",
-        ));
-    }
-    let role = request.role.unwrap_or(Role::User);
-    if role == Role::Admin {
-        return Err(ApiError::bad_request(
-            "role",
-            "invites cannot grant the administrator role",
-        ));
-    }
-    let code = random_token(18);
-    let code_hash = hash_token(&code);
-    let owner_id = principal.user_id.clone();
-    let note = request.note;
-    let summary = state
-        .with_db(move |database| {
-            let now = Timestamp::now();
-            let expires_at = now.plus_days(seconds as f64 / 86_400.0);
-            Ok(insert_invite_with_role(
-                database.connection(),
-                &NewInvite {
-                    code_hash: &code_hash,
-                    role,
-                    note: note.as_deref(),
-                    created_by: &owner_id,
-                    created_at: now,
-                    expires_at,
-                },
-            )?)
-        })
-        .await?;
-    Ok(Json(json!({
-        "id": summary.id,
-        "code": code,
-        "role": summary.role.as_str(),
-        "note": summary.note,
-        "expires_at": summary.expires_at,
-    })))
-}
-
-async fn revoke_invite_route(
-    State(state): State<AppState>,
-    principal: Principal,
-    PathParam(id): PathParam<String>,
-) -> ApiResult<Json<serde_json::Value>> {
-    require_system_admin(&principal)?;
-    let revoked = state
-        .with_db(move |database| Ok(delete_invite_by_id(database.connection(), &id)?))
-        .await?;
-    Ok(Json(json!({ "ok": true, "revoked": revoked })))
 }
 
 async fn register(
@@ -490,69 +433,42 @@ async fn change_password(
     Ok(Json(json!({ "ok": true })))
 }
 
-async fn list_users_route(
+/// Spends a one-time reset link: the password is replaced and every session of
+/// the account is revoked, so a device still holding the old password cannot
+/// stay signed in.
+async fn reset_password(
     State(state): State<AppState>,
-    principal: Principal,
+    JsonBody(request): JsonBody<PasswordReset>,
 ) -> ApiResult<Json<serde_json::Value>> {
-    require_system_admin(&principal)?;
-    let users = state
-        .with_db(move |database| Ok(list_accounts(database.connection())?))
-        .await?;
-    Ok(Json(json!({ "users": users })))
-}
-
-async fn get_user_route(
-    State(state): State<AppState>,
-    principal: Principal,
-    PathParam(id): PathParam<UserId>,
-) -> ApiResult<Json<serde_json::Value>> {
-    require_system_admin(&principal)?;
-    let user = state
-        .with_db(move |database| Ok(get_account(database.connection(), &id)?))
-        .await?
-        .ok_or_else(|| ApiError::not_found("user"))?;
-    Ok(Json(json!(user)))
-}
-
-async fn update_user_route(
-    State(state): State<AppState>,
-    principal: Principal,
-    PathParam(id): PathParam<UserId>,
-    JsonBody(request): JsonBody<UpdateUser>,
-) -> ApiResult<Json<serde_json::Value>> {
-    require_system_admin(&principal)?;
-    let account = state
+    if state.auth_mode != AuthMode::Invite {
+        return Err(ApiError::forbidden(
+            "password resets are only available in invite auth mode",
+        ));
+    }
+    validate_password(&request.new_password)?;
+    let token = request.token.trim().to_owned();
+    if token.is_empty() || token.len() > MAX_RESET_TOKEN_BYTES {
+        return Err(ApiError::bad_request(
+            "token",
+            format!("must be 1-{MAX_RESET_TOKEN_BYTES} characters"),
+        ));
+    }
+    let token_hash = hash_token(&token);
+    let password_hash = hash_password(request.new_password).await?;
+    let user_id = state
         .with_db(move |database| {
-            let transaction = database.transaction()?;
-            let Some(_) = get_account(&transaction, &id)? else {
-                return Err(ApiError::not_found("user"));
-            };
-            if let Some(role) = request.role {
-                update_account_role(&transaction, &id, role)?;
-            }
-            if let Some(disabled) = request.disabled {
-                let disabled_at = disabled.then(Timestamp::now);
-                set_account_disabled(&transaction, &id, disabled_at)?;
-            }
-            let updated =
-                get_account(&transaction, &id)?.ok_or_else(|| ApiError::not_found("user"))?;
-            transaction.commit()?;
-            Ok(updated)
+            Ok(consume_password_reset(
+                database.connection_mut(),
+                &token_hash,
+                Timestamp::now(),
+                &password_hash,
+            )?)
         })
-        .await?;
-    Ok(Json(json!(account)))
-}
-
-async fn revoke_user_sessions_route(
-    State(state): State<AppState>,
-    principal: Principal,
-    PathParam(id): PathParam<UserId>,
-) -> ApiResult<Json<serde_json::Value>> {
-    require_system_admin(&principal)?;
-    let revoked = state
-        .with_db(move |database| Ok(delete_user_sessions(database.connection(), &id)?))
-        .await?;
-    Ok(Json(json!({ "ok": true, "revoked": revoked })))
+        .await?
+        .ok_or_else(|| {
+            ApiError::bad_request("token", "the reset link is invalid, used or expired")
+        })?;
+    Ok(Json(json!({ "ok": true, "user_id": user_id })))
 }
 
 async fn list_agent_tokens_route(
@@ -757,14 +673,6 @@ async fn revoke_agent_token_by_id_route(
         })
         .await?;
     Ok(Json(json!({ "ok": true, "revoked": revoked })))
-}
-
-fn require_system_admin(principal: &Principal) -> ApiResult<()> {
-    if principal.policy.can_manage_system() {
-        Ok(())
-    } else {
-        Err(ApiError::forbidden("owner access is required"))
-    }
 }
 
 fn require_agent_token_manager(principal: &Principal) -> ApiResult<()> {
