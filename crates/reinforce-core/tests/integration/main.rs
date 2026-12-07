@@ -15,3 +15,4 @@ mod study_sync;
 mod subject_groups;
 mod temp_ref_literals;
 mod validation;
+mod write_engine;

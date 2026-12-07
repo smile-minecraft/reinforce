@@ -3,7 +3,7 @@ use rusqlite::Connection;
 use crate::Timestamp;
 use crate::content::Proposal;
 use crate::db::content as store;
-use crate::primitives::{Error, ProposalId, ProposalStatus, Result, Verification};
+use crate::primitives::{Error, ProposalId, ProposalStatus, Result};
 use crate::validation::{Snapshot, ValidationReport, validate_snapshot};
 
 use super::batch::{self, BatchOperation, BatchPayload, PreparedBatch};
@@ -37,7 +37,19 @@ pub fn check_batch(
     operations: Vec<BatchOperation>,
     blobs_root: Option<&std::path::Path>,
 ) -> Result<BatchCheck> {
-    let prepared = match batch::prepare(connection, actor, operations)? {
+    check_batch_with(connection, actor, operations, blobs_root, false)
+}
+
+/// Same as [check_batch], with the visibility of the staged operations kept
+/// instead of being rewritten to public. The v2 write engine calls this one.
+pub fn check_batch_with(
+    connection: &Connection,
+    actor: crate::validation::Actor,
+    operations: Vec<BatchOperation>,
+    blobs_root: Option<&std::path::Path>,
+    keep_visibility: bool,
+) -> Result<BatchCheck> {
+    let prepared = match batch::prepare_with(connection, actor, operations, keep_visibility)? {
         batch::Preparation::Ready(prepared) => prepared,
         batch::Preparation::Invalid(errors) => return Ok(BatchCheck::Invalid(errors)),
     };
@@ -88,6 +100,28 @@ pub(crate) fn apply_snapshot(
     snapshot: &mut Snapshot,
     owner_fallback: Option<&crate::UserId>,
 ) -> Result<usize> {
+    apply_snapshot_with(connection, snapshot, owner_fallback, Stamp::Attribute)
+}
+
+/// How an applied snapshot is stamped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Stamp {
+    /// Legacy single-tenant apply: every row becomes public content owned by
+    /// the applying account, and referenced private resources are published
+    /// with it.
+    Attribute,
+    /// Permissions v2: the write engine stamped every row with its stored
+    /// owner and visibility before the snapshot was built and enforced the
+    /// reference rules itself, so applying keeps the rows as they are.
+    Inherit,
+}
+
+pub(crate) fn apply_snapshot_with(
+    connection: &Connection,
+    snapshot: &mut Snapshot,
+    owner_fallback: Option<&crate::UserId>,
+    mode: Stamp,
+) -> Result<usize> {
     // Applied rows are attributed to the submitting account (or the
     // store's first administrator for owner-mode submissions): payloads
     // cannot attribute content to someone else, and cross-store imports
@@ -101,10 +135,19 @@ pub(crate) fn apply_snapshot(
                 if fallback.is_none() {
                     fallback = Some(crate::db::auth::resolve_content_owner(connection, None)?);
                 }
-                entry.value.owner_user_id = fallback.clone().expect("owner resolved above");
-                // Private writes arrive with the write engine; until then every
-                // applied row is public, whatever the payload claims.
-                entry.value.visibility = crate::Visibility::Public;
+                match mode {
+                    Stamp::Attribute => {
+                        entry.value.owner_user_id = fallback.clone().expect("owner resolved above");
+                        // Legacy applies publish everything they write.
+                        entry.value.visibility = crate::Visibility::Public;
+                    }
+                    Stamp::Inherit => {
+                        if entry.value.owner_user_id.is_nil() {
+                            entry.value.owner_user_id =
+                                fallback.clone().expect("owner resolved above");
+                        }
+                    }
+                }
             }
         };
     }
@@ -152,7 +195,9 @@ pub(crate) fn apply_snapshot(
         Some(owner) => owner,
         None => crate::db::auth::resolve_content_owner(connection, None)?,
     };
-    publish_referenced_resources(connection, snapshot, &owner)?;
+    if mode == Stamp::Attribute {
+        publish_referenced_resources(connection, snapshot, &owner)?;
+    }
     Ok(applied)
 }
 
@@ -238,15 +283,6 @@ fn publish_referenced_resources(
     Ok(())
 }
 
-fn promote_verification(snapshot: &mut Snapshot) {
-    for entry in &mut snapshot.knowledge_cards {
-        entry.value.verification = Verification::Verified;
-    }
-    for entry in &mut snapshot.question_cards {
-        entry.value.verification = Verification::Verified;
-    }
-}
-
 /// Validates and stages the whole batch in one proposal row. Validation
 /// errors are returned field by field and no row is written on rejection.
 pub fn submit_batch(
@@ -312,54 +348,51 @@ pub fn approve_batch(
     proposal_id: &ProposalId,
     options: ApprovalOptions,
 ) -> Result<ApprovalOutcome> {
-    // Re-validation and the apply share one transaction so a concurrent writer
-    // cannot invalidate the snapshot between the check and the write.
-    let transaction =
-        connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    let proposal = store::get_proposal(&transaction, proposal_id)?
-        .ok_or_else(|| Error::InvalidValue("proposal", "proposal does not exist".to_owned()))?;
-    if proposal.status != ProposalStatus::Pending {
-        return Err(Error::InvalidValue(
+    // Review decisions live in the write engine. This wrapper keeps the legacy
+    // call shape - no reviewer account, no expected_updated_at - for the CLI,
+    // the desktop store and the import paths that decide locally.
+    match super::write::approve_request(
+        connection,
+        proposal_id,
+        super::write::ReviewOptions {
+            reviewer: &options.reviewer,
+            reviewer_user_id: None,
+            policy: None,
+            expected_updated_at: None,
+            promote_verified: options.promote_verified,
+        },
+    )? {
+        super::write::ReviewOutcome::Applied { proposal, applied } => {
+            Ok(ApprovalOutcome::Applied { proposal, applied })
+        }
+        super::write::ReviewOutcome::Rejected { proposal, errors } => {
+            Ok(ApprovalOutcome::Rejected { proposal, errors })
+        }
+        super::write::ReviewOutcome::NotFound => Err(Error::InvalidValue(
+            "proposal",
+            "proposal does not exist".to_owned(),
+        )),
+        super::write::ReviewOutcome::NotPending { .. } => Err(Error::InvalidValue(
             "proposal",
             "only a pending proposal can be approved".to_owned(),
-        ));
-    }
-    if options.promote_verified && !options.reviewer.has_owner_privileges() {
-        return Err(Error::InvalidValue(
+        )),
+        super::write::ReviewOutcome::Conflict { .. } => Err(Error::InvalidValue(
+            "proposal",
+            "the proposal changed since it was read".to_owned(),
+        )),
+        super::write::ReviewOutcome::Outdated { .. } => Err(Error::InvalidValue(
+            "proposal",
+            "the submitted snapshot is outdated".to_owned(),
+        )),
+        super::write::ReviewOutcome::SelfReview { .. } => Err(Error::InvalidValue(
             "reviewer",
-            "only the owner can promote a proposal to verified".to_owned(),
-        ));
+            "an account cannot review its own request".to_owned(),
+        )),
+        super::write::ReviewOutcome::Forbidden { .. } => Err(Error::InvalidValue(
+            "proposal",
+            "the reviewer may not decide this request".to_owned(),
+        )),
     }
-
-    let payload = batch::batch_from_proposal(&proposal)?;
-    let mut snapshot = batch::snapshot_from_payload(&payload)?;
-    snapshot.actor = options.reviewer.clone();
-    if options.promote_verified {
-        promote_verification(&mut snapshot);
-    }
-
-    let errors = validate_snapshot(&snapshot, &*transaction)?;
-    if !errors.is_ok() {
-        return Ok(ApprovalOutcome::Rejected { proposal, errors });
-    }
-
-    let now = Timestamp::now();
-    let mut approved = proposal;
-    approved.status = ProposalStatus::Approved;
-    approved.updated_at = now;
-    approved.reviewed_by_name = Some(options.reviewer.as_str().to_owned());
-    approved.reviewed_at = Some(now);
-    let applied = apply_snapshot(
-        &transaction,
-        &mut snapshot,
-        approved.submitted_by_user_id.as_ref(),
-    )?;
-    store::update_proposal(&transaction, &approved)?;
-    transaction.commit()?;
-    Ok(ApprovalOutcome::Applied {
-        proposal: approved,
-        applied,
-    })
 }
 
 pub fn reject_batch(
@@ -367,25 +400,21 @@ pub fn reject_batch(
     proposal_id: &ProposalId,
     review_note: &str,
 ) -> Result<Proposal> {
-    if review_note.trim().is_empty() {
-        return Err(Error::InvalidValue(
-            "review_note",
-            "a rejection needs a review note".to_owned(),
-        ));
-    }
-    let mut proposal = store::get_proposal(connection, proposal_id)?
-        .ok_or_else(|| Error::InvalidValue("proposal", "proposal does not exist".to_owned()))?;
-    if proposal.status != ProposalStatus::Pending {
-        return Err(Error::InvalidValue(
+    match super::write::reject_request(connection, proposal_id, review_note)? {
+        super::write::ReviewOutcome::Applied { proposal, .. } => Ok(proposal),
+        super::write::ReviewOutcome::NotFound => Err(Error::InvalidValue(
+            "proposal",
+            "proposal does not exist".to_owned(),
+        )),
+        super::write::ReviewOutcome::NotPending { .. } => Err(Error::InvalidValue(
             "proposal",
             "only a pending proposal can be rejected".to_owned(),
-        ));
+        )),
+        other => Err(Error::InvalidValue(
+            "proposal",
+            format!("the rejection did not apply: {other:?}"),
+        )),
     }
-    proposal.status = ProposalStatus::Rejected;
-    proposal.review_note = Some(review_note.to_owned());
-    proposal.updated_at = Timestamp::now();
-    store::update_proposal(connection, &proposal)?;
-    Ok(proposal)
 }
 
 /// Rejected batches keep their resolved operations so an agent can read the

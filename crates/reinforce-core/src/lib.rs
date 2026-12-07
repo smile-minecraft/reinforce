@@ -33,13 +33,15 @@ pub use primitives::{
 pub use proposal::{
     AgentReviewDecision, AgentReviewOutcome, AgentReviewParams, AgentTokenIdentity,
     ApprovalOptions, ApprovalOutcome, AutoSubmitOutcome, BatchCheck, BatchOperation, BatchPayload,
-    EditOptions, ExpectedUpdatedAtIssue, OperationKind, PublishProposalOutcome,
-    PublishedEntityKind, PublishedEntityRef, ReviseEntityOptions, ReviseEntityOutcome,
-    ReviseOutcome, SubmitOptions, SubmitOutcome, WithdrawOutcome, approve_batch,
-    batch_from_proposal, check_batch, publish_pending_proposal_for_user, reject_batch,
-    rejected_batches, review_proposal_as_agent, revise_pending_proposal, revise_published_entity,
+    DeleteOutcome, EditOptions, ExpectedUpdatedAtIssue, OperationKind, PublishProposalOutcome,
+    PublishedEntityKind, PublishedEntityRef, RestoreOutcome, ReviewOptions, ReviewOutcome,
+    ReviseEntityOptions, ReviseEntityOutcome, ReviseOutcome, SubmitOptions, SubmitOutcome,
+    WithdrawOutcome, WriteKind, WriteOptions, WriteOutcome, approve_batch, approve_request,
+    batch_from_proposal, check_batch, delete_entity, list_versions,
+    publish_pending_proposal_for_user, reject_batch, reject_request, rejected_batches,
+    restore_version, review_proposal_as_agent, revise_pending_proposal, revise_published_entity,
     submit_batch, submit_batch_for_user, submit_batch_with_optional_publish,
-    submit_batch_with_options, withdraw_pending_proposal,
+    submit_batch_with_options, submit_write, withdraw_pending_proposal,
 };
 pub use timestamp::Timestamp;
 pub use validation::{

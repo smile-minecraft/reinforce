@@ -326,6 +326,21 @@ pub fn prepare(
     actor: Actor,
     operations: Vec<BatchOperation>,
 ) -> Result<Preparation> {
+    prepare_with(connection, actor, operations, false)
+}
+
+/// Resolves aliases, decodes every operation and generates the ids of new rows.
+///
+/// `keep_visibility` belongs to the permissions v2 write engine: the legacy
+/// prepare rewrites every operation to public because the apply path used to
+/// publish everything it staged. A v2 write decides the audience itself, so it
+/// keeps the visibility the caller asked for and the stored row already has.
+pub(crate) fn prepare_with(
+    connection: &Connection,
+    actor: Actor,
+    operations: Vec<BatchOperation>,
+    keep_visibility: bool,
+) -> Result<Preparation> {
     let mut errors = Vec::new();
     if operations.is_empty() {
         errors.push(ValidationError {
@@ -432,10 +447,12 @@ pub fn prepare(
     // Private writes arrive with the write engine and read filtering. Until
     // then every staged entity is public whatever the payload claims, and the
     // normalised value is stored back so approval cannot resurrect `private`.
-    macro_rules! force_public_visibility {
+    macro_rules! apply_visibility {
         ($entry:expr) => {{
-            let rewritten = $entry.value.visibility != Visibility::Public;
-            $entry.value.visibility = Visibility::Public;
+            let rewritten = !keep_visibility && $entry.value.visibility != Visibility::Public;
+            if rewritten {
+                $entry.value.visibility = Visibility::Public;
+            }
             rewritten
         }};
     }
@@ -454,7 +471,7 @@ pub fn prepare(
                 if let Some(mut entry) =
                     decode::<Resource>(&data, item.index, item.temp_ref.clone(), &mut errors)
                 {
-                    let mut rewritten = force_public_visibility!(entry);
+                    let mut rewritten = apply_visibility!(entry);
                     if let Some(owner) = &member_owner {
                         entry.value.owner_user_id = owner.clone();
                         rewritten = true;
@@ -479,7 +496,7 @@ pub fn prepare(
                     if !actor.has_owner_privileges() {
                         entry.value.verification = Verification::Unchecked;
                     }
-                    force_public_visibility!(entry);
+                    apply_visibility!(entry);
                     if let Some(owner) = &member_owner {
                         entry.value.owner_user_id = owner.clone();
                     }
@@ -493,7 +510,7 @@ pub fn prepare(
                 if let Some(mut entry) =
                     decode::<Note>(&data, item.index, item.temp_ref.clone(), &mut errors)
                 {
-                    let mut rewritten = force_public_visibility!(entry);
+                    let mut rewritten = apply_visibility!(entry);
                     if let Some(owner) = &member_owner {
                         entry.value.owner_user_id = owner.clone();
                         rewritten = true;
@@ -508,7 +525,7 @@ pub fn prepare(
                 if let Some(mut entry) =
                     decode::<ExamSet>(&data, item.index, item.temp_ref.clone(), &mut errors)
                 {
-                    let mut rewritten = force_public_visibility!(entry);
+                    let mut rewritten = apply_visibility!(entry);
                     if let Some(owner) = &member_owner {
                         entry.value.owner_user_id = owner.clone();
                         rewritten = true;
@@ -523,7 +540,7 @@ pub fn prepare(
                 if let Some(mut entry) =
                     decode::<QuestionGroup>(&data, item.index, item.temp_ref.clone(), &mut errors)
                 {
-                    let mut rewritten = force_public_visibility!(entry);
+                    let mut rewritten = apply_visibility!(entry);
                     if let Some(owner) = &member_owner {
                         entry.value.owner_user_id = owner.clone();
                         rewritten = true;
@@ -541,7 +558,7 @@ pub fn prepare(
                     if !actor.has_owner_privileges() {
                         entry.value.verification = Verification::Unchecked;
                     }
-                    force_public_visibility!(entry);
+                    apply_visibility!(entry);
                     if let Some(owner) = &member_owner {
                         entry.value.owner_user_id = owner.clone();
                     }
