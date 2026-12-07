@@ -11,16 +11,16 @@ use reinforce_core::content::{
     QuestionOption,
 };
 use reinforce_core::primitives::{
-    AnswerSourceKind, CardStatus, EdgeId, EdgeType, ExamSetId, GradingMode, KnowledgeCardId,
-    NoteId, ProposalStatus, QuestionCardId, QuestionGroupId, QuestionType, SourceKind, UserId,
-    Verification,
+    AnswerSourceKind, CardStatus, EdgeId, EdgeType, ExamSetId, ExportPolicy, GradingMode,
+    KnowledgeCardId, NoteId, ProposalStatus, QuestionCardId, QuestionGroupId, QuestionType,
+    ResourceKind, Sensitivity, SourceKind, UserId, Verification, Visibility,
 };
 use reinforce_core::proposal::{
     ExpectedUpdatedAtIssue, PublishedEntityRef, ReviseEntityOptions, ReviseEntityOutcome,
     revise_published_entity,
 };
 use reinforce_core::validation::{Actor, ValidationRule};
-use reinforce_core::{Database, Timestamp, content_store};
+use reinforce_core::{ContentHash, Database, Resource, ResourceId, Timestamp, content_store};
 use serde_json::{Value, json};
 
 const ANATOMY: &str = "anatomy";
@@ -612,6 +612,75 @@ fn staging_needs_contributor_and_publishing_needs_review() {
             .expect("list proposals")
             .is_empty(),
         "a published revision leaves no pending audit row"
+    );
+}
+
+#[test]
+fn a_direct_revision_cannot_attach_a_private_upload() {
+    let mut fixture = Fixture::new();
+    let original = card(
+        ANATOMY,
+        "Published",
+        CardStatus::Published,
+        Verification::Unchecked,
+    );
+    let id = original.id.clone();
+    fixture.seed_card(&original);
+
+    // The contributor uploaded this file a moment ago: uploads start private,
+    // and only a publish request releases them.
+    let upload = Resource {
+        id: ResourceId::generate(),
+        kind: ResourceKind::Image,
+        title: "specimen".to_owned(),
+        sha256: ContentHash::from_bytes(b"specimen"),
+        byte_size: 8,
+        page_count: None,
+        width: Some(100),
+        height: Some(80),
+        license: None,
+        attribution_url: None,
+        attribution_notice: None,
+        sensitivity: Sensitivity::Restricted,
+        export_policy: ExportPolicy::OwnerOnly,
+        created_at: Timestamp::now(),
+        owner_user_id: fixture.contributor.clone(),
+        visibility: Visibility::Private,
+    };
+    content_store::upsert_resource(fixture.database.connection(), &upload).expect("upload");
+
+    // A direct write is applied immediately, so this public card would hand
+    // the private upload to every reader through its structural reference.
+    let outcome = fixture.revise(
+        fixture.contributor.clone(),
+        true,
+        Some(seeded_at()),
+        &PublishedEntityRef::KnowledgeCard(id.clone()),
+        json!({
+            "blocks": [{
+                "type": "image",
+                "resource_id": upload.id.clone(),
+                "alt": "specimen",
+                "caption": null
+            }]
+        }),
+    );
+    assert!(
+        matches!(outcome, ReviseEntityOutcome::Forbidden),
+        "a direct revision may not reference a private upload, got {outcome:?}"
+    );
+    assert_eq!(
+        fixture.card(&id).blocks,
+        original.blocks,
+        "the refused revision writes nothing"
+    );
+    let stored = content_store::get_resource(fixture.database.connection(), &upload.id)
+        .expect("read resource")
+        .expect("resource exists");
+    assert_eq!(
+        stored.visibility,
+        Visibility::Private,
+        "the upload stays private"
     );
 }
 

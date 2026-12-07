@@ -95,9 +95,9 @@ fn may_edit_proposal(
     policy.can_view_proposal_with_db(connection, proposal)
 }
 
-/// Marks an owned pending proposal as withdrawn. The row keeps the existing
-/// `rejected` status and a fixed review note, so nothing in the schema has to
-/// change and every reader keeps working.
+/// Marks an owned pending proposal as withdrawn: the row moves to the
+/// `withdrawn` status with a fixed review note, so a retracted request stays
+/// distinguishable from one a reviewer rejected.
 pub fn withdraw_pending_proposal(
     connection: &mut Connection,
     proposal_id: &ProposalId,
