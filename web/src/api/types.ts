@@ -267,6 +267,8 @@ export interface ContentCan {
   publish: boolean
   comment: boolean
   review: boolean
+  /** Restoring an earlier version of this record. Admins only. */
+  restore?: boolean
 }
 
 export interface ContentAccess {
@@ -1101,6 +1103,90 @@ export interface CreateOAuthClientRequest {
 }
 
 // Personal library (permissions v2)
+// Block-anchored comments on public reading pages (permissions v2).
+export type CommentTargetKind = 'note' | 'knowledge_card' | 'question_card' | 'question_group' | 'exam_set'
+
+export interface TextQuoteSelector {
+  exact: string
+  prefix: string
+  suffix: string
+  /** Hint of the enclosing block, used to pick between repeated quotes. */
+  block_hint?: string | null
+}
+
+export interface CommentAnchor extends TextQuoteSelector {
+  /** Which block the quote was taken from, when the reader knows it. */
+  block_ref?: string | null
+}
+
+export interface CommentThread {
+  id: string
+  target_kind: CommentTargetKind
+  target_id: string
+  anchor: CommentAnchor
+  resolved: boolean
+  resolved_by?: ContentOwner | null
+  resolved_at?: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface CommentMessage {
+  id: string
+  thread_id: string
+  body: string
+  author: ContentOwner
+  created_at: string
+  updated_at: string
+}
+
+export interface CommentThreadView extends CommentThread {
+  messages: CommentMessage[]
+  /** True when the signed-in account wrote the thread's opening message. */
+  mine: boolean
+  /** Per-message ownership, for authors editing their own words. */
+  messageMine: string[]
+}
+
+export interface CreateCommentRequest {
+  anchor: CommentAnchor
+  body: string
+}
+
+export interface CreateCommentReplyRequest {
+  body: string
+}
+
+export interface UpdateCommentRequest {
+  body: string
+}
+
+export interface SetCommentResolvedRequest {
+  resolved: boolean
+}
+
+// Version history: every applied change of a record, newest first.
+export type VersionSource = 'direct' | 'proposal' | 'restore'
+
+export interface EntityVersion {
+  version: number
+  kind: ReviseEntityKind
+  id: string
+  /** The record as it was right after this change. */
+  data: ReviseableEntity
+  actor: ContentOwner
+  /** True when the change arrived through an agent token. */
+  via_token: boolean
+  source: VersionSource
+  /** For a restore, the version it was restored from. */
+  restored_from?: number | null
+  created_at: string
+}
+
+export interface RestoreVersionRequest {
+  expected_updated_at?: string | null
+}
+
 export type LibraryEntityKind = ReviseEntityKind
 
 export interface LibraryFolder {

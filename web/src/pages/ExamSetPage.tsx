@@ -16,6 +16,7 @@ import { AccessPills } from '../library/AccessPills'
 import { PublishAction } from '../library/PublishAction'
 import { useDirectWriteAdapter } from '../library/directWrite'
 import { ExamSetInfo } from './readers/ExamSetReading'
+import { ReadingPanels } from '../comments/ReadingPanels.tsx'
 
 export function ExamSetPage() {
   const { id } = useParams()
@@ -99,6 +100,37 @@ function ExamSetPageContent({ id }: { id: string | undefined }) {
               if (canLeaveCurrentPage()) setEditing(false)
             }}
           />
+        ) : examSet.visibility === 'public' && canOf(examSet).comment ? (
+          <ReadingPanels kind="exam_set" entity={examSet} blockTexts={[examSet.title]} blocks={[]}>
+            <section aria-label={t('questionPages.examSet.infoHeading')}>
+            <h2 className="mb-2 text-base font-semibold text-ink">
+              {t('questionPages.examSet.infoHeading')}
+            </h2>
+            <ExamSetInfo
+              examSet={examSet}
+              extraRows={
+                <>
+                  <dt className="text-ink-muted">
+                    {t('questionPages.examSet.questionsHeading')}
+                  </dt>
+                  <dd className="text-ink tabular-nums">
+                    {t('questionPages.examSet.questionCount', { count: questions.length })}
+                  </dd>
+                  <dt className="text-ink-muted">{t('questionPages.examSet.groupsHeading')}</dt>
+                  <dd className="text-ink tabular-nums">
+                    {t('questionPages.examSet.groupCount', { count: groups.length })}
+                  </dd>
+                  <dt className="text-ink-muted">{t('questionPages.examSet.stateLabel')}</dt>
+                  <dd className={examSet.is_complete ? 'text-ok' : 'text-warn'}>
+                    {examSet.is_complete
+                      ? t('questionPages.examSet.complete')
+                      : t('questionPages.examSet.incomplete')}
+                  </dd>
+                </>
+              }
+            />
+            </section>
+          </ReadingPanels>
         ) : (
           <section aria-label={t('questionPages.examSet.infoHeading')}>
             <h2 className="mb-2 text-base font-semibold text-ink">

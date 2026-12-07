@@ -54,6 +54,7 @@ describe('mock personal library', () => {
       publish: true,
       comment: false,
       review: false,
+      restore: false,
     })
   })
 

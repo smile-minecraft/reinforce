@@ -1395,5 +1395,59 @@
     "sentBody": "“{{title}}” is waiting for a contributor or admin. You can follow it in My requests.",
     "viewRequests": "My requests",
     "done": "Done"
+  },
+  "comments": {
+    "title": "Comments",
+    "count_one": "{{count}} comment",
+    "count_other": "{{count}} comments",
+    "empty": "No comments on this page yet. Select a passage to leave the first one.",
+    "emptyThread": "This thread has no messages left.",
+    "selectHint": "Select text to comment",
+    "selectedQuote": "Your selection",
+    "newLabel": "New comment",
+    "newPlaceholder": "Write your comment…",
+    "post": "Post comment",
+    "replyLabel": "Reply",
+    "replyPlaceholder": "Reply…",
+    "reply": "Reply",
+    "edit": "Edit",
+    "editLabel": "Edit comment",
+    "saveEdit": "Save changes",
+    "delete": "Delete",
+    "resolve": "Mark resolved",
+    "reopen": "Reopen",
+    "resolved": "Resolved",
+    "open": "Open",
+    "detached": "Detached",
+    "detachedHeading": "Detached from the text",
+    "detachedHint": "The quoted words are no longer on this page, so these threads can't be located in the text anymore.",
+    "jumpToQuote": "Jump to the quote",
+    "floating": "Comment",
+    "you": "you",
+    "hide": "Collapse",
+    "show": "Expand",
+    "errors": {
+      "action": "That didn't go through. Please try again."
+    }
+  },
+  "versions": {
+    "title": "Version history",
+    "empty": "No changes recorded for this content yet.",
+    "listLabel": "Version list",
+    "versionNo": "Version {{version}}",
+    "current": "current",
+    "by": "Changed by {{name}}",
+    "viaAgent": "Via agent",
+    "sourceRestore": "Restore",
+    "sourceProposal": "Via review",
+    "restoredFrom": "Restored from version {{version}}",
+    "diffHeading": "Version {{version}} against the previous version",
+    "restore": "Restore this version",
+    "confirmBody": "Restore this content to version {{version}}? A new version entry will be added; nothing is deleted.",
+    "confirmRestore": "Restore",
+    "restored": "Restored to version {{version}} as a new version entry.",
+    "errors": {
+      "restore": "The restore didn't go through. The content may have changed since you loaded it; reload and try again."
+    }
   }
 }

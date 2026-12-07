@@ -120,7 +120,7 @@ export function isVisibleTo(persona: MockPersona, entity: Owned): boolean {
 export function contentCan(persona: MockPersona, entity: Owned): ContentCan {
   const own = entity.owner?.id === persona.user_id
   if ((entity.visibility ?? 'public') === 'private') {
-    return { edit: own, delete: own, publish: own, comment: false, review: false }
+    return { edit: own, delete: own, publish: own, comment: false, review: false, restore: false }
   }
   const curator = persona.role === 'contributor' || persona.role === 'admin'
   return {
@@ -129,6 +129,7 @@ export function contentCan(persona: MockPersona, entity: Owned): ContentCan {
     publish: false,
     comment: true,
     review: curator,
+    restore: persona.role === 'admin',
   }
 }
 
@@ -197,7 +198,7 @@ export function buildLibraryTree(
 }
 
 /** Fields a direct write may never change, whatever the request body says. */
-const PROTECTED_FIELDS = ['id', 'created_at', 'visibility', 'owner', 'can', 'verification', 'unsure_count']
+const PROTECTED_FIELDS = ['id', 'created_at', 'visibility', 'owner', 'can', 'verification', 'unsure_count', 'restore']
 
 export function applyDirectWrite<T extends object>(existing: T, data: Record<string, unknown>, now: string): T {
   const base = existing as unknown as Record<string, unknown>

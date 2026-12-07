@@ -6,6 +6,7 @@ const NOTHING: ContentCan = {
   publish: false,
   comment: false,
   review: false,
+  restore: false,
 }
 
 /**

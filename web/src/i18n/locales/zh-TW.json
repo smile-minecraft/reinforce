@@ -1369,5 +1369,59 @@
     "sentBody": "「{{title}}」正在等貢獻者或管理員審核，可以在「我的請求」追蹤進度。",
     "viewRequests": "我的請求",
     "done": "完成"
+  },
+  "comments": {
+    "title": "註解",
+    "count_one": "{{count}} 則",
+    "count_other": "{{count}} 則",
+    "empty": "這頁還沒有註解。選取一段文字，可以在這裡留下第一則。",
+    "emptyThread": "這則註解串沒有內容了。",
+    "selectHint": "選取文字即可留註解",
+    "selectedQuote": "你選取的文字",
+    "newLabel": "新註解內容",
+    "newPlaceholder": "寫下你的註解…",
+    "post": "發表註解",
+    "replyLabel": "回覆內容",
+    "replyPlaceholder": "回覆…",
+    "reply": "回覆",
+    "edit": "編輯",
+    "editLabel": "編輯註解內容",
+    "saveEdit": "儲存修改",
+    "delete": "刪除",
+    "resolve": "標記解決",
+    "reopen": "重開",
+    "resolved": "已解決",
+    "open": "進行中",
+    "detached": "已脫離",
+    "detachedHeading": "已脫離原文",
+    "detachedHint": "選取的文字已經不在這頁上，這些註解無法再定位到原文。",
+    "jumpToQuote": "跳到原文",
+    "floating": "加註解",
+    "you": "你",
+    "hide": "收合",
+    "show": "展開",
+    "errors": {
+      "action": "操作沒有完成，請稍後再試。"
+    }
+  },
+  "versions": {
+    "title": "版本歷史",
+    "empty": "這份內容還沒有修改紀錄。",
+    "listLabel": "版本列表",
+    "versionNo": "第 {{version}} 版",
+    "current": "目前",
+    "by": "{{name}} 修改",
+    "viaAgent": "經由代理",
+    "sourceRestore": "回溯",
+    "sourceProposal": "經由審核",
+    "restoredFrom": "回溯自第 {{version}} 版",
+    "diffHeading": "第 {{version}} 版與前一版的差異",
+    "restore": "回溯到這一版",
+    "confirmBody": "確定要把這份內容回溯到第 {{version}} 版嗎？會新增一筆版本紀錄，現在的內容不會被刪除。",
+    "confirmRestore": "確定回溯",
+    "restored": "已回溯到第 {{version}} 版，新增了一筆版本紀錄。",
+    "errors": {
+      "restore": "回溯沒有完成，這份內容可能在載入後被改過，請重新整理再試。"
+    }
   }
 }

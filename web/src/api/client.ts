@@ -69,6 +69,13 @@ import type {
   UpdateNoteViewSettingsRequest,
   UpdateOperationRequest,
   UpdateSubjectGroupRequest,
+  CommentThreadView,
+  CreateCommentReplyRequest,
+  CreateCommentRequest,
+  EntityVersion,
+  RestoreVersionRequest,
+  SetCommentResolvedRequest,
+  UpdateCommentRequest,
   UploadTicket,
   UploadTicketRequest,
   ValidationErrorItem,
@@ -598,6 +605,43 @@ export const api = {
     apiFetch<{ ok: boolean }>(
       `/api/entities/${encodeURIComponent(kind)}/${encodeURIComponent(id)}`,
       { method: 'DELETE' },
+    ),
+
+  // Block-anchored comments and version history (public reading pages)
+  listComments: (kind: ReviseEntityKind, id: string) =>
+    apiFetch<CommentThreadView[]>(
+      `/api/entities/${encodeURIComponent(kind)}/${encodeURIComponent(id)}/comments`,
+    ),
+  createComment: (kind: ReviseEntityKind, id: string, body: CreateCommentRequest) =>
+    apiFetch<CommentThreadView>(
+      `/api/entities/${encodeURIComponent(kind)}/${encodeURIComponent(id)}/comments`,
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+  replyComment: (threadId: string, body: CreateCommentReplyRequest) =>
+    apiFetch<CommentThreadView>(`/api/comment-threads/${encodeURIComponent(threadId)}/messages`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  setCommentResolved: (threadId: string, body: SetCommentResolvedRequest) =>
+    apiFetch<CommentThreadView>(`/api/comment-threads/${encodeURIComponent(threadId)}/resolve`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  updateComment: (messageId: string, body: UpdateCommentRequest) =>
+    apiFetch<CommentThreadView>(`/api/comment-messages/${encodeURIComponent(messageId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  deleteComment: (messageId: string) =>
+    apiFetch<CommentThreadView | { ok: boolean }>(`/api/comment-messages/${encodeURIComponent(messageId)}`, {
+      method: 'DELETE',
+    }),
+  listVersions: (kind: ReviseEntityKind, id: string) =>
+    apiFetch<EntityVersion[]>(`/api/entities/${encodeURIComponent(kind)}/${encodeURIComponent(id)}/versions`),
+  restoreVersion: (kind: ReviseEntityKind, id: string, version: number, body: RestoreVersionRequest = {}) =>
+    apiFetch<ReviseableEntity>(
+      `/api/entities/${encodeURIComponent(kind)}/${encodeURIComponent(id)}/versions/${version}/restore`,
+      { method: 'POST', body: JSON.stringify(body) },
     ),
 
   // Proposals & Triage

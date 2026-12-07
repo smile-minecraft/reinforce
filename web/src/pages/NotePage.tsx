@@ -25,6 +25,8 @@ import { useWorkspace } from '../workspace/workspaceContextValue'
 import { canLeaveCurrentPage } from '../workspace/unsavedGuard.ts'
 import { flattenOutlineIntoChapters, type OutlineCardEntry } from './readers/noteOutline'
 import { useEditingMode } from '../workspace/editQuery.ts'
+import { ReadingPanels } from '../comments/ReadingPanels.tsx'
+import { noteBlockTexts, noteCommentableBlocks } from '../comments/commentableBlocks.ts'
 
 const CHECKED_STORAGE_PREFIX = 'reinforce:noteChecked:v1:'
 
@@ -408,7 +410,44 @@ function NotePageContent({ id }: { id: string | undefined }) {
             </div>
           )}
 
-          {editing ? (
+          {!editing && note.visibility === 'public' && canOf(note).comment ? (
+            <ReadingPanels
+              kind="note"
+              entity={note}
+              blockTexts={noteBlockTexts(
+                note,
+                new Map(
+                  Array.from(cardMap.entries()).flatMap(([cid, entry]) =>
+                    entry.card ? [[cid, entry.card] as const] : [],
+                  ),
+                ),
+              )}
+              blocks={noteCommentableBlocks(
+                note,
+                new Map(
+                  Array.from(cardMap.entries()).flatMap(([cid, entry]) =>
+                    entry.card ? [[cid, entry.card] as const] : [],
+                  ),
+                ),
+              )}
+            >
+              {chapters.map((chapter) => (
+                <section key={chapter.id} id={chapter.id} className="pt-8 first:pt-0">
+                  {chapter.depth === 0 ? (
+                    <h2 className="text-xl font-semibold tracking-tight text-ink">{chapter.heading}</h2>
+                  ) : (
+                    <h3 className="text-lg font-semibold text-ink">{chapter.heading}</h3>
+                  )}
+                  {chapter.introMarkdown && (
+                    <div className="mt-1.5 max-w-[65ch]" data-comment-block={`note-intro:${chapter.id}`}>
+                      <MarkdownBlock text={chapter.introMarkdown} />
+                    </div>
+                  )}
+                  {chapter.cards.map((entry) => renderCardView(entry, chapter.depth === 0 ? 3 : 4))}
+                </section>
+              ))}
+            </ReadingPanels>
+          ) : editing ? (
             <LiveNoteEditor
               note={note}
               saveAdapter={saveAdapter}

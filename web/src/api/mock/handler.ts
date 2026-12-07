@@ -87,6 +87,25 @@ import {
   withdrawRequest,
 } from './review.ts'
 import { seedReviewCards, seedReviewNotes, seedReviewRequests } from './reviewSeed.ts'
+import {
+  appendMessage,
+  canResolve,
+  commentGate,
+  createThread,
+  emptyCommentStores,
+  isCommentAuthor,
+  presentThread,
+  resolveThread,
+  type CommentStores,
+} from './comments.ts'
+import {
+  emptyVersionStores,
+  findVersion,
+  listVersions,
+  recordVersion,
+  restoreGate,
+  type VersionStores,
+} from './versions.ts'
 
 const mockNotes: Note[] = [
   ...MOCK_NOTES.map((n) => structuredClone(n)),
@@ -591,6 +610,43 @@ function findMockEntity(kind: ReviseEntityKind, id: string): ReviseableEntity | 
   return mockEntities[kind].find((entity) => entity.id === id)
 }
 
+const mockCommentStores: CommentStores = emptyCommentStores()
+const mockVersionStores: VersionStores = emptyVersionStores()
+
+/** Every applied write leaves one entry in the record's version trail. */
+function noteAppliedWrite(
+  kind: ReviseEntityKind,
+  entity: ReviseableEntity,
+  source: 'direct' | 'proposal' | 'restore',
+  restoredFrom: number | null = null,
+): void {
+  recordVersion(mockVersionStores, currentMockPersona(), kind, entity, source, new Date().toISOString(), restoredFrom)
+}
+
+function ensureSeedVersions(): void {
+  for (const kind of REVISE_ENTITY_KINDS) {
+    for (const entity of mockEntities[kind]) {
+      const has = mockVersionStores.versions.some((entry) => entry.kind === kind && entry.id === entity.id)
+      if (!has) {
+        const created = (entity as { created_at?: string }).created_at ?? '2026-01-01T00:00:00.000Z'
+        const actor = entity.owner ?? { id: MOCK_PERSONAS['user-b'].user_id, display_name: MOCK_PERSONAS['user-b'].display_name }
+        mockVersionStores.versions.push({
+          version: 1,
+          kind,
+          id: entity.id,
+          data: structuredClone(entity),
+          actor: { ...actor },
+          via_token: false,
+          source: 'direct',
+          restored_from: null,
+          created_at: created,
+        })
+      }
+    }
+  }
+}
+ensureSeedVersions()
+
 function storeMockEntity(kind: ReviseEntityKind, entity: ReviseableEntity): void {
   touchedEntities.add(`${kind}:${entity.id}`)
   const entities = mockEntities[kind]
@@ -803,7 +859,10 @@ function handleMockReviseEntity(
   const applied = publish ? 1 : 0
   const now = new Date().toISOString()
   if ('updated_at' in base) (next as unknown as Record<string, unknown>).updated_at = now
-  if (publish) storeMockEntity(kind, next)
+  if (publish) {
+    storeMockEntity(kind, next)
+    noteAppliedWrite(kind, next, 'proposal')
+  }
   const proposal = createReviseProposal(kind, next, publish, now, existing)
 
   return {
@@ -996,6 +1055,7 @@ function handleMockUpdateEntity(
     }
   }
   storeMockEntity(kind, next)
+  noteAppliedWrite(kind, next, 'direct')
   return { status: 200, body: decorate(persona, next) }
 }
 
@@ -1329,6 +1389,137 @@ async function routeMockRequest(
       decodeURIComponent(publishMatch[2]),
       new Date().toISOString(),
     )
+  }
+
+  const commentCollection = /^\/api\/entities\/([^/]+)\/([^/]+)\/comments$/.exec(pathname)
+  if (commentCollection) {
+    const kind = decodeURIComponent(commentCollection[1])
+    if (!isReviseEntityKind(kind)) return errorBody('invalid_request', 'unknown entity kind', 400)
+    const id = decodeURIComponent(commentCollection[2])
+    const persona = currentMockPersona()
+    const entity = findMockEntity(kind, id)
+    const gate = commentGate(persona, entity)
+    if (!gate.ok) return errorBody(gate.code, gate.message, gate.status)
+    if (method === 'GET') {
+      const threads = mockCommentStores.threads
+        .filter((thread) => thread.target_kind === kind && thread.target_id === id)
+        .sort((a, b) => a.created_at.localeCompare(b.created_at))
+        .map((thread) => presentThread(mockCommentStores, persona, thread))
+      return { status: 200, body: threads }
+    }
+    if (method === 'POST') {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { anchor?: unknown; body?: unknown }
+      const text = typeof body.body === 'string' ? body.body.trim() : ''
+      const anchor = body.anchor as { exact?: unknown } | undefined
+      if (!text) return errorBody('invalid_request', 'body cannot be empty', 400)
+      if (!anchor || typeof anchor.exact !== 'string' || !anchor.exact.trim()) {
+        return errorBody('invalid_request', 'anchor.exact cannot be empty', 400)
+      }
+      const now = new Date().toISOString()
+      const normalized = {
+        exact: anchor.exact,
+        prefix: typeof (anchor as { prefix?: unknown }).prefix === 'string' ? (anchor as { prefix: string }).prefix : '',
+        suffix: typeof (anchor as { suffix?: unknown }).suffix === 'string' ? (anchor as { suffix: string }).suffix : '',
+        block_hint: typeof (anchor as { block_hint?: unknown }).block_hint === 'string' ? (anchor as { block_hint: string }).block_hint : null,
+        block_ref: typeof (anchor as { block_ref?: unknown }).block_ref === 'string' ? (anchor as { block_ref: string }).block_ref : null,
+      }
+      const { thread } = createThread(mockCommentStores, persona, kind, id, normalized, text, now)
+      return { status: 200, body: presentThread(mockCommentStores, persona, thread) }
+    }
+  }
+  const commentThreadMatch = /^\/api\/comment-threads\/([^/]+)(?:\/(messages|resolve))?$/.exec(pathname)
+  if (commentThreadMatch) {
+    const threadId = decodeURIComponent(commentThreadMatch[1])
+    const action = commentThreadMatch[2]
+    const persona = currentMockPersona()
+    const thread = mockCommentStores.threads.find((entry) => entry.id === threadId)
+    if (!thread) return errorBody('not_found', 'comment thread not found', 404)
+    const entity = findMockEntity(thread.target_kind as ReviseEntityKind, thread.target_id)
+    const gate = commentGate(persona, entity)
+    if (!gate.ok) return errorBody(gate.code, gate.message, gate.status)
+    if (!action && method === 'GET') {
+      return { status: 200, body: presentThread(mockCommentStores, persona, thread) }
+    }
+    if (action === 'messages' && method === 'POST') {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { body?: unknown }
+      const text = typeof body.body === 'string' ? body.body.trim() : ''
+      if (!text) return errorBody('invalid_request', 'body cannot be empty', 400)
+      const message = appendMessage(mockCommentStores, persona, thread.id, text, new Date().toISOString())
+      if (!message) return errorBody('not_found', 'comment thread not found', 404)
+      return { status: 200, body: presentThread(mockCommentStores, persona, thread) }
+    }
+    if (action === 'resolve' && method === 'POST') {
+      if (!entity || !canResolve(persona, mockCommentStores, thread, entity)) {
+        return errorBody('forbidden', 'you cannot change this thread', 403)
+      }
+      const body = JSON.parse(String(init?.body ?? '{}')) as { resolved?: unknown }
+      resolveThread(thread, persona, body.resolved !== false, new Date().toISOString())
+      return { status: 200, body: presentThread(mockCommentStores, persona, thread) }
+    }
+  }
+  const commentMessageMatch = /^\/api\/comment-messages\/([^/]+)$/.exec(pathname)
+  if (commentMessageMatch && (method === 'PATCH' || method === 'DELETE')) {
+    const messageId = decodeURIComponent(commentMessageMatch[1])
+    const persona = currentMockPersona()
+    const message = mockCommentStores.messages.find((entry) => entry.id === messageId)
+    if (!message) return errorBody('not_found', 'comment not found', 404)
+    const thread = mockCommentStores.threads.find((entry) => entry.id === message.thread_id)
+    if (!thread) return errorBody('not_found', 'comment thread not found', 404)
+    const entity = findMockEntity(thread.target_kind as ReviseEntityKind, thread.target_id)
+    const gate = commentGate(persona, entity)
+    if (!gate.ok) return errorBody(gate.code, gate.message, gate.status)
+    if (!isCommentAuthor(persona, message)) return errorBody('forbidden', 'you can only change your own comment', 403)
+    if (method === 'PATCH') {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { body?: unknown }
+      const text = typeof body.body === 'string' ? body.body.trim() : ''
+      if (!text) return errorBody('invalid_request', 'body cannot be empty', 400)
+      message.body = text
+      message.updated_at = new Date().toISOString()
+      return { status: 200, body: presentThread(mockCommentStores, persona, thread) }
+    }
+    mockCommentStores.messages.splice(mockCommentStores.messages.indexOf(message), 1)
+    if (!mockCommentStores.messages.some((entry) => entry.thread_id === thread.id)) {
+      mockCommentStores.threads.splice(mockCommentStores.threads.indexOf(thread), 1)
+      return { status: 200, body: { ok: true } }
+    }
+    return { status: 200, body: presentThread(mockCommentStores, persona, thread) }
+  }
+
+  const versionCollection = /^\/api\/entities\/([^/]+)\/([^/]+)\/versions$/.exec(pathname)
+  if (versionCollection && method === 'GET') {
+    const kind = decodeURIComponent(versionCollection[1])
+    if (!isReviseEntityKind(kind)) return errorBody('invalid_request', 'unknown entity kind', 400)
+    const id = decodeURIComponent(versionCollection[2])
+    const persona = currentMockPersona()
+    const entity = findMockEntity(kind, id)
+    if (!entity || !isVisibleTo(persona, entity)) return errorBody('not_found', `${kind} not found`, 404)
+    return { status: 200, body: listVersions(mockVersionStores, kind, id) }
+  }
+  const versionRestore = /^\/api\/entities\/([^/]+)\/([^/]+)\/versions\/(\d+)\/restore$/.exec(pathname)
+  if (versionRestore && method === 'POST') {
+    const kind = decodeURIComponent(versionRestore[1])
+    if (!isReviseEntityKind(kind)) return errorBody('invalid_request', 'unknown entity kind', 400)
+    const id = decodeURIComponent(versionRestore[2])
+    const target = Number(versionRestore[3])
+    const persona = currentMockPersona()
+    const restoreCheck = restoreGate(persona)
+    if (!restoreCheck.ok) return errorBody(restoreCheck.code, restoreCheck.message, restoreCheck.status)
+    const entity = findMockEntity(kind, id)
+    if (!entity || !isVisibleTo(persona, entity)) return errorBody('not_found', `${kind} not found`, 404)
+    const snapshot = findVersion(mockVersionStores, kind, id, target)
+    if (!snapshot) return errorBody('not_found', 'version not found', 404)
+    const body = JSON.parse(String(init?.body ?? '{}')) as { expected_updated_at?: unknown }
+    const current = entity as { updated_at?: string }
+    if (current.updated_at !== undefined) {
+      if (typeof body.expected_updated_at !== 'string') return errorBody('invalid_request', 'expected_updated_at is required', 400)
+      if (body.expected_updated_at !== current.updated_at) return errorBody('conflict', 'the record changed since it was loaded', 409)
+    }
+    const restored = structuredClone(snapshot.data)
+    const now = new Date().toISOString()
+    if ('updated_at' in restored) (restored as { updated_at: string }).updated_at = now === (entity as { updated_at?: string }).updated_at ? new Date(Date.parse(now) + 1).toISOString() : now
+    storeMockEntity(kind, restored)
+    noteAppliedWrite(kind, restored, 'restore', target)
+    return { status: 200, body: decorate(persona, restored) }
   }
 
   const reviseMatch = /^\/api\/entities\/([^/]+)\/([^/]+)\/revise$/.exec(pathname)
