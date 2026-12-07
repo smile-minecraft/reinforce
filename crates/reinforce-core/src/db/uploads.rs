@@ -57,6 +57,10 @@ impl UploadTicket {
             sensitivity: self.sensitivity,
             export_policy: self.export_policy,
             created_at: Timestamp::now(),
+            // An upload starts as the uploader's private content; it joins
+            // the public warehouse only when published content references it.
+            owner_user_id: self.user_id.clone(),
+            visibility: crate::Visibility::Private,
         }
     }
 }

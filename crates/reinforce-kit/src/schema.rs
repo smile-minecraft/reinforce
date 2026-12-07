@@ -326,9 +326,17 @@ pub fn shape_for(kind: Kind) -> &'static Shape {
     }
 }
 
-/// Managed fields are written by `reinforce-kit`; a hand-written value would be
-/// either overwritten (hiding a mistake) or collide on import.
-pub const MANAGED_FIELDS: [&str; 4] = ["id", "created_at", "updated_at", "verification"];
+/// Managed fields are written by `reinforce-kit` or stamped by the core
+/// batch engine; a hand-written value would be either overwritten (hiding a
+/// mistake) or collide on import.
+pub const MANAGED_FIELDS: [&str; 6] = [
+    "id",
+    "created_at",
+    "updated_at",
+    "verification",
+    "owner_user_id",
+    "visibility",
+];
 
 fn join(parent: &str, child: &str) -> String {
     if parent.is_empty() {

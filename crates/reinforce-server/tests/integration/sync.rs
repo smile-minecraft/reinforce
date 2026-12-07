@@ -40,6 +40,33 @@ impl Drop for TestDir {
     }
 }
 
+fn test_owner_id() -> reinforce_core::UserId {
+    "01900000-0000-7000-8000-000000000901"
+        .parse()
+        .expect("static test owner id")
+}
+
+/// Directly seeded rows stamp this fixed account as owner; the INSERT
+/// needs the users row to exist for the v10 foreign key. No credential
+/// is seeded: setup flows must still see an unconfigured site.
+async fn seed_test_owner(state: &AppState) {
+    state
+        .with_db(|database| {
+            let now = reinforce_core::Timestamp::now();
+            reinforce_core::study_store::insert_user(
+                database.connection(),
+                &reinforce_core::User {
+                    id: test_owner_id(),
+                    display_name: "owner".to_owned(),
+                    created_at: now,
+                },
+            )?;
+            Ok(())
+        })
+        .await
+        .expect("seed test owner");
+}
+
 async fn test_state(mode: AuthMode) -> (TestApp, AppState, TestDir) {
     let sequence = TEST_SEQUENCE.fetch_add(1, Ordering::Relaxed);
     let directory = std::env::temp_dir().join(format!(
@@ -57,6 +84,7 @@ async fn test_state(mode: AuthMode) -> (TestApp, AppState, TestDir) {
         demo: true,
     };
     let state = AppState::open(&config).await.expect("open test state");
+    seed_test_owner(&state).await;
     demo::seed(&state).await.expect("seed demo data");
     (
         reinforce_server::app(state.clone()),
@@ -835,6 +863,9 @@ fn exam_set(id: &str, expected: Option<u32>, is_complete: bool) -> reinforce_cor
         expected_questions: expected,
         metadata: json!({}),
         is_complete,
+
+        owner_user_id: test_owner_id(),
+        visibility: reinforce_core::Visibility::Public,
     }
 }
 
@@ -870,6 +901,9 @@ fn question(id: &str, set: &str, number: u32) -> reinforce_core::QuestionCard {
         metadata: json!({}),
         created_at: stamp("2026-01-01T00:00:00.000000Z"),
         updated_at: stamp("2026-01-01T00:00:00.000000Z"),
+
+        owner_user_id: test_owner_id(),
+        visibility: reinforce_core::Visibility::Public,
     }
 }
 
@@ -892,6 +926,9 @@ fn knowledge_card(
         metadata: json!({}),
         created_at: stamp("2026-01-01T00:00:00.000000Z"),
         updated_at: stamp("2026-01-01T00:00:00.000000Z"),
+
+        owner_user_id: test_owner_id(),
+        visibility: reinforce_core::Visibility::Public,
     }
 }
 
@@ -911,6 +948,9 @@ fn resource(id: &str, policy: ExportPolicy, title: &str) -> reinforce_core::cont
         sensitivity: reinforce_core::primitives::Sensitivity::Restricted,
         export_policy: policy,
         created_at: stamp("2026-01-01T00:00:00.000000Z"),
+
+        owner_user_id: test_owner_id(),
+        visibility: reinforce_core::Visibility::Public,
     }
 }
 

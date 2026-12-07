@@ -15,6 +15,39 @@ use reinforce_core::{
 };
 use serde_json::json;
 
+fn test_owner_id() -> reinforce_core::UserId {
+    "01900000-0000-7000-8000-000000000901"
+        .parse()
+        .expect("static test owner id")
+}
+
+/// Test databases carry one admin account so owner-stamped writes satisfy
+/// the v10 ownership foreign keys.
+fn test_database() -> Database {
+    let database = Database::open_in_memory().unwrap();
+    let now = Timestamp::now();
+    let owner = test_owner_id();
+    reinforce_core::study_store::insert_user(
+        database.connection(),
+        &reinforce_core::User {
+            id: owner.clone(),
+            display_name: "owner".to_owned(),
+            created_at: now,
+        },
+    )
+    .unwrap();
+    reinforce_core::auth::insert_credential(
+        database.connection(),
+        &owner,
+        "owner",
+        "hash",
+        reinforce_core::auth::Role::Admin,
+        now,
+    )
+    .unwrap();
+    database
+}
+
 fn knowledge_card(title: &str) -> KnowledgeCard {
     let now = Timestamp::now();
     KnowledgeCard {
@@ -32,6 +65,9 @@ fn knowledge_card(title: &str) -> KnowledgeCard {
         metadata: json!({}),
         created_at: now,
         updated_at: now,
+
+        owner_user_id: test_owner_id(),
+        visibility: reinforce_core::Visibility::Public,
     }
 }
 
@@ -68,6 +104,9 @@ fn question_card(stem: &str) -> QuestionCard {
         metadata: json!({}),
         created_at: now,
         updated_at: now,
+
+        owner_user_id: test_owner_id(),
+        visibility: reinforce_core::Visibility::Public,
     }
 }
 
@@ -107,7 +146,7 @@ fn attempt_at(
 
 #[test]
 fn migrations_create_both_layers_and_converge_on_rerun() {
-    let mut database = Database::open_in_memory().unwrap();
+    let mut database = test_database();
     database.migrate().unwrap();
     assert_eq!(
         database.schema_version().unwrap(),
@@ -149,7 +188,7 @@ fn migrations_create_both_layers_and_converge_on_rerun() {
 
 #[test]
 fn typed_entities_round_trip_through_both_layers() {
-    let database = Database::open_in_memory().unwrap();
+    let database = test_database();
     let connection = database.connection();
     let now = Timestamp::now();
 
@@ -168,6 +207,9 @@ fn typed_entities_round_trip_through_both_layers() {
         sensitivity: Sensitivity::Restricted,
         export_policy: ExportPolicy::Redact,
         created_at: now,
+
+        owner_user_id: test_owner_id(),
+        visibility: reinforce_core::Visibility::Public,
     };
     store::store_resource(connection, &resource).unwrap();
     assert_eq!(
@@ -218,6 +260,9 @@ fn typed_entities_round_trip_through_both_layers() {
         status: CardStatus::Draft,
         created_at: now,
         updated_at: now,
+
+        owner_user_id: test_owner_id(),
+        visibility: reinforce_core::Visibility::Public,
     };
     store::insert_note(connection, &note).unwrap();
     assert_eq!(
@@ -235,6 +280,9 @@ fn typed_entities_round_trip_through_both_layers() {
         expected_questions: Some(1),
         metadata: json!({}),
         is_complete: true,
+
+        owner_user_id: test_owner_id(),
+        visibility: reinforce_core::Visibility::Public,
     };
     store::insert_exam_set(connection, &exam_set).unwrap();
     assert_eq!(
@@ -249,6 +297,9 @@ fn typed_entities_round_trip_through_both_layers() {
         exam_set_id: Some(exam_set.id.clone()),
         title: Some("group".to_owned()),
         shared_stem_blocks: vec![],
+
+        owner_user_id: test_owner_id(),
+        visibility: reinforce_core::Visibility::Public,
     };
     store::insert_question_group(connection, &group).unwrap();
     assert_eq!(
@@ -290,6 +341,8 @@ fn typed_entities_round_trip_through_both_layers() {
         submitted_by_user_id: None,
         submitted_by_token_id: None,
         status: ProposalStatus::Pending,
+        kind: reinforce_core::ProposalKind::PublishRequest,
+        base_payload: None,
         review_note: None,
         reviewed_by_user_id: None,
         reviewed_by_token_id: None,
@@ -314,7 +367,7 @@ fn typed_entities_round_trip_through_both_layers() {
 
 #[test]
 fn resource_hash_deduplicates_content() {
-    let database = Database::open_in_memory().unwrap();
+    let database = test_database();
     let connection = database.connection();
     let make = |title: &str| Resource {
         id: reinforce_core::ResourceId::generate(),
@@ -331,6 +384,9 @@ fn resource_hash_deduplicates_content() {
         sensitivity: Sensitivity::Normal,
         export_policy: ExportPolicy::Allow,
         created_at: Timestamp::now(),
+
+        owner_user_id: test_owner_id(),
+        visibility: reinforce_core::Visibility::Public,
     };
     let first = make("first");
     let second = make("second");
@@ -349,7 +405,7 @@ fn resource_hash_deduplicates_content() {
 
 #[test]
 fn fts5_finds_chinese_and_english_and_short_queries_fall_back_to_like() {
-    let database = Database::open_in_memory().unwrap();
+    let database = test_database();
     let connection = database.connection();
     let mut chinese = knowledge_card("線粒體運輸機制");
     chinese.title = "線粒體運輸機制".to_owned();
@@ -389,7 +445,7 @@ fn fts5_finds_chinese_and_english_and_short_queries_fall_back_to_like() {
 
 #[test]
 fn graph_walks_bounded_depth_and_stops_at_cycles() {
-    let database = Database::open_in_memory().unwrap();
+    let database = test_database();
     let connection = database.connection();
     let cards: Vec<_> = (0..4)
         .map(|index| knowledge_card(&format!("card {index}")))
@@ -441,7 +497,7 @@ fn graph_walks_bounded_depth_and_stops_at_cycles() {
 
 #[test]
 fn attempt_logs_are_append_only_and_scheduling_is_deterministic() {
-    let database = Database::open_in_memory().unwrap();
+    let database = test_database();
     let connection = database.connection();
     let now = Timestamp::now();
     let user = User {
@@ -538,7 +594,7 @@ fn invalid_enum_values_are_rejected() {
     assert!("not_a_status".parse::<CardStatus>().is_err());
     assert!("published".parse::<CardStatus>().is_ok());
 
-    let database = Database::open_in_memory().unwrap();
+    let database = test_database();
     let now = Timestamp::now().as_str();
     assert!(database
         .connection()
@@ -552,7 +608,7 @@ fn invalid_enum_values_are_rejected() {
 
 #[test]
 fn timestamp_text_order_matches_chronological_order_in_sql_and_rust() {
-    let database = Database::open_in_memory().unwrap();
+    let database = test_database();
     let connection = database.connection();
     let user = User {
         id: UserId::generate(),
@@ -655,7 +711,7 @@ fn fsrs_replay_ignores_input_order_with_fractional_timestamps() {
 
 #[test]
 fn dense_graph_bfs_finishes_bounded_and_visits_each_node_once() {
-    let database = Database::open_in_memory().unwrap();
+    let database = test_database();
     let connection = database.connection();
     let cards: Vec<_> = (0..30)
         .map(|index| knowledge_card(&format!("dense {index}")))
@@ -696,7 +752,7 @@ fn dense_graph_bfs_finishes_bounded_and_visits_each_node_once() {
 
 #[test]
 fn fts_indexes_readable_text_not_json_keys() {
-    let database = Database::open_in_memory().unwrap();
+    let database = test_database();
     let connection = database.connection();
     let mut card = knowledge_card("過氧化氫酶");
     card.title = "過氧化氫酶".to_owned();
@@ -731,7 +787,7 @@ fn fts_indexes_readable_text_not_json_keys() {
 
 #[test]
 fn question_search_includes_option_and_explanation_text() {
-    let database = Database::open_in_memory().unwrap();
+    let database = test_database();
     let connection = database.connection();
     let mut question = question_card("選出正確位置");
     question.options[0].content = "線粒體內膜".to_owned();

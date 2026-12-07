@@ -25,6 +25,12 @@ fn fonts() -> TempDir {
     dir
 }
 
+fn test_owner_id() -> reinforce_core::UserId {
+    "01950000-0000-7000-8000-000000000001"
+        .parse()
+        .expect("static test owner id")
+}
+
 fn svg(label: &str) -> String {
     format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"160\" height=\"100\"><rect width=\"160\" height=\"100\" fill=\"#eef2ff\"/><text x=\"8\" y=\"20\">{}</text></svg>",
@@ -62,6 +68,8 @@ fn fixture() -> Fixture {
         sensitivity: Sensitivity::Restricted,
         export_policy: policy,
         created_at: Timestamp::unix_epoch(),
+        owner_user_id: test_owner_id(),
+        visibility: reinforce_core::Visibility::Public,
     };
     let allow = resource("allow specimen", &allow_hash, ExportPolicy::Allow);
     let redact = resource("redact specimen", &redact_hash, ExportPolicy::Redact);
@@ -154,6 +162,8 @@ fn fixture() -> Fixture {
         metadata: json!({"source": "fixture"}),
         created_at: Timestamp::unix_epoch(),
         updated_at: Timestamp::unix_epoch().plus_days(1.0),
+        owner_user_id: test_owner_id(),
+        visibility: reinforce_core::Visibility::Public,
     };
 
     let note = Note {
@@ -171,6 +181,8 @@ fn fixture() -> Fixture {
         status: CardStatus::Published,
         created_at: Timestamp::unix_epoch(),
         updated_at: Timestamp::unix_epoch(),
+        owner_user_id: test_owner_id(),
+        visibility: reinforce_core::Visibility::Public,
     };
 
     let question = QuestionCard {
@@ -206,6 +218,8 @@ fn fixture() -> Fixture {
         metadata: json!({}),
         created_at: Timestamp::unix_epoch(),
         updated_at: Timestamp::unix_epoch(),
+        owner_user_id: test_owner_id(),
+        visibility: reinforce_core::Visibility::Public,
     };
 
     let mut input = ExportInput {

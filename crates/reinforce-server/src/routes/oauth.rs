@@ -35,7 +35,7 @@ use reinforce_core::oauth_store::{
     self, ACCESS_TOKEN_KIND, NewOAuthClient, NewOAuthGrant, NewOAuthToken, OAuthAuthCode,
     OAuthClient, OAuthGrant, REFRESH_TOKEN_KIND,
 };
-use reinforce_core::{SubjectGroupId, subject_groups_store};
+use reinforce_core::subject_groups_store;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -44,7 +44,6 @@ use sha2::{Digest, Sha256};
 use crate::auth::{OptionalPrincipal, Principal, hash_token, random_token};
 use crate::config::AuthMode;
 use crate::error::{ApiError, ApiResult, JsonBody, PathParam, QueryParams};
-use crate::routes::auth::validate_subject_group_grant;
 use crate::state::AppState;
 
 /// Path of the MCP endpoint every token is bound to.
@@ -299,33 +298,42 @@ fn all_permission_names() -> Vec<&'static str> {
         .collect()
 }
 
-/// Permissions this interaction may hand to a client right now. `read` and
-/// `study` are always available; writing follows the caller's live role and
-/// `review` stays owner-only, exactly as for an agent token.
+/// Permissions this interaction may hand to a client right now. Each
+/// candidate is checked against the caller's live role ceiling, exactly
+/// as for an agent token.
 fn allowed_permissions(policy: &AccessPolicy) -> BTreeSet<AgentPermission> {
     AgentPermission::ALL
         .into_iter()
         .filter(|permission| {
             let mut candidate = BTreeSet::from([AgentPermission::Read, *permission]);
             if *permission == AgentPermission::Publish {
-                candidate.insert(AgentPermission::Propose);
+                candidate.insert(AgentPermission::Write);
             }
             policy.can_grant_agent_permissions(&candidate)
         })
         .collect()
 }
 
-/// Parses a space-delimited `scope` value into permissions.
+/// Parses a space-delimited `scope` value into permissions. The legacy
+/// `propose` scope name is accepted as an alias for `write` + `publish`,
+/// matching the v10 token-permission migration table.
 fn parse_scopes(raw: Option<&str>) -> Result<BTreeSet<AgentPermission>, OAuthError> {
     let Some(raw) = raw else {
         return Ok(BTreeSet::new());
     };
-    raw.split_whitespace()
-        .map(|name| {
+    let mut permissions = BTreeSet::new();
+    for name in raw.split_whitespace() {
+        if name == "propose" {
+            permissions.insert(AgentPermission::Write);
+            permissions.insert(AgentPermission::Publish);
+            continue;
+        }
+        permissions.insert(
             name.parse::<AgentPermission>()
-                .map_err(|_| OAuthError::invalid_scope(format!("unknown scope {name}")))
-        })
-        .collect()
+                .map_err(|_| OAuthError::invalid_scope(format!("unknown scope {name}")))?,
+        );
+    }
+    Ok(permissions)
 }
 
 /// The scopes a consent screen starts with: read, propose, upload and study,
@@ -444,15 +452,6 @@ fn unix_seconds(instant: Timestamp) -> i64 {
     instant.as_datetime().unix_timestamp()
 }
 
-fn present_or_null<'de, D>(
-    deserializer: D,
-) -> std::result::Result<Option<Option<SubjectGroupId>>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    Option::<SubjectGroupId>::deserialize(deserializer).map(Some)
-}
-
 fn require_interactive_session(principal: &Principal) -> ApiResult<()> {
     if principal.policy.token_restriction.is_some() {
         return Err(ApiError::forbidden(
@@ -464,7 +463,11 @@ fn require_interactive_session(principal: &Principal) -> ApiResult<()> {
 
 fn require_token_manager(principal: &Principal) -> ApiResult<()> {
     require_interactive_session(principal)?;
-    if principal.policy.can_manage_own_agent_tokens() {
+    // Inspecting OAuth clients stays a contributor-and-up surface even
+    // though any session may manage its own agent tokens.
+    if principal.policy.can_manage_own_agent_tokens()
+        && principal.policy.base_role >= reinforce_core::auth::Role::Contributor
+    {
         Ok(())
     } else {
         Err(ApiError::forbidden(
@@ -849,8 +852,6 @@ struct AuthorizeDecision {
     resource: Option<String>,
     #[serde(default)]
     permissions: Option<Vec<AgentPermission>>,
-    #[serde(default, deserialize_with = "present_or_null")]
-    subject_group_id: Option<Option<SubjectGroupId>>,
 }
 
 async fn authorize_context(
@@ -954,9 +955,7 @@ async fn authorize_decide(
         ));
     }
 
-    let subject_group_id = request.subject_group_id.flatten();
     let user_id = principal.user_id.clone();
-    let policy = principal.policy.clone();
     let client_id = consent.client.client_id.clone();
     let redirect_uri = consent.redirect_uri.clone();
     let code_challenge = consent.code_challenge.clone();
@@ -968,14 +967,6 @@ async fn authorize_decide(
 
     state
         .with_db(move |database| {
-            if let Some(group_id) = &subject_group_id {
-                validate_subject_group_grant(
-                    database.connection(),
-                    group_id,
-                    &policy,
-                    &permissions,
-                )?;
-            }
             oauth_store::insert_oauth_auth_code(
                 database.connection(),
                 &OAuthAuthCode {
@@ -984,7 +975,6 @@ async fn authorize_decide(
                     client_id,
                     redirect_uri,
                     permissions,
-                    subject_group_id,
                     resource: Some(resource),
                     code_challenge,
                     created_at: now,
@@ -1248,7 +1238,6 @@ fn exchange_authorization_code(
             client_id: &consumed.client_id,
             user_id: &consumed.user_id,
             permissions: &consumed.permissions,
-            subject_group_id: consumed.subject_group_id.as_ref(),
             resource: consumed.resource.as_deref(),
             created_at: now,
         },
@@ -1407,7 +1396,6 @@ struct GrantSummary {
     client_name: String,
     is_dynamic: bool,
     permissions: Vec<String>,
-    subject_group_id: Option<SubjectGroupId>,
     created_at: Timestamp,
     last_used_at: Option<Timestamp>,
     revoked_at: Option<Timestamp>,
@@ -1431,7 +1419,6 @@ fn summarize_grants(
                     .into_iter()
                     .map(str::to_owned)
                     .collect(),
-                subject_group_id: grant.subject_group_id,
                 created_at: grant.created_at,
                 last_used_at: grant.last_used_at,
                 revoked_at: grant.revoked_at,

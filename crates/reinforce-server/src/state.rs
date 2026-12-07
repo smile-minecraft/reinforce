@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use axum::http::{HeaderMap, header};
 use reinforce_core::auth::{
-    create_user, delete_setting, get_setting, owner_exists, set_setting, user_by_id,
+    admin_exists, create_user, delete_setting, get_setting, set_setting, user_by_id,
 };
 use reinforce_core::{Database, QuizSession, Timestamp, UserId};
 use serde_json::Value;
@@ -231,7 +231,7 @@ impl AppState {
                     owner = create_owner(connection)?;
                 }
                 if auth_mode == AuthMode::Invite {
-                    if owner_exists(connection)? {
+                    if admin_exists(connection)? {
                         delete_setting(connection, SETUP_TOKEN_SETTING)?;
                     } else {
                         let token = random_token(32);

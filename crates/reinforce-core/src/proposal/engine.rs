@@ -83,7 +83,38 @@ pub(crate) fn next_sync_cursor(connection: &Connection) -> Result<i64> {
     Ok(cursor)
 }
 
-pub(crate) fn apply_snapshot(connection: &Connection, snapshot: &Snapshot) -> Result<usize> {
+pub(crate) fn apply_snapshot(
+    connection: &Connection,
+    snapshot: &mut Snapshot,
+    owner_fallback: Option<&crate::UserId>,
+) -> Result<usize> {
+    // Applied rows are attributed to the submitting account (or the
+    // store's first administrator for owner-mode submissions): payloads
+    // cannot attribute content to someone else, and cross-store imports
+    // land on the local owner instead of dangling foreign ids. Edits to
+    // existing rows still keep the stored owner, because the upserts
+    // never rewrite `owner_user_id` on conflict.
+    let mut fallback: Option<crate::UserId> = owner_fallback.cloned();
+    macro_rules! stamp_owner {
+        ($entries:expr) => {
+            for entry in &mut $entries {
+                if fallback.is_none() {
+                    fallback = Some(crate::db::auth::resolve_content_owner(connection, None)?);
+                }
+                entry.value.owner_user_id = fallback.clone().expect("owner resolved above");
+                // Private writes arrive with the write engine; until then every
+                // applied row is public, whatever the payload claims.
+                entry.value.visibility = crate::Visibility::Public;
+            }
+        };
+    }
+    stamp_owner!(snapshot.resources);
+    stamp_owner!(snapshot.exam_sets);
+    stamp_owner!(snapshot.question_groups);
+    stamp_owner!(snapshot.notes);
+    stamp_owner!(snapshot.knowledge_cards);
+    stamp_owner!(snapshot.question_cards);
+
     let mut applied = 0;
     for entry in &snapshot.resources {
         store::upsert_resource(connection, &entry.value)?;
@@ -117,7 +148,94 @@ pub(crate) fn apply_snapshot(connection: &Connection, snapshot: &Snapshot) -> Re
         store::upsert_edge(connection, &entry.value)?;
         applied += 1;
     }
+    let owner = match fallback {
+        Some(owner) => owner,
+        None => crate::db::auth::resolve_content_owner(connection, None)?,
+    };
+    publish_referenced_resources(connection, snapshot, &owner)?;
     Ok(applied)
+}
+
+/// Applied content is public, so every resource it references must be
+/// public too. A private resource owned by the applying account is published
+/// along with the content (the owner is publishing their own upload); another
+/// account's private resource is refused as if it did not exist.
+fn publish_referenced_resources(
+    connection: &Connection,
+    snapshot: &Snapshot,
+    owner: &crate::UserId,
+) -> Result<()> {
+    use serde_json::Value;
+    use std::collections::BTreeSet;
+
+    const BLOCK_FIELDS: [&str; 4] = [
+        "blocks",
+        "stem_blocks",
+        "explanation_blocks",
+        "shared_stem_blocks",
+    ];
+    let mut resource_ids = BTreeSet::new();
+    let mut anchor_ids = BTreeSet::new();
+    let mut visit = |value: Value| {
+        for field in ["resource_id", "source_resource_id"] {
+            if let Some(id) = value.get(field).and_then(Value::as_str) {
+                resource_ids.insert(id.to_owned());
+            }
+        }
+        if let Some(ids) = value.get("anchor_ids").and_then(Value::as_array) {
+            anchor_ids.extend(ids.iter().filter_map(Value::as_str).map(str::to_owned));
+        }
+        for field in BLOCK_FIELDS {
+            let mut refs = Vec::new();
+            crate::db::access::collect_block_resource_refs(value.get(field), &mut refs);
+            resource_ids.extend(refs);
+        }
+    };
+    for entry in &snapshot.anchors {
+        visit(serde_json::to_value(&entry.value)?);
+    }
+    for entry in &snapshot.exam_sets {
+        visit(serde_json::to_value(&entry.value)?);
+    }
+    for entry in &snapshot.question_groups {
+        visit(serde_json::to_value(&entry.value)?);
+    }
+    for entry in &snapshot.knowledge_cards {
+        visit(serde_json::to_value(&entry.value)?);
+    }
+    for entry in &snapshot.question_cards {
+        visit(serde_json::to_value(&entry.value)?);
+    }
+    for id in &anchor_ids {
+        let Ok(anchor_id) = id.parse::<crate::AnchorId>() else {
+            continue;
+        };
+        if let Some(anchor) = store::get_anchor(connection, &anchor_id)? {
+            resource_ids.insert(anchor.resource_id.to_string());
+        }
+    }
+    for id in &resource_ids {
+        let Ok(resource_id) = id.parse::<crate::ResourceId>() else {
+            continue;
+        };
+        let Some(resource) = store::get_resource(connection, &resource_id)? else {
+            continue;
+        };
+        if resource.visibility == crate::Visibility::Public {
+            continue;
+        }
+        if &resource.owner_user_id != owner {
+            return Err(Error::InvalidValue(
+                "resource_id",
+                format!("referenced resource {id} does not exist"),
+            ));
+        }
+        connection.execute(
+            "UPDATE resources SET visibility = 'public' WHERE id = ?1",
+            rusqlite::params![resource_id],
+        )?;
+    }
+    Ok(())
 }
 
 fn promote_verification(snapshot: &mut Snapshot) {
@@ -169,6 +287,8 @@ pub fn submit_batch_for_user(
         submitted_by_user_id,
         submitted_by_token_id: None,
         status: ProposalStatus::Pending,
+        kind: crate::ProposalKind::PublishRequest,
+        base_payload: None,
         review_note: None,
         reviewed_by_user_id: None,
         reviewed_by_token_id: None,
@@ -204,7 +324,7 @@ pub fn approve_batch(
             "only a pending proposal can be approved".to_owned(),
         ));
     }
-    if options.promote_verified && !options.reviewer.is_owner() {
+    if options.promote_verified && !options.reviewer.has_owner_privileges() {
         return Err(Error::InvalidValue(
             "reviewer",
             "only the owner can promote a proposal to verified".to_owned(),
@@ -229,7 +349,11 @@ pub fn approve_batch(
     approved.updated_at = now;
     approved.reviewed_by_name = Some(options.reviewer.as_str().to_owned());
     approved.reviewed_at = Some(now);
-    let applied = apply_snapshot(&transaction, &snapshot)?;
+    let applied = apply_snapshot(
+        &transaction,
+        &mut snapshot,
+        approved.submitted_by_user_id.as_ref(),
+    )?;
     store::update_proposal(&transaction, &approved)?;
     transaction.commit()?;
     Ok(ApprovalOutcome::Applied {

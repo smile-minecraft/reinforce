@@ -17,7 +17,7 @@ use crate::validation::{
 };
 use crate::{
     AnchorId, EdgeId, ExamSetId, KnowledgeCardId, NoteId, QuestionCardId, QuestionGroupId,
-    ResourceId,
+    ResourceId, UserId, Visibility,
 };
 
 pub const BATCH_FORMAT: &str = "reinforce_batch_v1";
@@ -421,6 +421,24 @@ pub fn prepare(
         return Ok(Preparation::Invalid(ValidationReport::new(errors)));
     }
 
+    // A member submission owns what it writes: stamp the account onto every
+    // staged entity so payloads cannot attribute content to someone else.
+    // Owner/agent submissions keep their payload value (usually unset) and
+    // are stamped at apply time from the recorded submitter.
+    let member_owner: Option<UserId> = match &actor {
+        Actor::Member { user_id } => Some(user_id.clone()),
+        _ => None,
+    };
+    // Private writes arrive with the write engine and read filtering. Until
+    // then every staged entity is public whatever the payload claims, and the
+    // normalised value is stored back so approval cannot resurrect `private`.
+    macro_rules! force_public_visibility {
+        ($entry:expr) => {{
+            let rewritten = $entry.value.visibility != Visibility::Public;
+            $entry.value.visibility = Visibility::Public;
+            rewritten
+        }};
+    }
     let mut snapshot = Snapshot::new(actor.clone());
     let mut stored_operations = Vec::with_capacity(prepared.len());
     for item in &prepared {
@@ -433,9 +451,17 @@ pub fn prepare(
         let mut data = item.data.clone();
         match item.op {
             OperationKind::Resource => {
-                if let Some(entry) =
+                if let Some(mut entry) =
                     decode::<Resource>(&data, item.index, item.temp_ref.clone(), &mut errors)
                 {
+                    let mut rewritten = force_public_visibility!(entry);
+                    if let Some(owner) = &member_owner {
+                        entry.value.owner_user_id = owner.clone();
+                        rewritten = true;
+                    }
+                    if rewritten && let Ok(encoded) = serde_json::to_value(&entry.value) {
+                        data = encoded;
+                    }
                     snapshot.push_resource(entry);
                 }
             }
@@ -450,8 +476,12 @@ pub fn prepare(
                 if let Some(mut entry) =
                     decode::<KnowledgeCard>(&data, item.index, item.temp_ref.clone(), &mut errors)
                 {
-                    if !actor.is_owner() {
+                    if !actor.has_owner_privileges() {
                         entry.value.verification = Verification::Unchecked;
+                    }
+                    force_public_visibility!(entry);
+                    if let Some(owner) = &member_owner {
+                        entry.value.owner_user_id = owner.clone();
                     }
                     if let Ok(encoded) = serde_json::to_value(&entry.value) {
                         data = encoded;
@@ -460,23 +490,47 @@ pub fn prepare(
                 }
             }
             OperationKind::Note => {
-                if let Some(entry) =
+                if let Some(mut entry) =
                     decode::<Note>(&data, item.index, item.temp_ref.clone(), &mut errors)
                 {
+                    let mut rewritten = force_public_visibility!(entry);
+                    if let Some(owner) = &member_owner {
+                        entry.value.owner_user_id = owner.clone();
+                        rewritten = true;
+                    }
+                    if rewritten && let Ok(encoded) = serde_json::to_value(&entry.value) {
+                        data = encoded;
+                    }
                     snapshot.push_note(entry);
                 }
             }
             OperationKind::ExamSet => {
-                if let Some(entry) =
+                if let Some(mut entry) =
                     decode::<ExamSet>(&data, item.index, item.temp_ref.clone(), &mut errors)
                 {
+                    let mut rewritten = force_public_visibility!(entry);
+                    if let Some(owner) = &member_owner {
+                        entry.value.owner_user_id = owner.clone();
+                        rewritten = true;
+                    }
+                    if rewritten && let Ok(encoded) = serde_json::to_value(&entry.value) {
+                        data = encoded;
+                    }
                     snapshot.push_exam_set(entry);
                 }
             }
             OperationKind::QuestionGroup => {
-                if let Some(entry) =
+                if let Some(mut entry) =
                     decode::<QuestionGroup>(&data, item.index, item.temp_ref.clone(), &mut errors)
                 {
+                    let mut rewritten = force_public_visibility!(entry);
+                    if let Some(owner) = &member_owner {
+                        entry.value.owner_user_id = owner.clone();
+                        rewritten = true;
+                    }
+                    if rewritten && let Ok(encoded) = serde_json::to_value(&entry.value) {
+                        data = encoded;
+                    }
                     snapshot.push_question_group(entry);
                 }
             }
@@ -484,8 +538,12 @@ pub fn prepare(
                 if let Some(mut entry) =
                     decode::<QuestionCard>(&data, item.index, item.temp_ref.clone(), &mut errors)
                 {
-                    if !actor.is_owner() {
+                    if !actor.has_owner_privileges() {
                         entry.value.verification = Verification::Unchecked;
+                    }
+                    force_public_visibility!(entry);
+                    if let Some(owner) = &member_owner {
+                        entry.value.owner_user_id = owner.clone();
                     }
                     if let Ok(encoded) = serde_json::to_value(&entry.value) {
                         data = encoded;

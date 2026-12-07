@@ -36,6 +36,21 @@ pub struct LocalDatabase {
 impl LocalDatabase {
     fn open_at(path: &Path, blobs_dir: PathBuf) -> Result<Arc<Self>, FfiError> {
         let database = CoreDatabase::open(path)?;
+        // The device store is single-user: v10 rows need an owner, so
+        // make sure the local owner account exists before any writes.
+        {
+            let connection = database.connection();
+            let count: i64 = connection
+                .query_row("SELECT COUNT(*) FROM users", [], |row| row.get(0))
+                .map_err(reinforce_core::Error::from)?;
+            if count == 0 {
+                reinforce_core::auth::create_user(
+                    connection,
+                    "owner",
+                    reinforce_core::Timestamp::now(),
+                )?;
+            }
+        }
         Ok(Arc::new(Self {
             inner: Mutex::new(database),
             blobs_dir,
@@ -356,6 +371,7 @@ impl LocalDatabase {
                 &name,
                 &subjects,
                 sort_order,
+                None,
                 Timestamp::now(),
             )?
             .into())
@@ -379,14 +395,19 @@ impl LocalDatabase {
                 .map(|value| parse_id::<SubjectGroupId>("subject group id", value))
                 .transpose()?;
             let database = locked("database", &self.inner)?;
+            let existing = subject_groups_store::get_subject_group(database.connection(), &id)?;
+            let owner_user_id = existing.and_then(|group| group.owner_user_id);
             Ok(subject_groups_store::update_subject_group(
                 database.connection(),
                 &id,
-                parent_id.as_ref(),
-                &name,
-                &subjects,
-                sort_order,
-                Timestamp::now(),
+                subject_groups_store::SubjectGroupUpdate {
+                    parent_id: parent_id.as_ref(),
+                    name: &name,
+                    subjects: &subjects,
+                    sort_order,
+                    owner_user_id: owner_user_id.as_ref(),
+                    now: Timestamp::now(),
+                },
             )?
             .into())
         })

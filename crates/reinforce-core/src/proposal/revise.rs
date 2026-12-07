@@ -47,12 +47,14 @@ use super::engine;
 const REVISED_NOTE: &str = "revised and published by a reviewer";
 
 /// Fields a revision may never change, whatever the request carries.
-const FROZEN_FIELDS: [&str; 5] = [
+const FROZEN_FIELDS: [&str; 7] = [
     "id",
     "created_at",
     "anchor_ids",
     "verification",
     "unsure_count",
+    "owner_user_id",
+    "visibility",
 ];
 
 /// Entity kinds a published revision can target.
@@ -332,7 +334,7 @@ fn merge_entity(
     if merged.contains_key("updated_at") {
         merged.insert("updated_at".to_owned(), Value::String(now.as_str()));
     }
-    if !actor.is_owner() && merged.contains_key("verification") {
+    if !actor.has_owner_privileges() && merged.contains_key("verification") {
         merged.insert(
             "verification".to_owned(),
             serde_json::to_value(Verification::Unchecked)?,
@@ -465,6 +467,12 @@ pub fn revise_published_entity(
         } else {
             ProposalStatus::Pending
         },
+        kind: if published {
+            crate::ProposalKind::Direct
+        } else {
+            crate::ProposalKind::PublishRequest
+        },
+        base_payload: None,
         review_note: published.then(|| REVISED_NOTE.to_owned()),
         reviewed_by_user_id: published.then(|| options.user_id.clone()),
         reviewed_by_token_id: None,
@@ -477,7 +485,7 @@ pub fn revise_published_entity(
     let allowed = if published {
         options
             .policy
-            .can_review_proposal_with_db(&transaction, &proposal)?
+            .can_direct_write_proposal_with_db(&transaction, &proposal)?
     } else {
         options.policy.can_submit_stored_operations_with_db(
             &transaction,
@@ -505,7 +513,7 @@ pub fn revise_published_entity(
     };
     // Decoding here turns a mistyped field into a field error instead of a
     // generic failure, and proves the merged row still matches the schema.
-    let snapshot = match staged_snapshot(options.actor, &operation) {
+    let mut snapshot = match staged_snapshot(options.actor, &operation) {
         Ok(snapshot) => snapshot,
         Err(message) => {
             return Ok(ReviseEntityOutcome::Rejected {
@@ -525,7 +533,7 @@ pub fn revise_published_entity(
     let allowed = if published {
         options
             .policy
-            .can_review_proposal_with_db(&transaction, &proposal)?
+            .can_direct_write_proposal_with_db(&transaction, &proposal)?
     } else {
         options
             .policy
@@ -542,7 +550,7 @@ pub fn revise_published_entity(
 
     store::insert_proposal(&transaction, &proposal)?;
     let applied = if published {
-        engine::apply_snapshot(&transaction, &snapshot)?
+        engine::apply_snapshot(&transaction, &mut snapshot, Some(options.user_id))?
     } else {
         0
     };
