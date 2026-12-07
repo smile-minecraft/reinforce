@@ -86,6 +86,7 @@ import type {
   LibraryTreeResponse,
   UpdateEntityRequest,
   UpdateLibraryFolderRequest,
+  SetupStatus,
 } from './types'
 import { parseSessionState, parseTickOutcome } from './types'
 

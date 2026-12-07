@@ -8,7 +8,7 @@ import {
   useUpdateAgentToken,
 } from '../api/hooks/useAgentTokens'
 import { useAuthSession } from '../api/hooks/useAuth'
-import { formatDateTime } from '../lib/format'
+import { formatDateTimeFull } from '../lib/format'
 import type { AgentTokenSummary, CreatedAgentToken } from '../api/types'
 
 import { CopyButton } from './CopyButton'
@@ -17,7 +17,7 @@ import { AGENT_PERMISSIONS, constrainPermissions, grantablePermissions, permissi
 import { buildHttpConfig } from './settingsLogic'
 
 export function AgentTokenManager({ origin }: { origin: string }) {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   const { data: session } = useAuthSession(true)
   const caps = session?.caps
   const tokens = useAgentTokens(true)
@@ -218,7 +218,7 @@ function TokenRow({
           </p>
           <p className="text-xs text-ink-muted tabular-nums">
             {token.last_used_at
-              ? t('settings.tokens.lastUsed', { time: formatDateTime(token.last_used_at, i18n.language) })
+              ? t('settings.tokens.lastUsed', { time: formatDateTimeFull(token.last_used_at, i18n.language) })
               : t('settings.tokens.neverUsed')}
           </p>
         </div>

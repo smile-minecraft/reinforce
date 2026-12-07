@@ -34,9 +34,8 @@ export function AnalyticsPage() {
         id: `session:${res.session_id}`,
         kind: 'session',
         path: `/study/session/${encodeURIComponent(res.session_id)}`,
-        title: t('workspace.tabs.reviewWithTitle', {
-          title: t('study.modes.weakness_drill.name'),
-        }),
+        titleKey: 'workspace.tabs.reviewWithTitle',
+        navOptions: { titleKey: 'study.modes.weakness_drill.name' },
         navState: cfg,
       })
     } catch (err) {

@@ -60,7 +60,7 @@ import {
   MOCK_USERS,
   MOCK_WEAKNESS,
 } from './data.ts'
-import { canUploadAs, mintMockUploadTicket, redeemMockUploadTicket } from './uploads.ts'
+import { mintMockUploadTicket, redeemMockUploadTicket } from './uploads.ts'
 import {
   applyDirectWrite,
   buildLibraryTree,
@@ -1060,23 +1060,7 @@ function restoreMockState(): void {
 }
 restoreMockState()
 
-function validScopeGroupExists(scopeId: string): boolean {
-  return mockSubjectGroups.some((group) => group.id === scopeId.trim())
-}
 
-/**
- * Grants mirror the server: a subject group must exist, while a subject name is
- * taken as given so access can be granted before content is written.
- */
-function validGrantSpec(grant: {
-  scope_kind: string
-  scope_id: string
-  role: string
-}): boolean {
-  void validScopeGroupExists
-  if (!['user', 'contributor', 'admin'].includes(grant.role)) return false
-  return true
-}
 
 function mockCapsForRole(role: string): string[] {
   if (role === 'admin')

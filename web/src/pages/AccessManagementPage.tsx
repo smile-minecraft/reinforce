@@ -12,7 +12,7 @@ import {
 import { useAuthSession, useAuthStatus } from '../api/hooks/useAuth'
 import type { CreatedInvite, PasswordResetLink, UserAccount, UserRole } from '../api/types'
 import { buildResetUrl, canChangeRole, countAdmins } from '../lib/authLogic'
-import { formatDateTime } from '../lib/format'
+import { formatDateTimeFull } from '../lib/format'
 import { Notice } from '../components/Notice'
 import { Pill } from '../components/Pill'
 import { PageHeader } from '../components/PageHeader'
@@ -54,7 +54,7 @@ function CreatedInviteNotice({ created, onDismiss }: { created: CreatedInvite; o
       <code className="mt-2 block break-all rounded bg-surface px-2 py-1 font-mono text-xs">{link}</code>
       <p className="mt-2 text-xs text-pretty">{t('access.invites.createdOnce')}</p>
       <code className="mt-1 block break-all font-mono text-xs">{created.code}</code>
-      <p className="mt-2 text-xs">{t(ROLE_LABEL_KEYS[created.role])} · {t('access.invites.expiresAt', { value: formatDateTime(created.expires_at, i18n.language) })}</p>
+      <p className="mt-2 text-xs">{t(ROLE_LABEL_KEYS[created.role])} · {t('access.invites.expiresAt', { value: formatDateTimeFull(created.expires_at, i18n.language) })}</p>
       <button type="button" onClick={onDismiss} className="mt-2 min-h-9 text-xs underline">{t('access.invites.dismiss')}</button>
     </Notice>
   )
@@ -78,7 +78,7 @@ function PendingInvites() {
               <div className="min-w-0 space-y-0.5">
                 <p className="font-medium text-ink">{invite.note || t('access.invites.unnamed')}</p>
                 <p className="text-xs text-pretty text-ink-muted">{t(ROLE_LABEL_KEYS[invite.role])}{invite.token_hint ? ' · ' + invite.token_hint : ''}</p>
-                <p className="text-xs text-ink-muted">{t('access.invites.expiresAt', { value: formatDateTime(invite.expires_at, i18n.language) })}</p>
+                <p className="text-xs text-ink-muted">{t('access.invites.expiresAt', { value: formatDateTimeFull(invite.expires_at, i18n.language) })}</p>
               </div>
               <button type="button" disabled={revokeInvite.isPending} onClick={() => revokeInvite.mutate(invite.id)} className="rf-btn rf-btn-danger">{t('access.invites.revoke')}</button>
             </li>
@@ -212,7 +212,7 @@ function UserRow({ user, actorUserId, users }: { user: UserAccount; actorUserId:
             {isSelf && <Pill tone="neutral">{t('access.users.you')}</Pill>}
           </p>
           <p className="text-xs text-ink-muted">@{user.username}</p>
-          <p className="text-xs text-ink-muted">{t('access.users.lastLogin', { value: user.last_login_at ? formatDateTime(user.last_login_at, i18n.language) : t('access.users.neverLogin') })}</p>
+          <p className="text-xs text-ink-muted">{t('access.users.lastLogin', { value: user.last_login_at ? formatDateTimeFull(user.last_login_at, i18n.language) : t('access.users.neverLogin') })}</p>
         </div>
       </div>
       <div className="mt-3 grid gap-3 sm:grid-cols-2">

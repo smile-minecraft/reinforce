@@ -1,52 +1,59 @@
-import type { TFunction } from 'i18next'
+export function formatDateTime(iso: string, language: string | undefined): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return new Intl.DateTimeFormat(language, {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(date);
+}
 
-type DateLocale = string | string[]
-
-/**
- * Format an ISO timestamp for the current UI language.
- *
- * Server timestamps stay ISO strings on the wire; presentation follows
- * i18next.language, so switching zh-TW / en also re-renders dates in the
- * matching locale. Missing timestamps render as the caller fallback
- * (usually an em dash or a localized never).
- */
-export function formatDateTime(
+export function formatDateTimeFull(
   value: string | null | undefined,
-  locale: DateLocale,
-  fallback = '—',
+  language: string | string[] | undefined,
+  fallback = '-',
 ): string {
-  if (!value) return fallback
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return fallback
-  return new Intl.DateTimeFormat(locale, {
+  if (!value) return fallback;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return fallback === '-' ? value : fallback;
+  return new Intl.DateTimeFormat(language, {
     dateStyle: 'medium',
     timeStyle: 'short',
-  }).format(date)
+  }).format(date);
 }
 
 export function formatDate(
   value: string | null | undefined,
-  locale: DateLocale,
+  language: string | string[] | undefined,
   fallback = '—',
 ): string {
-  if (!value) return fallback
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return fallback
-  return new Intl.DateTimeFormat(locale, {
+  if (!value) return fallback;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return fallback;
+  return new Intl.DateTimeFormat(language, {
     dateStyle: 'medium',
-  }).format(date)
+  }).format(date);
 }
 
-/** Convenience wrapper for components that already hold a translator. */
-export function formatDateTimeForT(
-  value: string | null | undefined,
-  t: TFunction,
-  fallback = '—',
+export interface ByteSizeLabels {
+  b: string;
+  kb: string;
+  mb: string;
+}
+
+export function formatByteSize(
+  bytes: number,
+  language: string | undefined,
+  labels: ByteSizeLabels,
 ): string {
-  return formatDateTime(value, languageOf(t), fallback)
+  const nf = (maximumFractionDigits: number) =>
+    new Intl.NumberFormat(language, { maximumFractionDigits });
+  if (bytes < 1024) return nf(0).format(bytes) + ' ' + labels.b;
+  if (bytes < 1024 * 1024) return nf(1).format(bytes / 1024) + ' ' + labels.kb;
+  return nf(2).format(bytes / (1024 * 1024)) + ' ' + labels.mb;
 }
 
-function languageOf(t: TFunction): DateLocale {
-  const language = (t as { language?: string }).language
-  return language ?? 'zh-TW'
+export function formatNumber(value: number, language: string | undefined): string {
+  return new Intl.NumberFormat(language).format(value);
 }

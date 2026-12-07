@@ -86,12 +86,38 @@ export interface WorkspaceTab {
   id: string
   kind: WorkspaceTabKind
   path: string
+  /** Title resolved for the language that rendered the tab; display re-derives it. */
   title: string
+  /** i18n key for built-in / kind labels, resolved at display time. */
+  titleKey?: string
+  /** Loaded entity name (note/card title, question stem, proposal summary). */
+  entityTitle?: string
+  /** Entity id behind a label+hint title before the entity loads. */
+  entityId?: string
+  /** Last shown title; fallback only for migrated legacy tabs. */
+  fallbackTitle?: string
+  /** Interpolation options for titleKey (e.g. a session mode). */
+  navOptions?: Record<string, unknown>
 }
+
+/** Language-independent title fields a caller can attach to a tab. */
+export interface WorkspaceTabTitleInput {
+  title?: string
+  titleKey?: string
+  entityTitle?: string
+  entityId?: string
+  fallbackTitle?: string
+  navOptions?: Record<string, unknown>
+}
+
+export type TabTitleTranslator = (
+  key: string,
+  options?: Record<string, unknown>,
+) => string
 
 export function localizedBuiltinTitle(
   tabId: string,
-  t: (key: string) => string,
+  t: TabTitleTranslator,
 ): string | null {
   switch (tabId) {
     case 'home':
@@ -117,120 +143,164 @@ export function localizedBuiltinTitle(
   }
 }
 
+export function resolveTabTitle(
+  tab: WorkspaceTabTitleInput & { id: string; kind: WorkspaceTabKind },
+  t: TabTitleTranslator,
+): string {
+  const entityTitle = tab.entityTitle?.trim();
+  if (entityTitle) return entityTitle;
+  if (tab.titleKey) {
+    const rawOpts = tab.navOptions ?? {};
+    if (tab.entityId && tab.titleKey !== 'workspace.tabs.reviewWithTitle') {
+      const label = t(tab.titleKey);
+      return entityTabTitle(label, tab.entityId);
+    }
+    const opts: Record<string, unknown> = { ...rawOpts };
+    const titleKeyOpt = typeof rawOpts.titleKey === 'string' ? rawOpts.titleKey : '';
+    if (titleKeyOpt) opts.title = t(titleKeyOpt);
+    return t(tab.titleKey, opts);
+  }
+  if (tab.entityId && tab.kind === 'session') {
+    const fb = tab.fallbackTitle?.trim() ?? '';
+    if (fb) {
+      const knownSessions = ['Review','\u8907\u7fd2'];
+      let bare = fb;
+      let stripped = false;
+      for (const p of knownSessions) { if (bare.startsWith(p + ' ')) { bare = bare.slice(p.length + 1); stripped = true; break; } if (bare.startsWith(p + TITLE_JOINER)) { bare = bare.slice(p.length + TITLE_JOINER.length); stripped = true; break; } }
+      void stripped;
+      const title = bare === routeIdHint(tab.entityId) ? '' : bare;
+      return t('workspace.tabs.reviewWithTitle', { title: title || t(kindTitleKey('session')) });
+    }
+  }
+  const builtin = localizedBuiltinTitle(tab.id, t);
+  if (builtin) return builtin;
+  if (tab.entityId) return entityTabTitle(t(kindTitleKey(tab.kind)), tab.entityId);
+  if (tab.title?.trim()) return tab.title.trim();
+  if (tab.fallbackTitle?.trim()) return tab.fallbackTitle.trim();
+  return t(kindTitleKey(tab.kind));
+}
+
+export function kindTitleKey(kind: WorkspaceTabKind): string {
+  switch (kind) {
+    case 'note': return 'workspace.tabs.note';
+    case 'card': return 'workspace.tabs.card';
+    case 'question': return 'workspace.tabs.question';
+    case 'questionGroup': return 'workspace.tabs.questionGroup';
+    case 'examSet': return 'workspace.tabs.examSet';
+    case 'session': return 'workspace.tabs.review';
+    case 'triage': return 'workspace.tabs.triage';
+    case 'analytics': return 'workspace.tabs.analytics';
+    case 'requests': return 'workspace.tabs.requests';
+    case 'export': return 'workspace.tabs.export';
+    case 'settings': return 'workspace.tabs.settings';
+    case 'study': return 'workspace.tabs.study';
+    case 'home': return 'workspace.tabs.home';
+    case 'agents': return 'nav.agents';
+    case 'access': return 'nav.access';
+    case 'login': return 'nav.signIn';
+    default: return 'workspace.tabs.home';
+  }
+}
+
+export function persistedTab(tab: WorkspaceTab): WorkspaceTab {
+  const { title: _title, ...rest } = tab;
+  return { ...rest, title: '' };
+}
+
+export function migrateLegacyTab(raw: unknown): WorkspaceTab | null {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const item = raw as Record<string, unknown>;
+  const id = typeof item.id === 'string' ? item.id : '';
+  const path = typeof item.path === 'string' ? item.path : '';
+  if (!id || !path) return null;
+  const kind = typeof item.kind === 'string' ? (item.kind as WorkspaceTabKind) : 'home';
+  const legacyTitle = typeof item.title === 'string' ? item.title.trim() : '';
+  const titleKey = typeof item.titleKey === 'string' && item.titleKey ? item.titleKey : undefined;
+  const entityTitle = typeof item.entityTitle === 'string' && item.entityTitle.trim() ? item.entityTitle.trim() : undefined;
+  const entityId = typeof item.entityId === 'string' && item.entityId.trim() ? item.entityId.trim() : undefined;
+  const fallbackTitle = typeof item.fallbackTitle === 'string' && item.fallbackTitle.trim() ? item.fallbackTitle.trim() : undefined;
+  const navOptions = item.navOptions && typeof item.navOptions === 'object' && !Array.isArray(item.navOptions) ? (item.navOptions as Record<string, unknown>) : undefined;
+  const base: WorkspaceTab = { id, kind, path, title: '' };
+  if (titleKey) base.titleKey = titleKey;
+  if (entityTitle) base.entityTitle = entityTitle;
+  if (entityId) base.entityId = entityId;
+  if (navOptions) base.navOptions = navOptions;
+  if (titleKey || entityTitle || entityId) {
+    if (legacyTitle) base.fallbackTitle = legacyTitle;
+    else if (fallbackTitle) base.fallbackTitle = fallbackTitle;
+    return base;
+  }
+  const draftId = id.startsWith('draft:') ? id.slice('draft:'.length) : '';
+  if (draftId) { base.titleKey = 'workspace.tabs.draft'; base.entityId = draftId; if (legacyTitle) base.fallbackTitle = legacyTitle; return base; }
+  if (kind === 'triage' && id.startsWith('triage:')) { const eid = id.slice('triage:'.length); base.titleKey = 'workspace.tabs.triage'; base.entityId = eid; if (legacyTitle) base.fallbackTitle = legacyTitle; return base; }
+  // Legacy entity tabs: a loaded entity title is kept as entityTitle; a
+  // 'Kind \u00b7 hint' placeholder re-derives its label from the id at display.
+  const colon = id.indexOf(':');
+  const idEntityId = colon > 0 ? id.slice(colon + 1) : '';
+  const entityKinds = ['note','card','question','questionGroup','examSet','session','triage'];
+  if (idEntityId && entityKinds.includes(kind) && legacyTitle) {
+    const hint = routeIdHint(idEntityId);
+    const labelPart = hint && legacyTitle.endsWith(TITLE_JOINER + hint) ? legacyTitle.slice(0, legacyTitle.length - (TITLE_JOINER.length + hint.length)) : '';
+    const knownLabels = ['Note','Knowledge','Question','Question group','Exam','Review','Triage','Draft','\u7b46\u8a18','\u77e5\u8b58\u9ede','\u984c\u76ee','\u984c\u7d44','\u8003\u5377','\u8907\u7fd2','\u5be9\u6838','\u8349\u7a3f'];
+    if (labelPart && knownLabels.includes(labelPart)) { base.entityId = idEntityId; base.fallbackTitle = legacyTitle; return base; }
+    if (kind === 'session') {
+      const prefixes = ['Review ','\u8907\u7fd2 '];
+      for (const p of prefixes) { if (legacyTitle.startsWith(p)) { base.entityId = idEntityId; base.fallbackTitle = legacyTitle; return base; } }
+    }
+    base.entityTitle = legacyTitle; base.fallbackTitle = legacyTitle; return base;
+  }
+  if (id === 'triage' && kind === 'triage') { base.titleKey = 'workspace.tabs.triage'; if (legacyTitle) base.fallbackTitle = legacyTitle; return base; }
+  if (legacyTitle) base.fallbackTitle = legacyTitle;
+  return base;
+}
+
+export function migrateLegacyTabs(raw: unknown): WorkspaceTab[] {
+  if (!Array.isArray(raw)) return [];
+  const out: WorkspaceTab[] = [];
+  for (const item of raw) { const tab = migrateLegacyTab(item); if (tab) out.push(tab); }
+  return out;
+}
 export function routeToTabDescriptor(
   pathname: string,
-  t: (key: string) => string,
 ): WorkspaceTab {
   if (pathname === '/' || pathname === '') {
-    return { id: 'home', kind: 'home', path: '/', title: t('workspace.tabs.home') }
+    return { id: 'home', kind: 'home', path: '/', title: '', titleKey: 'workspace.tabs.home' }
   }
   const noteMatch = pathname.match(/^\/notes\/([^/]+)$/)
-  if (noteMatch) {
-    const id = decodeURIComponent(noteMatch[1])
-    return {
-      id: `note:${id}`,
-      kind: 'note',
-      path: pathname,
-      title: entityTabTitle(t('workspace.tabs.note'), id),
-    }
-  }
+  if (noteMatch) { const id = decodeURIComponent(noteMatch[1]); return { id: 'note:' + id, kind: 'note', path: pathname, title: '', entityId: id } }
   const cardMatch = pathname.match(/^\/cards\/([^/]+)$/)
-  if (cardMatch) {
-    const id = decodeURIComponent(cardMatch[1])
-    return {
-      id: `card:${id}`,
-      kind: 'card',
-      path: pathname,
-      title: entityTabTitle(t('workspace.tabs.card'), id),
-    }
-  }
+  if (cardMatch) { const id = decodeURIComponent(cardMatch[1]); return { id: 'card:' + id, kind: 'card', path: pathname, title: '', entityId: id } }
   const questionMatch = pathname.match(/^\/questions\/([^/]+)$/)
-  if (questionMatch) {
-    const id = decodeURIComponent(questionMatch[1])
-    return {
-      id: `question:${id}`,
-      kind: 'question',
-      path: pathname,
-      title: entityTabTitle(t('workspace.tabs.question'), id),
-    }
-  }
+  if (questionMatch) { const id = decodeURIComponent(questionMatch[1]); return { id: 'question:' + id, kind: 'question', path: pathname, title: '', entityId: id } }
   const questionGroupMatch = pathname.match(/^\/question-groups\/([^/]+)$/)
-  if (questionGroupMatch) {
-    const id = decodeURIComponent(questionGroupMatch[1])
-    return {
-      id: `questionGroup:${id}`,
-      kind: 'questionGroup',
-      path: pathname,
-      title: entityTabTitle(t('workspace.tabs.questionGroup'), id),
-    }
-  }
+  if (questionGroupMatch) { const id = decodeURIComponent(questionGroupMatch[1]); return { id: 'questionGroup:' + id, kind: 'questionGroup', path: pathname, title: '', entityId: id } }
   const examSetMatch = pathname.match(/^\/exam-sets\/([^/]+)$/)
-  if (examSetMatch) {
-    const id = decodeURIComponent(examSetMatch[1])
-    return {
-      id: `examSet:${id}`,
-      kind: 'examSet',
-      path: pathname,
-      title: entityTabTitle(t('workspace.tabs.examSet'), id),
-    }
-  }
+  if (examSetMatch) { const id = decodeURIComponent(examSetMatch[1]); return { id: 'examSet:' + id, kind: 'examSet', path: pathname, title: '', entityId: id } }
   const sessionMatch = pathname.match(/^\/study\/session\/([^/]+)$/)
-  if (sessionMatch) {
-    const id = decodeURIComponent(sessionMatch[1])
-    return {
-      id: `session:${id}`,
-      kind: 'session',
-      path: pathname,
-      title: entityTabTitle(t('workspace.tabs.review'), id),
-    }
-  }
-  if (pathname === '/study' || pathname === '/practical') {
-    return { id: 'study', kind: 'study', path: pathname, title: t('workspace.tabs.study') }
-  }
-  if (pathname === '/analytics') {
-    return { id: 'analytics', kind: 'analytics', path: '/analytics', title: t('workspace.tabs.analytics') }
-  }
-  if (pathname === '/triage') {
-    return { id: 'triage', kind: 'triage', path: '/triage', title: t('workspace.tabs.triage') }
-  }
-  if (pathname.startsWith('/triage/')) {
-    const id = decodeURIComponent(pathname.slice('/triage/'.length))
-    return {
-      id: `triage:${id}`,
-      kind: 'triage',
-      path: pathname,
-      title: entityTabTitle(t('workspace.tabs.triage'), id),
-    }
-  }
-  if (pathname === '/requests') {
-    return { id: 'requests', kind: 'requests', path: '/requests', title: t('workspace.tabs.requests') }
-  }
+  if (sessionMatch) { const id = decodeURIComponent(sessionMatch[1]); return { id: 'session:' + id, kind: 'session', path: pathname, title: '', entityId: id } }
+  if (pathname === '/study' || pathname === '/practical') return { id: 'study', kind: 'study', path: pathname, title: '', titleKey: 'workspace.tabs.study' }
+  if (pathname === '/analytics') return { id: 'analytics', kind: 'analytics', path: '/analytics', title: '', titleKey: 'workspace.tabs.analytics' }
+  if (pathname === '/triage') return { id: 'triage', kind: 'triage', path: '/triage', title: '', titleKey: 'workspace.tabs.triage' }
+  if (pathname.startsWith('/triage/')) { const id = decodeURIComponent(pathname.slice('/triage/'.length)); return { id: 'triage:' + id, kind: 'triage', path: pathname, title: '', entityId: id } }
+  if (pathname === '/requests') return { id: 'requests', kind: 'requests', path: '/requests', title: '', titleKey: 'workspace.tabs.requests' }
   const draftMatch = pathname.match(/^\/drafts\/([^/]+)$/)
-  if (draftMatch) {
-    const id = decodeURIComponent(draftMatch[1])
-    return {
-      id: `draft:${id}`,
-      kind: 'triage',
-      path: pathname,
-      title: entityTabTitle(t('workspace.tabs.draft'), id),
-    }
-  }
-  if (pathname === '/export') {
-    return { id: 'export', kind: 'export', path: '/export', title: t('workspace.tabs.export') }
-  }
-  if (pathname === '/manage/agents') {
-    return { id: 'agents', kind: 'agents', path: pathname, title: t('nav.agents') }
-  }
-  if (pathname === '/manage/access') {
-    return { id: 'access', kind: 'access', path: pathname, title: t('nav.access') }
-  }
-  if (pathname === '/settings') {
-    return { id: 'settings', kind: 'settings', path: '/settings', title: t('workspace.tabs.settings') }
-  }
-  if (pathname === '/login') {
-    return { id: 'login', kind: 'login', path: '/login', title: t('nav.signIn') }
-  }
-  return { id: `route:${pathname}`, kind: 'home', path: pathname, title: t('workspace.tabs.home') }
+  if (draftMatch) { const id = decodeURIComponent(draftMatch[1]); return { id: 'draft:' + id, kind: 'triage', path: pathname, title: '', entityId: id, titleKey: 'workspace.tabs.draft' } }
+  if (pathname === '/export') return { id: 'export', kind: 'export', path: '/export', title: '', titleKey: 'workspace.tabs.export' }
+  if (pathname === '/manage/agents') return { id: 'agents', kind: 'agents', path: pathname, title: '', titleKey: 'nav.agents' }
+  if (pathname === '/manage/access') return { id: 'access', kind: 'access', path: pathname, title: '', titleKey: 'nav.access' }
+  if (pathname === '/settings') return { id: 'settings', kind: 'settings', path: '/settings', title: '', titleKey: 'workspace.tabs.settings' }
+  if (pathname === '/login') return { id: 'login', kind: 'login', path: '/login', title: '', titleKey: 'nav.signIn' }
+  return { id: 'route:' + pathname, kind: 'home', path: pathname, title: '', titleKey: 'workspace.tabs.home' }
+}
+export function mergeTabTitleFields(existing: WorkspaceTab, incoming: WorkspaceTabTitleInput): WorkspaceTab {
+  const next: WorkspaceTab = { ...existing };
+  if (incoming.entityTitle !== undefined) next.entityTitle = incoming.entityTitle;
+  if (incoming.titleKey !== undefined) next.titleKey = incoming.titleKey;
+  if (incoming.entityId !== undefined) next.entityId = incoming.entityId;
+  if (incoming.fallbackTitle !== undefined) next.fallbackTitle = incoming.fallbackTitle;
+  if (incoming.navOptions !== undefined) next.navOptions = incoming.navOptions;
+  if (incoming.title !== undefined && incoming.title.trim()) next.title = incoming.title;
+  return next;
 }
 
 export function openOrFocusTab(
@@ -240,16 +310,14 @@ export function openOrFocusTab(
   const byId = tabs.find((t) => t.id === incoming.id)
   if (byId) {
     const nextTabs = tabs.map((t) =>
-      t.id === incoming.id
-        ? { ...t, path: incoming.path, title: incoming.title || t.title }
-        : t,
+      t.id === incoming.id ? mergeTabTitleFields({ ...t, path: incoming.path }, incoming) : t,
     )
     return { tabs: nextTabs, activeId: incoming.id }
   }
   const byPath = tabs.find((t) => t.path === incoming.path)
   if (byPath) {
     const nextTabs = tabs.map((t) =>
-      t.id === byPath.id ? { ...t, title: incoming.title || t.title } : t,
+      t.id === byPath.id ? mergeTabTitleFields(t, incoming) : t,
     )
     return { tabs: nextTabs, activeId: byPath.id }
   }
@@ -288,9 +356,9 @@ export function updateWorkspaceTabTitle(
   if (!trimmed) return tabs
   let changed = false
   const next = tabs.map((t) => {
-    if (t.id === tabId && t.title !== trimmed) {
+    if (t.id === tabId && t.entityTitle !== trimmed) {
       changed = true
-      return { ...t, title: trimmed }
+      return { ...t, entityTitle: trimmed, title: trimmed }
     }
     return t
   })

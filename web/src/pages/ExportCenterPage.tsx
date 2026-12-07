@@ -10,15 +10,14 @@ import { useWeaknessReport } from '../api/hooks/useStudySession'
 import { Notice } from '../components/Notice'
 import { PageHeader } from '../components/PageHeader'
 import type { ExportFormat, ExportPreset, ExportRequest, ExportScope } from '../api/types'
+import { formatByteSize } from '../lib/format'
 
 type ScopeKind = ExportScope['kind']
 
 const PRESETS: ExportPreset[] = ['standard', 'goodnotes', 'worksheet']
 
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
+function formatBytes(bytes: number, language?: string): string {
+  return formatByteSize(bytes, language, { b: 'B', kb: 'KB', mb: 'MB' })
 }
 
 function triggerDownload(url: string, filename: string) {
@@ -39,7 +38,7 @@ interface GeneratedArtifact {
 }
 
 export function ExportCenterPage() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { data: notes = [], isLoading: loadingNotes } = useNotes()
   const { data: cards = [] } = useKnowledgeCards()
   const { data: weakness } = useWeaknessReport(100)
@@ -407,7 +406,7 @@ export function ExportCenterPage() {
               />
               <p className="flex justify-between gap-3 text-sm text-ink-muted">
                 <span className="truncate">{artifact.filename}</span>
-                <span className="shrink-0 tabular-nums">{formatBytes(artifact.sizeBytes)}</span>
+                <span className="shrink-0 tabular-nums">{formatBytes(artifact.sizeBytes, i18n.language)}</span>
               </p>
             </div>
           ) : (
@@ -426,7 +425,7 @@ export function ExportCenterPage() {
             >
               {t('export.markdownReady', {
                 filename: artifact.filename,
-                size: formatBytes(artifact.sizeBytes),
+                size: formatBytes(artifact.sizeBytes, i18n.language),
               })}
             </Notice>
           )}

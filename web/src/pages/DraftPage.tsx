@@ -51,7 +51,7 @@ export function DraftPage() {
 }
 
 function DraftPageContent({ id }: { id: string | undefined }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { setTabTitle } = useWorkspace()
   const { data: proposal, isLoading, error, refetch } = useProposal(id)
   const updateOperation = useUpdateProposalOperation()
@@ -315,7 +315,7 @@ function DraftPageContent({ id }: { id: string | undefined }) {
             </Pill>
             <Pill>{t('triage.submittedBy', { actor: proposal.submitted_by })}</Pill>
             <span className="text-xs text-ink-muted tabular-nums">
-              {formatShortTimestamp(proposal.updated_at)}
+              {formatShortTimestamp(proposal.updated_at, i18n.language)}
             </span>
           </PillRow>
           <h1 className="text-2xl font-semibold tracking-tight text-ink">

@@ -20,8 +20,15 @@ import {
 } from './errors.ts'
 
 function translate(en: Record<string, string>, zhTW: Record<string, string>) {
-  return (locale: 'en' | 'zh-TW') => (key: string) =>
-    locale === 'en' ? (en[key] ?? key) : (zhTW[key] ?? key)
+  return (locale: 'en' | 'zh-TW') => (key: string, options?: Record<string, unknown>) => {
+    let text = locale === 'en' ? (en[key] ?? key) : (zhTW[key] ?? key)
+    if (options) {
+      for (const [k, v] of Object.entries(options)) {
+        text = text.replaceAll(`{{${k}}}`, String(v))
+      }
+    }
+    return text
+  }
 }
 
 function flatten(value: unknown, prefix = ''): Record<string, string> {

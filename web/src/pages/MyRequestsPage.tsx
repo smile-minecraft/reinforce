@@ -107,7 +107,7 @@ function RequestRow({
   viewerId: string | null
   onDone: (text: string, tone: 'ok' | 'bad', moveTo?: ProposalStatus) => void
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const withdraw = useWithdrawProposal()
   const publish = usePublishEntity()
   const target = parseProposalTarget(proposal.target)
@@ -148,7 +148,7 @@ function RequestRow({
             <RequestPills proposal={proposal} viewerId={viewerId} showSubmitter={false} />
           </PillRow>
           <p className="text-xs text-ink-muted tabular-nums">
-            {t('review.sentAt', { time: formatShortTimestamp(proposal.created_at) })}
+            {t('review.sentAt', { time: formatShortTimestamp(proposal.created_at, i18n.language) })}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
