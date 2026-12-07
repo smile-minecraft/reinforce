@@ -15,7 +15,7 @@ use reinforce_core::primitives::{CardStatus, EdgeType};
 use reinforce_core::weakness;
 use reinforce_core::{
     ContentBlock, ContentHash, KnowledgeCard, KnowledgeCardId, Note, NoteId, QuestionCard,
-    QuestionCardId, ResourceId, UserId,
+    QuestionCardId, ResourceId, UserId, Visibility,
 };
 use reinforce_export::{ExportInput, ResourceBlob};
 use rusqlite::Connection;
@@ -29,8 +29,21 @@ pub enum ExportScope {
     Weakness { threshold: f64, user_id: UserId },
 }
 
-fn entity_is_exportable(policy: &AccessPolicy, subject: &str, status: CardStatus) -> bool {
-    status != CardStatus::Archived && policy.can_read_card_status(subject, status)
+/// Export follows the record's own visibility plus card status: archived
+/// rows stay out, a private row is never exported for anyone but its owner,
+/// and a public draft owned by someone else stays out for learners.
+fn entity_is_exportable(
+    policy: &AccessPolicy,
+    owner: &UserId,
+    visibility: Visibility,
+    status: CardStatus,
+) -> bool {
+    if status == CardStatus::Archived || !policy.can_read(owner, visibility) {
+        return false;
+    }
+    owner == &policy.user_id
+        || status == CardStatus::Published
+        || policy.base_role >= reinforce_core::auth::Role::Contributor
 }
 
 fn parse_id<T: FromStr>(value: &str, field: &'static str) -> ApiResult<T>
@@ -62,19 +75,22 @@ fn select_notes(
         ExportScope::Subject { subject } => subject.clone(),
         _ => return Ok(Vec::new()),
     };
-    if !policy.can_read_subject(&subject) {
-        return Ok(Vec::new());
-    }
-    let mut statement = connection
-        .prepare("SELECT id FROM notes WHERE subject = ?1 AND status <> 'archived' ORDER BY id")?;
+    let mut statement = connection.prepare(
+        "SELECT id FROM notes
+         WHERE subject = ?1 AND status <> 'archived'
+           AND (visibility = 'public' OR owner_user_id = ?2)
+         ORDER BY id",
+    )?;
     let ids = statement
-        .query_map([&subject], |row| row.get::<_, String>(0))?
+        .query_map(rusqlite::params![subject, policy.user_id], |row| {
+            row.get::<_, String>(0)
+        })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut notes = Vec::new();
     for id in ids {
         let id = parse_id::<NoteId>(&id, "note_id")?;
         if let Some(note) = content_store::get_note(connection, &id)?
-            && entity_is_exportable(policy, &note.subject, note.status)
+            && entity_is_exportable(policy, &note.owner_user_id, note.visibility, note.status)
         {
             notes.push(note);
         }
@@ -90,7 +106,7 @@ fn select_note_scope(
     let Some(note) = content_store::get_note(connection, note_id)? else {
         return Ok(Vec::new());
     };
-    if !entity_is_exportable(policy, &note.subject, note.status) {
+    if !entity_is_exportable(policy, &note.owner_user_id, note.visibility, note.status) {
         return Ok(Vec::new());
     }
     Ok(vec![note])
@@ -107,7 +123,7 @@ fn load_cards(
         let Some(card) = content_store::get_knowledge_card(connection, &id)? else {
             continue;
         };
-        if entity_is_exportable(policy, &card.subject, card.status) {
+        if entity_is_exportable(policy, &card.owner_user_id, card.visibility, card.status) {
             cards.push(card);
         }
     }
@@ -119,14 +135,16 @@ fn select_subject_cards(
     subject: &str,
     policy: &AccessPolicy,
 ) -> ApiResult<Vec<KnowledgeCard>> {
-    if !policy.can_read_subject(subject) {
-        return Ok(Vec::new());
-    }
     let mut statement = connection.prepare(
-        "SELECT id FROM knowledge_cards WHERE subject = ?1 AND status <> 'archived' ORDER BY id",
+        "SELECT id FROM knowledge_cards
+         WHERE subject = ?1 AND status <> 'archived'
+           AND (visibility = 'public' OR owner_user_id = ?2)
+         ORDER BY id",
     )?;
     let ids = statement
-        .query_map([subject], |row| row.get::<_, String>(0))?
+        .query_map(rusqlite::params![subject, policy.user_id], |row| {
+            row.get::<_, String>(0)
+        })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     load_cards(connection, ids, policy)
 }
@@ -136,14 +154,16 @@ fn select_subject_questions(
     subject: &str,
     policy: &AccessPolicy,
 ) -> ApiResult<Vec<QuestionCard>> {
-    if !policy.can_read_subject(subject) {
-        return Ok(Vec::new());
-    }
     let mut statement = connection.prepare(
-        "SELECT id FROM question_cards WHERE subject = ?1 AND status <> 'archived' ORDER BY id",
+        "SELECT id FROM question_cards
+         WHERE subject = ?1 AND status <> 'archived'
+           AND (visibility = 'public' OR owner_user_id = ?2)
+         ORDER BY id",
     )?;
     let ids = statement
-        .query_map([subject], |row| row.get::<_, String>(0))?
+        .query_map(rusqlite::params![subject, policy.user_id], |row| {
+            row.get::<_, String>(0)
+        })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     load_questions(connection, ids, policy)
 }
@@ -159,7 +179,12 @@ fn load_questions(
         let Some(question) = content_store::get_question_card(connection, &id)? else {
             continue;
         };
-        if entity_is_exportable(policy, &question.subject, question.status) {
+        if entity_is_exportable(
+            policy,
+            &question.owner_user_id,
+            question.visibility,
+            question.status,
+        ) {
             questions.push(question);
         }
     }
@@ -295,6 +320,9 @@ pub fn select(
         let Some(resource) = content_store::get_resource(connection, &id)? else {
             continue;
         };
+        if !policy.can_read(&resource.owner_user_id, resource.visibility) {
+            continue;
+        }
         if policy.can_export_resource(resource.export_policy) {
             let hash = resource.sha256.as_str();
             if !seen_hashes.contains(hash) {
