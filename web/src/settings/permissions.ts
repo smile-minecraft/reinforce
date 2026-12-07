@@ -90,11 +90,52 @@ export function constrainPermissions(
   )
 }
 
+const PERMISSION_KEYS: Record<AgentPermission, string> = {
+  read: 'agents.permissions.read',
+  write: 'agents.permissions.write',
+  upload: 'agents.permissions.upload',
+  export: 'agents.permissions.export',
+  edit_note_view_settings: 'agents.permissions.edit_note_view_settings',
+  review: 'agents.permissions.review',
+  manage_topics: 'agents.permissions.manage_topics',
+  admin: 'agents.permissions.admin',
+}
+
+const CAP_KEYS: Record<CapabilityId, string> = {
+  read: 'agents.caps.read',
+  submit: 'agents.caps.submit',
+  review: 'agents.caps.review',
+  export: 'agents.caps.export',
+  manage_topics: 'agents.caps.manage_topics',
+  edit_note_views: 'agents.caps.edit_note_views',
+  admin: 'agents.caps.admin',
+  manage_users: 'agents.caps.manage_users',
+}
+
 export function permissionLabelKey(permission: AgentPermission): string {
-  return 'agents.permissions.' + permission
+  return PERMISSION_KEYS[permission]
+}
+
+const PERMISSION_HINT_KEYS: Record<AgentPermission, string> = {
+  read: 'agents.permissionHints.read',
+  write: 'agents.permissionHints.write',
+  upload: 'agents.permissionHints.upload',
+  export: 'agents.permissionHints.export',
+  edit_note_view_settings: 'agents.permissionHints.edit_note_view_settings',
+  review: 'agents.permissionHints.review',
+  manage_topics: 'agents.permissionHints.manage_topics',
+  admin: 'agents.permissionHints.admin',
+}
+
+export function permissionHintKey(permission: AgentPermission): string {
+  return PERMISSION_HINT_KEYS[permission]
+}
+
+export function capabilityLabelKey(cap: CapabilityId): string {
+  return CAP_KEYS[cap]
 }
 
 export function formatCapabilityList(caps: readonly CapabilityId[], t: TFunction): string {
-  return caps.map((cap) => t('agents.caps.' + cap)).join(', ')
+  return caps.map((cap) => t(CAP_KEYS[cap])).join(', ')
 }
 

@@ -13,7 +13,7 @@ import type { AgentTokenSummary, CreatedAgentToken } from '../api/types'
 
 import { CopyButton } from './CopyButton'
 import { TokenPermissionFields } from './TokenPermissionFields'
-import { AGENT_PERMISSIONS, constrainPermissions, grantablePermissions, type AgentPermission } from './permissions'
+import { AGENT_PERMISSIONS, constrainPermissions, grantablePermissions, permissionLabelKey, type AgentPermission } from './permissions'
 import { buildHttpConfig } from './settingsLogic'
 
 export function AgentTokenManager({ origin }: { origin: string }) {
@@ -211,7 +211,7 @@ function TokenRow({
               <span key={permission}>
                 {index > 0 && t('settings.tokens.separator')}
                 <span>
-                  {t('agents.permissions.' + permission)}
+                  {t(permissionLabelKey(permission))}
                 </span>
               </span>
             ))}

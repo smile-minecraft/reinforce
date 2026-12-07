@@ -13,6 +13,7 @@ import {
   parseConsentScopes,
   toggleConsentScope,
 } from '../oauth/oauthLogic'
+import { permissionHintKey, permissionLabelKey } from '../settings/permissions'
 import { deriveSettingsAccess } from '../settings/settingsLogic'
 
 
@@ -154,13 +155,13 @@ export function OAuthConsentPage() {
                       />
                       <span className="min-w-0 space-y-1">
                         <span className="flex flex-wrap items-center gap-2 text-sm font-medium text-ink">
-                          {t('agents.permissions.' + scope)}
+                          {t(permissionLabelKey(scope))}
                           {(scope === 'review' || scope === 'admin') && (
                             <Pill tone="warn">{t('oauth.consent.sensitive')}</Pill>
                           )}
                         </span>
                         <span className="block text-xs text-ink-muted">
-                          {t('agents.permissionHints.' + scope)}
+                          {t(permissionHintKey(scope))}
                         </span>
                       </span>
                     </label>

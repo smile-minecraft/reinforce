@@ -32,6 +32,12 @@ import {
   validateUserForm,
 } from '../settings/accessLogic'
 
+const ROLE_LABEL_KEYS: Record<UserRole, string> = {
+  user: 'access.roles.user',
+  contributor: 'access.roles.contributor',
+  admin: 'access.roles.admin',
+}
+
 function roleTone(role: UserRole): 'accent' | 'info' | 'neutral' {
   if (role === 'admin') return 'accent'
   if (role === 'contributor') return 'info'
@@ -48,7 +54,7 @@ function CreatedInviteNotice({ created, onDismiss }: { created: CreatedInvite; o
       <code className="mt-2 block break-all rounded bg-surface px-2 py-1 font-mono text-xs">{link}</code>
       <p className="mt-2 text-xs text-pretty">{t('access.invites.createdOnce')}</p>
       <code className="mt-1 block break-all font-mono text-xs">{created.code}</code>
-      <p className="mt-2 text-xs">{t('access.roles.' + created.role)} · {t('access.invites.expiresAt', { value: formatDateTime(created.expires_at, i18n.language) })}</p>
+      <p className="mt-2 text-xs">{t(ROLE_LABEL_KEYS[created.role])} · {t('access.invites.expiresAt', { value: formatDateTime(created.expires_at, i18n.language) })}</p>
       <button type="button" onClick={onDismiss} className="mt-2 min-h-9 text-xs underline">{t('access.invites.dismiss')}</button>
     </Notice>
   )
@@ -71,7 +77,7 @@ function PendingInvites() {
             <li key={invite.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
               <div className="min-w-0 space-y-0.5">
                 <p className="font-medium text-ink">{invite.note || t('access.invites.unnamed')}</p>
-                <p className="text-xs text-pretty text-ink-muted">{t('access.roles.' + invite.role)}{invite.token_hint ? ' · ' + invite.token_hint : ''}</p>
+                <p className="text-xs text-pretty text-ink-muted">{t(ROLE_LABEL_KEYS[invite.role])}{invite.token_hint ? ' · ' + invite.token_hint : ''}</p>
                 <p className="text-xs text-ink-muted">{t('access.invites.expiresAt', { value: formatDateTime(invite.expires_at, i18n.language) })}</p>
               </div>
               <button type="button" disabled={revokeInvite.isPending} onClick={() => revokeInvite.mutate(invite.id)} className="rf-btn rf-btn-danger">{t('access.invites.revoke')}</button>
@@ -92,7 +98,7 @@ function InviteSection() {
 
   async function handleCreate() {
     const invalid = validateInviteForm(form)
-    if (invalid) { setFormError(t('access.error.' + invalid)); return }
+    if (invalid) { setFormError(t(invalid === 'expires_in_secs' ? 'access.error.expires_in_secs' : 'access.error.role')); return }
     setFormError(null)
     try {
       setCreated(await createInvite.mutateAsync(buildInviteRequest(form)))
@@ -115,7 +121,7 @@ function InviteSection() {
             {ASSIGNABLE_ROLES.map((role) => (
               <label key={role} className={'inline-flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm ' + (form.role === role ? 'border-accent bg-accent-soft text-ink' : 'border-border bg-surface text-ink')}>
                 <input type="radio" name="invite-role" checked={form.role === role} onChange={() => { if (isAssignableRole(role)) setForm({ ...form, role }) }} className="h-4 w-4 accent-accent" />
-                <span>{t('access.roles.' + role)}</span>
+                <span>{t(ROLE_LABEL_KEYS[role])}</span>
               </label>
             ))}
           </div>
@@ -174,7 +180,7 @@ function UserRow({ user, actorUserId, users }: { user: UserAccount; actorUserId:
 
   async function save() {
     setFeedback(null)
-    if (invalid) { setFeedback({ tone: 'bad', text: t('access.error.' + invalid) }); return }
+    if (invalid) { setFeedback({ tone: 'bad', text: t('access.error.role') }); return }
     if (!roleGuard.ok) { setFeedback({ tone: 'bad', text: t('access.errors.lastAdmin') }); return }
     try {
       await updateUser.mutateAsync({ id: user.user_id, body: buildUserRequest(form) })
@@ -201,7 +207,7 @@ function UserRow({ user, actorUserId, users }: { user: UserAccount; actorUserId:
         <div className="min-w-0 space-y-1">
           <p className="flex flex-wrap items-center gap-2 text-sm font-semibold text-ink">
             <span className="truncate">{user.display_name || user.username}</span>
-            <Pill tone={roleTone(user.role)}>{t('access.roles.' + user.role)}</Pill>
+            <Pill tone={roleTone(user.role)}>{t(ROLE_LABEL_KEYS[user.role])}</Pill>
             {disabled && <Pill tone="bad">{t('access.users.disabled')}</Pill>}
             {isSelf && <Pill tone="neutral">{t('access.users.you')}</Pill>}
           </p>
@@ -213,7 +219,7 @@ function UserRow({ user, actorUserId, users }: { user: UserAccount; actorUserId:
         <label className="block space-y-1 text-sm">
           <span className="font-medium text-ink">{t('access.users.roleLabel')}</span>
           <select value={form.role} onChange={(event) => setForm({ ...form, role: event.target.value as UserRole })} className="rf-field" aria-describedby={lastAdmin ? 'last-admin-note-' + user.user_id : undefined}>
-            {USER_ROLES.map((role) => (<option key={role} value={role}>{t('access.roles.' + role)}</option>))}
+            {USER_ROLES.map((role) => (<option key={role} value={role}>{t(ROLE_LABEL_KEYS[role])}</option>))}
           </select>
         </label>
         <div className="flex flex-wrap items-end gap-2">

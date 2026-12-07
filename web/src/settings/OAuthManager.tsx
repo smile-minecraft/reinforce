@@ -15,6 +15,7 @@ import { Notice } from '../components/Notice'
 import { Pill } from '../components/Pill'
 import { parseConsentScopes } from '../oauth/oauthLogic'
 import { CopyButton } from './CopyButton'
+import { permissionLabelKey } from './permissions'
 import { formatShortTimestamp } from '../triage/proposalHelpers'
 
 export function OAuthManager({ isOwner }: { isOwner: boolean }) {
@@ -77,7 +78,7 @@ function ScopeList({ permissions }: { permissions: readonly string[] }) {
   return (
     <>
       {scopes
-        .map((scope) => t('agents.permissions.' + scope))
+        .map((scope) => t(permissionLabelKey(scope)))
         .join(t('settings.tokens.separator'))}
     </>
   )
