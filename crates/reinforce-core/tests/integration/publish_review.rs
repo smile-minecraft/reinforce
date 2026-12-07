@@ -11,8 +11,9 @@ use reinforce_core::primitives::{
 };
 use reinforce_core::proposal::{
     AgentReviewDecision, AgentReviewOutcome, AgentReviewParams, AgentTokenIdentity,
-    AutoSubmitOutcome, BatchOperation, OperationKind, PublishProposalOutcome, StoredOperation,
-    publish_pending_proposal_for_user, review_proposal_as_agent,
+    ApprovalOptions, ApprovalOutcome, AutoSubmitOutcome, BatchOperation, OperationKind,
+    PublishProposalOutcome, StoredOperation, SubmitOutcome, approve_batch,
+    publish_pending_proposal_for_user, review_proposal_as_agent, submit_batch_for_user,
     submit_batch_with_optional_publish,
 };
 use reinforce_core::validation::Actor;
@@ -876,13 +877,46 @@ fn proposal_with_restricted_image(
 }
 
 #[test]
-fn a_review_token_cannot_release_media_its_holder_cannot_open() {
+fn a_review_token_only_opens_the_submitters_own_upload() {
     let mut fixture = Fixture::new();
     let submitter = fixture.owner.clone();
     let proposal = proposal_with_restricted_image(&mut fixture, &submitter);
     let permissions = [AgentPermission::Read, AgentPermission::Review];
-
     let policy = fixture.policy(&fixture.reviewer, &permissions);
+
+    // A card re-pointed at a third account's private file is not reviewable:
+    // the exception covers the submitter's own upload, so the reviewer cannot
+    // open this one and nothing is written.
+    let stranger =
+        create_user(fixture.database.connection(), "stranger", Timestamp::now()).expect("stranger");
+    insert_credential(
+        fixture.database.connection(),
+        &stranger,
+        "stranger",
+        "hash",
+        Role::User,
+        Timestamp::now(),
+    )
+    .expect("stranger credential");
+    let foreign = resource("stranger-scan");
+    content_store::upsert_resource(fixture.database.connection(), &foreign).expect("resource");
+    fixture
+        .database
+        .connection()
+        .execute(
+            "UPDATE resources SET owner_user_id = ?1 WHERE id = ?2",
+            params![stranger, foreign.id],
+        )
+        .expect("hand the file to the stranger");
+    let mut tampered = proposal.payload.clone();
+    repoint_image_resource(&mut tampered, &foreign.id);
+    content_store::update_proposal_payload(
+        fixture.database.connection(),
+        &proposal.id,
+        &tampered,
+        proposal.updated_at,
+    )
+    .expect("re-point the staged card");
     let outcome = review_proposal_as_agent(
         fixture.database.connection_mut(),
         review_params(
@@ -895,69 +929,67 @@ fn a_review_token_cannot_release_media_its_holder_cannot_open() {
         ),
     )
     .expect("review");
-    assert!(matches!(outcome, AgentReviewOutcome::Ineligible { .. }));
-
-    // Same proposal, now from someone other than the owner. The owner's token
-    // can open the file, but the file is the owner's private upload: public
-    // content submitted by another account may not carry it, so nothing is
-    // written.
-    fixture
-        .database
-        .connection()
-        .execute(
-            "UPDATE proposals SET submitted_by_user_id = ?1 WHERE id = ?2",
-            params![fixture.reviewer, proposal.id],
-        )
-        .expect("reassign");
-    let policy = fixture.policy(&fixture.owner, &permissions);
-    let refused = review_proposal_as_agent(
-        fixture.database.connection_mut(),
-        review_params(
-            AgentReviewDecision::Approve,
-            &policy,
-            &fixture.owner,
-            &proposal.id,
-            proposal.updated_at,
-            None,
-        ),
-    );
     assert!(
-        refused.is_err(),
-        "another account's private file is refused"
+        matches!(outcome, AgentReviewOutcome::Ineligible { .. }),
+        "a stranger's private file is not reviewable, got {outcome:?}"
     );
-    let file_id = image_resource_of(&proposal);
-    let file = content_store::get_resource(fixture.database.connection(), &file_id)
+    let file = content_store::get_resource(fixture.database.connection(), &foreign.id)
         .expect("read resource")
         .expect("resource exists");
     assert_eq!(file.visibility, reinforce_core::Visibility::Private);
 
-    // Once the file belongs to the submitter, approving publishes the card
-    // and the submitter's own upload along with it.
-    fixture
-        .database
-        .connection()
-        .execute(
-            "UPDATE resources SET owner_user_id = ?1 WHERE id = ?2",
-            params![fixture.reviewer, file_id],
-        )
-        .expect("hand the file to the submitter");
+    // The submitter's own upload belongs to the pending request, so the
+    // reviewer may inspect it and approval publishes the card and the file
+    // together.
+    content_store::update_proposal_payload(
+        fixture.database.connection(),
+        &proposal.id,
+        &proposal.payload,
+        proposal.updated_at,
+    )
+    .expect("restore the staged card");
+    let file_id = image_resource_of(&proposal);
     let outcome = review_proposal_as_agent(
         fixture.database.connection_mut(),
         review_params(
             AgentReviewDecision::Approve,
             &policy,
-            &fixture.owner,
+            &fixture.reviewer,
             &proposal.id,
             proposal.updated_at,
             None,
         ),
     )
     .expect("review");
-    assert!(matches!(outcome, AgentReviewOutcome::Approved { .. }));
+    assert!(
+        matches!(outcome, AgentReviewOutcome::Approved { .. }),
+        "the submitter's own upload rides along, got {outcome:?}"
+    );
     let file = content_store::get_resource(fixture.database.connection(), &file_id)
         .expect("read resource")
         .expect("resource exists");
     assert_eq!(file.visibility, reinforce_core::Visibility::Public);
+}
+
+/// Re-points every image block at `resource_id`.
+fn repoint_image_resource(value: &mut Value, resource_id: &reinforce_core::ResourceId) {
+    match value {
+        Value::Object(map) => {
+            if map.get("type").and_then(Value::as_str) == Some("image") {
+                map.insert("resource_id".to_owned(), json!(resource_id));
+                return;
+            }
+            for child in map.values_mut() {
+                repoint_image_resource(child, resource_id);
+            }
+        }
+        Value::Array(items) => {
+            for child in items {
+                repoint_image_resource(child, resource_id);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn image_resource_of(proposal: &reinforce_core::Proposal) -> reinforce_core::ResourceId {
@@ -1003,6 +1035,60 @@ fn applied_content_is_public_whatever_the_payload_claims() {
         stored.visibility,
         reinforce_core::Visibility::Public,
         "private writes are not open yet, so a payload cannot create a private row"
+    );
+}
+
+#[test]
+fn a_payload_staged_before_the_visibility_gate_still_writes_public() {
+    let mut fixture = Fixture::new();
+    let entity = card(ANATOMY, "Staged Before The Gate", Verification::Unchecked);
+    let id = entity.id.clone();
+    let outcome = submit_batch_for_user(
+        fixture.database.connection_mut(),
+        Actor::Agent {
+            name: "submitter-bot".to_owned(),
+        },
+        Some(fixture.reviewer.clone()),
+        vec![card_operation(&entity)],
+    )
+    .expect("submit batch");
+    let SubmitOutcome::Accepted { proposal } = outcome else {
+        panic!("a valid card is staged, got {outcome:?}");
+    };
+
+    // A proposal stored before the gate still claims `private`; approval is
+    // then the last place that can stop a private row from being written.
+    let mut payload = proposal.payload.clone();
+    payload["operations"][0]["data"]["visibility"] = json!("private");
+    content_store::update_proposal_payload(
+        fixture.database.connection(),
+        &proposal.id,
+        &payload,
+        proposal.updated_at,
+    )
+    .expect("rewrite the staged payload");
+
+    let outcome = approve_batch(
+        fixture.database.connection_mut(),
+        &proposal.id,
+        ApprovalOptions {
+            reviewer: Actor::Owner,
+            promote_verified: false,
+        },
+    )
+    .expect("approve");
+    assert!(
+        matches!(outcome, ApprovalOutcome::Applied { .. }),
+        "the staged card applies, got {outcome:?}"
+    );
+
+    let stored = content_store::get_knowledge_card(fixture.database.connection(), &id)
+        .expect("read card")
+        .expect("card exists");
+    assert_eq!(
+        stored.visibility,
+        reinforce_core::Visibility::Public,
+        "an approved row is public whatever the stored payload claims"
     );
 }
 

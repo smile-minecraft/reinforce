@@ -17,7 +17,7 @@ use crate::validation::{
 };
 use crate::{
     AnchorId, EdgeId, ExamSetId, KnowledgeCardId, NoteId, QuestionCardId, QuestionGroupId,
-    ResourceId, UserId,
+    ResourceId, UserId, Visibility,
 };
 
 pub const BATCH_FORMAT: &str = "reinforce_batch_v1";
@@ -429,6 +429,16 @@ pub fn prepare(
         Actor::Member { user_id } => Some(user_id.clone()),
         _ => None,
     };
+    // Private writes arrive with the write engine and read filtering. Until
+    // then every staged entity is public whatever the payload claims, and the
+    // normalised value is stored back so approval cannot resurrect `private`.
+    macro_rules! force_public_visibility {
+        ($entry:expr) => {{
+            let rewritten = $entry.value.visibility != Visibility::Public;
+            $entry.value.visibility = Visibility::Public;
+            rewritten
+        }};
+    }
     let mut snapshot = Snapshot::new(actor.clone());
     let mut stored_operations = Vec::with_capacity(prepared.len());
     for item in &prepared {
@@ -444,11 +454,13 @@ pub fn prepare(
                 if let Some(mut entry) =
                     decode::<Resource>(&data, item.index, item.temp_ref.clone(), &mut errors)
                 {
+                    let mut rewritten = force_public_visibility!(entry);
                     if let Some(owner) = &member_owner {
                         entry.value.owner_user_id = owner.clone();
-                        if let Ok(encoded) = serde_json::to_value(&entry.value) {
-                            data = encoded;
-                        }
+                        rewritten = true;
+                    }
+                    if rewritten && let Ok(encoded) = serde_json::to_value(&entry.value) {
+                        data = encoded;
                     }
                     snapshot.push_resource(entry);
                 }
@@ -467,6 +479,7 @@ pub fn prepare(
                     if !actor.has_owner_privileges() {
                         entry.value.verification = Verification::Unchecked;
                     }
+                    force_public_visibility!(entry);
                     if let Some(owner) = &member_owner {
                         entry.value.owner_user_id = owner.clone();
                     }
@@ -480,11 +493,13 @@ pub fn prepare(
                 if let Some(mut entry) =
                     decode::<Note>(&data, item.index, item.temp_ref.clone(), &mut errors)
                 {
+                    let mut rewritten = force_public_visibility!(entry);
                     if let Some(owner) = &member_owner {
                         entry.value.owner_user_id = owner.clone();
-                        if let Ok(encoded) = serde_json::to_value(&entry.value) {
-                            data = encoded;
-                        }
+                        rewritten = true;
+                    }
+                    if rewritten && let Ok(encoded) = serde_json::to_value(&entry.value) {
+                        data = encoded;
                     }
                     snapshot.push_note(entry);
                 }
@@ -493,11 +508,13 @@ pub fn prepare(
                 if let Some(mut entry) =
                     decode::<ExamSet>(&data, item.index, item.temp_ref.clone(), &mut errors)
                 {
+                    let mut rewritten = force_public_visibility!(entry);
                     if let Some(owner) = &member_owner {
                         entry.value.owner_user_id = owner.clone();
-                        if let Ok(encoded) = serde_json::to_value(&entry.value) {
-                            data = encoded;
-                        }
+                        rewritten = true;
+                    }
+                    if rewritten && let Ok(encoded) = serde_json::to_value(&entry.value) {
+                        data = encoded;
                     }
                     snapshot.push_exam_set(entry);
                 }
@@ -506,11 +523,13 @@ pub fn prepare(
                 if let Some(mut entry) =
                     decode::<QuestionGroup>(&data, item.index, item.temp_ref.clone(), &mut errors)
                 {
+                    let mut rewritten = force_public_visibility!(entry);
                     if let Some(owner) = &member_owner {
                         entry.value.owner_user_id = owner.clone();
-                        if let Ok(encoded) = serde_json::to_value(&entry.value) {
-                            data = encoded;
-                        }
+                        rewritten = true;
+                    }
+                    if rewritten && let Ok(encoded) = serde_json::to_value(&entry.value) {
+                        data = encoded;
                     }
                     snapshot.push_question_group(entry);
                 }
@@ -522,6 +541,7 @@ pub fn prepare(
                     if !actor.has_owner_privileges() {
                         entry.value.verification = Verification::Unchecked;
                     }
+                    force_public_visibility!(entry);
                     if let Some(owner) = &member_owner {
                         entry.value.owner_user_id = owner.clone();
                     }

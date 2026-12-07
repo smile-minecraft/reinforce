@@ -1024,3 +1024,74 @@ async fn revise_endpoint_rejects_content_that_breaks_a_validation_rule() {
     assert_eq!(stored["answer"], json!(["A"]));
     assert_eq!(stored["updated_at"], DEMO_UPDATED_AT);
 }
+
+#[tokio::test]
+async fn a_staged_payload_cannot_write_a_private_row() {
+    let (app, state, _dir) = test_state(AuthMode::Single).await;
+    let card_id = uuid::Uuid::now_v7().to_string();
+    let mut data = card_data(&card_id, "claims private", "body");
+    data["visibility"] = json!("private");
+    let proposal = expect_json(
+        json_call(
+            &app,
+            Method::POST,
+            "/api/proposals",
+            Some(json!({
+                "operations": [{ "op": "knowledge_card", "data": data }]
+            })),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let proposal_id = proposal["id"].as_str().expect("proposal id").to_owned();
+
+    // The staged payload is normalised on the way in, so a reviewer reads the
+    // row the engine will actually write.
+    let staged = expect_json(
+        json_call(
+            &app,
+            Method::GET,
+            &format!("/api/proposals/{proposal_id}"),
+            None,
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(
+        staged["payload"]["operations"][0]["data"]["visibility"], "public",
+        "private writes are not open yet, so staging forces public"
+    );
+
+    expect_json(
+        json_call(
+            &app,
+            Method::POST,
+            &format!("/api/proposals/{proposal_id}/approve"),
+            Some(json!({})),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+
+    let id: reinforce_core::KnowledgeCardId = card_id.parse().expect("card id");
+    let visibility = state
+        .with_db(move |database| {
+            let stored =
+                reinforce_core::content_store::get_knowledge_card(database.connection(), &id)?
+                    .expect("card exists");
+            Ok(stored.visibility)
+        })
+        .await
+        .expect("read stored card");
+    assert_eq!(
+        visibility,
+        reinforce_core::Visibility::Public,
+        "an approved proposal may not produce a private row"
+    );
+}

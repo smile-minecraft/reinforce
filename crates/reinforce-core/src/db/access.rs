@@ -641,9 +641,42 @@ impl AccessPolicy {
         if scope.mutates_existing_resource {
             return Ok(false);
         }
-        // A direct write only references media its writer can already
-        // preview; the reviewer exception belongs to publish requests.
+        // A direct write is applied immediately, so every media reference in it
+        // becomes a public structural reference. While private rows have no
+        // read filtering, a private upload would be handed to every reader that
+        // way: publishing it is a publish request's job, never a side effect of
+        // an edit. The reviewer exception belongs to pending publish requests,
+        // so none is offered here either.
+        if self.references_private_media(connection, &scope)? {
+            return Ok(false);
+        }
         self.can_reference_existing_media(connection, &scope, None)
+    }
+
+    /// Whether a batch names a private `Resource` row, either directly through
+    /// an image block or through an anchor that points at it.
+    fn references_private_media(
+        &self,
+        connection: &Connection,
+        scope: &OperationScope,
+    ) -> Result<bool> {
+        for resource_id in &scope.existing_resource_refs {
+            if let Some(resource) = content_store::get_resource(connection, resource_id)?
+                && resource.visibility == Visibility::Private
+            {
+                return Ok(true);
+            }
+        }
+        for anchor_id in &scope.existing_anchor_refs {
+            if let Some(anchor) = content_store::get_anchor(connection, anchor_id)?
+                && let Some(resource) =
+                    content_store::get_resource(connection, &anchor.resource_id)?
+                && resource.visibility == Visibility::Private
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Whether the caller may submit a batch of operations as a proposal,
@@ -788,7 +821,10 @@ impl AccessPolicy {
         {
             return Ok(false);
         }
-        self.can_reference_existing_media(connection, &scope, None)
+        // The reviewer preview exception is what lets a reviewer open the
+        // submitter's private uploads while the request is still pending; it
+        // is scoped to that case inside the helper.
+        self.can_reference_existing_media(connection, &scope, Some(proposal))
     }
 
     /// Whether the caller may preview a resource online (metadata,
