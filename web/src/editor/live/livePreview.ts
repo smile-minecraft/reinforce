@@ -230,7 +230,19 @@ function widgetRange(
   return { from: first.from, to: view.state.doc.line(lastNumber).to }
 }
 
+/** Focus changes; the source only shows where the cursor is while editing. */
+const setFocused = StateEffect.define<boolean>()
+
+const focusedField = StateField.define<boolean>({
+  create: () => false,
+  update(value, tr) {
+    for (const effect of tr.effects) if (effect.is(setFocused)) return effect.value
+    return value
+  },
+})
+
 function selectionTouches(state: EditorState, from: number, to: number): boolean {
+  if (!state.field(focusedField, false)) return false
   return state.selection.ranges.some((range) => range.from <= to && range.to >= from)
 }
 
@@ -455,7 +467,7 @@ function needsRebuild(tr: Transaction): boolean {
     tr.docChanged ||
     Boolean(tr.selection) ||
     syntaxTree(tr.state) !== syntaxTree(tr.startState) ||
-    tr.effects.some((effect) => effect.is(refreshEmbeds)) ||
+    tr.effects.some((effect) => effect.is(refreshEmbeds) || effect.is(setFocused)) ||
     tr.state.facet(livePreviewHost) !== tr.startState.facet(livePreviewHost)
   )
 }
@@ -465,7 +477,7 @@ function needsRebuild(tr: Transaction): boolean {
  * where the Markdown source shows. Block widgets live in a state field because
  * only directly provided decorations may replace line breaks.
  */
-export const livePreviewField = StateField.define<PreviewState>({
+export const livePreviewDecorations = StateField.define<PreviewState>({
   create(state) {
     return { version: 0, decorations: buildDecorations(state, 0) }
   },
@@ -478,3 +490,16 @@ export const livePreviewField = StateField.define<PreviewState>({
   },
   provide: (field) => EditorView.decorations.from(field, (value) => value.decorations),
 })
+
+/**
+ * The live preview: the decoration field plus focus tracking, so an editor
+ * that is not being typed in renders everything, even the cursor's line.
+ */
+export const livePreviewField = [
+  focusedField,
+  EditorView.focusChangeEffect.of((_state, focusing) => setFocused.of(focusing)),
+  livePreviewDecorations,
+]
+
+/** For tests: mark a state as focused, as CodeMirror does on focus. */
+export const livePreviewFocus = setFocused

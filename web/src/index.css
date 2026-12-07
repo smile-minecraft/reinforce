@@ -1195,3 +1195,17 @@
 .rf-live-surface .cm-tooltip-autocomplete > ul {
   font-family: inherit;
 }
+
+/* On a phone the edit button sits under the block instead of covering it. */
+@media (max-width: 40rem) {
+  .rf-live-surface .cm-rf-block {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .rf-live-surface .cm-rf-block-edit {
+    position: static;
+    align-self: flex-end;
+    margin-top: 0.25rem;
+  }
+}

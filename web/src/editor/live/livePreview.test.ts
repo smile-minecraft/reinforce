@@ -12,10 +12,10 @@ Object.assign(globalThis, {
 
 const { EditorState } = await import('@codemirror/state')
 const { markdown, markdownLanguage } = await import('@codemirror/lang-markdown')
-const { livePreviewField, livePreviewHost } = await import('./livePreview.ts')
+const { livePreviewDecorations, livePreviewField, livePreviewFocus, livePreviewHost } = await import('./livePreview.ts')
 type Host = import('./livePreview.ts').LivePreviewHost
 
-function decorationsOf(doc: string, kind: 'card' | 'note', cursor = doc.length) {
+function decorationsOf(doc: string, kind: 'card' | 'note', cursor = doc.length, focused = true) {
   const host: Host = {
     kind,
     mountBlock: () => () => {},
@@ -23,13 +23,16 @@ function decorationsOf(doc: string, kind: 'card' | 'note', cursor = doc.length) 
     editStructured: () => {},
     labels: { edit: 'Edit' },
   }
-  const state = EditorState.create({
+  const created = EditorState.create({
     doc,
     selection: { anchor: cursor },
     extensions: [markdown({ base: markdownLanguage }), livePreviewHost.of(host), livePreviewField],
   })
+  const state = focused
+    ? created.update({ effects: livePreviewFocus.of(true) }).state
+    : created
   const found: Array<{ from: number; to: number; what: string }> = []
-  state.field(livePreviewField).decorations.between(0, doc.length, (from, to, value) => {
+  state.field(livePreviewDecorations).decorations.between(0, doc.length, (from, to, value) => {
     const spec = value.spec as { class?: string; widget?: object }
     found.push({ from, to, what: spec.class ?? spec.widget?.constructor.name ?? 'hidden' })
   })
@@ -82,6 +85,12 @@ describe('live preview decorations', () => {
     const start = NOTE.indexOf('![[Citrate]]')
     const found = decorationsOf(NOTE, 'note', start + '![[Citrate]]'.length)
     assert.ok(!found.some((item) => item.from >= start && item.to <= start + 12))
+  })
+
+  it('renders the cursor line too while the editor is not focused', () => {
+    const tableStart = NOTE.indexOf('| a |')
+    const found = decorationsOf(NOTE, 'note', tableStart + 2, false)
+    assert.ok(found.some((item) => item.what === 'HtmlBlockWidget'))
   })
 
   it('leaves embeds as text in knowledge cards', () => {

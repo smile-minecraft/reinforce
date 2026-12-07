@@ -240,7 +240,7 @@ export function LiveMarkdownEditor({
   }
 
   const toolButton =
-    'rf-icon-btn inline-flex h-11 min-w-11 items-center justify-center gap-1.5 rounded-lg px-2 text-sm text-ink-muted hover:bg-subtle hover:text-ink'
+    'inline-flex h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-lg px-2.5 text-sm text-ink-muted transition-colors hover:bg-subtle hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent'
 
   return (
     <div className="rf-live-editor" data-no-swipe="true">
@@ -309,6 +309,8 @@ export function LiveMarkdownEditor({
               <button
                 type="button"
                 className={toolButton}
+                aria-label={t('editor.live.image')}
+                title={t('editor.live.image')}
                 aria-expanded={uploadMenu}
                 aria-haspopup="menu"
                 onClick={() => setUploadMenu((open) => !open)}
