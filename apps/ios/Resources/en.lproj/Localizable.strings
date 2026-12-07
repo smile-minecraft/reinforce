@@ -69,6 +69,12 @@
 "reading.selectNotePrompt" = "Select a note or knowledge card to start reading.";
 "reading.personalNote" = "Personal note";
 "reading.personalNotePlaceholder" = "Add your own study reminder…";
+"reading.subjectsMine" = "My subjects";
+"reading.subjectsPublic" = "Public subjects";
+"reading.subjectsMineEmpty" = "No subjects of your own yet.";
+"reading.subjectsPublicEmpty" = "No public subjects to study yet.";
+"reading.drillMine" = "Drill mine";
+"reading.drillPublic" = "Drill public";
 "reading.starCard" = "Star card";
 "reading.unstarCard" = "Unstar card";
 

@@ -138,6 +138,39 @@ final class AppStore {
         notes.isEmpty && knowledgeCards.isEmpty && examSets.isEmpty
     }
 
+    /// The account the library is browsed as.
+    ///
+    /// A synced device reads the shared server library, so the signed-in
+    /// server account decides which private rows are visible; a device with no
+    /// server binding falls back to its own local profile.
+    var viewerUserId: String {
+        syncManager.session?.remoteUserId ?? userId
+    }
+
+    /// Subject scopes the viewer owns, whatever their audience: private rows of
+    /// the viewer and its own public rows both belong to "mine".
+    var mySubjects: [SubjectSummary] {
+        subjects.filter { $0.ownerUserId == viewerUserId }
+    }
+
+    /// Subject scopes every account may read, which are not the viewer's own.
+    var publicSubjects: [SubjectSummary] {
+        subjects.filter {
+            $0.visibility == .public && $0.ownerUserId != viewerUserId
+        }
+    }
+
+    /// Stable identity of one subject scope. Subject names repeat across the
+    /// "mine" and "public" sections, so a list keyed by name would collide.
+    nonisolated static func subjectScopeID(_ summary: SubjectSummary) -> String {
+        let visibility: String = switch summary.visibility {
+        case .private: "private"
+        case .public: "public"
+        case nil: "any"
+        }
+        return "\(summary.subject)|\(visibility)|\(summary.ownerUserId ?? "-")"
+    }
+
     /// Subjects of the selected folder and its descendants, or every subject when
     /// no folder is selected. A folder with no subjects scopes to nothing, so it
     /// behaves like no filter instead of building empty sessions.
@@ -181,12 +214,14 @@ final class AppStore {
     func refreshAll() {
         blobPathCache.removeAll()
         do {
-            subjects = try database.subjects()
-            subjectGroups = try database.subjectGroups()
-            notes = try database.notes(subject: nil, limit: 500)
-            knowledgeCards = try database.knowledgeCards(subject: nil, limit: 1000)
-            examSets = try database.examSets(subject: nil, limit: 500)
-            dueQuestions = try database.dueQuestions(
+            let viewer = viewerUserId
+            subjects = try database.subjectsFor(viewerId: viewer)
+            subjectGroups = try database.subjectGroupsFor(viewerId: viewer)
+            notes = try database.notesFor(viewerId: viewer, subject: nil, limit: 500)
+            knowledgeCards = try database.knowledgeCardsFor(viewerId: viewer, subject: nil, limit: 1000)
+            examSets = try database.examSetsFor(viewerId: viewer, subject: nil, limit: 500)
+            dueQuestions = try database.dueQuestionsForViewer(
+                viewerId: viewer,
                 userId: userId,
                 now: StudyTimestamp.rfc3339(),
                 newCardLimit: 50,
@@ -199,7 +234,11 @@ final class AppStore {
             var attempts = 0
             var seenQuestionIds = Set<String>()
             for summary in examSets {
-                let cards = (try? database.questionCards(examSetId: summary.examSet.id, limit: 500)) ?? []
+                let cards = (try? database.questionCardsFor(
+                    viewerId: viewer,
+                    examSetId: summary.examSet.id,
+                    limit: 500
+                )) ?? []
                 for q in cards {
                     seenQuestionIds.insert(q.id)
                 }
@@ -336,7 +375,10 @@ final class AppStore {
             pinAspectRatio: nil,
             subjects: selectedGroupSubjects
         )
-        let session = try database.createDailyDueSession(
+        // The viewer build keeps another account's private questions out of the
+        // queue on a device that synced a shared library.
+        let session = try database.createViewerDailyDueSession(
+            viewerId: viewerUserId,
             userId: userId,
             now: StudyTimestamp.rfc3339(),
             options: options
@@ -347,6 +389,46 @@ final class AppStore {
             secondsPerQuestion: nil,
             totalTimeSecs: nil,
             title: nil
+        )
+    }
+
+    /// Reviews the questions of one subject section the viewer may read.
+    ///
+    /// The same subject name may exist in "mine" and in "public"; the viewer
+    /// build selects only public rows and the viewer's own rows, so a paper
+    /// started from either section never pulls in another account's private
+    /// questions. Attempts are committed under the local profile and uploaded
+    /// under the bound server account, so the result syncs back.
+    func startSubjectExam(
+        subjects: [String],
+        title: String?,
+        totalTimeSecs: UInt32? = nil,
+        questionLimit: UInt32 = 200,
+        affectsScheduling: Bool = true
+    ) throws -> Bool {
+        let trimmed = subjects.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        guard !trimmed.isEmpty else { return false }
+        let options = BuildOptions(
+            questionLimit: questionLimit,
+            newCardLimit: 20,
+            totalTimeSecs: totalTimeSecs,
+            secondsPerQuestion: 30,
+            affectsScheduling: affectsScheduling,
+            pinRadius: 0.06,
+            pinAspectRatio: nil,
+            subjects: trimmed
+        )
+        let session = try database.createViewerSubjectExamSession(
+            viewerId: viewerUserId,
+            subjects: trimmed,
+            options: options
+        )
+        return launch(
+            session: session,
+            mode: .fullExam,
+            secondsPerQuestion: nil,
+            totalTimeSecs: totalTimeSecs.map(Int.init),
+            title: title ?? trimmed.joined(separator: ", ")
         )
     }
 
@@ -370,7 +452,11 @@ final class AppStore {
             pinAspectRatio: nil,
             subjects: subjects
         )
-        let session = try database.createSubjectExamSession(subjects: subjects, options: options)
+        let session = try database.createViewerSubjectExamSession(
+            viewerId: viewerUserId,
+            subjects: subjects,
+            options: options
+        )
         let groupName = groupNode(id: groupId)?.name ?? groupId
         return launch(
             session: session,
@@ -391,7 +477,7 @@ final class AppStore {
             subjects: subjects,
             sortOrder: nextOrder
         )
-        subjectGroups = try database.subjectGroups()
+        subjectGroups = try database.subjectGroupsFor(viewerId: viewerUserId)
         return created
     }
 
@@ -412,12 +498,12 @@ final class AppStore {
             subjects: subjects,
             sortOrder: order
         )
-        subjectGroups = try database.subjectGroups()
+        subjectGroups = try database.subjectGroupsFor(viewerId: viewerUserId)
     }
 
     func deleteSubjectGroup(id: String) throws {
         _ = try database.deleteSubjectGroup(id: id)
-        subjectGroups = try database.subjectGroups()
+        subjectGroups = try database.subjectGroupsFor(viewerId: viewerUserId)
         if let selectedGroupId, !subjectGroups.contains(where: { $0.id == selectedGroupId }) {
             self.selectedGroupId = nil
         }

@@ -21,20 +21,29 @@ use crate::database::LocalDatabase;
 use crate::error::{FfiError, guard, locked, parse_id, usize_field};
 use crate::types::{
     CardStatus as FfiCardStatus, ExamSet, KnowledgeCard as FfiKnowledgeCard, SubjectGroup,
+    Visibility,
 };
-use crate::types::{Note, QuestionCard, QuestionGroup, Verification};
+use crate::types::{Note, QuestionCard, QuestionGroup, Verification, parse_user_id};
 
-/// Published-content totals for one subject.
+/// Published-content totals for one subject scope.
+///
+/// A scope is one `(subject, visibility, owner)` triple, so a private subject
+/// of the viewer and a public subject of another account with the same name are
+/// two rows. `visibility` and `owner_user_id` are `None` only for the
+/// owner-agnostic aggregate [`crate::database::LocalDatabase::subjects`], which
+/// merges every owner and both audiences.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct SubjectSummary {
     pub subject: String,
-    /// Published notes of this subject.
+    pub visibility: Option<Visibility>,
+    pub owner_user_id: Option<String>,
+    /// Published notes of this scope.
     pub note_count: u32,
-    /// Published knowledge cards of this subject.
+    /// Published knowledge cards of this scope.
     pub knowledge_card_count: u32,
-    /// Exam sets of this subject; exam sets carry no status of their own.
+    /// Exam sets of this scope; exam sets carry no status of their own.
     pub exam_set_count: u32,
-    /// Published question cards of this subject.
+    /// Published question cards of this scope.
     pub question_card_count: u32,
 }
 
@@ -42,6 +51,8 @@ impl From<catalog_store::SubjectSummary> for SubjectSummary {
     fn from(value: catalog_store::SubjectSummary) -> Self {
         Self {
             subject: value.subject,
+            visibility: value.visibility.map(Visibility::from),
+            owner_user_id: value.owner_user_id.as_ref().map(|id| id.as_str()),
             note_count: value.note_count,
             knowledge_card_count: value.knowledge_card_count,
             exam_set_count: value.exam_set_count,
@@ -262,6 +273,193 @@ impl LocalDatabase {
                     .into_iter()
                     .map(ExamSetSummary::from)
                     .collect(),
+            )
+        })
+    }
+
+    /// Lists every subject scope this viewer may read.
+    ///
+    /// This is the read path clients use to split a synced library into
+    /// "mine" and "public": each row carries `visibility` and `owner_user_id`,
+    /// and two accounts that both own a `physics` scope produce two rows.
+    pub fn subjects_for(&self, viewer_id: String) -> Result<Vec<SubjectSummary>, FfiError> {
+        guard("list subjects for viewer", || {
+            let viewer = parse_user_id(&viewer_id)?;
+            let database = locked("database", &self.inner)?;
+            Ok(
+                catalog_store::list_subjects_for(database.connection(), Some(&viewer))?
+                    .into_iter()
+                    .map(SubjectSummary::from)
+                    .collect(),
+            )
+        })
+    }
+
+    /// Lists the notes this viewer may read: public rows plus its own private
+    /// rows.
+    pub fn notes_for(
+        &self,
+        viewer_id: String,
+        subject: Option<String>,
+        limit: u32,
+    ) -> Result<Vec<Note>, FfiError> {
+        guard("list notes for viewer", || {
+            let viewer = parse_user_id(&viewer_id)?;
+            let limit = usize_field("limit", limit)?;
+            let database = locked("database", &self.inner)?;
+            Ok(catalog_store::list_notes_for(
+                database.connection(),
+                subject.as_deref(),
+                Some(CardStatus::Published),
+                limit,
+                Some(&viewer),
+            )?
+            .into_iter()
+            .map(Note::from)
+            .collect())
+        })
+    }
+
+    /// Lists the knowledge cards this viewer may read.
+    pub fn knowledge_cards_for(
+        &self,
+        viewer_id: String,
+        subject: Option<String>,
+        limit: u32,
+    ) -> Result<Vec<FfiKnowledgeCard>, FfiError> {
+        guard("list knowledge cards for viewer", || {
+            let viewer = parse_user_id(&viewer_id)?;
+            let limit = usize_field("limit", limit)?;
+            let database = locked("database", &self.inner)?;
+            Ok(catalog_store::list_knowledge_cards_for(
+                database.connection(),
+                subject.as_deref(),
+                Some(CardStatus::Published),
+                limit,
+                Some(&viewer),
+            )?
+            .into_iter()
+            .map(FfiKnowledgeCard::from)
+            .collect())
+        })
+    }
+
+    /// Lists the exam sets this viewer may read, with their question counts.
+    pub fn exam_sets_for(
+        &self,
+        viewer_id: String,
+        subject: Option<String>,
+        limit: u32,
+    ) -> Result<Vec<ExamSetSummary>, FfiError> {
+        guard("list exam sets for viewer", || {
+            let viewer = parse_user_id(&viewer_id)?;
+            let limit = usize_field("limit", limit)?;
+            let database = locked("database", &self.inner)?;
+            Ok(catalog_store::list_exam_sets_for(
+                database.connection(),
+                subject.as_deref(),
+                limit,
+                Some(&viewer),
+            )?
+            .into_iter()
+            .map(ExamSetSummary::from)
+            .collect())
+        })
+    }
+
+    /// Lists the question groups this viewer may read, optionally narrowed to
+    /// one exam set.
+    pub fn question_groups_for(
+        &self,
+        viewer_id: String,
+        exam_set_id: Option<String>,
+        limit: u32,
+    ) -> Result<Vec<QuestionGroup>, FfiError> {
+        guard("list question groups for viewer", || {
+            let viewer = parse_user_id(&viewer_id)?;
+            let exam_set_id = exam_set_id
+                .as_deref()
+                .map(|value| parse_id::<ExamSetId>("exam set id", value))
+                .transpose()?;
+            let limit = usize_field("limit", limit)?;
+            let database = locked("database", &self.inner)?;
+            Ok(catalog_store::list_question_groups_for(
+                database.connection(),
+                exam_set_id.as_ref(),
+                limit,
+                Some(&viewer),
+            )?
+            .into_iter()
+            .map(QuestionGroup::from)
+            .collect())
+        })
+    }
+
+    /// Lists the question cards of one exam set that this viewer may read, in
+    /// question-number order.
+    pub fn question_cards_for(
+        &self,
+        viewer_id: String,
+        exam_set_id: String,
+        limit: u32,
+    ) -> Result<Vec<QuestionCard>, FfiError> {
+        guard("list question cards for viewer", || {
+            let viewer = parse_user_id(&viewer_id)?;
+            let exam_set_id: ExamSetId = parse_id("exam set id", &exam_set_id)?;
+            let limit = usize_field("limit", limit)?;
+            let database = locked("database", &self.inner)?;
+            Ok(catalog_store::list_question_cards_for(
+                database.connection(),
+                &exam_set_id,
+                Some(CardStatus::Published),
+                limit,
+                Some(&viewer),
+            )?
+            .into_iter()
+            .map(QuestionCard::from)
+            .collect())
+        })
+    }
+
+    /// Lists the question cards this viewer may read for one subject, in
+    /// question-number order.
+    pub fn question_cards_by_subject_for(
+        &self,
+        viewer_id: String,
+        subject: String,
+        limit: u32,
+    ) -> Result<Vec<QuestionCard>, FfiError> {
+        guard("list subject question cards for viewer", || {
+            let viewer = parse_user_id(&viewer_id)?;
+            let limit = usize_field("limit", limit)?;
+            let database = locked("database", &self.inner)?;
+            Ok(catalog_store::list_question_cards_for_subject(
+                database.connection(),
+                Some(subject.as_str()),
+                Some(CardStatus::Published),
+                limit,
+                Some(&viewer),
+            )?
+            .into_iter()
+            .map(QuestionCard::from)
+            .collect())
+        })
+    }
+
+    /// Lists the nested subject folders this viewer may see: the shared public
+    /// tree plus its own private folders.
+    pub fn subject_groups_for(&self, viewer_id: String) -> Result<Vec<SubjectGroup>, FfiError> {
+        guard("list subject groups for viewer", || {
+            let viewer = parse_user_id(&viewer_id)?;
+            let database = locked("database", &self.inner)?;
+            Ok(
+                subject_groups_store::list_subject_groups_for(
+                    database.connection(),
+                    Some(&viewer),
+                )?
+                .into_iter()
+                .map(SubjectGroup::from)
+                .collect(),
             )
         })
     }

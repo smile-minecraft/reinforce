@@ -59,6 +59,31 @@ pub fn due_questions_scoped(
     question_limit: usize,
     subjects: Option<&[String]>,
 ) -> Result<Vec<DueQuestion>> {
+    due_questions_for(
+        connection,
+        user_id,
+        now,
+        new_card_limit,
+        question_limit,
+        subjects,
+        None,
+    )
+}
+
+/// Due questions of the content this viewer may read.
+///
+/// `viewer: None` keeps every row (CLI and desktop); a viewer only ever gets
+/// public questions and its own private ones, so one account's private queue
+/// never appears in another account's daily recall.
+pub fn due_questions_for(
+    connection: &Connection,
+    user_id: &UserId,
+    now: Timestamp,
+    new_card_limit: usize,
+    question_limit: usize,
+    subjects: Option<&[String]>,
+    viewer: Option<&UserId>,
+) -> Result<Vec<DueQuestion>> {
     if subjects.is_some_and(|subjects| subjects.is_empty()) {
         return Ok(Vec::new());
     }
@@ -68,9 +93,16 @@ pub fn due_questions_scoped(
          LEFT JOIN card_scheduling s
            ON s.user_id = ?1 AND s.card_id = q.id AND s.direction = 'default'
          WHERE q.status = 'published'
-           AND ((s.due_at IS NOT NULL AND s.due_at <= ?2) OR s.due_at IS NULL)",
+           AND ((s.due_at IS NOT NULL AND s.due_at <= ?2) OR s.due_at IS NULL)
+           AND (?3 IS NULL OR q.visibility = 'public' OR q.owner_user_id = ?3)",
     );
-    let mut values: Vec<Value> = vec![Value::Text(user_id.as_str()), Value::Text(now.as_str())];
+    let mut values: Vec<Value> = vec![
+        Value::Text(user_id.as_str()),
+        Value::Text(now.as_str()),
+        viewer
+            .map(|viewer| Value::Text(viewer.as_str()))
+            .unwrap_or(Value::Null),
+    ];
     if let Some(subjects) = subjects {
         append_subject_filter(&mut sql, &mut values, subjects);
     }
@@ -223,11 +255,32 @@ pub fn subject_question_ids(
     subjects: &[String],
     limit: usize,
 ) -> Result<Vec<QuestionCardId>> {
+    subject_question_ids_for(connection, subjects, limit, None)
+}
+
+/// Every published question of the given subjects that this viewer may read.
+///
+/// A question is readable when it is public or owned by the viewer, so a
+/// session never mixes another account's private questions into a paper.
+pub fn subject_question_ids_for(
+    connection: &Connection,
+    subjects: &[String],
+    limit: usize,
+    viewer: Option<&UserId>,
+) -> Result<Vec<QuestionCardId>> {
     if subjects.is_empty() {
         return Ok(Vec::new());
     }
-    let mut sql = String::from("SELECT q.id FROM question_cards q WHERE q.status = 'published'");
-    let mut values: Vec<Value> = Vec::new();
+    let mut sql = String::from(
+        "SELECT q.id FROM question_cards q
+         WHERE q.status = 'published'
+           AND (?1 IS NULL OR q.visibility = 'public' OR q.owner_user_id = ?1)",
+    );
+    let mut values: Vec<Value> = vec![
+        viewer
+            .map(|viewer| Value::Text(viewer.as_str()))
+            .unwrap_or(Value::Null),
+    ];
     append_subject_filter(&mut sql, &mut values, subjects);
     values.push(Value::Integer(bounded(limit)));
     sql.push_str(&format!(

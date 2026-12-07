@@ -30,7 +30,8 @@ final class WorkspaceTests: XCTestCase {
         parent: String? = nil,
         name: String,
         subjects: [String] = [],
-        sortOrder: Int32 = 0
+        sortOrder: Int32 = 0,
+        ownerUserId: String? = nil
     ) -> SubjectGroup {
         SubjectGroup(
             id: id,
@@ -39,7 +40,8 @@ final class WorkspaceTests: XCTestCase {
             sortOrder: sortOrder,
             subjects: subjects,
             createdAt: "2026-01-01T00:00:00Z",
-            updatedAt: "2026-01-01T00:00:00Z"
+            updatedAt: "2026-01-01T00:00:00Z",
+            ownerUserId: ownerUserId
         )
     }
 
@@ -181,7 +183,9 @@ final class WorkspaceTests: XCTestCase {
             id: "group-1",
             examSetId: examSetId,
             title: "Shared vignette",
-            sharedStemBlocksJson: "[]"
+            sharedStemBlocksJson: "[]",
+            ownerUserId: questions[0].ownerUserId,
+            visibility: questions[0].visibility
         )
 
         let units = QuestionUnits.build(

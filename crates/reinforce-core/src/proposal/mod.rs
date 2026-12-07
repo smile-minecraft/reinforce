@@ -1,6 +1,7 @@
 pub mod batch;
 pub mod edit;
 pub mod engine;
+pub mod import;
 pub mod media;
 pub mod publish;
 pub mod review;
@@ -19,6 +20,7 @@ pub use engine::{
     ApprovalOptions, ApprovalOutcome, BatchCheck, SubmitOutcome, approve_batch, check_batch,
     reject_batch, rejected_batches, submit_batch, submit_batch_for_user,
 };
+pub use import::{IMPORT_NOTE, ImportOptions, ImportOutcome, import_snapshot};
 pub use publish::{
     AgentTokenIdentity, AutoSubmitOutcome, PublishProposalOutcome, SubmitOptions,
     publish_pending_proposal_for_user, submit_batch_with_optional_publish,

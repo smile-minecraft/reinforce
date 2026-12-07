@@ -7,12 +7,10 @@ use reinforce_core::db::{
     subject_groups as subject_groups_store,
 };
 use reinforce_core::primitives::AttemptDirection;
-use reinforce_core::proposal::{
-    ApprovalOptions, ApprovalOutcome, BatchOperation, SubmitOutcome, approve_batch, submit_batch,
-};
+use reinforce_core::proposal::{BatchOperation, ImportOptions, ImportOutcome, import_snapshot};
 use reinforce_core::quiz::build::{
-    build_daily_due, build_full_exam, build_practical_exam, build_subject_exam, build_topic_drill,
-    build_weakness_drill,
+    build_daily_due, build_daily_due_for, build_full_exam, build_practical_exam,
+    build_subject_exam, build_subject_exam_for, build_topic_drill, build_weakness_drill,
 };
 use reinforce_core::validation::Actor;
 use reinforce_core::weakness;
@@ -65,11 +63,15 @@ impl LocalDatabase {
             .join("blobs")
     }
 
-    /// Submits validated bundle operations and applies them as the owner.
+    /// Validates bundle operations and applies them with the ownership and
+    /// visibility the payload carries.
     ///
     /// `promote_verified` is the approval switch: a user importing their own
     /// bundle promotes its cards to verified, while content pulled from a
-    /// server keeps the verification state the server stored.
+    /// server keeps the verification state the server stored. Neither switch
+    /// touches `owner_user_id` or `visibility`, so a synced private row stays
+    /// private to the account that owns it instead of being republished to
+    /// every other account on the device.
     pub(crate) fn publish_operations(
         &self,
         operations: Vec<BatchOperation>,
@@ -79,27 +81,23 @@ impl LocalDatabase {
         if operations.is_empty() {
             return Err(FfiError::invalid("bundle", "no operations found"));
         }
+        let actor = Actor::Owner;
         let mut database = locked("database", &self.inner)?;
-        let proposal = match submit_batch(database.connection_mut(), Actor::Owner, operations)? {
-            SubmitOutcome::Accepted { proposal } => proposal,
-            SubmitOutcome::Rejected { errors } => {
-                return Err(FfiError::invalid("bundle", serde_json::to_string(&errors)?));
-            }
-        };
-        match approve_batch(
+        match import_snapshot(
             database.connection_mut(),
-            &proposal.id,
-            ApprovalOptions {
-                reviewer: Actor::Owner,
+            ImportOptions {
+                actor: &actor,
                 promote_verified,
+                blobs_root: None,
             },
+            operations,
         )? {
-            ApprovalOutcome::Applied { applied, .. } => Ok(ImportSummary {
+            ImportOutcome::Applied { proposal, applied } => Ok(ImportSummary {
                 proposal_id: proposal.id.as_str(),
                 applied: u32::try_from(applied).unwrap_or(u32::MAX),
                 blobs_written,
             }),
-            ApprovalOutcome::Rejected { errors, .. } => {
+            ImportOutcome::Rejected { errors } => {
                 Err(FfiError::invalid("bundle", serde_json::to_string(&errors)?))
             }
         }
@@ -262,6 +260,62 @@ impl LocalDatabase {
             let options = options.into_core()?;
             let database = locked("database", &self.inner)?;
             let session = build_daily_due(database.connection(), &user_id, now, &options)?;
+            Ok(Arc::new(QuizSessionHandle::new(session)))
+        })
+    }
+
+    /// Builds the daily recall queue of the questions one viewer may read.
+    ///
+    /// `viewer_id` is the account browsing the device (the signed-in server
+    /// account when the library was synced, otherwise the local profile), so a
+    /// shared device never mixes another account's private questions into a
+    /// session.
+    pub fn create_viewer_daily_due_session(
+        &self,
+        viewer_id: String,
+        user_id: String,
+        now: String,
+        options: BuildOptions,
+    ) -> Result<Arc<QuizSessionHandle>, FfiError> {
+        guard("build viewer daily due session", || {
+            let viewer_id = parse_user_id(&viewer_id)?;
+            let user_id = parse_user_id(&user_id)?;
+            let now = parse_timestamp("now", &now)?;
+            let options = options.into_core()?;
+            let database = locked("database", &self.inner)?;
+            let session = build_daily_due_for(
+                database.connection(),
+                &user_id,
+                now,
+                Some(&viewer_id),
+                &options,
+            )?;
+            Ok(Arc::new(QuizSessionHandle::new(session)))
+        })
+    }
+
+    /// Builds one combined mock exam over the published questions of the given
+    /// subjects that this viewer may read.
+    ///
+    /// Every subject scope may hold a private part of the viewer and a public
+    /// part owned by others; only readable rows are selected, so a subject name
+    /// shared across accounts never leaks another account's private questions.
+    pub fn create_viewer_subject_exam_session(
+        &self,
+        viewer_id: String,
+        subjects: Vec<String>,
+        options: BuildOptions,
+    ) -> Result<Arc<QuizSessionHandle>, FfiError> {
+        guard("build viewer subject exam session", || {
+            let viewer_id = parse_user_id(&viewer_id)?;
+            let options = options.into_core()?;
+            let database = locked("database", &self.inner)?;
+            let session = build_subject_exam_for(
+                database.connection(),
+                &subjects,
+                Some(&viewer_id),
+                &options,
+            )?;
             Ok(Arc::new(QuizSessionHandle::new(session)))
         })
     }
@@ -569,6 +623,44 @@ impl LocalDatabase {
                 now,
                 new_card_limit,
                 limit,
+            )?
+            .into_iter()
+            .map(|due| DueQuestion {
+                id: due.id.as_str(),
+                is_new: due.is_new,
+            })
+            .collect())
+        })
+    }
+
+    /// Lists the due questions of the content one viewer may read.
+    ///
+    /// The count a client shows must match what its sessions select, so this
+    /// variant applies the same visibility rule as
+    /// [`LocalDatabase::create_viewer_daily_due_session`].
+    pub fn due_questions_for_viewer(
+        &self,
+        viewer_id: String,
+        user_id: String,
+        now: String,
+        new_card_limit: u32,
+        limit: u32,
+    ) -> Result<Vec<DueQuestion>, FfiError> {
+        guard("list due questions for viewer", || {
+            let viewer = parse_user_id(&viewer_id)?;
+            let user_id = parse_user_id(&user_id)?;
+            let now = parse_timestamp("now", &now)?;
+            let new_card_limit = usize_field("new card limit", new_card_limit)?;
+            let limit = usize_field("limit", limit)?;
+            let database = locked("database", &self.inner)?;
+            Ok(quiz_store::due_questions_for(
+                database.connection(),
+                &user_id,
+                now,
+                new_card_limit,
+                limit,
+                None,
+                Some(&viewer),
             )?
             .into_iter()
             .map(|due| DueQuestion {
