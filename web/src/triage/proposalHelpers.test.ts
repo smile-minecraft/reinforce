@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { Proposal } from '../api/types.ts'
-import { getProposalSummaryTitle, isOwnProposal, submitterOf } from './proposalHelpers.ts'
+import { formatByteSize, formatDateTime, formatDateTimeFull } from '../lib/format.ts'
+import { formatShortTimestamp, getProposalSummaryTitle, isOwnProposal, submitterOf } from './proposalHelpers.ts'
 
 function proposal(fields: Partial<Proposal>): Proposal {
   return {
@@ -46,3 +47,31 @@ describe('request helpers', () => {
     assert.equal(isOwnProposal(sent, 'someone-else'), false)
   })
 })
+
+describe('interface-language date and number formatting', () => {
+  const iso = '2026-11-26T12:00:00Z'
+
+  it('formats short timestamps by the interface language, not the browser language', () => {
+    assert.equal(formatShortTimestamp(iso, 'zh-TW'), '\u0031\u0031\u6708\u0032\u0036\u65e5 \u4e0b\u5348\u0030\u0038:00')
+    assert.equal(formatShortTimestamp(iso, 'en'), 'Nov 26, 08:00 PM')
+    assert.equal(formatDateTime(iso, 'zh-TW'), formatShortTimestamp(iso, 'zh-TW'))
+    assert.equal(formatShortTimestamp('not-a-date', 'zh-TW'), 'not-a-date')
+  })
+
+  it('formats full date-times (access invites) by the interface language', () => {
+    assert.equal(formatDateTimeFull(iso, 'zh-TW'), '\u0032\u0030\u0032\u0036\u5e74\u0031\u0031\u6708\u0032\u0036\u65e5 \u665a\u4e0a\u0038:00')
+    assert.equal(formatDateTimeFull(iso, 'en'), 'Nov 26, 2026, 8:00 PM')
+    assert.equal(formatDateTimeFull(null, 'zh-TW'), '-')
+    assert.equal(formatDateTimeFull(undefined, 'en'), '-')
+    assert.equal(formatDateTimeFull('bogus', 'en'), 'bogus')
+  })
+
+  it('formats byte sizes with the interface language grouping', () => {
+    const labels = { b: 'B', kb: 'KB', mb: 'MB' }
+    assert.equal(formatByteSize(512, 'zh-TW', labels), '512 B')
+    assert.equal(formatByteSize(1536, 'en', labels), '1.5 KB')
+    assert.equal(formatByteSize(1536, 'zh-TW', labels), '1.5 KB')
+    assert.equal(formatByteSize(5 * 1024 * 1024, 'en', labels), '5 MB')
+  })
+})
+

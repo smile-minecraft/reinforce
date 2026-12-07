@@ -17,6 +17,7 @@ import { AccessSummary, RoleFields, ScopeGrantFields } from '../components/Acces
 import { Notice } from '../components/Notice'
 import { PageHeader } from '../components/PageHeader'
 import { CopyButton } from '../settings/CopyButton'
+import { formatDateTimeFull } from '../lib/format'
 import {
   ASSIGNABLE_ROLES,
   INVITE_DURATIONS,
@@ -38,10 +39,8 @@ interface AccessCatalog {
   subjects: string[]
 }
 
-function formatDate(value: string | null | undefined): string {
-  if (!value) return '-'
-  const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString()
+function formatDate(value: string | null | undefined, language?: string): string {
+  return formatDateTimeFull(value, language)
 }
 
 /** The invite link is copied first: the plaintext code is shown only once. */
@@ -54,7 +53,7 @@ function CreatedInviteNotice({
   groups: SubjectGroupOption[]
   onDismiss: () => void
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const link = inviteRegisterUrl(window.location.origin, import.meta.env.BASE_URL, created.code)
 
   return (
@@ -77,7 +76,7 @@ function CreatedInviteNotice({
       <p className="mt-2 text-xs">
         <AccessSummary role={created.role} grants={created.grants} groups={groups} />
         {' · '}
-        {t('access.invites.expiresAt', { value: formatDate(created.expires_at) })}
+        {t('access.invites.expiresAt', { value: formatDate(created.expires_at, i18n.language) })}
       </p>
       <button type="button" onClick={onDismiss} className="mt-2 min-h-9 text-xs underline">
         {t('access.invites.dismiss')}
@@ -87,7 +86,7 @@ function CreatedInviteNotice({
 }
 
 function PendingInvites({ groups }: { groups: SubjectGroupOption[] }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const invitesQuery = useInvites(true)
   const revokeInvite = useRevokeInvite()
   const invites = invitesQuery.data?.invites ?? []
@@ -117,7 +116,7 @@ function PendingInvites({ groups }: { groups: SubjectGroupOption[] }) {
                   <AccessSummary role={invite.role} grants={invite.grants} groups={groups} />
                 </p>
                 <p className="text-xs text-ink-muted">
-                  {t('access.invites.expiresAt', { value: formatDate(invite.expires_at) })}
+                  {t('access.invites.expiresAt', { value: formatDate(invite.expires_at, i18n.language) })}
                 </p>
               </div>
               <button
@@ -137,7 +136,7 @@ function PendingInvites({ groups }: { groups: SubjectGroupOption[] }) {
 }
 
 function InviteSection({ groups, subjects }: AccessCatalog) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const createInvite = useCreateInvite()
   const [form, setForm] = useState(defaultInviteForm)
   const [created, setCreated] = useState<CreatedInvite | null>(null)
@@ -252,7 +251,7 @@ function MemberEditor({
   onSaved: () => void
   onCancel: () => void
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const updateUser = useUpdateUser()
   const revokeSessions = useRevokeUserSessions()
   const [form, setForm] = useState(() => toUserForm(user))
@@ -338,7 +337,7 @@ function MemberEditor({
 }
 
 function MemberSection({ groups, subjects }: AccessCatalog) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const usersQuery = useUsers(true)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const userQuery = useUser(selectedId, Boolean(selectedId))
@@ -412,7 +411,7 @@ function MemberSection({ groups, subjects }: AccessCatalog) {
 }
 
 export function AccessManagementPage() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { data: status } = useAuthStatus()
   const { data: session } = useAuthSession(Boolean(status?.authenticated))
   const route = deriveAccessRoute(

@@ -63,7 +63,8 @@ export function CardPage() {
         id: `session:${res.session_id}`,
         kind: 'session',
         path: `/study/session/${encodeURIComponent(res.session_id)}`,
-        title: t('workspace.tabs.reviewWithTitle', { title: card.title }),
+        titleKey: 'workspace.tabs.reviewWithTitle',
+        navOptions: { title: card.title },
         navState: cfg,
       })
     } catch (err) {

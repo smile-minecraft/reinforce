@@ -21,7 +21,7 @@ const STATUSES: ProposalStatus[] = ['pending', 'rejected', 'withdrawn', 'approve
  * requests can be withdrawn; returned ones can be sent again.
  */
 export function MyRequestsPage() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { data: authStatus } = useAuthStatus()
   const { data: session } = useAuthSession(Boolean(authStatus?.authenticated))
   const [status, setStatus] = useState<ProposalStatus>('pending')
@@ -148,7 +148,7 @@ function RequestRow({
             <RequestPills proposal={proposal} viewerId={viewerId} showSubmitter={false} />
           </PillRow>
           <p className="text-xs text-ink-muted tabular-nums">
-            {t('review.sentAt', { time: formatShortTimestamp(proposal.created_at) })}
+            {t('review.sentAt', { time: formatShortTimestamp(proposal.created_at, i18n.language) })}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">

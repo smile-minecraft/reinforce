@@ -50,7 +50,7 @@ function useReviewer() {
  * list or one request at a time.
  */
 export function ReviewQueuePage() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { id } = useParams<{ id: string }>()
   const location = useLocation()
   const notice = (location.state as { notice?: string } | null)?.notice
@@ -108,7 +108,7 @@ export function ReviewQueuePage() {
                       <RequestPills proposal={proposal} viewerId={viewerId} showStatus={false} />
                     </PillRow>
                     <span className="mt-1.5 block text-xs text-ink-muted tabular-nums">
-                      {formatShortTimestamp(proposal.created_at)}
+                      {formatShortTimestamp(proposal.created_at, i18n.language)}
                     </span>
                   </Link>
                 </li>
@@ -157,7 +157,7 @@ function RequestDetail({
   /** What happened to the request reviewed just before this one. */
   notice: string | null
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const navigate = useNavigate()
   const { setTabTitle } = useWorkspace()
   const { data: proposal, isLoading, error, refetch, isRefetching } = useProposal(id)
@@ -337,7 +337,7 @@ function RequestDetail({
               <RequestPills proposal={proposal} viewerId={viewerId} />
             </PillRow>
             <p className="text-sm text-ink-muted tabular-nums">
-              {t('review.sentAt', { time: formatShortTimestamp(proposal.created_at) })}
+              {t('review.sentAt', { time: formatShortTimestamp(proposal.created_at, i18n.language) })}
             </p>
           </header>
 
@@ -559,7 +559,7 @@ function ApproveConfirm({
   onCancel: () => void
   onConfirm: () => void
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const headingId = useId()
   const cancelRef = useRef<HTMLButtonElement>(null)
   useEffect(() => {

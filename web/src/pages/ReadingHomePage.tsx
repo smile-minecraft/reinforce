@@ -142,15 +142,13 @@ export function ReadingHomePage() {
       }
       const cfg = { mode, secondsPerQuestion: null, totalTimeSecs: null }
       saveSessionConfig(res.session_id, cfg)
-      const label = targetGroup
-        ? t('workspace.tabs.reviewWithTitle', { title: targetGroup.name })
-        : t('workspace.tabs.reviewWithTitle', { title: t(`study.modes.${mode}.name`) })
       openTab({
         id: `session:${res.session_id}`,
         kind: 'session',
         path: `/study/session/${encodeURIComponent(res.session_id)}`,
         navState: cfg,
-        title: label,
+        titleKey: 'workspace.tabs.reviewWithTitle',
+        navOptions: targetGroup ? { title: targetGroup.name } : { titleKey: `study.modes.${mode}.name` },
       })
     } catch (err) {
       setLaunchError(localizedErrorMessage(err, asApiErrorTranslator(t)))
@@ -171,7 +169,7 @@ export function ReadingHomePage() {
       id: `card:${ref.cardId}`,
       kind: 'card',
       path: `/cards/${encodeURIComponent(ref.cardId)}`,
-      title: ref.title ?? t('reading.missingTitle'),
+      ...(ref.title ? { entityTitle: ref.title } : { titleKey: 'reading.missingTitle' }),
     })
   }
 
@@ -412,7 +410,6 @@ export function ReadingHomePage() {
                 <ul className="rf-list">
                   {searchResults.map((hit) => {
                     const target = searchHitTarget(hit)
-                    const title = target.title ?? t(target.untitledKey)
                     return (
                       <li key={target.tabId}>
                         <button
@@ -422,7 +419,7 @@ export function ReadingHomePage() {
                               id: target.tabId,
                               kind: target.kind,
                               path: target.path,
-                              title,
+                              ...(target.title ? { entityTitle: target.title } : { titleKey: target.untitledKey }),
                             })
                           }
                           className="rf-row"
@@ -670,7 +667,7 @@ function ExamQuestions({
               id: `questionGroup:${row.id}`,
               kind: 'questionGroup',
               path: `/question-groups/${encodeURIComponent(row.id)}`,
-              title: row.title ?? t('questionPages.group.untitled'),
+              ...(row.title ? { entityTitle: row.title } : { titleKey: 'questionPages.group.untitled' }),
             })
           }
         >

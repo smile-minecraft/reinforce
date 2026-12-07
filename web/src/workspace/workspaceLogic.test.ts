@@ -10,6 +10,10 @@ import {
   findUnitIndexBySessionIndex,
   isDescendantOrSelf,
   localizedBuiltinTitle,
+  migrateLegacyTab,
+  migrateLegacyTabs,
+  persistedTab,
+  resolveTabTitle,
   mapConfidence5ToCore,
   openOrFocusTab,
   questionTitle,
@@ -68,11 +72,12 @@ describe('workspace route descriptors', () => {
   const t = (key: string) => key
 
   it('opens /manage/access as the localized access tab', () => {
-    assert.deepEqual(routeToTabDescriptor('/manage/access', t), {
+    assert.deepEqual(routeToTabDescriptor('/manage/access'), {
       id: 'access',
       kind: 'access',
       path: '/manage/access',
-      title: 'nav.access',
+      title: '',
+      titleKey: 'nav.access',
     })
     assert.equal(localizedBuiltinTitle('access', t), 'nav.access')
   })
@@ -80,36 +85,37 @@ describe('workspace route descriptors', () => {
   it('describes /drafts/:id as the proposal draft being read', () => {
     const tab = routeToTabDescriptor(
       '/drafts/01a21714-d100-7000-8000-000000000101',
-      t,
     )
     assert.equal(tab.kind, 'triage')
     assert.equal(tab.id, 'draft:01a21714-d100-7000-8000-000000000101')
-    assert.equal(tab.title, 'workspace.tabs.draft · 00000101')
+    assert.equal(tab.titleKey, 'workspace.tabs.draft')
+    assert.equal(tab.entityId, '01a21714-d100-7000-8000-000000000101')
+    assert.equal(resolveTabTitle(tab, t), 'workspace.tabs.draft · 00000101')
   })
 
   it('does not keep an /edit tab for the retired editor route', () => {
-    const tab = routeToTabDescriptor('/edit/knowledge_card/01a21714-d100-7000-8000-000000000201', t)
+    const tab = routeToTabDescriptor('/edit/knowledge_card/01a21714-d100-7000-8000-000000000201')
     assert.equal(tab.id, 'route:/edit/knowledge_card/01a21714-d100-7000-8000-000000000201')
     assert.equal(tab.kind, 'home')
   })
 
   it('keeps several /triage/:id tabs distinguishable', () => {
-    const first = routeToTabDescriptor('/triage/01a21714-d100-7000-8000-000000000101', t)
-    const second = routeToTabDescriptor('/triage/01a21714-d100-7000-8000-000000000102', t)
+    const first = routeToTabDescriptor('/triage/01a21714-d100-7000-8000-000000000101')
+    const second = routeToTabDescriptor('/triage/01a21714-d100-7000-8000-000000000102')
     assert.equal(first.kind, 'triage')
     assert.notEqual(first.id, second.id)
-    assert.notEqual(first.title, second.title)
-    assert.equal(first.title, 'workspace.tabs.triage · 00000101')
-    assert.equal(second.title, 'workspace.tabs.triage · 00000102')
+    assert.notEqual(resolveTabTitle(first, t), resolveTabTitle(second, t))
+    assert.equal(resolveTabTitle(first, t), 'workspace.tabs.triage · 00000101')
+    assert.equal(resolveTabTitle(second, t), 'workspace.tabs.triage · 00000102')
   })
 
   it('never leaves an entity tab as a bare kind label', () => {
-    const note = routeToTabDescriptor('/notes/01a21714-c98d-769f-be7a-f92b11e5cc60', t)
-    const card = routeToTabDescriptor('/cards/01a21714-c98d-716e-9b53-ead7c8ee810f', t)
-    const session = routeToTabDescriptor('/study/session/01a21714-c98d-769f-be7a-f92b11e5cc60', t)
-    assert.equal(note.title, 'workspace.tabs.note · 11e5cc60')
-    assert.equal(card.title, 'workspace.tabs.card · c8ee810f')
-    assert.equal(session.title, 'workspace.tabs.review · 11e5cc60')
+    const note = routeToTabDescriptor('/notes/01a21714-c98d-769f-be7a-f92b11e5cc60')
+    const card = routeToTabDescriptor('/cards/01a21714-c98d-716e-9b53-ead7c8ee810f')
+    const session = routeToTabDescriptor('/study/session/01a21714-c98d-769f-be7a-f92b11e5cc60')
+    assert.equal(resolveTabTitle(note, t), 'workspace.tabs.note · 11e5cc60')
+    assert.equal(resolveTabTitle(card, t), 'workspace.tabs.card · c8ee810f')
+    assert.equal(resolveTabTitle(session, t), 'workspace.tabs.review · 11e5cc60')
   })
 
   it('keeps a short entity id as the whole hint', () => {
@@ -118,20 +124,21 @@ describe('workspace route descriptors', () => {
   })
 
   it('opens the three question routes as their own tabs', () => {
-    const question = routeToTabDescriptor('/questions/01a21714-c98d-70f7-90ba-1bced11dd072', t)
-    const group = routeToTabDescriptor('/question-groups/01a21714-c98d-7931-a48a-6a1d5cd39901', t)
-    const examSet = routeToTabDescriptor('/exam-sets/01a21714-c98d-7931-a48a-6a1d5cd348bd', t)
+    const question = routeToTabDescriptor('/questions/01a21714-c98d-70f7-90ba-1bced11dd072')
+    const group = routeToTabDescriptor('/question-groups/01a21714-c98d-7931-a48a-6a1d5cd39901')
+    const examSet = routeToTabDescriptor('/exam-sets/01a21714-c98d-7931-a48a-6a1d5cd348bd')
 
     assert.deepEqual(question, {
       id: 'question:01a21714-c98d-70f7-90ba-1bced11dd072',
       kind: 'question',
       path: '/questions/01a21714-c98d-70f7-90ba-1bced11dd072',
-      title: 'workspace.tabs.question · d11dd072',
+      title: '',
+      entityId: '01a21714-c98d-70f7-90ba-1bced11dd072',
     })
     assert.equal(group.kind, 'questionGroup')
-    assert.equal(group.title, 'workspace.tabs.questionGroup · 5cd39901')
+    assert.equal(resolveTabTitle(group, t), 'workspace.tabs.questionGroup · 5cd39901')
     assert.equal(examSet.kind, 'examSet')
-    assert.equal(examSet.title, 'workspace.tabs.examSet · 5cd348bd')
+    assert.equal(resolveTabTitle(examSet, t), 'workspace.tabs.examSet · 5cd348bd')
   })
 
   it('names a question tab after its stem once the question is loaded', () => {
@@ -198,6 +205,101 @@ describe('workspaceLogic: tabs', () => {
   })
 })
 
+describe('workspaceLogic: language-independent tab titles', () => {
+  const enLabels: Record<string, string> = {
+    'workspace.tabs.home': 'Home',
+    'workspace.tabs.note': 'Note',
+    'workspace.tabs.card': 'Knowledge',
+    'workspace.tabs.triage': 'Triage',
+    'workspace.tabs.draft': 'Draft',
+    'workspace.tabs.review': 'Review',
+    'nav.access': 'Access management',
+    'workspace.tabs.study': 'Practice',
+    'reading.missingTitle': 'Removed or not visible to you',
+    'workspace.tabs.reviewWithTitle': 'Review {{title}}',
+    'study.modes.daily_due.name': "Today's review",
+  }
+  const zhLabels: Record<string, string> = {
+    'workspace.tabs.home': '\u9996\u9801',
+    'workspace.tabs.note': '\u7b46\u8a18',
+    'workspace.tabs.card': '\u77e5\u8b58\u9ede',
+    'workspace.tabs.triage': '\u5be9\u6838',
+    'workspace.tabs.draft': '\u8349\u7a3f',
+    'workspace.tabs.review': '\u8907\u7fd2',
+    'nav.access': '\u5b58\u53d6\u6b0a\u7ba1\u7406',
+    'workspace.tabs.study': '\u7df4\u7fd2',
+    'reading.missingTitle': '\u5167\u5bb9\u5df2\u79fb\u9664\u6216\u7121\u6cd5\u6aa2\u8996',
+    'workspace.tabs.reviewWithTitle': '\u8907\u7fd2 {{title}}',
+    'study.modes.daily_due.name': '\u4eca\u65e5\u8907\u7fd2',
+  }
+  const makeT = (labels: Record<string, string>) => (key: string, opts?: Record<string, unknown>) => {
+    let text = labels[key] ?? key
+    if (opts) {
+      for (const [k, v] of Object.entries(opts)) {
+        if (k === 'titleKey') continue
+        text = text.split('{{' + k + '}}').join(String(v))
+      }
+    }
+    return text
+  }
+  const tEn = makeT(enLabels)
+  const tZh = makeT(zhLabels)
+
+  it('re-derives existing tab titles in the current language', () => {
+    const tabs = [
+      routeToTabDescriptor('/'),
+      routeToTabDescriptor('/triage'),
+      routeToTabDescriptor('/notes/01a21714-c98d-769f-be7a-f92b11e5cc60'),
+      routeToTabDescriptor('/cards/01a21714-c98d-716e-9b53-ead7c8ee810f'),
+      routeToTabDescriptor('/triage/01a21714-d100-7000-8000-000000000101'),
+      routeToTabDescriptor('/drafts/01a21714-d100-7000-8000-000000000101'),
+      { ...routeToTabDescriptor('/study/session/sess-1'), fallbackTitle: 'Review \u76f8\u4f4d\u8b8a\u5316\u5165\u9580' },
+      { id: 'card:gone', kind: 'card' as const, path: '/cards/gone', title: '', titleKey: 'reading.missingTitle' },
+    ]
+    assert.deepEqual(tabs.map((tab) => resolveTabTitle(tab, tEn)), [
+      'Home', 'Triage', 'Note \u00b7 11e5cc60', 'Knowledge \u00b7 c8ee810f', 'Triage \u00b7 00000101', 'Draft \u00b7 00000101', 'Review \u76f8\u4f4d\u8b8a\u5316\u5165\u9580', 'Removed or not visible to you',
+    ])
+    assert.deepEqual(tabs.map((tab) => resolveTabTitle(tab, tZh)), [
+      '\u9996\u9801', '\u5be9\u6838', '\u7b46\u8a18 \u00b7 11e5cc60', '\u77e5\u8b58\u9ede \u00b7 c8ee810f', '\u5be9\u6838 \u00b7 00000101', '\u8349\u7a3f \u00b7 00000101', '\u8907\u7fd2 \u76f8\u4f4d\u8b8a\u5316\u5165\u9580', '\u5167\u5bb9\u5df2\u79fb\u9664\u6216\u7121\u6cd5\u6aa2\u8996',
+    ])
+  })
+
+  it('keeps loaded entity titles language-independent and re-derives session flavours', () => {
+    const note: WorkspaceTab = { id: 'note:a', kind: 'note', path: '/notes/a', title: '', entityTitle: 'My note' }
+    assert.equal(resolveTabTitle(note, tEn), 'My note')
+    assert.equal(resolveTabTitle(note, tZh), 'My note')
+    const session: WorkspaceTab = { id: 'session:s1', kind: 'session', path: '/study/session/s1', title: '', titleKey: 'workspace.tabs.reviewWithTitle', navOptions: { titleKey: 'study.modes.daily_due.name' } }
+    assert.equal(resolveTabTitle(session, tEn), "Review Today's review")
+    assert.equal(resolveTabTitle(session, tZh), '\u8907\u7fd2 \u4eca\u65e5\u8907\u7fd2')
+    assert.equal(persistedTab(note).title, '')
+    assert.equal(persistedTab(note).entityTitle, 'My note')
+  })
+
+  it('migrates legacy stored tabs without crashing', () => {
+    const legacy = [
+      { id: 'home', kind: 'home', path: '/', title: 'Home' },
+      { id: 'triage', kind: 'triage', path: '/triage', title: 'Triage' },
+      { id: 'note:01a21714-c98d-769f-be7a-f92b11e5cc60', kind: 'note', path: '/notes/01a21714-c98d-769f-be7a-f92b11e5cc60', title: 'Note \u00b7 11e5cc60' },
+      { id: 'card:c1', kind: 'card', path: '/cards/c1', title: '\u77e5\u8b58\u9ede \u00b7 c1' },
+      { id: 'note:n1', kind: 'note', path: '/notes/n1', title: 'Loaded note title' },
+      { id: 'session:s1', kind: 'session', path: '/study/session/s1', title: 'Review \u76f8\u4f4d\u8b8a\u5316\u5165\u9580' },
+      { id: 'draft:d1', kind: 'triage', path: '/drafts/d1', title: '\u8349\u7a3f \u00b7 d1' },
+      null, 42, { id: 'broken' }, { id: 'x', path: 1, title: 'bad' },
+    ]
+    const migrated = migrateLegacyTabs(legacy)
+    assert.equal(migrated.length, 7)
+    assert.equal(resolveTabTitle(migrated[0], tZh), '\u9996\u9801')
+    assert.equal(resolveTabTitle(migrated[1], tZh), '\u5be9\u6838')
+    assert.equal(resolveTabTitle(migrated[2], tZh), '\u7b46\u8a18 \u00b7 11e5cc60')
+    assert.equal(resolveTabTitle(migrated[3], tEn), 'Knowledge \u00b7 c1')
+    assert.equal(resolveTabTitle(migrated[4], tZh), 'Loaded note title')
+    assert.equal(resolveTabTitle(migrated[5], tZh), '\u8907\u7fd2 \u76f8\u4f4d\u8b8a\u5316\u5165\u9580')
+    assert.equal(resolveTabTitle(migrated[6], tEn), 'Draft \u00b7 d1')
+    assert.equal(migrateLegacyTab(null), null)
+    assert.equal(migrateLegacyTabs('nope').length, 0)
+    assert.equal(migrateLegacyTabs(undefined).length, 0)
+  })
+})
 describe('workspaceLogic: nested subject groups', () => {
   const groups = [
     makeGroup('g-root', '自然科學', null, ['chemistry']),

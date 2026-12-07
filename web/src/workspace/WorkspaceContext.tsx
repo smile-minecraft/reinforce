@@ -16,12 +16,16 @@ import {
 } from './workspaceContextValue'
 import {
   closeWorkspaceTab,
-  localizedBuiltinTitle,
+  mergeTabTitleFields,
+  migrateLegacyTabs,
   openOrFocusTab,
+  persistedTab,
+  resolveTabTitle,
   routeToTabDescriptor,
   updateWorkspaceTabTitle,
   type WorkspaceTab,
   type WorkspaceTabKind,
+  type WorkspaceTabTitleInput,
 } from './workspaceLogic'
 import { canLeaveCurrentPage } from './unsavedGuard'
 
@@ -84,16 +88,8 @@ function loadSavedTabs(fallback: WorkspaceTab): WorkspaceTab[] {
     const raw = window.sessionStorage.getItem(STORAGE_TABS_KEY)
     if (!raw) return [fallback]
     const parsed = JSON.parse(raw)
-    if (!Array.isArray(parsed) || parsed.length === 0) return [fallback]
-    const valid = parsed.filter(
-      (item): item is WorkspaceTab =>
-        typeof item === 'object' &&
-        item !== null &&
-        typeof item.id === 'string' &&
-        typeof item.path === 'string' &&
-        typeof item.title === 'string',
-    )
-    return valid.length > 0 ? valid : [fallback]
+    const migrated = migrateLegacyTabs(parsed)
+    return migrated.length > 0 ? migrated : [fallback]
   } catch {
     return [fallback]
   }
@@ -105,12 +101,12 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const navigate = useNavigate()
 
   const homeFallback = useMemo<WorkspaceTab>(
-    () => ({ id: 'home', kind: 'home', path: '/', title: t('workspace.tabs.home') }),
-    [t],
+    () => ({ id: 'home', kind: 'home', path: '/', title: '', titleKey: 'workspace.tabs.home' }),
+    [],
   )
 
   const [tabState, setTabState] = useState<TabState>(() => {
-    const initial = routeToTabDescriptor(location.pathname, t)
+    const initial = routeToTabDescriptor(location.pathname)
     const saved = loadSavedTabs(homeFallback)
     const result = openOrFocusTab(saved, initial)
     return { tabs: result.tabs, activeTabId: result.activeId }
@@ -123,7 +119,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const [mobileRightPortalNode, setMobileRightPortalNode] = useState<HTMLDivElement | null>(null)
   const [rightSidebarCount, setRightSidebarCount] = useState(0)
 
-  const pendingTabTitleRef = useRef<Map<string, string>>(new Map())
+  const pendingTabTitleRef = useRef<Map<string, WorkspaceTabTitleInput>>(new Map())
 
   useEffect(() => {
     try {
@@ -135,7 +131,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     try {
-      window.sessionStorage.setItem(STORAGE_TABS_KEY, JSON.stringify(tabState.tabs))
+      window.sessionStorage.setItem(
+        STORAGE_TABS_KEY,
+        JSON.stringify(tabState.tabs.map(persistedTab)),
+      )
     } catch {
       // Ignore quota errors
     }
@@ -143,10 +142,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
   // Sync URL navigation -> atomic { tabs, activeTabId } update
   useEffect(() => {
-    const descriptor = routeToTabDescriptor(location.pathname, t)
+    const descriptor = routeToTabDescriptor(location.pathname)
     const navState = location.state as { tabTitle?: string } | null
-    const pendingTitle = pendingTabTitleRef.current.get(descriptor.id)
-    if (pendingTitle) {
+    const pending = pendingTabTitleRef.current.get(descriptor.id)
+    if (pending) {
       pendingTabTitleRef.current.delete(descriptor.id)
     }
 
@@ -154,14 +153,22 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       const existing = prev.tabs.find(
         (item) => item.id === descriptor.id || item.path === descriptor.path,
       )
-      const resolvedTitle =
-        navState?.tabTitle ||
-        pendingTitle ||
-        (existing ? existing.title : descriptor.title)
-      const result = openOrFocusTab(prev.tabs, { ...descriptor, title: resolvedTitle })
+      const extra: WorkspaceTabTitleInput = pending
+        ? { ...pending }
+        : existing
+          ? {
+              ...(existing.entityTitle ? { entityTitle: existing.entityTitle } : {}),
+              ...(existing.titleKey ? { titleKey: existing.titleKey } : {}),
+              ...(existing.entityId ? { entityId: existing.entityId } : {}),
+              ...(existing.navOptions ? { navOptions: existing.navOptions } : {}),
+            }
+          : navState?.tabTitle
+            ? { entityTitle: navState.tabTitle }
+            : {}
+      const result = openOrFocusTab(prev.tabs, { ...descriptor, ...extra })
       return { tabs: result.tabs, activeTabId: result.activeId }
     })
-  }, [location.pathname, location.state, t])
+  }, [location.pathname, location.state])
 
   // A drawer belongs to the page it was opened on: any navigation closes it,
   // including back and forward.
@@ -179,26 +186,43 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       id: string
       kind: WorkspaceTabKind
       path: string
-      title: string
+      title?: string
+      titleKey?: string
+      entityTitle?: string
+      entityId?: string
+      fallbackTitle?: string
+      navOptions?: Record<string, unknown>
       navState?: unknown
     }) => {
       if (!canLeaveCurrentPage()) return
-      pendingTabTitleRef.current.set(tab.id, tab.title)
+      const titleInput: WorkspaceTabTitleInput = {
+        ...(tab.entityTitle !== undefined ? { entityTitle: tab.entityTitle } : {}),
+        ...(tab.titleKey !== undefined ? { titleKey: tab.titleKey } : {}),
+        ...(tab.entityId !== undefined ? { entityId: tab.entityId } : {}),
+        ...(tab.fallbackTitle !== undefined ? { fallbackTitle: tab.fallbackTitle } : {}),
+        ...(tab.navOptions !== undefined ? { navOptions: tab.navOptions } : {}),
+        ...(tab.title !== undefined && tab.title.trim() && !tab.titleKey && !tab.entityTitle
+          ? { entityTitle: tab.title.trim() }
+          : tab.title !== undefined && tab.title.trim()
+            ? { fallbackTitle: tab.title.trim() }
+            : {}),
+      }
+      pendingTabTitleRef.current.set(tab.id, titleInput)
       setTabState((prev) => {
-        const result = openOrFocusTab(prev.tabs, {
-          id: tab.id,
-          kind: tab.kind,
-          path: tab.path,
-          title: tab.title,
-        })
+        const route = routeToTabDescriptor(tab.path)
+        const merged: WorkspaceTab = mergeTabTitleFields(
+          { id: tab.id, kind: tab.kind, path: tab.path, title: '', ...route },
+          titleInput,
+        )
+        const result = openOrFocusTab(prev.tabs, { ...merged, id: tab.id, kind: tab.kind, path: tab.path })
         return { tabs: result.tabs, activeTabId: result.activeId }
       })
       setMobileLeftOpen(false)
       void navigate(tab.path, {
         state:
           tab.navState && typeof tab.navState === 'object'
-            ? { ...(tab.navState as Record<string, unknown>), tabTitle: tab.title }
-            : { tabTitle: tab.title },
+            ? { ...(tab.navState as Record<string, unknown>) }
+            : undefined,
       })
     },
     [navigate],
@@ -273,13 +297,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     return () => setRightSidebarCount((c) => Math.max(0, c - 1))
   }, [])
 
-  // Derive localized built-in tab titles at render time (no setState inside useEffect)
+  // Derive localized tab titles at render time (no setState inside useEffect)
   const displayTabs = useMemo<WorkspaceTab[]>(
-    () =>
-      tabState.tabs.map((tab) => {
-        const localized = localizedBuiltinTitle(tab.id, t)
-        return localized && tab.title !== localized ? { ...tab, title: localized } : tab
-      }),
+    () => tabState.tabs.map((tab) => ({ ...tab, title: resolveTabTitle(tab, t) })),
     [tabState.tabs, t],
   )
 
