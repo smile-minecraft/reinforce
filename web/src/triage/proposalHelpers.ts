@@ -12,7 +12,13 @@ export function getProposalOperations(proposal: Proposal): BatchOperation[] {
 }
 
 export function getProposalSummaryTitle(proposal: Proposal): string {
-  const ops = getProposalOperations(proposal)
+  // The record the request is about names it, not the cards it brings along.
+  const target = proposal.target ? parseProposalTarget(proposal.target) : null
+  const all = getProposalOperations(proposal)
+  const ops = [
+    ...all.filter((op) => target && op.op === target.kind && operationId(op) === target.id),
+    ...all,
+  ]
   for (const op of ops) {
     switch (op.op) {
       case 'knowledge_card':
@@ -42,7 +48,7 @@ export function getProposalSummaryTitle(proposal: Proposal): string {
         break
     }
   }
-  const target = parseProposalTarget(proposal.target)
+  if (!target) return proposal.id
   return `${target.kind} · ${target.id.slice(0, 8)}`
 }
 
@@ -148,9 +154,13 @@ export function isOwnProposal(
   return submitterOf(proposal).id === userId
 }
 
+function operationId(op: BatchOperation): string | undefined {
+  return op.id ?? (op.data as { id?: string }).id
+}
+
 /** The record an operation writes, so a request can be matched to its targets. */
 export function operationKey(op: BatchOperation): string | null {
-  const id = op.id ?? (op.data as { id?: string }).id
+  const id = operationId(op)
   return id ? `${op.op}:${id}` : null
 }
 

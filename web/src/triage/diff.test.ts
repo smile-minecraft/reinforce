@@ -73,3 +73,22 @@ describe('diffOperation', () => {
     assert.deepEqual(diffStats(fields), { added: 3, removed: 0 })
   })
 })
+
+describe('diffText line alignment', () => {
+  it('shows an inserted table row as one added line', () => {
+    const before = '| a | 1 |\n| c | 3 |\n'
+    const after = '| a | 1 |\n| b | 2 |\n| c | 3 |\n'
+    assert.deepEqual(diffText(before, after), [
+      { kind: 'same', text: '| a | 1 |\n' },
+      { kind: 'add', text: '| b | 2 |\n' },
+      { kind: 'same', text: '| c | 3 |\n' },
+    ])
+  })
+
+  it('keeps punctuation out of the changed word', () => {
+    assert.deepEqual(diffText('phase changes', 'phase changes, freezing'), [
+      { kind: 'same', text: 'phase changes' },
+      { kind: 'add', text: ', freezing' },
+    ])
+  })
+})

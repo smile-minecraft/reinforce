@@ -73,7 +73,7 @@ export function ReviewQueuePage() {
             title={canReview ? t('review.title') : t('review.titleMine')}
             description={canReview ? t('review.subtitle') : t('review.subtitleMine')}
           />
-          {notice && <Notice tone="ok">{notice}</Notice>}
+          {notice && !id && <Notice tone="ok">{notice}</Notice>}
           <div className="rf-segments flex-wrap" role="group" aria-label={t('review.statusFilter')}>
             {STATUSES.map((item) => (
               <button
@@ -299,13 +299,13 @@ function RequestDetail({
     <>
       <div className="rf-pane-scroll min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-3xl space-y-6 px-4 py-5 sm:px-8 lg:py-8">
-          <div className="flex items-center justify-between gap-2">
-            <Link to="/triage" className="rf-btn rf-btn-ghost rf-btn-sm -ml-3 lg:invisible">
+          <div className="flex items-center justify-between gap-2 empty:hidden">
+            <Link to="/triage" className="rf-btn rf-btn-ghost rf-btn-sm -ml-3 lg:hidden">
               <ArrowLeft className="h-4 w-4" aria-hidden="true" />
               {t('review.backToList')}
             </Link>
             {isPending && pendingQueue.length > 1 && position >= 0 && (
-              <div className="flex items-center gap-1">
+              <div className="ml-auto flex items-center gap-1">
                 <button
                   type="button"
                   className="rf-icon-btn"
@@ -462,7 +462,7 @@ function RequestDetail({
               </form>
             ) : (
               <>
-                <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
                   <label className="inline-flex min-h-11 cursor-pointer items-center gap-2.5 text-sm text-ink select-none">
                     <input
                       type="checkbox"
@@ -472,10 +472,10 @@ function RequestDetail({
                     />
                     {t('triage.promoteVerified')}
                   </label>
-                  <div className="flex flex-1 flex-wrap justify-end gap-2 sm:flex-initial">
+                  <div className="flex gap-2 sm:justify-end">
                     <Link
                       to={`/drafts/${encodeURIComponent(proposal.id)}`}
-                      className="rf-btn rf-btn-ghost"
+                      className="rf-btn rf-btn-ghost shrink-0"
                     >
                       <Pencil className="h-4 w-4" aria-hidden="true" />
                       {t('review.editDraft')}
@@ -491,6 +491,17 @@ function RequestDetail({
                     >
                       {t('triage.reject')}
                     </button>
+                    {conflict === 'stale' && (
+                      <button
+                        type="button"
+                        className="rf-btn rf-btn-quiet flex-1 sm:flex-initial"
+                        disabled={isRefetching}
+                        onClick={() => void reload()}
+                      >
+                        <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                        {t('review.reload')}
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="rf-btn rf-btn-primary flex-1 sm:flex-initial"
@@ -499,7 +510,7 @@ function RequestDetail({
                       onClick={() => void runApprove()}
                     >
                       <Check className="h-4 w-4" aria-hidden="true" />
-                      {approve.isPending ? t('triage.approving') : t('triage.approve')}
+                      {approve.isPending ? t('triage.approving') : t('review.approve')}
                     </button>
                   </div>
                 </div>

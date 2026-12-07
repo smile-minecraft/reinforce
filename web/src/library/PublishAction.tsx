@@ -29,16 +29,28 @@ export function PublishAction({ root }: { root: PublishRoot & { data: ContentAcc
   })
   if (!show) return null
 
+  const dialog = open && (
+    <PublishDialog
+      root={root}
+      replacing={Boolean(waiting?.outdated)}
+      onClose={() => setOpen(false)}
+    />
+  )
+
   if (waiting && !waiting.outdated) {
+    // The dialog stays mounted so its "sent" step survives the list refresh.
     return (
-      <Link
-        to={`/triage/${encodeURIComponent(waiting.id)}`}
-        className="rf-btn rf-btn-soft rf-btn-sm"
-        title={t('publish.waitingHint')}
-      >
-        <Send className="h-4 w-4" aria-hidden="true" />
-        {t('publish.waiting')}
-      </Link>
+      <>
+        <Link
+          to={`/triage/${encodeURIComponent(waiting.id)}`}
+          className="rf-btn rf-btn-soft rf-btn-sm"
+          title={t('publish.waitingHint')}
+        >
+          <Send className="h-4 w-4" aria-hidden="true" />
+          {t('publish.waiting')}
+        </Link>
+        {dialog}
+      </>
     )
   }
 
@@ -48,9 +60,7 @@ export function PublishAction({ root }: { root: PublishRoot & { data: ContentAcc
         <Send className="h-4 w-4" aria-hidden="true" />
         {waiting ? t('publish.sendAgain') : t('publish.button')}
       </button>
-      {open && (
-        <PublishDialog root={root} replacing={Boolean(waiting)} onClose={() => setOpen(false)} />
-      )}
+      {dialog}
     </>
   )
 }
@@ -194,12 +204,14 @@ function PublishDialog({
                 {cardsLoading ? (
                   <p className="text-sm text-ink-muted">{t('publish.checking')}</p>
                 ) : (
-                  <p className="text-sm text-ink-muted">
-                    {travelling.length + bundle.resourceIds.length > 0
-                      ? t('publish.bundleCount', { count: travelling.length + bundle.resourceIds.length })
-                      : t('publish.bundleNone')}
-                    {staysPublic > 0 && ` ${t('publish.alreadyPublic', { count: staysPublic })}`}
-                  </p>
+                  <div className="space-y-1 text-sm text-ink-muted">
+                    <p>
+                      {travelling.length + bundle.resourceIds.length > 0
+                        ? t('publish.bundleCount', { count: travelling.length + bundle.resourceIds.length })
+                        : t('publish.bundleNone')}
+                    </p>
+                    {staysPublic > 0 && <p>{t('publish.alreadyPublic', { count: staysPublic })}</p>}
+                  </div>
                 )}
               </section>
               <p className="text-sm text-ink-muted">{t('publish.afterSend')}</p>

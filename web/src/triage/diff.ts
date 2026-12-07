@@ -15,17 +15,16 @@ export interface DiffSegment {
   text: string
 }
 
+const CJK = '\u3000-\u303f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef'
+const TOKEN = new RegExp(`\\s+|[${CJK}]|[^\\s\\p{P}\\p{S}${CJK}]+|[\\p{P}\\p{S}]`, 'gu')
+
 /**
  * Splits text so a comparison reads word by word in English and character by
- * character in CJK, where words are not separated by spaces. Whitespace and
- * line breaks stay tokens of their own so the layout survives.
+ * character in CJK, where words are not separated by spaces. Punctuation,
+ * whitespace and line breaks are tokens of their own so the layout survives.
  */
 export function tokenize(text: string): string[] {
-  return (
-    text.match(
-      /\s+|[　-〿぀-ヿ㐀-䶿一-鿿豈-﫿＀-￯]|[^\s　-〿぀-ヿ㐀-䶿一-鿿豈-﫿＀-￯]+/g,
-    ) ?? []
-  )
+  return text.match(TOKEN) ?? []
 }
 
 /** Past this many token pairs the table costs more than the reader gains. */
@@ -44,8 +43,37 @@ function push(segments: DiffSegment[], kind: DiffSegment['kind'], text: string) 
  */
 export function diffText(before: string, after: string): DiffSegment[] {
   if (before === after) return before ? [{ kind: 'same', text: before }] : []
-  const a = tokenize(before)
-  const b = tokenize(after)
+  const lineDiff = diffTokens(splitLines(before), splitLines(after))
+  // Whole lines that were swapped one for one are compared word by word, so
+  // a small edit inside a line does not read as the line being rewritten.
+  const segments: DiffSegment[] = []
+  for (let i = 0; i < lineDiff.length; i += 1) {
+    const run = lineDiff[i]
+    const next = lineDiff[i + 1]
+    if (run.kind === 'del' && next?.kind === 'add') {
+      const oldLines = splitLines(run.text)
+      const newLines = splitLines(next.text)
+      if (oldLines.length === newLines.length) {
+        oldLines.forEach((line, index) => {
+          for (const part of diffTokens(tokenize(line), tokenize(newLines[index]))) {
+            push(segments, part.kind, part.text)
+          }
+        })
+        i += 1
+        continue
+      }
+    }
+    push(segments, run.kind, run.text)
+  }
+  return segments
+}
+
+/** Lines with their line breaks kept, so joining them gives the text back. */
+function splitLines(text: string): string[] {
+  return text.match(/[^\n]*\n|[^\n]+/g) ?? []
+}
+
+function diffTokens(a: string[], b: string[]): DiffSegment[] {
   // Common head and tail are kept outright; only the middle needs the table.
   let head = 0
   while (head < a.length && head < b.length && a[head] === b[head]) head += 1

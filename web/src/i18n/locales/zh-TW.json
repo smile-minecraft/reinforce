@@ -1306,7 +1306,8 @@
       "same": "未修改",
       "noChanges": "內容和公開版本相同。",
       "unchanged": "未修改：{{fields}}"
-    }
+    },
+    "approve": "核准"
   },
   "requests": {
     "title": "我的請求",

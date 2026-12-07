@@ -1332,7 +1332,8 @@
       "same": "Unchanged",
       "noChanges": "The content is the same as the public version.",
       "unchanged": "Unchanged: {{fields}}"
-    }
+    },
+    "approve": "Approve"
   },
   "requests": {
     "title": "My requests",
