@@ -6,6 +6,7 @@ import {
   Circle,
   CircleDot,
   Clock,
+  ExternalLink,
   FileSearch,
   Info,
   Pause,
@@ -49,6 +50,7 @@ import { decideAfterSubmit, type AdvanceDecision } from '../study/autoAdvance'
 import { OptionLinkedCards } from '../study/OptionLinkedCards'
 import { answerPinNos, nextPinNo, placePin, stemMedia } from '../study/pinLogic'
 import { PracticalCanvas } from '../study/PracticalCanvas'
+import { canReviewQuestion, questionPagePath } from '../study/questionLink'
 import { loadSessionConfig, type StoredSessionConfig } from '../study/sessionConfig'
 import { StudySummary, type SessionReviewEntry } from '../study/StudySummary'
 import { RightSidebarSlot } from '../workspace/WorkspaceContext'
@@ -1451,6 +1453,23 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
                             ))}
                           </div>
                         )}
+                      </div>
+                    )}
+
+                    {/* The reading page prints the answer, so it opens only here:
+                        once this question was submitted and graded. */}
+                    {canReviewQuestion(fb) && (
+                      <div className="flex flex-wrap gap-2">
+                        <a
+                          href={questionPagePath(activeQ.id)}
+                          target="_blank"
+                          rel="noreferrer"
+                          title={t('study.runner.openQuestionPageHint')}
+                          className="rf-btn rf-btn-quiet rf-btn-sm"
+                        >
+                          <ExternalLink className="h-4 w-4" aria-hidden="true" />
+                          {t('study.runner.openQuestionPage')}
+                        </a>
                       </div>
                     )}
                   </article>

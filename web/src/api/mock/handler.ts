@@ -29,7 +29,6 @@ import type {
   ReviseEntityRequest,
   ReviseableEntity,
   Score,
-  SearchResult,
   SessionMode,
   SessionState,
   SubjectGroup,
@@ -43,6 +42,7 @@ import type {
   UserRole,
   ValidationErrorItem,
 } from '../types'
+import type { SearchHit } from '../../workspace/searchTargets.ts'
 import { isDescendantOrSelf, resolveGroupSubjects } from '../../workspace/workspaceLogic.ts'
 import {
   MOCK_ANCHORS,
@@ -70,15 +70,48 @@ import {
   isVisibleTo,
   type LibrarySource,
   type MockFolder,
+  MOCK_PERSONAS,
   ownerOf,
 } from './library.ts'
 import { seedLibraryCards, seedLibraryFolders, seedLibraryNotes } from './librarySeed.ts'
+import { loadMockState, saveMockState, type SavedMockState } from './persist.ts'
+import {
+  approveRequest,
+  canReadRequest,
+  listRequests,
+  presentProposal,
+  publishEntity,
+  rejectRequest,
+  type ReviewStores,
+  submitterRecord,
+  withdrawRequest,
+} from './review.ts'
+import { seedReviewCards, seedReviewNotes, seedReviewRequests } from './reviewSeed.ts'
 
-const mockProposals: Proposal[] = MOCK_PROPOSALS.map((p) => structuredClone(p))
-const mockNotes: Note[] = [...MOCK_NOTES.map((n) => structuredClone(n)), ...seedLibraryNotes()]
+const mockNotes: Note[] = [
+  ...MOCK_NOTES.map((n) => structuredClone(n)),
+  ...seedLibraryNotes(),
+  ...seedReviewNotes(),
+]
 const mockKnowledgeCards: KnowledgeCard[] = [
   ...MOCK_KNOWLEDGE_CARDS.map((c) => structuredClone(c)),
   ...seedLibraryCards(),
+  ...seedReviewCards(),
+]
+// Requests from before the contract name an agent only; they came from Blake's tokens.
+const LEGACY_SUBMITTER = {
+  id: MOCK_PERSONAS['user-b'].user_id,
+  display_name: MOCK_PERSONAS['user-b'].display_name,
+  via_token: true,
+}
+const mockProposals: Proposal[] = [
+  ...MOCK_PROPOSALS.map((p) => {
+    const copy = structuredClone(p)
+    copy.kind = 'publish_request'
+    copy.submitted_by = submitterRecord(copy, LEGACY_SUBMITTER)
+    return copy
+  }),
+  ...seedReviewRequests({ cards: mockKnowledgeCards, notes: mockNotes }),
 ]
 const mockQuestions: QuestionCard[] = MOCK_QUESTIONS.map((q) => structuredClone(q))
 const mockQuestionStore = mockQuestions
@@ -113,6 +146,18 @@ function visibleOne<T extends { visibility?: Note['visibility']; owner?: Note['o
     return { status: 404, body: { error: { code: 'not_found', message: `${label} not found` } } }
   }
   return { status: 200, body: decorate(persona, item) }
+}
+
+/**
+ * The list endpoints answer one page. A request that names a limit stops there,
+ * the way the server's own page does, so a mock subject with more questions
+ * than a page holds behaves like the real one.
+ */
+function limitedPage<T>(items: T[], url: URL): T[] {
+  const raw = url.searchParams.get('limit')
+  if (raw === null) return items
+  const limit = Number(raw)
+  return Number.isFinite(limit) && limit > 0 ? items.slice(0, Math.floor(limit)) : items
 }
 
 function mockLibraryId(): string {
@@ -547,6 +592,7 @@ function findMockEntity(kind: ReviseEntityKind, id: string): ReviseableEntity | 
 }
 
 function storeMockEntity(kind: ReviseEntityKind, entity: ReviseableEntity): void {
+  touchedEntities.add(`${kind}:${entity.id}`)
   const entities = mockEntities[kind]
   const index = entities.findIndex((item) => item.id === entity.id)
   if (index >= 0) entities[index] = entity
@@ -641,6 +687,7 @@ function createReviseProposal(
   entity: ReviseableEntity,
   published: boolean,
   now: string,
+  previous: ReviseableEntity | null = null,
 ): Proposal {
   const proposal: Proposal = {
     id: `01a21714-d200-7000-8000-${String(++mockProposalCounter).padStart(12, '0')}`,
@@ -652,7 +699,20 @@ function createReviseProposal(
         { op: kind, id: entity.id, data: structuredClone(entity) } as unknown as BatchOperation,
       ],
     },
-    submitted_by: published ? 'mock-reviewer' : 'mock-user',
+    kind: published ? 'direct' : 'publish_request',
+    base_payload: previous
+      ? {
+          format: 'reinforce_batch_v1',
+          operations: [
+            { op: kind, id: entity.id, data: structuredClone(previous) } as unknown as BatchOperation,
+          ],
+        }
+      : null,
+    submitted_by: {
+      id: currentMockPersona().user_id,
+      display_name: currentMockPersona().display_name,
+      via_token: false,
+    },
     status: published ? 'approved' : 'pending',
     review_note: null,
     reviewed_by_name: published ? 'mock-reviewer' : null,
@@ -744,7 +804,7 @@ function handleMockReviseEntity(
   const now = new Date().toISOString()
   if ('updated_at' in base) (next as unknown as Record<string, unknown>).updated_at = now
   if (publish) storeMockEntity(kind, next)
-  const proposal = createReviseProposal(kind, next, publish, now)
+  const proposal = createReviseProposal(kind, next, publish, now, existing)
 
   return {
     status: 200,
@@ -807,6 +867,7 @@ function handleMockCreateEntity(init?: RequestInit): { status: number; body: unk
         ...access,
       }
       mockNotes.push(note)
+      touchedEntities.add(`note:${note.id}`)
       return { status: 200, body: decorate(persona, note) }
     }
     case 'knowledge_card': {
@@ -828,6 +889,7 @@ function handleMockCreateEntity(init?: RequestInit): { status: number; body: unk
         ...access,
       }
       mockKnowledgeCards.push(card)
+      touchedEntities.add(`knowledge_card:${card.id}`)
       return { status: 200, body: decorate(persona, card) }
     }
     case 'exam_set': {
@@ -846,6 +908,7 @@ function handleMockCreateEntity(init?: RequestInit): { status: number; body: unk
         ...access,
       }
       mockExamSets.push(exam)
+      touchedEntities.add(`exam_set:${exam.id}`)
       return { status: 200, body: decorate(persona, exam) }
     }
     case 'question_card': {
@@ -892,6 +955,7 @@ function handleMockCreateEntity(init?: RequestInit): { status: number; body: unk
         ...access,
       }
       mockQuestions.push(question)
+      touchedEntities.add(`question_card:${question.id}`)
       return { status: 200, body: decorate(persona, question) }
     }
     case 'question_group':
@@ -942,6 +1006,7 @@ function handleMockDeleteEntity(kind: ReviseEntityKind, id: string): { status: n
   if (!decorate(persona, existing).can?.delete) {
     return errorBody('forbidden', 'you cannot delete this record', 403)
   }
+  touchedEntities.add(`${kind}:${id}`)
   const entities = mockEntities[kind]
   entities.splice(
     entities.findIndex((item) => item.id === id),
@@ -949,6 +1014,51 @@ function handleMockDeleteEntity(kind: ReviseEntityKind, id: string): { status: n
   )
   return { status: 200, body: { ok: true } }
 }
+
+const touchedEntities = new Set<string>()
+
+const reviewStores: ReviewStores = {
+  proposals: mockProposals,
+  find: findMockEntity,
+  store: storeMockEntity,
+  nextId: () => `01a21714-d200-7000-8000-${String(++mockProposalCounter).padStart(12, '0')}`,
+}
+
+function persistMockState(): void {
+  const entities: SavedMockState['entities'] = {}
+  for (const key of touchedEntities) {
+    const [kind, id] = key.split(':') as [ReviseEntityKind, string]
+    const entity = findMockEntity(kind, id)
+    entities[key] = entity ? { kind, data: structuredClone(entity) } : null
+  }
+  saveMockState({
+    proposals: structuredClone(mockProposals),
+    entities,
+    counter: mockLibraryCounter,
+    proposalCounter: mockProposalCounter,
+  })
+}
+
+/** Brings back what earlier pages of this tab sent, approved or edited. */
+function restoreMockState(): void {
+  const saved = loadMockState()
+  if (!saved) return
+  mockProposals.splice(0, mockProposals.length, ...saved.proposals)
+  for (const [key, record] of Object.entries(saved.entities)) {
+    const [kind, id] = key.split(':') as [ReviseEntityKind, string]
+    if (!isReviseEntityKind(kind)) continue
+    touchedEntities.add(key)
+    const entities = mockEntities[kind]
+    const index = entities.findIndex((item) => item.id === id)
+    if (record === null) {
+      if (index >= 0) entities.splice(index, 1)
+    } else if (index >= 0) entities[index] = record.data
+    else entities.push(record.data)
+  }
+  mockLibraryCounter = Math.max(mockLibraryCounter, saved.counter)
+  mockProposalCounter = Math.max(mockProposalCounter, saved.proposalCounter ?? 0)
+}
+restoreMockState()
 
 function validScopeGroupExists(scopeId: string): boolean {
   return mockSubjectGroups.some((group) => group.id === scopeId.trim())
@@ -985,6 +1095,16 @@ export async function handleMockRequest(
   path: string,
   init?: RequestInit,
 ): Promise<{ status: number; body: unknown }> {
+  const result = await routeMockRequest(path, init)
+  const method = (init?.method ?? 'GET').toUpperCase()
+  if (method !== 'GET' && result.status < 300) persistMockState()
+  return result
+}
+
+async function routeMockRequest(
+  path: string,
+  init?: RequestInit,
+): Promise<{ status: number; body: unknown }> {
   const method = (init?.method ?? 'GET').toUpperCase()
   const url = new URL(path, 'http://mock.local')
   const pathname = url.pathname
@@ -1009,6 +1129,7 @@ export async function handleMockRequest(
         display_name: persona.display_name,
         role,
         can_submit_proposals: canUploadAs(role),
+        can_review: role === 'owner' || role === 'reviewer',
       },
     }
   }
@@ -1195,6 +1316,19 @@ export async function handleMockRequest(
     return method === 'PUT'
       ? handleMockUpdateEntity(kind, id, init)
       : handleMockDeleteEntity(kind, id)
+  }
+
+  const publishMatch = /^\/api\/entities\/([^/]+)\/([^/]+)\/publish$/.exec(pathname)
+  if (publishMatch && method === 'POST') {
+    const kind = decodeURIComponent(publishMatch[1])
+    if (!isReviseEntityKind(kind)) return errorBody('invalid_request', 'unknown entity kind', 400)
+    return publishEntity(
+      currentMockPersona(),
+      reviewStores,
+      kind,
+      decodeURIComponent(publishMatch[2]),
+      new Date().toISOString(),
+    )
   }
 
   const reviseMatch = /^\/api\/entities\/([^/]+)\/([^/]+)\/revise$/.exec(pathname)
@@ -1426,7 +1560,7 @@ export async function handleMockRequest(
   if (pathname === '/api/questions') {
     const subject = url.searchParams.get('subject')
     const items = subject ? mockQuestions.filter((q) => q.subject === subject) : mockQuestions
-    return { status: 200, body: visibleList(items) }
+    return { status: 200, body: visibleList(limitedPage(items, url)) }
   }
   const qMatch = pathname.match(/^\/api\/questions\/([^/]+)$/)
   if (qMatch) {
@@ -1451,7 +1585,7 @@ export async function handleMockRequest(
   // Search
   if (pathname === '/api/search') {
     const q = (url.searchParams.get('q') ?? '').trim().toLowerCase()
-    const results: SearchResult[] = []
+    const results: SearchHit[] = []
     const searcher = currentMockPersona()
     for (const c of mockKnowledgeCards) {
       if (!isVisibleTo(searcher, c)) continue
@@ -1473,6 +1607,21 @@ export async function handleMockRequest(
         .toLowerCase()
       if (text.includes(q)) {
         results.push({ kind: 'question_card', id: item.id, title: item.stem_blocks })
+      }
+    }
+    // The paper search answers notes, cards and questions; matching exam sets
+    // and question groups here lets a reader try those two links in development.
+    for (const exam of mockExamSets) {
+      if (!isVisibleTo(searcher, exam)) continue
+      if (exam.title.toLowerCase().includes(q)) {
+        results.push({ kind: 'exam_set', id: exam.id, title: exam.title })
+      }
+    }
+    for (const group of mockQuestionGroups) {
+      if (!isVisibleTo(searcher, group)) continue
+      const title = group.title ?? ''
+      if (title.toLowerCase().includes(q)) {
+        results.push({ kind: 'question_group', id: group.id, title: group.title })
       }
     }
     return { status: 200, body: results }
@@ -1862,9 +2011,12 @@ export async function handleMockRequest(
 
   // Proposals & Triage
   if (pathname === '/api/proposals' && method === 'GET') {
-    const status = url.searchParams.get('status') ?? 'pending'
-    const items = mockProposals.filter((p) => p.status === status)
-    return { status: 200, body: items.map((p) => structuredClone(p)) }
+    return listRequests(
+      currentMockPersona(),
+      reviewStores,
+      url.searchParams.get('status') ?? 'pending',
+      url.searchParams.get('mine') === 'true',
+    )
   }
 
   const propOpMatch = pathname.match(/^\/api\/proposals\/([^/]+)\/operations\/(\d+)$/)
@@ -1920,55 +2072,24 @@ export async function handleMockRequest(
       return { status: 404, body: { error: { code: 'not_found', message: 'proposal not found' } } }
     }
 
+    const persona = currentMockPersona()
+    if (!canReadRequest(persona, proposal)) {
+      return { status: 404, body: { error: { code: 'not_found', message: 'proposal not found' } } }
+    }
+    const now = new Date().toISOString()
+    const requestBody = () => JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+
     if (!action && method === 'GET') {
-      return { status: 200, body: structuredClone(proposal) }
+      return { status: 200, body: presentProposal(proposal, reviewStores) }
     }
-
     if (action === 'approve' && method === 'POST') {
-      if (proposal.status !== 'pending') {
-        return {
-          status: 409,
-          body: { error: { code: 'conflict', message: 'proposal is not pending' } },
-        }
-      }
-      const errors = validateMockProposal(proposal)
-      if (errors.length > 0) {
-        return {
-          status: 422,
-          body: {
-            error: {
-              code: 'validation_failed',
-              message: 'batch validation failed',
-              details: { errors },
-            },
-          },
-        }
-      }
-      const body = JSON.parse(String(init?.body ?? '{}')) as { promote_verified?: boolean }
-      if (body.promote_verified) {
-        for (const op of proposal.payload.operations) {
-          if (op.op === 'knowledge_card' || op.op === 'question_card') {
-            op.data.verification = 'verified'
-          }
-        }
-      }
-      proposal.status = 'approved'
-      proposal.updated_at = new Date().toISOString()
-      return { status: 200, body: structuredClone(proposal) }
+      return approveRequest(persona, reviewStores, proposal, requestBody(), now, validateMockProposal)
     }
-
     if (action === 'reject' && method === 'POST') {
-      const body = JSON.parse(String(init?.body ?? '{}')) as { review_note?: string }
-      if (!body.review_note || !body.review_note.trim()) {
-        return {
-          status: 400,
-          body: { error: { code: 'invalid_request', message: 'review_note: cannot be empty' } },
-        }
-      }
-      proposal.status = 'rejected'
-      proposal.review_note = body.review_note.trim()
-      proposal.updated_at = new Date().toISOString()
-      return { status: 200, body: structuredClone(proposal) }
+      return rejectRequest(persona, reviewStores, proposal, requestBody(), now)
+    }
+    if (action === 'withdraw' && method === 'POST') {
+      return withdrawRequest(persona, reviewStores, proposal, now)
     }
 
     if (action === 'pins' && method === 'PATCH') {

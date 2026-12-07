@@ -1218,3 +1218,36 @@
     margin-top: 0.25rem;
   }
 }
+
+/* Review comparison: removed text is struck through, added text underlined,
+   so a change reads without relying on colour. */
+.rf-diff-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 0.9375rem;
+  line-height: 1.75;
+  color: var(--rf-ink);
+}
+
+.rf-diff-del,
+.rf-diff-ins {
+  border-radius: 0.1875rem;
+  padding-inline: 0.0625rem;
+  color: var(--rf-ink);
+  text-decoration-thickness: 2px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+.rf-diff-del {
+  background-color: var(--rf-bad-soft);
+  text-decoration-line: line-through;
+  text-decoration-color: var(--rf-bad);
+}
+
+.rf-diff-ins {
+  background-color: var(--rf-ok-soft);
+  text-decoration-line: underline;
+  text-decoration-color: var(--rf-ok);
+  text-underline-offset: 0.2em;
+}

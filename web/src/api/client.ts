@@ -45,8 +45,9 @@ import type {
   GraphNode,
   KnowledgeCard,
   Note,
+  ApproveProposalRequest,
+  ListProposalsQuery,
   Proposal,
-  ProposalStatus,
   QuestionCard,
   QuestionGroup,
   QuizAnswer,
@@ -598,8 +599,18 @@ export const api = {
     ),
 
   // Proposals & Triage
-  listProposals: (status?: ProposalStatus) =>
-    apiFetch<Proposal[]>(`/api/proposals${buildQuery({ status })}`),
+  listProposals: ({ status, mine }: ListProposalsQuery = {}) =>
+    apiFetch<Proposal[]>(
+      `/api/proposals${buildQuery({ status, mine: mine === undefined ? undefined : String(mine) })}`,
+    ),
+  /** Sends a private record, with the private cards and resources it uses, for review. */
+  publishEntity: (kind: ReviseEntityKind, id: string) =>
+    apiFetch<Proposal>(
+      `/api/entities/${encodeURIComponent(kind)}/${encodeURIComponent(id)}/publish`,
+      { method: 'POST' },
+    ),
+  withdrawProposal: (id: string) =>
+    apiFetch<Proposal>(`/api/proposals/${encodeURIComponent(id)}/withdraw`, { method: 'POST' }),
   reviseEntity: (kind: ReviseEntityKind, id: string, body: ReviseEntityRequest) =>
     apiFetch<ReviseEntityResponse>(
       `/api/entities/${encodeURIComponent(kind)}/${encodeURIComponent(id)}/revise`,
@@ -609,10 +620,11 @@ export const api = {
       },
     ),
   getProposal: (id: string) => apiFetch<Proposal>(`/api/proposals/${encodeURIComponent(id)}`),
-  approveProposal: (id: string, body: { promote_verified: boolean }) =>
+  approveProposal: (id: string, body: ApproveProposalRequest) =>
     apiFetch<Proposal>(`/api/proposals/${encodeURIComponent(id)}/approve`, {
       method: 'POST',
-      body: JSON.stringify(body),
+      // `promote_verified` keeps servers from before the contract working.
+      body: JSON.stringify({ ...body, promote_verified: body.verify }),
     }),
   rejectProposal: (id: string, body: { review_note: string }) =>
     apiFetch<Proposal>(`/api/proposals/${encodeURIComponent(id)}/reject`, {

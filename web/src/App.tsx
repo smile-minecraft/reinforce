@@ -39,11 +39,11 @@ const LoginPage = lazy(() => import('./pages/LoginPage').then((m) => ({ default:
 const OAuthConsentPage = lazy(() =>
   import('./pages/OAuthConsentPage').then((m) => ({ default: m.OAuthConsentPage })),
 )
-const TriageListPage = lazy(() =>
-  import('./pages/TriageListPage').then((m) => ({ default: m.TriageListPage })),
+const ReviewQueuePage = lazy(() =>
+  import('./pages/ReviewQueuePage').then((m) => ({ default: m.ReviewQueuePage })),
 )
-const TriageDetailPage = lazy(() =>
-  import('./pages/TriageDetailPage').then((m) => ({ default: m.TriageDetailPage })),
+const MyRequestsPage = lazy(() =>
+  import('./pages/MyRequestsPage').then((m) => ({ default: m.MyRequestsPage })),
 )
 const DraftPage = lazy(() =>
   import('./pages/DraftPage').then((m) => ({ default: m.DraftPage })),
@@ -97,14 +97,8 @@ export function App() {
                   />
                   <Route path="study/session/:id" element={<StudyRunnerPage />} />
                   <Route path="analytics" element={<AnalyticsPage />} />
-                  <Route
-                    path="triage"
-                    element={<TriageListPage />}
-                  />
-                  <Route
-                    path="triage/:id"
-                    element={<TriageDetailPage />}
-                  />
+                  <Route path="triage/:id?" element={<ReviewQueuePage />} />
+                  <Route path="requests" element={<MyRequestsPage />} />
                   <Route
                     path="drafts/:id"
                     element={<DraftPage />}
