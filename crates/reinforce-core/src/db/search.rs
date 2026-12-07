@@ -4,7 +4,7 @@ use rusqlite::{Connection, named_params, params_from_iter};
 
 use crate::content::{EdgeEndpoint, GraphNode};
 use crate::primitives::{EndpointKind, Error, Result};
-use crate::{KnowledgeCardId, QuestionCardId};
+use crate::{KnowledgeCardId, QuestionCardId, UserId};
 
 pub const MAX_GRAPH_DEPTH: u32 = 16;
 
@@ -256,4 +256,133 @@ where
             .then_with(|| left.endpoint.key().cmp(&right.endpoint.key()))
     });
     Ok(nodes)
+}
+
+// ---------------------------------------------------------------------------
+// Viewer-scoped search (permissions v2)
+// ---------------------------------------------------------------------------
+//
+// The condition below is the SQL form of the contract's read rule: a row is
+// readable when it is public or when the caller owns it. It is appended to the
+// full-text branch and the LIKE branch alike, so a private row can never be
+// returned by either one.
+
+fn viewer_condition(alias: &str) -> String {
+    format!("(?{alias} IS NULL OR visibility = 'public' OR owner_user_id = ?{alias})")
+}
+
+fn viewer_condition_qualified(alias: &str, placeholder: &str) -> String {
+    format!(
+        "(?{placeholder} IS NULL OR {alias}visibility = 'public' OR {alias}owner_user_id = ?{placeholder})"
+    )
+}
+
+/// Knowledge cards this viewer may read, matching `query`.
+pub fn search_knowledge_cards_for(
+    connection: &Connection,
+    query: &str,
+    limit: usize,
+    published_only: bool,
+    viewer: Option<&UserId>,
+) -> Result<Vec<KnowledgeCardId>> {
+    let limit = i64::try_from(limit.clamp(1, 1000)).unwrap_or(1000);
+    let sql = if query.chars().count() >= 3 {
+        format!(
+            "SELECT k.id FROM knowledge_cards_fts
+             JOIN knowledge_cards k ON k.rowid = knowledge_cards_fts.rowid
+             WHERE knowledge_cards_fts MATCH ?1{}
+               AND {}
+             ORDER BY knowledge_cards_fts.rank LIMIT ?2",
+            fts_status_condition(published_only, "k"),
+            viewer_condition_qualified("k.", "3")
+        )
+    } else {
+        format!(
+            "SELECT id FROM knowledge_cards
+             WHERE (title LIKE ?1 ESCAPE '\\' OR subject LIKE ?1 ESCAPE '\\'
+                OR search_text LIKE ?1 ESCAPE '\\')
+             {}
+               AND {}
+             ORDER BY id LIMIT ?2",
+            status_condition(published_only),
+            viewer_condition("3")
+        )
+    };
+    let parameter = if query.chars().count() >= 3 {
+        fts_phrase(query)
+    } else {
+        like_pattern(query)
+    };
+    let mut statement = connection.prepare(&sql)?;
+    let rows = statement.query_map(rusqlite::params![parameter, limit, viewer], |row| {
+        row.get(0)
+    })?;
+    rows.collect::<std::result::Result<Vec<_>, rusqlite::Error>>()
+        .map_err(Into::into)
+}
+
+/// Question cards this viewer may read, matching `query`.
+pub fn search_question_cards_for(
+    connection: &Connection,
+    query: &str,
+    limit: usize,
+    published_only: bool,
+    viewer: Option<&UserId>,
+) -> Result<Vec<QuestionCardId>> {
+    let limit = i64::try_from(limit.clamp(1, 1000)).unwrap_or(1000);
+    let sql = if query.chars().count() >= 3 {
+        format!(
+            "SELECT q.id FROM question_cards_fts
+             JOIN question_cards q ON q.rowid = question_cards_fts.rowid
+             WHERE question_cards_fts MATCH ?1{}
+               AND {}
+             ORDER BY question_cards_fts.rank LIMIT ?2",
+            fts_status_condition(published_only, "q"),
+            viewer_condition_qualified("q.", "3")
+        )
+    } else {
+        format!(
+            "SELECT id FROM question_cards
+             WHERE (subject LIKE ?1 ESCAPE '\\'
+                OR search_text LIKE ?1 ESCAPE '\\')
+             {}
+               AND {}
+             ORDER BY id LIMIT ?2",
+            status_condition(published_only),
+            viewer_condition("3")
+        )
+    };
+    let parameter = if query.chars().count() >= 3 {
+        fts_phrase(query)
+    } else {
+        like_pattern(query)
+    };
+    let mut statement = connection.prepare(&sql)?;
+    let rows = statement.query_map(rusqlite::params![parameter, limit, viewer], |row| {
+        row.get(0)
+    })?;
+    rows.collect::<std::result::Result<Vec<_>, rusqlite::Error>>()
+        .map_err(Into::into)
+}
+
+/// Both card kinds this viewer may read, matching `query`.
+pub fn search_cards_for(
+    connection: &Connection,
+    query: &str,
+    limit: usize,
+    published_only: bool,
+    viewer: Option<&UserId>,
+) -> Result<Vec<SearchHit>> {
+    let per_type = limit.clamp(1, 1000);
+    let mut hits: Vec<SearchHit> =
+        search_knowledge_cards_for(connection, query, per_type, published_only, viewer)?
+            .into_iter()
+            .map(SearchHit::KnowledgeCard)
+            .collect();
+    hits.extend(
+        search_question_cards_for(connection, query, per_type, published_only, viewer)?
+            .into_iter()
+            .map(SearchHit::QuestionCard),
+    );
+    Ok(hits)
 }
