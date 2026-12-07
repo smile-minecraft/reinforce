@@ -27,7 +27,7 @@ interface Props {
  * On wide screens the rail is the right sidebar; on phones the same panels
  * open as a bottom drawer, one screen-tall sheet at a time.
  */
-export function ReadingPanels({ kind, entity, blockTexts, blocks, children }: Props) {
+export function ReadingPanels({ kind, entity, blockTexts, children }: Props) {
   const { t } = useTranslation()
   const can = canOf(entity)
   const canComment = can.comment

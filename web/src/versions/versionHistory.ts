@@ -37,7 +37,7 @@ function emptyRecord(version: EntityVersion): ReviseableEntity {
     else if (Array.isArray(value)) base[key] = []
     else if (value && typeof value === 'object') base[key] = {}
   }
-  return base as ReviseableEntity
+  return base as unknown as ReviseableEntity
 }
 
 /** True when the trail ends at this version: restoring it changes nothing. */
