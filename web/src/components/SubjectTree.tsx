@@ -230,7 +230,12 @@ export function TreeItem({
       aria-level={level}
       aria-expanded={canExpand ? expanded : undefined}
       tabIndex={active ? 0 : -1}
-      onFocus={() => tree?.setActiveId(id)}
+      onFocus={(event) => {
+        // Rows nest, and focus events bubble: only the innermost row that holds
+        // focus becomes the tab stop, not every ancestor on the way out.
+        event.stopPropagation()
+        tree?.setActiveId(id)
+      }}
       className="min-w-0"
     >
       <div className="flex min-w-0 items-center gap-1" style={{ paddingLeft: `${indent}px` }}>

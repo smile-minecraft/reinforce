@@ -306,7 +306,12 @@ export function SubjectGroupTree({
         aria-selected={isSelected}
         aria-keyshortcuts={editable ? 'Shift+F10' : undefined}
         tabIndex={tabStopId === id ? 0 : -1}
-        onFocus={() => setActiveId(id)}
+        onFocus={(event) => {
+          // Groups nest, and focus events bubble: only the innermost row that
+          // holds focus becomes the tab stop, not every ancestor on the way out.
+          event.stopPropagation()
+          setActiveId(id)
+        }}
         className="min-w-0"
       >
         <div
