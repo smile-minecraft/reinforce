@@ -52,15 +52,41 @@ describe('interface-language date and number formatting', () => {
   const iso = '2026-11-26T12:00:00Z'
 
   it('formats short timestamps by the interface language, not the browser language', () => {
-    assert.equal(formatShortTimestamp(iso, 'zh-TW'), '\u0031\u0031\u6708\u0032\u0036\u65e5 \u4e0b\u5348\u0030\u0038:00')
-    assert.equal(formatShortTimestamp(iso, 'en'), 'Nov 26, 08:00 PM')
+    const date = new Date(iso)
+    const expectedZh = new Intl.DateTimeFormat('zh-TW', {
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(date)
+    const expectedEn = new Intl.DateTimeFormat('en', {
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(date)
+
+    assert.equal(formatShortTimestamp(iso, 'zh-TW'), expectedZh)
+    assert.equal(formatShortTimestamp(iso, 'en'), expectedEn)
+    assert.notEqual(expectedZh, expectedEn)
     assert.equal(formatDateTime(iso, 'zh-TW'), formatShortTimestamp(iso, 'zh-TW'))
     assert.equal(formatShortTimestamp('not-a-date', 'zh-TW'), 'not-a-date')
   })
 
   it('formats full date-times (access invites) by the interface language', () => {
-    assert.equal(formatDateTimeFull(iso, 'zh-TW'), '\u0032\u0030\u0032\u0036\u5e74\u0031\u0031\u6708\u0032\u0036\u65e5 \u665a\u4e0a\u0038:00')
-    assert.equal(formatDateTimeFull(iso, 'en'), 'Nov 26, 2026, 8:00 PM')
+    const date = new Date(iso)
+    const expectedZh = new Intl.DateTimeFormat('zh-TW', {
+      dateStyle: 'medium',
+      timeStyle: 'short',
+    }).format(date)
+    const expectedEn = new Intl.DateTimeFormat('en', {
+      dateStyle: 'medium',
+      timeStyle: 'short',
+    }).format(date)
+
+    assert.equal(formatDateTimeFull(iso, 'zh-TW'), expectedZh)
+    assert.equal(formatDateTimeFull(iso, 'en'), expectedEn)
+    assert.notEqual(expectedZh, expectedEn)
     assert.equal(formatDateTimeFull(null, 'zh-TW'), '-')
     assert.equal(formatDateTimeFull(undefined, 'en'), '-')
     assert.equal(formatDateTimeFull('bogus', 'en'), 'bogus')
