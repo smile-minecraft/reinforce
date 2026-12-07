@@ -1157,12 +1157,13 @@ async fn an_interrupted_batch_is_not_adopted_from_another_token() {
     );
 
     // Interrupt before the server applies the batch, then have another token
-    // submit exactly the recorded operations.
-    edit(
-        &workspace.join("content/cards/basics.toml"),
-        "\"Membrane basics\"",
-        "\"Edited while interrupted\"",
-    );
+    // submit exactly the recorded operations. The batch is a new card, so it
+    // stays a publish request and can be adopted by mistake.
+    fs::write(
+        workspace.join("content/cards/interrupted.toml"),
+        "title = \"Added while interrupted\"\nstatus = \"draft\"\n\n[[blocks]]\ntype = \"markdown\"\ntext = \"new body\"\n",
+    )
+    .expect("new card");
     server
         .fault
         .0
@@ -1182,8 +1183,8 @@ async fn an_interrupted_batch_is_not_adopted_from_another_token() {
     .await;
     assert_eq!(status, 200, "foreign proposal: {foreign}");
     assert_eq!(
-        foreign["status"], "approved",
-        "editing public content applies directly and is not a proposal to adopt: {foreign}"
+        foreign["status"], "pending",
+        "a new card is a publish request and waits for review: {foreign}"
     );
     let foreign_id = foreign["id"].as_str().expect("id").to_owned();
     assert_eq!(server.proposal_total().await, baseline + 1);
@@ -1192,17 +1193,13 @@ async fn an_interrupted_batch_is_not_adopted_from_another_token() {
     assert_eq!(retried.status.code(), Some(0), "retry: {retried:?}");
     let submitted = proposal_ids(&push_json(&retried));
     assert!(
-        submitted.is_empty(),
-        "the edit is already stored, so this token neither resends it nor adopts the other token's write: {submitted:?}"
-    );
-    assert!(
-        !push_json(&retried).to_string().contains(&foreign_id),
-        "another token's write is not recorded as this run's proposal"
+        !submitted.contains(&foreign_id),
+        "another token's proposal is never adopted: {submitted:?}"
     );
     assert_eq!(
         server.proposal_total().await,
-        baseline + 1,
-        "no second proposal is created for content the server already holds"
+        baseline + 2,
+        "the interrupted batch is submitted by this token instead"
     );
 }
 
