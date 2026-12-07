@@ -16,6 +16,7 @@ import {
   flattenSubjectFolders,
   noteCardIds,
   readExpandedIds,
+  visibleSubjectFolderIds,
   writeExpandedIds,
   SUBJECT_TREE_STORAGE_KEY,
   type KeyValueStore,
@@ -166,6 +167,26 @@ describe('subject folders', () => {
       ['physics'],
     )
     assert.deepEqual(orphanParent.map((folder) => [folder.id, folder.depth]), [['g-x', 0]])
+  })
+
+  it('lists the folders a reader can open right now, in reading order', () => {
+    const groups = [
+      makeGroup('g-a', 'First group', null, ['physics'], 1),
+      makeGroup('g-a1', 'Child group', 'g-a', ['physics'], 0),
+      makeGroup('g-a1a', 'Grandchild group', 'g-a1', ['physics'], 0),
+      makeGroup('g-b', 'Later group', null, ['math'], 2),
+    ]
+    const folders = buildSubjectFolders(groups, ['physics', 'math'])
+
+    assert.deepEqual(visibleSubjectFolderIds(folders, () => false), [
+      'g-a',
+      'g-a1',
+      'g-a1a',
+      'g-b',
+    ])
+    // A closed folder hides its whole branch, as the sidebar renders it.
+    assert.deepEqual(visibleSubjectFolderIds(folders, (id) => id === 'g-a1'), ['g-a', 'g-a1', 'g-b'])
+    assert.deepEqual(visibleSubjectFolderIds(folders, () => true), ['g-a', 'g-b'])
   })
 })
 
