@@ -16,17 +16,19 @@ use reinforce_core::primitives::{
 use reinforce_core::proposal::batch_from_proposal;
 use reinforce_core::weakness::build_report;
 use reinforce_core::{
-    EdgeEndpoint, KnowledgeCardId, NoteId, ProposalId, ResourceId, Timestamp, UserId, content_store,
+    EdgeEndpoint, KnowledgeCardId, NoteId, ProposalId, ResourceId, Timestamp, UserId, Visibility,
+    access::AccessPolicy, content_store,
 };
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock, Extensions};
 use rmcp::schemars::JsonSchema;
 use rmcp::{ErrorData, tool, tool_router};
+use rusqlite::Connection;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::McpServer;
-use super::support::{endpoint_is_visible, limit_or, mcp_error, offset_or, parse_id, success};
+use super::support::{limit_or, mcp_error, offset_or, parse_id, success};
 use crate::error::ApiError;
 use crate::upload::{MAX_IMAGE_CONTENT_BYTES, read_blob_limited, sniff_mime};
 
@@ -217,6 +219,57 @@ pub struct ProposalGetParams {
     pub id: String,
 }
 
+/// Whether this caller may read one stored record. The record's own owner and
+/// visibility decide; a role never widens a private row beyond its owner.
+fn readable(policy: &AccessPolicy, owner: &UserId, visibility: Visibility) -> bool {
+    policy.can_read(owner, visibility)
+}
+
+/// Adds `visibility`, `owner` and `can` to an already built tool payload.
+fn with_access(
+    connection: &Connection,
+    policy: &AccessPolicy,
+    mut value: Value,
+    owner: &UserId,
+    visibility: Visibility,
+) -> std::result::Result<Value, ApiError> {
+    reinforce_core::catalog_store::attach_access(
+        &mut value,
+        &reinforce_core::catalog_store::access_view(connection, policy, owner, visibility)?,
+    );
+    Ok(value)
+}
+
+/// Serializes one record with `visibility`, `owner` and `can` attached.
+fn view_record<T: serde::Serialize + ?Sized>(
+    connection: &Connection,
+    policy: &AccessPolicy,
+    entity: &T,
+    owner: &UserId,
+    visibility: Visibility,
+) -> std::result::Result<Value, ApiError> {
+    Ok(reinforce_core::catalog_store::view_value(
+        connection, policy, entity, owner, visibility,
+    )?)
+}
+
+/// Whether one graph endpoint is a record this caller may read.
+fn endpoint_readable(
+    connection: &Connection,
+    endpoint: &EdgeEndpoint,
+    policy: &AccessPolicy,
+) -> std::result::Result<bool, ApiError> {
+    let access = match endpoint {
+        EdgeEndpoint::Card { id } => content_store::get_knowledge_card(connection, id)?
+            .map(|card| (card.owner_user_id, card.visibility)),
+        EdgeEndpoint::Question { id } | EdgeEndpoint::Option { id, .. } => {
+            content_store::get_question_card(connection, id)?
+                .map(|card| (card.owner_user_id, card.visibility))
+        }
+    };
+    Ok(access.is_some_and(|(owner, visibility)| readable(policy, &owner, visibility)))
+}
+
 fn option_subject(value: Option<String>) -> Option<String> {
     value
         .map(|text| text.trim().to_owned())
@@ -373,10 +426,18 @@ impl McpServer {
                     if kind.is_some_and(|expected| resource.kind != expected) {
                         continue;
                     }
-                    if !policy.can_preview_resource(connection, &resource.id)? {
+                    if !readable(&policy, &resource.owner_user_id, resource.visibility)
+                        || !policy.can_preview_resource(connection, &resource.id)?
+                    {
                         continue;
                     }
-                    results.push(resource);
+                    results.push(view_record(
+                        connection,
+                        &policy,
+                        &resource,
+                        &resource.owner_user_id,
+                        resource.visibility,
+                    )?);
                     if results.len() >= limit {
                         break;
                     }
@@ -405,10 +466,10 @@ impl McpServer {
                 let connection = database.connection();
                 let resource = content_store::get_resource(connection, &id)?
                     .ok_or_else(|| ApiError::not_found("resource"))?;
-                if !policy.can_preview_resource(connection, &resource.id)? {
-                    return Err(ApiError::forbidden(
-                        "you do not have permission to preview this resource",
-                    ));
+                if !readable(&policy, &resource.owner_user_id, resource.visibility)
+                    || !policy.can_preview_resource(connection, &resource.id)?
+                {
+                    return Err(ApiError::not_found("resource"));
                 }
                 let anchor_ids =
                     crate::cli::ids::<reinforce_core::AnchorId>(connection, "anchors")?;
@@ -432,7 +493,13 @@ impl McpServer {
                 let blob = blobs.join(hash.get(..2).unwrap_or("xx")).join(hash);
                 let expose_path = policy.can_export_resource(resource.export_policy);
                 Ok(json!({
-                    "resource": resource,
+                    "resource": view_record(
+                        connection,
+                        &policy,
+                        &resource,
+                        &resource.owner_user_id,
+                        resource.visibility,
+                    )?,
                     "page": page,
                     "anchors": anchors,
                     "blob": {
@@ -462,16 +529,27 @@ impl McpServer {
             .unwrap_or(MAX_IMAGE_CONTENT_BYTES)
             .clamp(1, MAX_IMAGE_CONTENT_BYTES);
         let policy = auth.policy;
-        let resource = self
+        let (resource, resource_view) = self
             .state
             .with_db(move |database| {
                 let connection = database.connection();
                 let resource = content_store::get_resource(connection, &id)?
                     .ok_or_else(|| ApiError::not_found("resource"))?;
-                if !policy.can_preview_resource(connection, &resource.id)? {
+                if !readable(&policy, &resource.owner_user_id, resource.visibility)
+                    || !policy.can_preview_resource(connection, &resource.id)?
+                {
                     return Err(ApiError::not_found("resource"));
                 }
-                Ok(resource)
+                Ok((
+                    resource.clone(),
+                    view_record(
+                        connection,
+                        &policy,
+                        &resource,
+                        &resource.owner_user_id,
+                        resource.visibility,
+                    )?,
+                ))
             })
             .await
             .map_err(mcp_error)?;
@@ -494,13 +572,20 @@ impl McpServer {
                 "the stored bytes are not a supported image format",
             )));
         }
-        let meta = json!({
+        let mut meta = json!({
             "resource_id": resource.id,
             "title": resource.title,
             "sha256": resource.sha256.as_str(),
             "byte_size": resource.byte_size,
             "mime": mime,
         });
+        if let (Some(meta), Some(access)) = (meta.as_object_mut(), resource_view.as_object()) {
+            for key in ["visibility", "owner", "can"] {
+                if let Some(value) = access.get(key) {
+                    meta.insert(key.to_owned(), value.clone());
+                }
+            }
+        }
         let data = base64::engine::general_purpose::STANDARD.encode(&bytes);
         let mut result = CallToolResult::success(vec![
             ContentBlock::image(data, mime),
@@ -530,37 +615,52 @@ impl McpServer {
             .with_db(move |database| {
                 let connection = database.connection();
                 let mut results = Vec::new();
-                for hit in reinforce_core::db::search::search_cards_visible(
+                let published_only =
+                    !policy.can_submit_any_proposal() && !policy.can_review_any_proposal();
+                for hit in reinforce_core::db::search::search_cards_for(
                     connection,
                     &term,
                     limit.saturating_mul(4),
-                    false,
+                    published_only,
+                    Some(&policy.user_id),
                 )? {
                     match hit {
                         SearchHit::KnowledgeCard(id) => {
                             if let Some(card) = content_store::get_knowledge_card(connection, &id)?
-                                && policy.can_read_card_status(&card.subject, card.status)
+                                && readable(&policy, &card.owner_user_id, card.visibility)
                             {
-                                results.push(json!({
-                                    "kind": "knowledge_card",
-                                    "id": id,
-                                    "subject": card.subject,
-                                    "title": card.title,
-                                    "status": card.status,
-                                }));
+                                results.push(with_access(
+                                    connection,
+                                    &policy,
+                                    json!({
+                                        "kind": "knowledge_card",
+                                        "id": id,
+                                        "subject": card.subject,
+                                        "title": card.title,
+                                        "status": card.status,
+                                    }),
+                                    &card.owner_user_id,
+                                    card.visibility,
+                                )?);
                             }
                         }
                         SearchHit::QuestionCard(id) => {
                             if let Some(card) = content_store::get_question_card(connection, &id)?
-                                && policy.can_read_card_status(&card.subject, card.status)
+                                && readable(&policy, &card.owner_user_id, card.visibility)
                             {
-                                results.push(json!({
-                                    "kind": "question_card",
-                                    "id": id,
-                                    "subject": card.subject,
-                                    "question_type": card.question_type,
-                                    "status": card.status,
-                                }));
+                                results.push(with_access(
+                                    connection,
+                                    &policy,
+                                    json!({
+                                        "kind": "question_card",
+                                        "id": id,
+                                        "subject": card.subject,
+                                        "question_type": card.question_type,
+                                        "status": card.status,
+                                    }),
+                                    &card.owner_user_id,
+                                    card.visibility,
+                                )?);
                             }
                         }
                     }
@@ -589,12 +689,19 @@ impl McpServer {
         let card = self
             .state
             .with_db(move |database| {
-                let card = content_store::get_knowledge_card(database.connection(), &id)?
+                let connection = database.connection();
+                let card = content_store::get_knowledge_card(connection, &id)?
                     .ok_or_else(|| ApiError::not_found("knowledge_card"))?;
-                if !policy.can_read_card_status(&card.subject, card.status) {
+                if !readable(&policy, &card.owner_user_id, card.visibility) {
                     return Err(ApiError::not_found("knowledge_card"));
                 }
-                Ok(card)
+                view_record(
+                    connection,
+                    &policy,
+                    &card,
+                    &card.owner_user_id,
+                    card.visibility,
+                )
             })
             .await
             .map_err(mcp_error)?;
@@ -615,12 +722,19 @@ impl McpServer {
         let question = self
             .state
             .with_db(move |database| {
-                let question = content_store::get_question_card(database.connection(), &id)?
+                let connection = database.connection();
+                let question = content_store::get_question_card(connection, &id)?
                     .ok_or_else(|| ApiError::not_found("question_card"))?;
-                if !policy.can_read_card_status(&question.subject, question.status) {
+                if !readable(&policy, &question.owner_user_id, question.visibility) {
                     return Err(ApiError::not_found("question_card"));
                 }
-                Ok(question)
+                view_record(
+                    connection,
+                    &policy,
+                    &question,
+                    &question.owner_user_id,
+                    question.visibility,
+                )
             })
             .await
             .map_err(mcp_error)?;
@@ -671,15 +785,13 @@ impl McpServer {
                         status,
                         exam_set_id: exam_set_id.as_ref(),
                         question_group_id: group_id.as_ref(),
+                        viewer: Some(&policy.user_id),
                     },
                     topic.is_some(),
                 )?;
                 let mut matching = 0_usize;
                 let mut page: Vec<Value> = Vec::new();
                 for row in rows {
-                    if !policy.can_read_card_status(&row.subject, row.status) {
-                        continue;
-                    }
                     if let Some(topic) = &topic
                         && !row
                             .topics
@@ -693,7 +805,13 @@ impl McpServer {
                         continue;
                     }
                     if let Some(card) = content_store::get_question_card(connection, &row.id)? {
-                        page.push(question_summary(&card));
+                        page.push(with_access(
+                            connection,
+                            &policy,
+                            question_summary(&card),
+                            &card.owner_user_id,
+                            card.visibility,
+                        )?);
                     }
                 }
                 Ok(json!({
@@ -748,7 +866,7 @@ impl McpServer {
                         Some(id) => {
                             let card = content_store::get_question_card(connection, id)?
                                 .ok_or_else(|| ApiError::not_found("question_card"))?;
-                            if !policy.can_read_card_status(&card.subject, card.status) {
+                            if !readable(&policy, &card.owner_user_id, card.visibility) {
                                 return Err(ApiError::not_found("question_card"));
                             }
                             let terms = question_terms(
@@ -779,16 +897,14 @@ impl McpServer {
                 // slice of the catalogue: only the winning rows are loaded as
                 // full cards, and a question far down the display order still
                 // matches.
-                let rows = reinforce_core::catalog_store::list_question_similarity_rows(
+                let rows = reinforce_core::catalog_store::list_question_similarity_rows_for(
                     connection,
                     scan_subject.as_deref(),
+                    Some(&policy.user_id),
                 )?;
                 let mut scored: Vec<(f64, QuestionCardId, Vec<String>)> = Vec::new();
                 for row in rows {
                     if source_id.as_ref() == Some(&row.id) {
-                        continue;
-                    }
-                    if !policy.can_read_card_status(&row.subject, row.status) {
                         continue;
                     }
                     if published_only && row.status != CardStatus::Published {
@@ -842,7 +958,13 @@ impl McpServer {
                     let Some(card) = content_store::get_question_card(connection, &id)? else {
                         continue;
                     };
-                    let mut summary = question_summary(&card);
+                    let mut summary = with_access(
+                        connection,
+                        &policy,
+                        question_summary(&card),
+                        &card.owner_user_id,
+                        card.visibility,
+                    )?;
                     if let Value::Object(map) = &mut summary {
                         map.insert("shared_topics".to_owned(), json!(shared_topics));
                         map.insert("score".to_owned(), json!(score));
@@ -884,20 +1006,29 @@ impl McpServer {
         let notes = self
             .state
             .with_db(move |database| {
-                let all = reinforce_core::catalog_store::list_notes(
-                    database.connection(),
+                let connection = database.connection();
+                let all = reinforce_core::catalog_store::list_notes_for(
+                    connection,
                     subject.as_deref(),
                     status,
                     limit.saturating_mul(4),
+                    Some(&policy.user_id),
                 )?;
                 let mut visible = Vec::new();
                 for note in all {
-                    if policy.can_read_card_status(&note.subject, note.status) {
-                        visible.push(note);
-                        if visible.len() >= limit {
-                            break;
-                        }
+                    if visible.len() >= limit {
+                        break;
                     }
+                    if !readable(&policy, &note.owner_user_id, note.visibility) {
+                        continue;
+                    }
+                    visible.push(view_record(
+                        connection,
+                        &policy,
+                        &note,
+                        &note.owner_user_id,
+                        note.visibility,
+                    )?);
                 }
                 Ok(visible)
             })
@@ -923,19 +1054,34 @@ impl McpServer {
                 let connection = database.connection();
                 let note = content_store::get_note(connection, &id)?
                     .ok_or_else(|| ApiError::not_found("note"))?;
-                if !policy.can_read_card_status(&note.subject, note.status) {
+                if !readable(&policy, &note.owner_user_id, note.visibility) {
                     return Err(ApiError::not_found("note"));
                 }
                 let card_ids = collect_outline_card_ids(&note.outline);
                 let mut cards = Vec::with_capacity(card_ids.len());
                 for card_id in card_ids {
                     if let Some(card) = content_store::get_knowledge_card(connection, &card_id)?
-                        && policy.can_read_card_status(&card.subject, card.status)
+                        && readable(&policy, &card.owner_user_id, card.visibility)
                     {
-                        cards.push(card);
+                        cards.push(view_record(
+                            connection,
+                            &policy,
+                            &card,
+                            &card.owner_user_id,
+                            card.visibility,
+                        )?);
                     }
                 }
-                Ok(json!({ "note": note, "cards": cards }))
+                Ok(json!({
+                    "note": view_record(
+                        connection,
+                        &policy,
+                        &note,
+                        &note.owner_user_id,
+                        note.visibility,
+                    )?,
+                    "cards": cards,
+                }))
             })
             .await
             .map_err(mcp_error)?;
@@ -955,23 +1101,35 @@ impl McpServer {
         let exam_sets = self
             .state
             .with_db(move |database| {
-                let summaries = reinforce_core::catalog_store::list_exam_sets(
-                    database.connection(),
+                let connection = database.connection();
+                let summaries = reinforce_core::catalog_store::list_exam_sets_for(
+                    connection,
                     subject.as_deref(),
                     limit.saturating_mul(4),
+                    Some(&policy.user_id),
                 )?;
-                Ok(summaries
-                    .into_iter()
-                    .filter(|summary| policy.can_read_subject(&summary.exam_set.subject))
-                    .take(limit)
-                    .map(|summary| {
+                let mut exam_sets = Vec::new();
+                for summary in summaries {
+                    if exam_sets.len() >= limit {
+                        break;
+                    }
+                    let set = &summary.exam_set;
+                    if !readable(&policy, &set.owner_user_id, set.visibility) {
+                        continue;
+                    }
+                    exam_sets.push(with_access(
+                        connection,
+                        &policy,
                         json!({
-                            "exam_set": summary.exam_set,
+                            "exam_set": set,
                             "question_count": summary.question_count,
                             "published_question_count": summary.published_question_count,
-                        })
-                    })
-                    .collect::<Vec<_>>())
+                        }),
+                        &set.owner_user_id,
+                        set.visibility,
+                    )?);
+                }
+                Ok(exam_sets)
             })
             .await
             .map_err(mcp_error)?;
@@ -996,46 +1154,66 @@ impl McpServer {
                 let connection = database.connection();
                 let set = content_store::get_exam_set(connection, &id)?
                     .ok_or_else(|| ApiError::not_found("exam_set"))?;
-                if !policy.can_view_exam_set_with_db(connection, &set)? {
+                if !readable(&policy, &set.owner_user_id, set.visibility) {
                     return Err(ApiError::not_found("exam_set"));
                 }
-                let cards = reinforce_core::catalog_store::list_question_cards(
+                let cards = reinforce_core::catalog_store::list_question_cards_for(
                     connection,
                     &set.id,
                     None,
                     limit.saturating_mul(2),
+                    Some(&policy.user_id),
                 )?;
                 let mut questions = Vec::new();
                 let mut published = 0_usize;
                 for card in cards {
-                    if !policy.can_read_card_status(&card.subject, card.status) {
+                    if !readable(&policy, &card.owner_user_id, card.visibility) {
                         continue;
                     }
                     if card.status == CardStatus::Published {
                         published += 1;
                     }
-                    questions.push(question_summary(&card));
+                    questions.push(with_access(
+                        connection,
+                        &policy,
+                        question_summary(&card),
+                        &card.owner_user_id,
+                        card.visibility,
+                    )?);
                     if questions.len() >= limit {
                         break;
                     }
                 }
-                let groups = reinforce_core::catalog_store::list_question_groups(
+                let groups = reinforce_core::catalog_store::list_question_groups_for(
                     connection,
-                    &set.id,
+                    Some(&set.id),
                     usize::MAX,
+                    Some(&policy.user_id),
                 )?;
                 let mut visible_groups = Vec::new();
                 for group in groups {
                     if visible_groups.len() >= limit {
                         break;
                     }
-                    if !policy.can_view_question_group_with_db(connection, &group.id)? {
+                    if !readable(&policy, &group.owner_user_id, group.visibility) {
                         continue;
                     }
-                    visible_groups.push(json!({"id": group.id, "title": group.title}));
+                    visible_groups.push(with_access(
+                        connection,
+                        &policy,
+                        json!({"id": group.id, "title": group.title}),
+                        &group.owner_user_id,
+                        group.visibility,
+                    )?);
                 }
                 Ok(json!({
-                    "exam_set": set,
+                    "exam_set": view_record(
+                        connection,
+                        &policy,
+                        &set,
+                        &set.owner_user_id,
+                        set.visibility,
+                    )?,
                     "question_count": questions.len(),
                     "published_question_count": published,
                     "questions": questions,
@@ -1065,7 +1243,7 @@ impl McpServer {
                 let connection = database.connection();
                 let group = content_store::get_question_group(connection, &id)?
                     .ok_or_else(|| ApiError::not_found("question_group"))?;
-                if !policy.can_view_question_group_with_db(connection, &id)? {
+                if !readable(&policy, &group.owner_user_id, group.visibility) {
                     return Err(ApiError::not_found("question_group"));
                 }
                 let mut statement = connection.prepare(
@@ -1082,15 +1260,30 @@ impl McpServer {
                     let Some(card) = content_store::get_question_card(connection, &id)? else {
                         continue;
                     };
-                    if !policy.can_read_card_status(&card.subject, card.status) {
+                    if !readable(&policy, &card.owner_user_id, card.visibility) {
                         continue;
                     }
-                    questions.push(question_summary(&card));
+                    questions.push(with_access(
+                        connection,
+                        &policy,
+                        question_summary(&card),
+                        &card.owner_user_id,
+                        card.visibility,
+                    )?);
                     if questions.len() >= limit {
                         break;
                     }
                 }
-                Ok(json!({ "question_group": group, "questions": questions }))
+                Ok(json!({
+                    "question_group": view_record(
+                        connection,
+                        &policy,
+                        &group,
+                        &group.owner_user_id,
+                        group.visibility,
+                    )?,
+                    "questions": questions,
+                }))
             })
             .await
             .map_err(mcp_error)?;
@@ -1162,11 +1355,11 @@ impl McpServer {
             .state
             .with_db(move |database| {
                 let connection = database.connection();
-                if !endpoint_is_visible(connection, &endpoint, &policy)? {
+                if !endpoint_readable(connection, &endpoint, &policy)? {
                     return Err(ApiError::not_found("content"));
                 }
                 let visible = |candidate: &EdgeEndpoint| {
-                    endpoint_is_visible(connection, candidate, &policy).unwrap_or(false)
+                    endpoint_readable(connection, candidate, &policy).unwrap_or(false)
                 };
                 Ok(reinforce_core::db::search::graph_neighbors_filtered(
                     connection, &endpoint, depth, visible,
@@ -1214,7 +1407,7 @@ impl McpServer {
                     content_store::get_knowledge_card(connection, &entry.card_id)
                         .ok()
                         .flatten()
-                        .is_some_and(|card| policy.can_read_card_status(&card.subject, card.status))
+                        .is_some_and(|card| readable(&policy, &card.owner_user_id, card.visibility))
                 });
                 report.knowledge_cards.truncate(limit);
 
@@ -1223,7 +1416,7 @@ impl McpServer {
                         .ok()
                         .flatten()
                         .is_some_and(|card| {
-                            policy.can_read_card_status(&card.subject, card.status)
+                            readable(&policy, &card.owner_user_id, card.visibility)
                         });
                     if visible {
                         entry.linked_card_ids.retain(|card_id| {
@@ -1231,7 +1424,7 @@ impl McpServer {
                                 .ok()
                                 .flatten()
                                 .is_some_and(|card| {
-                                    policy.can_read_card_status(&card.subject, card.status)
+                                    readable(&policy, &card.owner_user_id, card.visibility)
                                 })
                         });
                     }
@@ -1243,7 +1436,7 @@ impl McpServer {
                     content_store::get_question_card(connection, &pair.question_id)
                         .ok()
                         .flatten()
-                        .is_some_and(|card| policy.can_read_card_status(&card.subject, card.status))
+                        .is_some_and(|card| readable(&policy, &card.owner_user_id, card.visibility))
                 });
                 report.confusable_pairs.truncate(limit);
 
@@ -1293,25 +1486,25 @@ impl McpServer {
                     // A study row only belongs to a card the caller may read.
                     // Both id types are UUIDv7, so resolve the question first and
                     // fall back to a knowledge card.
-                    let mut visible_subject = None;
+                    let mut resolved = None;
                     if let Ok(question_id) = attempt.card_id.as_str().parse::<QuestionCardId>()
                         && let Some(card) =
                             content_store::get_question_card(connection, &question_id)?
                     {
-                        visible_subject = Some(card.subject);
+                        resolved = Some((card.subject, card.owner_user_id, card.visibility));
                     }
-                    if visible_subject.is_none()
+                    if resolved.is_none()
                         && let Ok(knowledge_id) =
                             attempt.card_id.as_str().parse::<KnowledgeCardId>()
                         && let Some(card) =
                             content_store::get_knowledge_card(connection, &knowledge_id)?
                     {
-                        visible_subject = Some(card.subject);
+                        resolved = Some((card.subject, card.owner_user_id, card.visibility));
                     }
-                    let Some(visible_subject) = visible_subject else {
+                    let Some((visible_subject, owner, visibility)) = resolved else {
                         continue;
                     };
-                    if !policy.can_read_subject(&visible_subject) {
+                    if !readable(&policy, &owner, visibility) {
                         continue;
                     }
                     if let Some(subject) = &subject
@@ -1319,18 +1512,24 @@ impl McpServer {
                     {
                         continue;
                     }
-                    entries.push(json!({
-                        "id": attempt.id,
-                        "card_id": attempt.card_id,
-                        "subject": visible_subject,
-                        "direction": attempt.direction,
-                        "session_mode": attempt.session_mode,
-                        "is_correct": attempt.is_correct,
-                        "duration_ms": attempt.duration_ms,
-                        "confidence": attempt.confidence,
-                        "error_tags": attempt.error_tags,
-                        "created_at": attempt.created_at,
-                    }));
+                    entries.push(with_access(
+                        connection,
+                        &policy,
+                        json!({
+                            "id": attempt.id,
+                            "card_id": attempt.card_id,
+                            "subject": visible_subject,
+                            "direction": attempt.direction,
+                            "session_mode": attempt.session_mode,
+                            "is_correct": attempt.is_correct,
+                            "duration_ms": attempt.duration_ms,
+                            "confidence": attempt.confidence,
+                            "error_tags": attempt.error_tags,
+                            "created_at": attempt.created_at,
+                        }),
+                        &owner,
+                        visibility,
+                    )?);
                 }
                 entries.sort_by(|left, right| {
                     right["created_at"]
@@ -1402,17 +1601,23 @@ impl McpServer {
                     else {
                         continue;
                     };
-                    if !policy.can_read_card_status(&card.subject, card.status) {
+                    if !readable(&policy, &card.owner_user_id, card.visibility) {
                         continue;
                     }
-                    questions.push(json!({
-                        "id": card.id,
-                        "subject": card.subject,
-                        "question_type": card.question_type,
-                        "question_no": card.question_no,
-                        "exam_set_id": card.exam_set_id,
-                        "is_new": entry.is_new,
-                    }));
+                    questions.push(with_access(
+                        connection,
+                        &policy,
+                        json!({
+                            "id": card.id,
+                            "subject": card.subject,
+                            "question_type": card.question_type,
+                            "question_no": card.question_no,
+                            "exam_set_id": card.exam_set_id,
+                            "is_new": entry.is_new,
+                        }),
+                        &card.owner_user_id,
+                        card.visibility,
+                    )?);
                 }
                 Ok(json!({
                     "questions": questions,
@@ -1446,12 +1651,22 @@ impl McpServer {
                 let all = content_store::list_proposals(connection, status)?;
                 let mut visible = Vec::new();
                 for proposal in all {
-                    if policy.can_view_proposal_with_db(connection, &proposal)? {
-                        visible.push(proposal);
-                        if visible.len() >= limit {
-                            break;
-                        }
+                    if visible.len() >= limit {
+                        break;
                     }
+                    if !policy.can_view_proposal_with_db(connection, &proposal)? {
+                        continue;
+                    }
+                    let mut value = serde_json::to_value(&proposal).unwrap_or(Value::Null);
+                    if let Some((owner, visibility)) =
+                        reinforce_core::catalog_store::proposal_target_access(
+                            connection,
+                            &proposal.target,
+                        )?
+                    {
+                        value = with_access(connection, &policy, value, &owner, visibility)?;
+                    }
+                    visible.push(value);
                 }
                 Ok(visible)
             })
@@ -1479,7 +1694,16 @@ impl McpServer {
                     return Err(ApiError::not_found("proposal"));
                 }
                 let operations = batch_from_proposal(&proposal)?.operations;
-                Ok(json!({ "proposal": proposal, "operations": operations }))
+                let mut value = serde_json::to_value(&proposal).unwrap_or(Value::Null);
+                if let Some((owner, visibility)) =
+                    reinforce_core::catalog_store::proposal_target_access(
+                        connection,
+                        &proposal.target,
+                    )?
+                {
+                    value = with_access(connection, &policy, value, &owner, visibility)?;
+                }
+                Ok(json!({ "proposal": value, "operations": operations }))
             })
             .await
             .map_err(mcp_error)?;
@@ -1518,7 +1742,9 @@ impl McpServer {
                     let Some(resource) = content_store::get_resource(connection, &id)? else {
                         continue;
                     };
-                    if !policy.can_preview_resource(connection, &resource.id)? {
+                    if !readable(&policy, &resource.owner_user_id, resource.visibility)
+                        || !policy.can_preview_resource(connection, &resource.id)?
+                    {
                         continue;
                     }
                     scanned_resources += 1;
@@ -1571,7 +1797,7 @@ impl McpServer {
                         {
                             continue;
                         }
-                        if !policy.can_read_card_status(&card.subject, card.status) {
+                        if !readable(&policy, &card.owner_user_id, card.visibility) {
                             continue;
                         }
                         scanned_questions += 1;

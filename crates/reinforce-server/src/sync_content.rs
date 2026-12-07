@@ -29,9 +29,9 @@ use reinforce_core::content_store;
 use reinforce_core::primitives::{AnswerSourceKind, CardStatus, Error, ExportPolicy};
 use reinforce_core::{
     AnchorId, BatchOperation, ContentHash, ExamSetId, KnowledgeCardId, NoteId, OperationKind,
-    QuestionCardId, QuestionGroupId, ResourceId, UserId,
+    QuestionCardId, QuestionGroupId, ResourceId, UserId, Visibility,
 };
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 
 use crate::error::ApiResult;
 
@@ -52,8 +52,32 @@ pub struct ContentSnapshot {
     pub snapshot_sha256: String,
 }
 
-fn entity_visible_in_snapshot(policy: &AccessPolicy, subject: &str, status: CardStatus) -> bool {
-    status != CardStatus::Archived && policy.can_read_card_status(subject, status)
+/// A snapshot carries exactly the rows its viewer may read: archived rows stay
+/// out, and a private row travels only to its owner.
+fn entity_visible_in_snapshot(
+    policy: &AccessPolicy,
+    owner: &UserId,
+    visibility: Visibility,
+    status: CardStatus,
+) -> bool {
+    status != CardStatus::Archived && policy.can_read(owner, visibility)
+}
+
+/// Reads the ids of a visibility-filtered query, binding the viewer.
+fn query_ids_for<T: FromStr<Err = Error>>(
+    connection: &Connection,
+    sql: &str,
+    viewer: &UserId,
+) -> ApiResult<Vec<T>> {
+    let mut statement = connection.prepare(sql)?;
+    let values = statement
+        .query_map(rusqlite::params![viewer], |row| row.get::<_, String>(0))?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let mut ids = Vec::with_capacity(values.len());
+    for value in values {
+        ids.push(value.parse::<T>()?);
+    }
+    Ok(ids)
 }
 
 fn query_ids<T: FromStr<Err = Error>>(connection: &Connection, sql: &str) -> ApiResult<Vec<T>> {
@@ -70,12 +94,16 @@ fn query_ids<T: FromStr<Err = Error>>(connection: &Connection, sql: &str) -> Api
 
 fn list_notes(connection: &Connection, policy: &AccessPolicy) -> ApiResult<Vec<Note>> {
     let mut notes = Vec::new();
-    for id in query_ids::<NoteId>(
+    for id in query_ids_for::<NoteId>(
         connection,
-        "SELECT id FROM notes WHERE status <> 'archived' ORDER BY id",
+        "SELECT id FROM notes
+         WHERE status <> 'archived'
+           AND (visibility = 'public' OR owner_user_id = ?1)
+         ORDER BY id",
+        &policy.user_id,
     )? {
         if let Some(note) = content_store::get_note(connection, &id)?
-            && entity_visible_in_snapshot(policy, &note.subject, note.status)
+            && entity_visible_in_snapshot(policy, &note.owner_user_id, note.visibility, note.status)
         {
             notes.push(note);
         }
@@ -88,12 +116,16 @@ fn list_knowledge_cards(
     policy: &AccessPolicy,
 ) -> ApiResult<Vec<KnowledgeCard>> {
     let mut cards = Vec::new();
-    for id in query_ids::<KnowledgeCardId>(
+    for id in query_ids_for::<KnowledgeCardId>(
         connection,
-        "SELECT id FROM knowledge_cards WHERE status <> 'archived' ORDER BY id",
+        "SELECT id FROM knowledge_cards
+         WHERE status <> 'archived'
+           AND (visibility = 'public' OR owner_user_id = ?1)
+         ORDER BY id",
+        &policy.user_id,
     )? {
         if let Some(card) = content_store::get_knowledge_card(connection, &id)?
-            && entity_visible_in_snapshot(policy, &card.subject, card.status)
+            && entity_visible_in_snapshot(policy, &card.owner_user_id, card.visibility, card.status)
         {
             cards.push(card);
         }
@@ -106,12 +138,16 @@ fn list_question_cards(
     policy: &AccessPolicy,
 ) -> ApiResult<Vec<QuestionCard>> {
     let mut questions = Vec::new();
-    for id in query_ids::<QuestionCardId>(
+    for id in query_ids_for::<QuestionCardId>(
         connection,
-        "SELECT id FROM question_cards WHERE status <> 'archived' ORDER BY id",
+        "SELECT id FROM question_cards
+         WHERE status <> 'archived'
+           AND (visibility = 'public' OR owner_user_id = ?1)
+         ORDER BY id",
+        &policy.user_id,
     )? {
         if let Some(card) = content_store::get_question_card(connection, &id)?
-            && entity_visible_in_snapshot(policy, &card.subject, card.status)
+            && entity_visible_in_snapshot(policy, &card.owner_user_id, card.visibility, card.status)
         {
             questions.push(card);
         }
@@ -126,17 +162,8 @@ fn select_exam_sets(
     policy: &AccessPolicy,
     referenced: &BTreeSet<ExamSetId>,
 ) -> ApiResult<Vec<ExamSet>> {
-    let mut ids = if policy.base_role >= reinforce_core::auth::Role::Contributor {
-        query_ids::<ExamSetId>(connection, "SELECT id FROM exam_sets ORDER BY id")?
-    } else {
-        query_ids::<ExamSetId>(
-            connection,
-            "SELECT id FROM exam_sets WHERE EXISTS (
-                 SELECT 1 FROM question_cards q
-                 WHERE q.exam_set_id = exam_sets.id AND q.status = 'published'
-             ) ORDER BY id",
-        )?
-    };
+    let include_empty = policy.base_role >= Role::Contributor;
+    let mut ids = query_ids::<ExamSetId>(connection, "SELECT id FROM exam_sets ORDER BY id")?;
     for id in referenced {
         if !ids.contains(id) {
             ids.push(id.clone());
@@ -146,12 +173,34 @@ fn select_exam_sets(
     let mut sets = Vec::with_capacity(ids.len());
     for id in ids {
         if let Some(set) = content_store::get_exam_set(connection, &id)?
-            && policy.can_read_subject(&set.subject)
+            && policy.can_read(&set.owner_user_id, set.visibility)
+            && (include_empty || exam_set_has_readable_question(connection, policy, &set.id)?)
         {
             sets.push(set);
         }
     }
     Ok(sets)
+}
+
+/// Whether an exam set still carries at least one question this viewer may
+/// read; an empty set is only worth shipping to a curator.
+fn exam_set_has_readable_question(
+    connection: &Connection,
+    policy: &AccessPolicy,
+    id: &ExamSetId,
+) -> ApiResult<bool> {
+    let mut statement = connection.prepare(
+        "SELECT 1 FROM question_cards
+         WHERE exam_set_id = ?1
+           AND (visibility = 'public' OR owner_user_id = ?2)
+         LIMIT 1",
+    )?;
+    let found = statement
+        .query_row(rusqlite::params![id, policy.user_id], |row| {
+            row.get::<_, i64>(0)
+        })
+        .optional()?;
+    Ok(found.is_some())
 }
 
 fn select_question_groups(
@@ -380,23 +429,7 @@ fn blob_path(blobs: &Path, hash: &str) -> std::path::PathBuf {
 /// the same bytes, so the hash is a useful "already up to date" check. Blobs
 /// are not checked here: [`retain_stored_assets`] filters them after the
 /// database lock is released.
-pub fn snapshot(connection: &Connection, viewer_is_owner: bool) -> ApiResult<ContentSnapshot> {
-    let policy = if viewer_is_owner {
-        AccessPolicy::owner(UserId::generate())
-    } else {
-        AccessPolicy {
-            user_id: UserId::generate(),
-            base_role: Role::User,
-            token_restriction: None,
-        }
-    };
-    snapshot_for_policy(connection, &policy)
-}
-
-pub fn snapshot_for_policy(
-    connection: &Connection,
-    policy: &AccessPolicy,
-) -> ApiResult<ContentSnapshot> {
+pub fn snapshot(connection: &Connection, policy: &AccessPolicy) -> ApiResult<ContentSnapshot> {
     let notes = list_notes(connection, policy)?;
     let cards = list_knowledge_cards(connection, policy)?;
     let questions = list_question_cards(connection, policy)?;
@@ -790,6 +823,26 @@ mod tests {
         database
     }
 
+    fn owner_policy() -> AccessPolicy {
+        AccessPolicy::owner(owner_id())
+    }
+
+    fn learner_policy() -> AccessPolicy {
+        AccessPolicy {
+            user_id: UserId::generate(),
+            base_role: Role::User,
+            token_restriction: None,
+        }
+    }
+
+    fn owner_snapshot(connection: &Connection) -> ContentSnapshot {
+        snapshot(connection, &owner_policy()).expect("owner snapshot")
+    }
+
+    fn learner_snapshot(connection: &Connection) -> ContentSnapshot {
+        snapshot(connection, &learner_policy()).expect("learner snapshot")
+    }
+
     fn stamp(value: &str) -> Timestamp {
         value.parse().expect("timestamp")
     }
@@ -961,7 +1014,7 @@ mod tests {
     #[test]
     fn snapshot_of_an_empty_store_is_empty_and_stable() {
         let database = seeded_database();
-        let snapshot = snapshot(database.connection(), false).unwrap();
+        let snapshot = learner_snapshot(database.connection());
         assert!(snapshot.bundle_jsonl.is_empty());
         assert!(snapshot.assets.is_empty());
         assert_eq!(
@@ -986,7 +1039,11 @@ mod tests {
         // The owner loses the archived question too, so the flag has to follow
         // the actual output instead of the stored value.
         for owner in [true, false] {
-            let snapshot = snapshot(database.connection(), owner).expect("snapshot");
+            let snapshot = if owner {
+                owner_snapshot(database.connection())
+            } else {
+                learner_snapshot(database.connection())
+            };
             assert!(
                 set_line(&snapshot.bundle_jsonl).contains("\"is_complete\":false"),
                 "viewer owner={owner} must receive an incomplete set"
@@ -1023,11 +1080,11 @@ mod tests {
             content_store::insert_question_card(connection, &inferred).expect("question");
         }
 
-        let owner_snapshot = snapshot(database.connection(), true).expect("owner");
+        let owner_snapshot = owner_snapshot(database.connection());
         assert!(owner_snapshot.bundle_jsonl.contains(Q_INFERRED));
         imported_snapshot(&owner_snapshot.bundle_jsonl).expect("owner import");
 
-        let learner_snapshot = snapshot(database.connection(), false).expect("learner");
+        let learner_snapshot = learner_snapshot(database.connection());
         assert!(
             !learner_snapshot.bundle_jsonl.contains(Q_INFERRED),
             "an inferred answer without anchors cannot be imported"
@@ -1066,7 +1123,7 @@ mod tests {
             content_store::insert_question_card(connection, &duplicate).expect("duplicate");
         }
 
-        let owner_snapshot = snapshot(database.connection(), true).expect("owner");
+        let owner_snapshot = owner_snapshot(database.connection());
         assert!(owner_snapshot.bundle_jsonl.contains(Q_DUPLICATE));
         assert!(
             !owner_snapshot.bundle_jsonl.contains(Q_DUPLICATE_ARCHIVED),
@@ -1074,7 +1131,7 @@ mod tests {
         );
         imported_snapshot(&owner_snapshot.bundle_jsonl).expect("owner import");
 
-        let learner_snapshot = snapshot(database.connection(), false).expect("learner");
+        let learner_snapshot = learner_snapshot(database.connection());
         assert!(!learner_snapshot.bundle_jsonl.contains(Q_DUPLICATE));
         assert!(!learner_snapshot.bundle_jsonl.contains(Q_DUPLICATE_ARCHIVED));
         imported_snapshot(&learner_snapshot.bundle_jsonl).expect("learner import");
@@ -1136,7 +1193,7 @@ mod tests {
             content_store::insert_note(connection, &note).expect("note");
         }
 
-        let learner_snapshot = snapshot(database.connection(), false).expect("learner");
+        let learner_snapshot = learner_snapshot(database.connection());
         assert!(
             !learner_snapshot.bundle_jsonl.contains(CARD_DRAFT),
             "a draft card id must not travel through the canvas layout"
@@ -1156,7 +1213,7 @@ mod tests {
         assert_eq!(nodes[0]["card_id"], CARD_PUBLISHED);
         imported_snapshot(&learner_snapshot.bundle_jsonl).expect("learner import");
 
-        let owner_snapshot = snapshot(database.connection(), true).expect("owner");
+        let owner_snapshot = owner_snapshot(database.connection());
         let note_line = owner_snapshot
             .bundle_jsonl
             .lines()
@@ -1196,7 +1253,7 @@ mod tests {
             content_store::insert_knowledge_card(connection, &card).expect("card");
         }
 
-        let learner_snapshot = snapshot(database.connection(), false).expect("learner");
+        let learner_snapshot = learner_snapshot(database.connection());
         assert!(
             learner_snapshot
                 .bundle_jsonl
@@ -1211,7 +1268,7 @@ mod tests {
         assert!(!learner_snapshot.bundle_jsonl.contains(R_REDACT));
         imported_snapshot(&learner_snapshot.bundle_jsonl).expect("learner import");
 
-        let owner_snapshot = snapshot(database.connection(), true).expect("owner");
+        let owner_snapshot = owner_snapshot(database.connection());
         assert!(owner_snapshot.bundle_jsonl.contains("chapter-4-secret.pdf"));
     }
 
@@ -1249,7 +1306,7 @@ mod tests {
             content_store::insert_knowledge_card(connection, &card).expect("card");
         }
 
-        let learner_snapshot = snapshot(database.connection(), false).expect("learner");
+        let learner_snapshot = learner_snapshot(database.connection());
         assert!(
             learner_snapshot
                 .bundle_jsonl
@@ -1265,7 +1322,7 @@ mod tests {
         assert!(!learner_snapshot.bundle_jsonl.contains("redacted caption"));
         imported_snapshot(&learner_snapshot.bundle_jsonl).expect("learner import");
 
-        let owner_snapshot = snapshot(database.connection(), true).expect("owner");
+        let owner_snapshot = owner_snapshot(database.connection());
         assert!(owner_snapshot.bundle_jsonl.contains(R_OWNER));
         assert!(owner_snapshot.bundle_jsonl.contains(R_REDACT));
         assert!(owner_snapshot.bundle_jsonl.contains("owner caption"));

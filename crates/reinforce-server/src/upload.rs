@@ -352,23 +352,13 @@ pub async fn commit(
             if let Some(existing) = existing
                 && !is_owner
             {
-                // Re-uploading the same bytes returns the stored row. The hash
-                // must not become a way to read another user's restricted
-                // metadata, so a file the caller cannot open is shared only
-                // when it is an ordinary one.
-                if !policy.can_preview_resource(connection, &existing.id)? {
-                    if existing.sensitivity == reinforce_core::primitives::Sensitivity::Normal
-                        && existing.export_policy == reinforce_core::primitives::ExportPolicy::Allow
-                    {
-                        content_store::record_resource_upload(
-                            connection,
-                            &existing.id,
-                            &user_id,
-                            token_id.as_deref(),
-                            resource.created_at,
-                        )?;
-                        return Ok(existing);
-                    }
+                // Re-uploading the same bytes returns the stored row, but the
+                // content hash must never become a way to open another
+                // account's private file: a row this caller may not read is a
+                // conflict, not a share.
+                if !policy.can_read(&existing.owner_user_id, existing.visibility)
+                    || !policy.can_preview_resource(connection, &existing.id)?
+                {
                     return Err(ApiError::conflict(
                         "a resource with identical content already exists and you cannot access it",
                     ));

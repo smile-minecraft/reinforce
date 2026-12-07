@@ -9,12 +9,15 @@
 use std::collections::HashSet;
 
 use rusqlite::{Connection, params};
+use serde::Serialize;
 
+use crate::UserId;
 use crate::content::{ExamSet, KnowledgeCard, Note, OutlineNode, QuestionCard, QuestionGroup};
+use crate::db::access::{AccessPolicy, Capability};
 use crate::db::content::{
     get_exam_set, get_knowledge_card, get_note, get_question_card, get_question_group,
 };
-use crate::primitives::{CardStatus, Result};
+use crate::primitives::{CardStatus, Result, Visibility};
 use crate::{ExamSetId, KnowledgeCardId, NoteId, QuestionCardId, QuestionGroupId};
 
 const MAX_LIST_LIMIT: usize = 1000;
@@ -244,6 +247,8 @@ pub struct QuestionFilters<'a> {
     pub status: Option<CardStatus>,
     pub exam_set_id: Option<&'a ExamSetId>,
     pub question_group_id: Option<&'a QuestionGroupId>,
+    /// Rows this account may read; `None` keeps every row (CLI and desktop).
+    pub viewer: Option<&'a crate::UserId>,
 }
 
 /// One question row with only the columns a list view needs to decide whether
@@ -276,6 +281,7 @@ pub fn list_question_filter_rows(
            AND (?2 IS NULL OR status = ?2)
            AND (?3 IS NULL OR exam_set_id = ?3)
            AND (?4 IS NULL OR question_group_id = ?4)
+           AND (?5 IS NULL OR visibility = 'public' OR owner_user_id = ?5)
          ORDER BY question_no IS NULL, question_no, id"
     ))?;
     let rows = statement.query_map(
@@ -283,7 +289,8 @@ pub fn list_question_filter_rows(
             filters.subject,
             filters.status,
             filters.exam_set_id,
-            filters.question_group_id
+            filters.question_group_id,
+            filters.viewer
         ],
         |row| {
             let topics = if with_topics {
@@ -384,4 +391,340 @@ pub fn note_outline(connection: &Connection, id: &NoteId) -> Result<Option<NoteO
         cards,
         missing_card_ids,
     }))
+}
+
+// ---------------------------------------------------------------------------
+// Viewer-scoped reads and the access view attached to every response
+// ---------------------------------------------------------------------------
+//
+// Every read entry point answers with the same three access fields: the
+// record's `visibility`, its `owner`, and the `can` table for the caller.
+// The SQL helpers below push the same rule into the query itself — a row is
+// readable when it is public or when the caller owns it — so a page never
+// depends on how many earlier rows the caller may not read.
+
+/// The account a record belongs to, as clients render it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ContentOwnerView {
+    pub id: UserId,
+    pub display_name: String,
+}
+
+/// What the caller may do with one record, per the permissions contract.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct ContentCanView {
+    pub edit: bool,
+    pub delete: bool,
+    pub publish: bool,
+    pub comment: bool,
+    pub review: bool,
+}
+
+/// `owner` and `can` for one record and one caller.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ContentAccessView {
+    pub visibility: Visibility,
+    pub owner: ContentOwnerView,
+    pub can: ContentCanView,
+}
+
+/// Capability table for one record: private content is its owner's alone,
+/// public content is readable by everyone and curated by contributors.
+pub fn content_can(
+    policy: &AccessPolicy,
+    owner: &UserId,
+    visibility: Visibility,
+) -> ContentCanView {
+    ContentCanView {
+        edit: policy.can_edit(owner, visibility),
+        delete: policy.can_delete(owner, visibility),
+        publish: policy.can_publish(owner, visibility),
+        comment: policy.can_comment(owner, visibility),
+        review: visibility == Visibility::Public && policy.has(Capability::Review),
+    }
+}
+
+/// Display name of the account a record belongs to. A record whose owner row
+/// is gone falls back to the id so a response never loses the field.
+pub fn owner_view(connection: &Connection, owner: &UserId) -> Result<ContentOwnerView> {
+    let display_name = match super::auth::user_by_id(connection, owner)? {
+        Some(user) => user.display_name,
+        None => owner.as_str().to_owned(),
+    };
+    Ok(ContentOwnerView {
+        id: owner.clone(),
+        display_name,
+    })
+}
+
+/// The access view for one record the caller can already see.
+pub fn access_view(
+    connection: &Connection,
+    policy: &AccessPolicy,
+    owner: &UserId,
+    visibility: Visibility,
+) -> Result<ContentAccessView> {
+    Ok(ContentAccessView {
+        visibility,
+        owner: owner_view(connection, owner)?,
+        can: content_can(policy, owner, visibility),
+    })
+}
+
+/// Adds `owner` and `can` to an already serialized record.
+pub fn attach_access(value: &mut serde_json::Value, access: &ContentAccessView) {
+    if let Some(object) = value.as_object_mut() {
+        object.insert(
+            "visibility".to_owned(),
+            serde_json::json!(access.visibility),
+        );
+        object.insert("owner".to_owned(), serde_json::json!(access.owner));
+        object.insert("can".to_owned(), serde_json::json!(access.can));
+    }
+}
+
+/// Owner and visibility of the record a proposal targets, when that record
+/// still exists. Edges carry no owner or visibility of their own.
+pub fn proposal_target_access(
+    connection: &Connection,
+    target: &crate::ProposalTarget,
+) -> Result<Option<(UserId, Visibility)>> {
+    Ok(match target {
+        crate::ProposalTarget::Resource(id) => super::content::get_resource(connection, id)?
+            .map(|entity| (entity.owner_user_id, entity.visibility)),
+        crate::ProposalTarget::KnowledgeCard(id) => get_knowledge_card(connection, id)?
+            .map(|entity| (entity.owner_user_id, entity.visibility)),
+        crate::ProposalTarget::Note(id) => {
+            get_note(connection, id)?.map(|entity| (entity.owner_user_id, entity.visibility))
+        }
+        crate::ProposalTarget::ExamSet(id) => {
+            get_exam_set(connection, id)?.map(|entity| (entity.owner_user_id, entity.visibility))
+        }
+        crate::ProposalTarget::QuestionGroup(id) => get_question_group(connection, id)?
+            .map(|entity| (entity.owner_user_id, entity.visibility)),
+        crate::ProposalTarget::QuestionCard(id) => get_question_card(connection, id)?
+            .map(|entity| (entity.owner_user_id, entity.visibility)),
+        crate::ProposalTarget::Edge(_) => None,
+    })
+}
+
+/// Serializes one record and attaches its access view.
+pub fn view_value<T: Serialize + ?Sized>(
+    connection: &Connection,
+    policy: &AccessPolicy,
+    entity: &T,
+    owner: &UserId,
+    visibility: Visibility,
+) -> Result<serde_json::Value> {
+    let mut value = serde_json::to_value(entity).unwrap_or(serde_json::Value::Null);
+    attach_access(
+        &mut value,
+        &access_view(connection, policy, owner, visibility)?,
+    );
+    Ok(value)
+}
+
+/// Notes this viewer may read: public rows plus their own private rows.
+pub fn list_notes_for(
+    connection: &Connection,
+    subject: Option<&str>,
+    status: Option<CardStatus>,
+    limit: usize,
+    viewer: Option<&UserId>,
+) -> Result<Vec<Note>> {
+    let mut statement = connection.prepare(
+        "SELECT id FROM notes
+         WHERE (?1 IS NULL OR subject = ?1) AND (?2 IS NULL OR status = ?2)
+           AND (?3 IS NULL OR visibility = 'public' OR owner_user_id = ?3)
+         ORDER BY id LIMIT ?4",
+    )?;
+    let ids = statement
+        .query_map(params![subject, status, viewer, limit_of(limit)], |row| {
+            row.get::<_, NoteId>(0)
+        })?
+        .collect::<std::result::Result<Vec<_>, rusqlite::Error>>()?;
+    let mut notes = Vec::with_capacity(ids.len());
+    for id in ids {
+        if let Some(note) = get_note(connection, &id)? {
+            notes.push(note);
+        }
+    }
+    Ok(notes)
+}
+
+/// Knowledge cards this viewer may read.
+pub fn list_knowledge_cards_for(
+    connection: &Connection,
+    subject: Option<&str>,
+    status: Option<CardStatus>,
+    limit: usize,
+    viewer: Option<&UserId>,
+) -> Result<Vec<KnowledgeCard>> {
+    let mut statement = connection.prepare(
+        "SELECT id FROM knowledge_cards
+         WHERE (?1 IS NULL OR subject = ?1) AND (?2 IS NULL OR status = ?2)
+           AND (?3 IS NULL OR visibility = 'public' OR owner_user_id = ?3)
+         ORDER BY id LIMIT ?4",
+    )?;
+    let ids = statement
+        .query_map(params![subject, status, viewer, limit_of(limit)], |row| {
+            row.get::<_, KnowledgeCardId>(0)
+        })?
+        .collect::<std::result::Result<Vec<_>, rusqlite::Error>>()?;
+    let mut cards = Vec::with_capacity(ids.len());
+    for id in ids {
+        if let Some(card) = get_knowledge_card(connection, &id)? {
+            cards.push(card);
+        }
+    }
+    Ok(cards)
+}
+
+/// Exam sets this viewer may read.
+pub fn list_exam_sets_for(
+    connection: &Connection,
+    subject: Option<&str>,
+    limit: usize,
+    viewer: Option<&UserId>,
+) -> Result<Vec<ExamSetSummary>> {
+    let mut statement = connection.prepare(
+        "SELECT exam_sets.id,
+             (SELECT COUNT(*) FROM question_cards q WHERE q.exam_set_id = exam_sets.id),
+             (SELECT COUNT(*) FROM question_cards q
+                 WHERE q.exam_set_id = exam_sets.id AND q.status = 'published')
+         FROM exam_sets
+         WHERE (?1 IS NULL OR exam_sets.subject = ?1)
+           AND (?2 IS NULL OR exam_sets.visibility = 'public' OR exam_sets.owner_user_id = ?2)
+         ORDER BY exam_sets.id LIMIT ?3",
+    )?;
+    let rows = statement.query_map(params![subject, viewer, limit_of(limit)], |row| {
+        Ok((
+            row.get::<_, ExamSetId>(0)?,
+            count_of(row.get(1)?),
+            count_of(row.get(2)?),
+        ))
+    })?;
+    let mut summaries = Vec::new();
+    for row in rows {
+        let (id, question_count, published_question_count) = row?;
+        if let Some(exam_set) = get_exam_set(connection, &id)? {
+            summaries.push(ExamSetSummary {
+                exam_set,
+                question_count,
+                published_question_count,
+            });
+        }
+    }
+    Ok(summaries)
+}
+
+/// Question groups this viewer may read, optionally narrowed to one exam set.
+pub fn list_question_groups_for(
+    connection: &Connection,
+    exam_set_id: Option<&ExamSetId>,
+    limit: usize,
+    viewer: Option<&UserId>,
+) -> Result<Vec<QuestionGroup>> {
+    let mut statement = connection.prepare(
+        "SELECT id FROM question_groups
+         WHERE (?1 IS NULL OR exam_set_id = ?1)
+           AND (?2 IS NULL OR visibility = 'public' OR owner_user_id = ?2)
+         ORDER BY id LIMIT ?3",
+    )?;
+    let ids = statement
+        .query_map(params![exam_set_id, viewer, limit_of(limit)], |row| {
+            row.get::<_, QuestionGroupId>(0)
+        })?
+        .collect::<std::result::Result<Vec<_>, rusqlite::Error>>()?;
+    let mut groups = Vec::with_capacity(ids.len());
+    for id in ids {
+        if let Some(group) = get_question_group(connection, &id)? {
+            groups.push(group);
+        }
+    }
+    Ok(groups)
+}
+
+/// Question cards this viewer may read, optionally narrowed to one subject.
+pub fn list_question_cards_for_subject(
+    connection: &Connection,
+    subject: Option<&str>,
+    status: Option<CardStatus>,
+    limit: usize,
+    viewer: Option<&UserId>,
+) -> Result<Vec<QuestionCard>> {
+    let mut statement = connection.prepare(
+        "SELECT id FROM question_cards
+         WHERE (?1 IS NULL OR subject = ?1) AND (?2 IS NULL OR status = ?2)
+           AND (?3 IS NULL OR visibility = 'public' OR owner_user_id = ?3)
+         ORDER BY question_no IS NULL, question_no, id LIMIT ?4",
+    )?;
+    let ids = statement
+        .query_map(params![subject, status, viewer, limit_of(limit)], |row| {
+            row.get::<_, QuestionCardId>(0)
+        })?
+        .collect::<std::result::Result<Vec<_>, rusqlite::Error>>()?;
+    let mut cards = Vec::with_capacity(ids.len());
+    for id in ids {
+        if let Some(card) = get_question_card(connection, &id)? {
+            cards.push(card);
+        }
+    }
+    Ok(cards)
+}
+
+/// Question cards of one exam set that this viewer may read.
+pub fn list_question_cards_for(
+    connection: &Connection,
+    exam_set_id: &ExamSetId,
+    status: Option<CardStatus>,
+    limit: usize,
+    viewer: Option<&UserId>,
+) -> Result<Vec<QuestionCard>> {
+    let mut statement = connection.prepare(
+        "SELECT id FROM question_cards
+         WHERE exam_set_id = ?1 AND (?2 IS NULL OR status = ?2)
+           AND (?3 IS NULL OR visibility = 'public' OR owner_user_id = ?3)
+         ORDER BY question_no IS NULL, question_no, id LIMIT ?4",
+    )?;
+    let ids = statement
+        .query_map(
+            params![exam_set_id, status, viewer, limit_of(limit)],
+            |row| row.get::<_, QuestionCardId>(0),
+        )?
+        .collect::<std::result::Result<Vec<_>, rusqlite::Error>>()?;
+    let mut cards = Vec::with_capacity(ids.len());
+    for id in ids {
+        if let Some(card) = get_question_card(connection, &id)? {
+            cards.push(card);
+        }
+    }
+    Ok(cards)
+}
+
+/// Similarity rows this viewer may read, so a private question never ranks
+/// against another account's free-text query.
+pub fn list_question_similarity_rows_for(
+    connection: &Connection,
+    subject: Option<&str>,
+    viewer: Option<&UserId>,
+) -> Result<Vec<QuestionSimilarityRow>> {
+    let mut statement = connection.prepare(
+        "SELECT id, subject, status, topics_json, search_text FROM question_cards
+         WHERE (?1 IS NULL OR subject = ?1)
+           AND (?2 IS NULL OR visibility = 'public' OR owner_user_id = ?2)
+         ORDER BY question_no IS NULL, question_no, id",
+    )?;
+    let rows = statement.query_map(params![subject, viewer], |row| {
+        let topics: String = row.get(3)?;
+        Ok(QuestionSimilarityRow {
+            id: row.get(0)?,
+            subject: row.get(1)?,
+            status: row.get(2)?,
+            topics: serde_json::from_str(&topics).unwrap_or_default(),
+            search_text: row.get(4)?,
+        })
+    })?;
+    rows.collect::<std::result::Result<Vec<_>, rusqlite::Error>>()
+        .map_err(Into::into)
 }
