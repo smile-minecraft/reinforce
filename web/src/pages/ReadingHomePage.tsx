@@ -26,7 +26,6 @@ import {
 import { useCreateSession } from '../api/hooks/useStudySession'
 import { useSubjectGroups } from '../api/hooks/useSubjectGroups'
 import type { ExamSet, QuestionCard, SessionMode, SubjectGroup } from '../api/types'
-import { plainText } from '../blocks/plainText'
 import { EmptyState, ListSkeleton, Notice } from '../components/Notice'
 import { Pill, PillToggle } from '../components/Pill'
 import { SubjectGroupTree } from '../components/SubjectGroupTree'
@@ -46,6 +45,7 @@ import {
   type SubjectTreeSection,
   type SubjectTreeSubject,
 } from '../workspace/subjectTree'
+import { searchHitTarget } from '../workspace/searchTargets'
 import { questionTitle, resolveGroupSubjects } from '../workspace/workspaceLogic'
 import { RightSidebarSlot } from '../workspace/WorkspaceContext'
 import { useWorkspace } from '../workspace/workspaceContextValue'
@@ -411,40 +411,29 @@ export function ReadingHomePage() {
               ) : (
                 <ul className="rf-list">
                   {searchResults.map((hit) => {
-                    if (hit.kind === 'note' || hit.kind === 'knowledge_card') {
-                      const isNote = hit.kind === 'note'
-                      return (
-                        <li key={`${hit.kind}-${hit.id}`}>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              openTab({
-                                id: `${isNote ? 'note' : 'card'}:${hit.id}`,
-                                kind: isNote ? 'note' : 'card',
-                                path: `/${isNote ? 'notes' : 'cards'}/${encodeURIComponent(hit.id)}`,
-                                title: hit.title,
-                              })
-                            }
-                            className="rf-row"
-                          >
-                            <span className="min-w-0 font-medium text-ink">{hit.title}</span>
-                            <Pill tone={isNote ? 'accent' : 'info'}>
-                              {isNote ? t('reading.kindNote') : t('reading.kindCard')}
-                            </Pill>
-                          </button>
-                        </li>
-                      )
-                    }
-                    const previewText = plainText(hit.title)
+                    const target = searchHitTarget(hit)
+                    const title = target.title ?? t(target.untitledKey)
                     return (
-                      <li
-                        key={`q-${hit.id}`}
-                        className="flex min-h-13 items-center justify-between gap-4 py-3"
-                      >
-                        <span className="line-clamp-2 min-w-0 text-ink">
-                          {previewText || t('reading.kindQuestion')}
-                        </span>
-                        <Pill>{t('reading.kindQuestion')}</Pill>
+                      <li key={target.tabId}>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openTab({
+                              id: target.tabId,
+                              kind: target.kind,
+                              path: target.path,
+                              title,
+                            })
+                          }
+                          className="rf-row"
+                        >
+                          <span className="line-clamp-2 min-w-0 font-medium text-ink">
+                            {title}
+                          </span>
+                          <Pill tone={target.kind === 'note' ? 'accent' : 'info'}>
+                            {t(target.labelKey)}
+                          </Pill>
+                        </button>
                       </li>
                     )
                   })}

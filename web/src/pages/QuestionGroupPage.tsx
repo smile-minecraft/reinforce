@@ -14,6 +14,7 @@ import { questionTitle } from '../workspace/workspaceLogic'
 import { useEditingMode } from '../workspace/editQuery.ts'
 import { canOf } from '../api/access'
 import { AccessPills } from '../library/AccessPills'
+import { PublishAction } from '../library/PublishAction'
 import { useDirectWriteAdapter } from '../library/directWrite'
 
 export function QuestionGroupPage() {
@@ -96,16 +97,19 @@ function QuestionGroupPageContent({ id }: { id: string | undefined }) {
               </PillRow>
             )}
           </div>
-          {!editing && canOf(group).edit && (
-            <button
-              type="button"
-              onClick={() => setEditing(true)}
-              className="rf-btn rf-btn-quiet rf-btn-sm"
-            >
-              <Pencil className="h-4 w-4" />
-              {t('editor.inline.editButton')}
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {!editing && <PublishAction root={{ kind: 'question_group', data: group }} />}
+            {!editing && canOf(group).edit && (
+              <button
+                type="button"
+                onClick={() => setEditing(true)}
+                className="rf-btn rf-btn-quiet rf-btn-sm"
+              >
+                <Pencil className="h-4 w-4" />
+                {t('editor.inline.editButton')}
+              </button>
+            )}
+          </div>
         </div>
 
         {editing ? (

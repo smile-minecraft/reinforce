@@ -5,19 +5,23 @@ import type {
   AdjustPinsRequest,
   Proposal,
   ProposalStatus,
+  ReviseEntityKind,
   UpdateOperationRequest,
 } from '../types'
 
 export const proposalKeys = {
   all: ['proposals'] as const,
-  list: (status: ProposalStatus) => ['proposals', 'list', status] as const,
+  list: (status: ProposalStatus, mine = false) => ['proposals', 'list', status, mine] as const,
   detail: (id: string) => ['proposals', 'detail', id] as const,
 }
 
-export function useProposals(status: ProposalStatus = 'pending') {
+/** The review queue, or with `mine` the caller's own requests. */
+export function useProposals(status: ProposalStatus = 'pending', options: { mine?: boolean; enabled?: boolean } = {}) {
+  const mine = options.mine ?? false
   return useQuery({
-    queryKey: proposalKeys.list(status),
-    queryFn: () => api.listProposals(status),
+    queryKey: proposalKeys.list(status, mine),
+    queryFn: () => api.listProposals({ status, mine }),
+    enabled: options.enabled ?? true,
   })
 }
 
@@ -29,14 +33,33 @@ export function useProposal(id: string | undefined) {
   })
 }
 
+/**
+ * Approval moves content between private and public, so every read that
+ * carries visibility or `can` is stale afterwards, not only the queue.
+ */
+function invalidateAfterDecision(queryClient: ReturnType<typeof useQueryClient>, updated: Proposal) {
+  queryClient.setQueryData<Proposal>(proposalKeys.detail(updated.id), updated)
+  void queryClient.invalidateQueries({ queryKey: proposalKeys.all })
+}
+
 export function useApproveProposal() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: ({ id, promoteVerified }: { id: string; promoteVerified: boolean }) =>
-      api.approveProposal(id, { promote_verified: promoteVerified }),
+    mutationFn: ({
+      id,
+      expectedUpdatedAt,
+      verify,
+    }: {
+      id: string
+      expectedUpdatedAt: string
+      verify: boolean
+    }) => api.approveProposal(id, { expected_updated_at: expectedUpdatedAt, verify }),
     onSuccess: (updated) => {
-      queryClient.setQueryData<Proposal>(proposalKeys.detail(updated.id), updated)
-      void queryClient.invalidateQueries({ queryKey: proposalKeys.all })
+      invalidateAfterDecision(queryClient, updated)
+      // Approved content is public now: libraries and record pages must re-read it.
+      void queryClient.invalidateQueries({
+        predicate: (query) => query.queryKey[0] !== 'proposals',
+      })
     },
   })
 }
@@ -46,10 +69,25 @@ export function useRejectProposal() {
   return useMutation({
     mutationFn: ({ id, reviewNote }: { id: string; reviewNote: string }) =>
       api.rejectProposal(id, { review_note: reviewNote }),
-    onSuccess: (updated) => {
-      queryClient.setQueryData<Proposal>(proposalKeys.detail(updated.id), updated)
-      void queryClient.invalidateQueries({ queryKey: proposalKeys.all })
-    },
+    onSuccess: (updated) => invalidateAfterDecision(queryClient, updated),
+  })
+}
+
+export function useWithdrawProposal() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => api.withdrawProposal(id),
+    onSuccess: (updated) => invalidateAfterDecision(queryClient, updated),
+  })
+}
+
+/** Sends a private record for review; sending again replaces a pending request. */
+export function usePublishEntity() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ kind, id }: { kind: ReviseEntityKind; id: string }) =>
+      api.publishEntity(kind, id),
+    onSuccess: (created) => invalidateAfterDecision(queryClient, created),
   })
 }
 

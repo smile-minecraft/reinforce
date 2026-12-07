@@ -12,6 +12,7 @@ import { InlineQuestionEditor } from '../editor/InlineQuestionEditor.tsx'
 import { useEditingMode } from '../workspace/editQuery.ts'
 import { canOf } from '../api/access'
 import { AccessPills } from '../library/AccessPills'
+import { PublishAction } from '../library/PublishAction'
 import { useDirectWriteAdapter } from '../library/directWrite'
 import { QuestionReading } from './readers/QuestionReading'
 import { useWorkspace } from '../workspace/workspaceContextValue'
@@ -26,6 +27,9 @@ export function QuestionPage() {
 function QuestionPageContent({ id }: { id: string | undefined }) {
   const { t } = useTranslation()
   const { openTab, setTabTitle } = useWorkspace()
+  // A link carries only an id, and a subject list stops after
+  // QUESTION_LIST_LIMIT rows, so this page reads its own question instead of
+  // looking it up in that list.
   const { data: question, isLoading, error, refetch } = useQuestion(id)
   const { data: examSet } = useExamSet(question?.exam_set_id ?? undefined)
   const { data: group } = useQuestionGroup(question?.question_group_id ?? undefined)
@@ -73,6 +77,7 @@ function QuestionPageContent({ id }: { id: string | undefined }) {
             <PillRow>
               <Pill tone="info">{t(`study.runner.questionTypes.${question.question_type}`)}</Pill>
               <AccessPills entity={question} />
+              {!editing && <PublishAction root={{ kind: 'question_card', data: question }} />}
             </PillRow>
           </div>
           {!editing && canOf(question).edit && (

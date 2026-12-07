@@ -13,6 +13,7 @@ import {
   ListOrdered,
   PanelLeft,
   PanelRight,
+  Send,
   Settings,
   ShieldCheck,
   User,
@@ -59,6 +60,8 @@ function tabIcon(kind: WorkspaceTabKind): ComponentType<{ className?: string }> 
       return Activity
     case 'triage':
       return ClipboardCheck
+    case 'requests':
+      return Send
     case 'export':
       return FileOutput
     case 'agents':
@@ -93,6 +96,8 @@ export function AppShell() {
   const { data: meta } = useMeta()
   const { data: session } = useAuthSession(Boolean(authStatus?.authenticated))
   const manage = deriveManageAccess(authStatus, session)
+  // Anyone who can own private content can send it for review.
+  const signedIn = Boolean(authStatus && (authStatus.auth_mode !== 'invite' || authStatus.authenticated))
   const location = useLocation()
   const mockActive = isMockMode()
 
@@ -222,6 +227,14 @@ export function AppShell() {
       id: 'manage',
       label: t('nav.manageSection'),
       items: [
+        signedIn && {
+          id: 'requests',
+          kind: 'requests' as const,
+          path: '/requests',
+          label: t('nav.requests'),
+          icon: Send,
+          match: (p: string) => p === '/requests',
+        },
         manage.review && {
           id: 'triage',
           kind: 'triage' as const,
