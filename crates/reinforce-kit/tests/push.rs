@@ -236,7 +236,10 @@ impl Harness {
     }
 
     async fn create_token(&self, cookie: &str) -> String {
-        self.create_token_with(cookie, &["read", "write", "upload"])
+        // Publishing the workspace needs `publish`. Without it the server
+        // treats a batch as a private direct write, which is not the review
+        // flow these tests follow.
+        self.create_token_with(cookie, &["read", "write", "upload", "publish"])
             .await
     }
 
@@ -388,8 +391,17 @@ impl Harness {
         )
         .await;
         assert_eq!(status, 200, "remote edit: {body}");
-        let proposal = body["id"].as_str().expect("proposal id").to_owned();
-        self.approve(&proposal).await;
+        // A new public row waits for review. Editing a row that is already
+        // public is a direct write and is already applied.
+        if body["status"] == "pending" {
+            let proposal = body["id"].as_str().expect("proposal id").to_owned();
+            self.approve(&proposal).await;
+        } else {
+            assert_eq!(
+                body["status"], "approved",
+                "a public edit applies directly: {body}"
+            );
+        }
     }
 
     async fn resource_count(&self) -> i64 {
@@ -578,7 +590,11 @@ async fn push_uploads_review_reads_back_and_never_resends() {
                 .collect::<Vec<_>>()
         })
         .collect();
-    assert_eq!(entities.len(), 18, "every non-uploaded entity was proposed");
+    assert_eq!(
+        entities.len(),
+        20,
+        "the 18 workspace entities plus the two private uploads the public batch carries: {entities:?}"
+    );
 
     // The same content is not submitted twice while it is pending.
     let again = server.push(&workspace);
@@ -660,10 +676,10 @@ async fn only_the_changed_card_is_sent_and_updates_the_same_id() {
     assert_eq!(batches[0]["operations"], 1, "exactly one operation: {json}");
     assert_eq!(batches[0]["entities"], json!(["card/basics"]));
     assert_eq!(json["uploaded"], 0);
-
-    server
-        .approve(batches[0]["proposal"].as_str().expect("id"))
-        .await;
+    assert_eq!(
+        batches[0]["status"], "approved",
+        "editing published content applies directly: {json}"
+    );
     assert_eq!(
         server.proposals("approved").await.len(),
         before + 1,
@@ -946,9 +962,9 @@ async fn a_rejection_keeps_its_reason_and_unchanged_content_is_not_resent() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_direct_publish_token_publishes_without_review() {
     let mut server = Harness::start(false).await;
-    // Direct publishing needs all four: review disabled, the token explicitly
-    // allowed to publish, reviewer rights on every subject, and a batch whose
-    // subjects are all resolvable. The owner holds reviewer rights everywhere.
+    // Direct publishing needs review to be off and a token that may both
+    // write and publish. The owner can edit any public row, so the batch is
+    // applied immediately instead of waiting in the review queue.
     assert_eq!(server.settings().await["review_required"], false);
     server.token = server
         .create_token_with(
@@ -1141,12 +1157,13 @@ async fn an_interrupted_batch_is_not_adopted_from_another_token() {
     );
 
     // Interrupt before the server applies the batch, then have another token
-    // submit exactly the recorded operations.
-    edit(
-        &workspace.join("content/cards/basics.toml"),
-        "\"Membrane basics\"",
-        "\"Edited while interrupted\"",
-    );
+    // submit exactly the recorded operations. The batch is a new card, so it
+    // stays a publish request and can be adopted by mistake.
+    fs::write(
+        workspace.join("content/cards/interrupted.toml"),
+        "title = \"Added while interrupted\"\nstatus = \"draft\"\n\n[[blocks]]\ntype = \"markdown\"\ntext = \"new body\"\n",
+    )
+    .expect("new card");
     server
         .fault
         .0
@@ -1165,6 +1182,10 @@ async fn an_interrupted_batch_is_not_adopted_from_another_token() {
     )
     .await;
     assert_eq!(status, 200, "foreign proposal: {foreign}");
+    assert_eq!(
+        foreign["status"], "pending",
+        "a new card is a publish request and waits for review: {foreign}"
+    );
     let foreign_id = foreign["id"].as_str().expect("id").to_owned();
     assert_eq!(server.proposal_total().await, baseline + 1);
 

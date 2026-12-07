@@ -820,7 +820,7 @@ async fn a_token_upload_can_be_referenced_by_the_next_proposal() {
             &reviewer,
             json!({
                 "name": "upload-bot",
-                "permissions": ["read", "write", "upload"]
+                "permissions": ["read", "write", "upload", "publish"]
             }),
         )
         .await;
@@ -893,7 +893,7 @@ async fn a_token_upload_can_be_referenced_by_the_next_proposal() {
         ]
     });
     let proposal = expect_json(
-        token_post(&env.app, "/api/proposals", batch, &token).await,
+        token_post(&env.app, "/api/proposals", batch.clone(), &token).await,
         StatusCode::OK,
     )
     .await;
@@ -1103,13 +1103,20 @@ async fn direct_publish_upserts_a_known_uuid_and_pending_proposals_stay_visible(
     assert_eq!(fetched["status"], json!("pending"));
     assert_eq!(fetched["review_note"], json!(null));
 
-    // A member who is neither contributor nor reviewer cannot list proposals.
+    // A plain user lists only their own proposals (none pending here).
     let plain = env.invite_user("user", "plain-reader").await;
-    assert_eq!(
-        json_call(&env.app, Method::GET, "/api/proposals", None, Some(&plain))
-            .await
-            .status(),
-        StatusCode::FORBIDDEN
+    let plain_listed = expect_json(
+        json_call(&env.app, Method::GET, "/api/proposals", None, Some(&plain)).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert!(
+        plain_listed
+            .as_array()
+            .expect("list")
+            .iter()
+            .all(|entry| entry["status"] != "pending"),
+        "a plain member sees no pending requests"
     );
 
     // Review off: the same explicit id publishes and then upserts the row.
@@ -1244,6 +1251,17 @@ async fn two_users_can_upload_the_same_ordinary_image() {
         )
         .await;
         let id = uploaded["id"].as_str().expect("id").to_owned();
+        let resource_id = id.clone();
+        env.state
+            .with_db(move |database| {
+                database.connection().execute(
+                    "UPDATE resources SET visibility = 'public' WHERE id = ?1",
+                    rusqlite::params![resource_id],
+                )?;
+                Ok(())
+            })
+            .await
+            .expect("publish shared resource");
         expect_json(
             token_post(&env.app, "/api/proposals", image_card(&id), secret).await,
             StatusCode::OK,

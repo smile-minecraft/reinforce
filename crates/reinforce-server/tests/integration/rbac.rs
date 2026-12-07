@@ -624,7 +624,7 @@ async fn global_roles_restricted_preview_and_bound_mcp_tokens() {
             &app,
             Method::POST,
             &format!("/api/proposals/{proposal_id}/approve"),
-            Some(json!({ "promote_verified": true })),
+            Some(json!({})),
             Some(&alice_cookie),
         )
         .await
@@ -772,7 +772,7 @@ async fn global_roles_restricted_preview_and_bound_mcp_tokens() {
             &app,
             Method::POST,
             &format!("/api/proposals/{proposal_id}/approve"),
-            Some(json!({ "promote_verified": true })),
+            Some(json!({})),
             Some(&owner_cookie),
         )
         .await,
@@ -1151,7 +1151,7 @@ async fn rbac_security_regressions() {
         )
         .await
         .status(),
-        StatusCode::FORBIDDEN
+        StatusCode::NOT_FOUND
     );
 }
 
@@ -1488,7 +1488,7 @@ async fn proposal_resource_and_media_smuggling_blocked() {
         )
         .await
         .status(),
-        StatusCode::FORBIDDEN
+        StatusCode::NOT_FOUND
     );
 
     // Subject-scoped hijack rules are gone with the grants model: a

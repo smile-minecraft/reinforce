@@ -299,7 +299,7 @@ async fn mcp_http_requires_and_verifies_agent_tokens_in_invite_mode() {
         expect_json(tools_list(&app, Some(&member_token)).await, StatusCode::OK).await;
     assert_eq!(
         member_tools["result"]["tools"].as_array().unwrap().len(),
-        32
+        40
     );
     let denied = request(
         &app,
@@ -355,7 +355,7 @@ async fn mcp_http_requires_and_verifies_agent_tokens_in_invite_mode() {
 
     let listed = expect_json(tools_list(&app, Some(&token)).await, StatusCode::OK).await;
     let tools = listed["result"]["tools"].as_array().expect("tools array");
-    assert_eq!(tools.len(), 32);
+    assert_eq!(tools.len(), 40);
     assert!(
         tools
             .iter()
@@ -509,7 +509,7 @@ async fn mcp_serves_requests_without_a_session_and_ignores_a_stale_one() {
         let listed = json_body(listed).await;
         assert_eq!(
             listed["result"]["tools"].as_array().map(Vec::len),
-            Some(32),
+            Some(40),
             "tools/list with {session:?}"
         );
 
@@ -610,7 +610,7 @@ async fn mcp_http_rejects_foreign_host_in_single_mode() {
     let listed = expect_json(tools_list(&app, None).await, StatusCode::OK).await;
     assert_eq!(
         listed["result"]["tools"].as_array().expect("tools").len(),
-        32
+        40
     );
 }
 
@@ -670,7 +670,7 @@ async fn mcp_tools_list_advertises_client_ready_schemas() {
 
     let listed = expect_json(tools_list(&app, Some(token)).await, StatusCode::OK).await;
     let tools = listed["result"]["tools"].as_array().expect("tools array");
-    assert_eq!(tools.len(), 32);
+    assert_eq!(tools.len(), 40);
     for tool in tools {
         let name = tool["name"].as_str().expect("tool name");
         let schema = &tool["inputSchema"];
@@ -799,7 +799,7 @@ async fn mcp_batch_proposal_flow_is_validated_approved_and_checks_clean() {
     assert_eq!(valid.is_error, Some(false));
     let proposal = valid.structured_content.expect("proposal")["proposal"].clone();
     assert_eq!(proposal["status"], "pending");
-    assert_eq!(proposal["submitted_by"], "agent:e2e-agent");
+    assert_eq!(proposal["submitted_by"]["via_token"], json!(false));
     let proposal_id = proposal["id"]
         .as_str()
         .expect("proposal id")
@@ -869,7 +869,7 @@ async fn invite_mode_mcp_accepts_public_hostnames_behind_a_proxy() {
         StatusCode::OK,
     )
     .await;
-    assert_eq!(listed["result"]["tools"].as_array().map(Vec::len), Some(32));
+    assert_eq!(listed["result"]["tools"].as_array().map(Vec::len), Some(40));
 }
 
 #[test]
@@ -1028,7 +1028,7 @@ async fn named_agent_tokens_list_revoke_by_id_and_attribute_http_proposals() {
     )
     .await;
     let proposal = &submit["result"]["structuredContent"]["proposal"];
-    assert_eq!(proposal["submitted_by"], "agent:claude-writer");
+    assert_eq!(proposal["submitted_by"]["via_token"], json!(true));
 
     let revoked = expect_json(
         request(
@@ -1082,7 +1082,7 @@ async fn legacy_hash_only_agent_tokens_remain_usable_and_revocable() {
         expect_json(tools_list(&app, Some(legacy_token)).await, StatusCode::OK).await;
     assert_eq!(
         listed_tools["result"]["tools"].as_array().map(Vec::len),
-        Some(32)
+        Some(40)
     );
 
     let listed = expect_json(

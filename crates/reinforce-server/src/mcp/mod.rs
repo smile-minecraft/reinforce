@@ -38,6 +38,7 @@ use crate::state::AppState;
 mod read;
 mod review;
 mod schema;
+mod social;
 mod write;
 
 /// Request body allowance for `/mcp`. An 8 MiB inline upload arrives as roughly
@@ -52,10 +53,10 @@ pub use read::{
     ResourceContentParams, ResourceListParams, ResourcePageParams, SchemaGetParams, StudyDueParams,
     StudyHistoryParams, SubjectGroupListParams, WeaknessParams,
 };
-pub use review::{ProposalApproveParams, ProposalPublishParams, ProposalRejectParams};
+pub use review::{ProposalApproveParams, ProposalRejectParams};
 pub use write::{
-    BatchLine, EntityPatchParams, ProposalReviseParams, ProposalWithdrawParams,
-    ResourceUploadBeginParams, ResourceUploadParams, SubmitBatchParams, ValidateBatchParams,
+    BatchLine, EntityPatchParams, ProposalWithdrawParams, ResourceUploadBeginParams,
+    ResourceUploadParams, SubmitBatchParams, ValidateBatchParams,
 };
 
 #[derive(Debug, Clone)]
@@ -149,7 +150,8 @@ impl McpServer {
     fn tools() -> ToolRouter<McpServer> {
         let mut router = McpServer::tool_router_read()
             + McpServer::tool_router_write()
-            + McpServer::tool_router_review();
+            + McpServer::tool_router_review()
+            + McpServer::tool_router_social();
         for route in router.map.values_mut() {
             let input_schema = Arc::make_mut(&mut route.attr.input_schema);
             *input_schema = schema::normalize(std::mem::take(input_schema));
@@ -203,12 +205,6 @@ pub(crate) mod support {
         ErrorData::internal_error(error.message, error.details)
     }
 
-    /// A single response for "you may not see this" and "this does not exist",
-    /// so a tool can never disclose a proposal or entity the caller cannot read.
-    pub fn hidden(entity: &str) -> ErrorData {
-        mcp_error(ApiError::not_found(entity))
-    }
-
     pub fn parse_id<T: FromStr>(value: &str, field: &str) -> Result<T, ErrorData>
     where
         T::Err: std::fmt::Display,
@@ -260,7 +256,7 @@ pub(crate) mod support {
 #[tool_handler(
     router = Self::tools(),
     name = "reinforce",
-    instructions = "Reinforce is an AI-authored, human-reviewed study platform. Start with schema_get for entity fields, block types, question types and validated examples, then read with subject_group_list, note_list, exam_set_list, question_list, resource_list, card_search and question_find_similar, and fetch full entities with note_get, card_get, question_get, exam_set_get, question_group_get, resource_read_page, resource_read_content, card_get_graph, study_weakness_report, study_history or study_due_list. Upload files first: resource_upload_begin returns a one-time URL for a large file, resource_upload accepts a small base64 payload. All writes go through proposal_submit_batch as ordered operations (op: resource | anchor | knowledge_card | note | exam_set | question_group | question_card | edge) containing complete entity snapshots; proposal_validate is the same gate without writing, entity_patch reads an existing entity and submits only the changed fields, and proposal_revise replaces an owned pending proposal. Use unique $alias strings in temp_ref and reference them across operations; permanent UUIDv7 ids are assigned on commit. Your token carries an explicit capability set (read, propose, upload, publish, study, review) intersected with your live account role and subject grants. Image material must really exist: a batch may only reference image resources whose bytes were uploaded, and human/offline imports are unaffected. Own pending proposals can be withdrawn; review permission allows proposal_approve or proposal_reject with the current updated_at, and review must never approve your own token's work. proposal_publish applies an owned pending proposal directly only when review is disabled and the token holds publish plus reviewer rights. NotOwned, Ineligible and Conflict are reported without payload content. If a proposal is rejected, inspect feedback via proposal_list(status='rejected') and proposal_get, then revise or submit a corrected batch."
+    instructions = "Reinforce is a personal library plus one public warehouse. Start with schema_get for entity fields, block types, question types, the personal/public rules and validated examples, then read with subject_group_list, note_list, exam_set_list, question_list, resource_list, card_search and question_find_similar, and fetch full entities with note_get, card_get, question_get, exam_set_get, question_group_get, resource_read_page, resource_read_content, card_get_graph, study_weakness_report, study_history or study_due_list. New content is private to the caller: entity_create, entity_update (pass updated_at), entity_patch and entity_delete. entity_publish sends a private record for review; proposal_withdraw takes it back; proposal_approve and proposal_reject decide it. An account cannot approve its own request. proposal_submit_batch remains the batch import and follows the same rule: every target must be writable, or the whole batch is a publish request. revision_list and revision_get show versions (base and after); only an administrator can revision_revert. comment_list and comment_create work only on public content; comment_resolve needs contributor access. Upload files first: resource_upload_begin returns a one-time URL for a large file, resource_upload accepts a small base64 payload. Use unique $alias strings in temp_ref. Your token's checked permissions (read, write, upload, publish, comment, study, review, admin) are intersected with the live account role. A read-only token cannot call a write tool. Image material must really exist before a batch references it."
 )]
 impl ServerHandler for McpServer {}
 
@@ -388,16 +384,20 @@ mod tests {
     fn tool_schemas_expose_descriptions_and_required_fields() {
         let tools = McpServer::tools();
         let tools = tools.list_all();
-        assert_eq!(tools.len(), 32);
+        assert_eq!(tools.len(), 40);
         let submit = tools
             .iter()
             .find(|tool| tool.name == "proposal_submit_batch")
             .expect("submit tool");
+        // The description must say what the write contract does: a direct
+        // write applies at once, a publish request waits for review.
         assert!(
             submit
                 .description
                 .as_deref()
-                .is_some_and(|text| text.contains("agent proposal"))
+                .is_some_and(|text| text.contains("publish request")),
+            "the submit tool describes the direct-versus-review split: {:?}",
+            submit.description
         );
         let schema = submit
             .input_schema
@@ -454,7 +454,7 @@ mod tests {
     #[test]
     fn tool_input_schemas_are_plain_object_schemas() {
         let tools = McpServer::tools().list_all();
-        assert_eq!(tools.len(), 32);
+        assert_eq!(tools.len(), 40);
         for tool in &tools {
             let name = tool.name.as_ref();
             assert_eq!(
@@ -506,10 +506,17 @@ mod tests {
             "question_group_get",
             "question_find_similar",
             "proposal_withdraw",
-            "proposal_revise",
+            "entity_create",
+            "entity_update",
             "entity_patch",
+            "entity_delete",
+            "entity_publish",
+            "revision_list",
+            "revision_get",
+            "comment_list",
+            "comment_create",
+            "comment_resolve",
             "content_audit",
-            "proposal_publish",
             "proposal_approve",
             "proposal_reject",
             "study_history",

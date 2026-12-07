@@ -305,6 +305,7 @@ fn pin_batch(card_id: &str, x: f64) -> Value {
                 "verification": "unchecked",
                 "unsure_count": 0,
                 "metadata": {},
+                "visibility": "public",
                 "created_at": "2026-01-01T00:00:00.000000Z",
                 "updated_at": "2026-01-01T00:00:00.000000Z"
             }
@@ -402,7 +403,8 @@ async fn invite_mode_enforces_owner_boundaries_and_resource_policy() {
         )
         .await
         .status(),
-        StatusCode::FORBIDDEN
+        StatusCode::OK,
+        "a member can list their own requests (none yet)"
     );
     let forged = json!({
         "actor": "owner",
@@ -413,12 +415,13 @@ async fn invite_mode_enforces_owner_boundaries_and_resource_policy() {
             &app,
             Method::POST,
             "/api/proposals",
-            Some(forged),
+            Some(forged.clone()),
             Some(&member_cookie)
         )
         .await
         .status(),
-        StatusCode::FORBIDDEN
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "an empty batch is a validation error, not a silent write"
     );
     assert_eq!(
         json_call(
@@ -795,193 +798,18 @@ async fn quiz_answers_write_attempts_and_update_scheduling() {
 }
 
 #[tokio::test]
-async fn pin_adjustment_can_target_one_block_of_one_operation() {
+async fn legacy_pin_editor_is_gone() {
     let (app, _state, _dir) = test_state(AuthMode::Single).await;
-    let first = uuid::Uuid::now_v7().to_string();
-    let second = uuid::Uuid::now_v7().to_string();
-    let mut batch = pin_batch(&first, 0.1);
-    let other = pin_batch(&second, 0.1)["operations"][0].clone();
-    batch["operations"].as_array_mut().unwrap().push(other);
-    let proposal = expect_json(
-        json_call(&app, Method::POST, "/api/proposals", Some(batch), None).await,
-        StatusCode::OK,
+    let proposal_id = uuid::Uuid::now_v7().to_string();
+    let response = json_call(
+        &app,
+        Method::PATCH,
+        &format!("/api/proposals/{proposal_id}/pins"),
+        Some(json!({ "pins": [] })),
+        None,
     )
     .await;
-    let id = proposal["id"].as_str().expect("proposal id");
-    let result = expect_json(
-        json_call(
-            &app,
-            Method::PATCH,
-            &format!("/api/proposals/{id}/pins"),
-            Some(json!({
-                "resource_id": BASE_RESOURCE,
-                "target": {"operation_index": 1, "field": "blocks", "block_index": 0},
-                "pins": [{"no": 1, "x": 0.7, "y": 0.2, "label_x": 0.3, "label_y": 0.1}]
-            })),
-            None,
-        )
-        .await,
-        StatusCode::OK,
-    )
-    .await;
-    assert_eq!(result["adjusted"], 1);
-    let stored = expect_json(
-        json_call(
-            &app,
-            Method::GET,
-            &format!("/api/proposals/{id}"),
-            None,
-            None,
-        )
-        .await,
-        StatusCode::OK,
-    )
-    .await;
-    let x = |index: usize| {
-        stored["payload"]["operations"][index]["data"]["blocks"][0]["pins"][0]["x"].clone()
-    };
-    assert_eq!(x(0), 0.1);
-    assert_eq!(x(1), 0.7);
-}
-
-#[tokio::test]
-async fn proposal_review_pins_and_rejection() {
-    let (app, _state, _dir) = test_state(AuthMode::Single).await;
-    let card_id = uuid::Uuid::now_v7().to_string();
-    let proposal = expect_json(
-        json_call(
-            &app,
-            Method::POST,
-            "/api/proposals",
-            Some(pin_batch(&card_id, 0.1)),
-            None,
-        )
-        .await,
-        StatusCode::OK,
-    )
-    .await;
-    let proposal_id = proposal["id"].as_str().expect("proposal id");
-    let pending = expect_json(
-        json_call(&app, Method::GET, "/api/proposals", None, None).await,
-        StatusCode::OK,
-    )
-    .await;
-    assert_eq!(pending.as_array().expect("pending").len(), 1);
-
-    expect_json(
-        json_call(
-            &app,
-            Method::PATCH,
-            &format!("/api/proposals/{proposal_id}/pins"),
-            Some(json!({
-                "resource_id": BASE_RESOURCE,
-                "pins": [{"no": 1, "x": 0.42, "y": 0.22, "label_x": 0.52, "label_y": 0.12}]
-            })),
-            None,
-        )
-        .await,
-        StatusCode::OK,
-    )
-    .await;
-    let stored = expect_json(
-        json_call(
-            &app,
-            Method::GET,
-            &format!("/api/proposals/{proposal_id}"),
-            None,
-            None,
-        )
-        .await,
-        StatusCode::OK,
-    )
-    .await;
-    let pin = &stored["payload"]["operations"][0]["data"]["blocks"][0]["pins"][0];
-    assert_eq!(pin["x"], 0.42);
-    assert_eq!(pin["label_x"], 0.52);
-
-    expect_json(
-        json_call(
-            &app,
-            Method::POST,
-            &format!("/api/proposals/{proposal_id}/approve"),
-            Some(json!({"promote_verified": true})),
-            None,
-        )
-        .await,
-        StatusCode::OK,
-    )
-    .await;
-    let applied = expect_json(
-        json_call(
-            &app,
-            Method::GET,
-            &format!("/api/knowledge_cards/{card_id}"),
-            None,
-            None,
-        )
-        .await,
-        StatusCode::OK,
-    )
-    .await;
-    assert_eq!(applied["verification"], "verified");
-    assert_eq!(applied["blocks"][0]["pins"][0]["x"], 0.42);
-
-    let invalid = expect_json(
-        json_call(
-            &app,
-            Method::POST,
-            "/api/proposals",
-            Some(json!({
-                "operations": [{
-                    "op": "question_card",
-                    "data": {
-                        "id": uuid::Uuid::now_v7().to_string(),
-                        "subject": "physics",
-                        "question_type": "single_choice",
-                        "grading_mode": "exact",
-                        "options": [],
-                        "answer": ["A"],
-                        "answer_source_kind": "official",
-                        "status": "draft"
-                    }
-                }]
-            })),
-            None,
-        )
-        .await,
-        StatusCode::UNPROCESSABLE_ENTITY,
-    )
-    .await;
-    assert!(invalid["error"]["details"]["errors"].is_array());
-
-    let second_id = uuid::Uuid::now_v7().to_string();
-    let second = expect_json(
-        json_call(
-            &app,
-            Method::POST,
-            "/api/proposals",
-            Some(pin_batch(&second_id, 0.2)),
-            None,
-        )
-        .await,
-        StatusCode::OK,
-    )
-    .await;
-    let second_id = second["id"].as_str().expect("second proposal id");
-    let rejected = expect_json(
-        json_call(
-            &app,
-            Method::POST,
-            &format!("/api/proposals/{second_id}/reject"),
-            Some(json!({"review_note": "please move the pin"})),
-            None,
-        )
-        .await,
-        StatusCode::OK,
-    )
-    .await;
-    assert_eq!(rejected["status"], "rejected");
-    assert_eq!(rejected["review_note"], "please move the pin");
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]
@@ -1027,7 +855,7 @@ async fn proposals_written_by_plugin_workers_stay_readable_and_reviewable() {
         .with_db(move |database| {
             for (id, author) in [(&ids.0, "agent:plugin:mineru"), (&ids.1, "plugin:mineru")] {
                 database.connection().execute(
-                    "UPDATE proposals SET submitted_by = ?2 WHERE id = ?1",
+                    "UPDATE proposals SET submitted_by = ?2, submitted_by_user_id = NULL, status = 'pending', kind = 'publish_request' WHERE id = ?1",
                     rusqlite::params![id, author],
                 )?;
             }
@@ -1065,14 +893,17 @@ async fn proposals_written_by_plugin_workers_stay_readable_and_reviewable() {
         StatusCode::OK,
     )
     .await;
-    assert_eq!(stored["submitted_by"], "agent:plugin:mineru");
+    assert_eq!(
+        stored["submitted_by"]["display_name"],
+        "agent:plugin:mineru"
+    );
 
     expect_json(
         json_call(
             &app,
             Method::POST,
             &format!("/api/proposals/{approve_id}/approve"),
-            Some(json!({"promote_verified": true})),
+            Some(json!({"promote_verified": true, "expected_updated_at": approve["updated_at"]})),
             None,
         )
         .await,

@@ -185,14 +185,20 @@ fn json_updated_at(value: &Value) -> Option<Timestamp> {
 }
 
 /// The visibility an operation asks for. A row that already exists keeps its
-/// stored visibility unless the caller says otherwise.
+/// stored visibility unless the caller says otherwise. A missing field used
+/// to mean `private`, which made legacy batches (written before the
+/// visibility column existed, when every staged entity was forced public)
+/// read as a private new row and get refused as ineligible. A create with no
+/// visibility field now means `public` again, so those batches stage as the
+/// publish request they always were. Callers that want a private new row
+/// send `private` explicitly, which the server write surfaces now do.
 fn requested_visibility(operation: &StoredOperation, stored: Option<&Value>) -> Visibility {
     operation
         .data
         .get("visibility")
         .and_then(|raw| serde_json::from_value(raw.clone()).ok())
         .or_else(|| stored.map(json_visibility))
-        .unwrap_or(Visibility::Private)
+        .unwrap_or(Visibility::Public)
 }
 
 /// The pre-write state of every target that already exists, as a batch payload.
