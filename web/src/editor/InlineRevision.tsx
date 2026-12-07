@@ -16,7 +16,10 @@ export function InlineRevisionBar({
   onReload,
   saved,
   report,
+  conflictBody,
 }: {
+  /** Replaces the default conflict explanation. */
+  conflictBody?: string
   dirty: boolean
   /** A proposal draft has nothing to publish yet, so the choice is hidden. */
   canPublish?: boolean
@@ -41,7 +44,7 @@ export function InlineRevisionBar({
             <AlertTriangle className="h-4 w-4 shrink-0" />
             {t('editor.inline.conflictTitle')}
           </div>
-          <p className="mt-1">{t('editor.inline.conflictBody')}</p>
+          <p className="mt-1">{conflictBody ?? t('editor.inline.conflictBody')}</p>
           <button type="button" onClick={onReload} className="rf-inline-icon-btn mt-2 min-h-11 rounded-lg border border-warn bg-surface px-3 font-medium text-warn">
             {t('editor.inline.reload')}
           </button>

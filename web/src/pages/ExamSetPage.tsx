@@ -3,6 +3,7 @@ import { useEffect, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useParams } from 'react-router'
 import { useExamSet, useQuestionGroups, useQuestionsBySubject } from '../api/hooks/useQuestions'
+import type { ExamSet } from '../api/types'
 import { ErrorNotice, ListSkeleton } from '../components/Notice'
 import { Pill, PillRow } from '../components/Pill'
 import { InlineExamSetEditor } from '../editor/InlineExamSetEditor.tsx'
@@ -10,6 +11,9 @@ import { useWorkspace } from '../workspace/workspaceContextValue'
 import { canLeaveCurrentPage } from '../workspace/unsavedGuard.ts'
 import { QuestionRow } from './QuestionGroupPage'
 import { useEditingMode } from '../workspace/editQuery.ts'
+import { canOf } from '../api/access'
+import { AccessPills } from '../library/AccessPills'
+import { useDirectWriteAdapter } from '../library/directWrite'
 import { ExamSetInfo } from './readers/ExamSetReading'
 
 export function ExamSetPage() {
@@ -24,6 +28,7 @@ function ExamSetPageContent({ id }: { id: string | undefined }) {
   const groupsQuery = useQuestionGroups(examSet?.id)
   const questionsQuery = useQuestionsBySubject(examSet?.subject, Boolean(examSet))
   const [editing, setEditing] = useEditingMode()
+  const saveAdapter = useDirectWriteAdapter<ExamSet>('exam_set', id ?? '')
 
   const groups = useMemo(() => groupsQuery.data ?? [], [groupsQuery.data])
   const questions = useMemo(
@@ -66,10 +71,11 @@ function ExamSetPageContent({ id }: { id: string | undefined }) {
           <div className="min-w-0 space-y-2">
             <PillRow>
               <Pill tone="accent">{examSet.subject}</Pill>
+              <AccessPills entity={examSet} />
             </PillRow>
             <h1 className="text-2xl font-semibold tracking-tight text-ink">{examSet.title}</h1>
           </div>
-          {!editing && (
+          {!editing && canOf(examSet).edit && (
             <button
               type="button"
               onClick={() => setEditing(true)}
@@ -84,6 +90,7 @@ function ExamSetPageContent({ id }: { id: string | undefined }) {
         {editing ? (
           <InlineExamSetEditor
             examSet={examSet}
+            saveAdapter={saveAdapter}
             onDone={() => {
               if (canLeaveCurrentPage()) setEditing(false)
             }}
