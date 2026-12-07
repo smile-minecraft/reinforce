@@ -9,7 +9,7 @@ use axum::http::{
 };
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use reinforce_core::access::AccessPolicy;
+use reinforce_core::access::{AccessPolicy, Capability};
 use reinforce_core::auth::{
     AgentPermission, AgentTokenRecord, AgentTokenScope, NewAgentToken, Role, SessionAuth,
     delete_agent_token_by_hash, delete_agent_token_by_id, insert_agent_token,
@@ -47,6 +47,37 @@ impl Principal {
     pub fn is_admin_session(&self) -> bool {
         self.policy.is_admin_session()
     }
+}
+
+/// Contract name of one site-wide capability. The names mirror
+/// [`Capability`] one to one and are what `GET /auth/session` reports, so a
+/// client reads the same table the server enforces.
+pub fn capability_name(capability: Capability) -> &'static str {
+    match capability {
+        Capability::ReadPublic => "read_public",
+        Capability::ReadOwn => "read_own",
+        Capability::WriteOwn => "write_own",
+        Capability::Publish => "publish",
+        Capability::Withdraw => "withdraw",
+        Capability::EditPublicOwn => "edit_public_own",
+        Capability::EditPublicAny => "edit_public_any",
+        Capability::Review => "review",
+        Capability::Verify => "verify",
+        Capability::Comment => "comment",
+        Capability::ResolveCommentAny => "resolve_comment_any",
+        Capability::DeletePublic => "delete_public",
+        Capability::RevertRevision => "revert_revision",
+        Capability::Admin => "admin",
+        Capability::Upload => "upload",
+        Capability::Study => "study",
+    }
+}
+
+/// Every capability the caller effectively holds: the live role's set
+/// intersected with the token ceiling, straight from `AccessPolicy::caps`.
+/// Sorted by the capability enum so the list is stable across requests.
+pub fn effective_capabilities(policy: &AccessPolicy) -> Vec<&'static str> {
+    policy.caps().iter().copied().map(capability_name).collect()
 }
 
 #[derive(Debug, Clone)]
