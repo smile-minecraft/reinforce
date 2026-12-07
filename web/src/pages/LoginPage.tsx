@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router'
-import { ApiError } from '../api/client'
+import { asApiErrorTranslator, localizedErrorMessage } from '../api/errors'
 import { useAuthStatus, useLogin, useRegister } from '../api/hooks/useAuth'
 import { Notice } from '../components/Notice'
 import { resolveLoginRedirect } from '../oauth/oauthLogic'
@@ -53,7 +53,7 @@ export function LoginPage() {
         setInviteCode('')
       }
     } catch (err) {
-      setErrorMsg(err instanceof ApiError ? err.message : t('common.errorGeneric'))
+      setErrorMsg(localizedErrorMessage(err, asApiErrorTranslator(t)))
     }
   }
 

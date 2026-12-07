@@ -23,7 +23,8 @@ import {
 } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useLocation, useParams } from 'react-router'
-import { api, ApiError } from '../api/client'
+import { api } from '../api/client'
+import { asApiErrorTranslator, localizedErrorMessage } from '../api/errors'
 import {
   useFinishSession,
   usePauseSession,
@@ -431,7 +432,7 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
       const result = await finishMutation.mutateAsync()
       setFinishResult(result)
     } catch (err) {
-      setActionError(err instanceof ApiError ? err.message : t('common.errorGeneric'))
+      setActionError(localizedErrorMessage(err, asApiErrorTranslator(t)))
     }
   }, [finishMutation, t])
 
@@ -717,7 +718,7 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
         }
       }
     } catch (err) {
-      setActionError(err instanceof ApiError ? err.message : t('common.errorGeneric'))
+      setActionError(localizedErrorMessage(err, asApiErrorTranslator(t)))
     }
   }
 
@@ -769,7 +770,7 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
     return (
       <div className="p-6">
         <Notice tone="bad">
-          {sessionError instanceof Error ? sessionError.message : t('common.errorGeneric')}
+          {localizedErrorMessage(sessionError, asApiErrorTranslator(t))}
         </Notice>
         <button
           type="button"

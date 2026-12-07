@@ -1,7 +1,7 @@
 import { CalendarCheck, FileSpreadsheet, Flame, Layers, Play, Timer, X } from 'lucide-react'
 import { useMemo, useState, type ComponentType } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ApiError } from '../api/client'
+import { asApiErrorTranslator, localizedErrorMessage } from '../api/errors'
 import { useKnowledgeCards } from '../api/hooks/useKnowledgeCards'
 import { useNotes } from '../api/hooks/useNotes'
 import { useExamSets } from '../api/hooks/useQuestions'
@@ -155,7 +155,7 @@ export function StudyHubPage({ defaultMode }: { defaultMode?: SessionMode }) {
         navState: cfg,
       })
     } catch (err) {
-      setErrorMsg(err instanceof ApiError ? err.message : t('common.errorGeneric'))
+      setErrorMsg(localizedErrorMessage(err, asApiErrorTranslator(t)))
     }
   }
 

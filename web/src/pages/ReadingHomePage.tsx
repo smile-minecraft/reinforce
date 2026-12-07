@@ -14,7 +14,7 @@ import {
 } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ApiError } from '../api/client'
+import { asApiErrorTranslator, localizedErrorMessage } from '../api/errors'
 import { useKnowledgeCards } from '../api/hooks/useKnowledgeCards'
 import { useNotes } from '../api/hooks/useNotes'
 import {
@@ -153,7 +153,7 @@ export function ReadingHomePage() {
         title: label,
       })
     } catch (err) {
-      setLaunchError(err instanceof ApiError ? err.message : t('common.errorGeneric'))
+      setLaunchError(localizedErrorMessage(err, asApiErrorTranslator(t)))
     }
   }
 

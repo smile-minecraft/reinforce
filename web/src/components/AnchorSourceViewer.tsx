@@ -1,6 +1,7 @@
 import { ExternalLink, FileText, ShieldAlert } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { resourceBlobUrl } from '../api/client'
+import { asApiErrorTranslator, localizedErrorMessage } from '../api/errors'
 import { useAnchor, useResource } from '../api/hooks/useResources'
 import type { Anchor, Resource } from '../api/types'
 
@@ -65,7 +66,7 @@ export function AnchorSourceViewer({
   if (error) {
     return (
       <div className="rounded-lg bg-bad-soft p-3 text-sm text-bad">
-        {error instanceof Error ? error.message : t('common.errorGeneric')}
+        {localizedErrorMessage(error, asApiErrorTranslator(t))}
       </div>
     )
   }

@@ -5,6 +5,7 @@ import type { AgentPermission } from '../api/types'
 import { useAuthStatus } from '../api/hooks/useAuth'
 import { useOAuthAuthorizeContext, useSubmitOAuthAuthorization } from '../api/hooks/useOAuth'
 import { Notice } from '../components/Notice'
+import { asApiErrorTranslator, localizedErrorMessage } from '../api/errors'
 import { Pill } from '../components/Pill'
 import {
   buildOAuthAuthorizationRequest,
@@ -64,7 +65,7 @@ export function OAuthConsentPage() {
         onSuccess: (response) => {
           window.location.assign(response.redirect_to)
         },
-        onError: (err) => setError(err.message || t('common.errorGeneric')),
+        onError: (err) => setError(localizedErrorMessage(err, asApiErrorTranslator(t))),
       },
     )
   }
@@ -82,7 +83,7 @@ export function OAuthConsentPage() {
         ) : context.isError ? (
           <div className="mt-6 space-y-3">
             <Notice tone="bad">
-              {t('oauth.consent.loadFailed', { message: context.error.message })}
+              {t('oauth.consent.loadFailed')}
             </Notice>
             <button
               type="button"

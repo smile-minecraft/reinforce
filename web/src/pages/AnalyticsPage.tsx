@@ -2,7 +2,7 @@ import { Play } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
-import { ApiError } from '../api/client'
+import { asApiErrorTranslator, isNotFoundApiError, localizedErrorMessage } from '../api/errors'
 import { useKnowledgeCards } from '../api/hooks/useKnowledgeCards'
 import { useQuestionTitles } from '../api/hooks/useQuestions'
 import { useCreateSession, useWeaknessReport } from '../api/hooks/useStudySession'
@@ -40,7 +40,7 @@ export function AnalyticsPage() {
         navState: cfg,
       })
     } catch (err) {
-      setLaunchError(err instanceof ApiError ? err.message : t('common.errorGeneric'))
+      setLaunchError(localizedErrorMessage(err, asApiErrorTranslator(t)))
     }
   }
 
@@ -88,12 +88,14 @@ export function AnalyticsPage() {
           <Notice
             tone="bad"
             action={
-              <button type="button" onClick={() => void refetch()} className="rf-btn rf-btn-quiet">
-                {t('common.retry')}
-              </button>
+              !isNotFoundApiError(error) ? (
+                <button type="button" onClick={() => void refetch()} className="rf-btn rf-btn-quiet">
+                  {t('common.retry')}
+                </button>
+              ) : undefined
             }
           >
-            {error instanceof Error ? error.message : t('common.errorGeneric')}
+            {localizedErrorMessage(error, asApiErrorTranslator(t))}
           </Notice>
         ) : !report ||
           (report.knowledge_cards.length === 0 &&

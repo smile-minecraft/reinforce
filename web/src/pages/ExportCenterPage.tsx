@@ -2,6 +2,7 @@ import { Download } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ApiError } from '../api/client'
+import { asApiErrorTranslator, localizedErrorMessage } from '../api/errors'
 import { useExportContent } from '../api/hooks/useExport'
 import { useKnowledgeCards } from '../api/hooks/useKnowledgeCards'
 import { useNotes } from '../api/hooks/useNotes'
@@ -164,7 +165,7 @@ export function ExportCenterPage() {
           setErrorState({ kind: 'warn', message: t('export.errors.serverUpdateRequired') })
           return
         }
-        setErrorState({ kind: 'bad', message: err.message })
+        setErrorState({ kind: 'bad', message: localizedErrorMessage(err, asApiErrorTranslator(t)) })
         return
       }
       setErrorState({ kind: 'bad', message: t('common.errorGeneric') })

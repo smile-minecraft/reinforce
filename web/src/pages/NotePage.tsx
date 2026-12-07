@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useParams } from 'react-router'
 import { isCardCollapsed, isChapterCollapsed } from '../anim/collapse'
-import { ApiError } from '../api/client'
+import { asApiErrorTranslator, localizedErrorMessage } from '../api/errors'
 import { useKnowledgeCardsByIds } from '../api/hooks/useKnowledgeCards'
 import { useNote } from '../api/hooks/useNotes'
 import { useCreateSession } from '../api/hooks/useStudySession'
@@ -184,7 +184,7 @@ function NotePageContent({ id }: { id: string | undefined }) {
         navState: cfg,
       })
     } catch (err) {
-      setReviewError(err instanceof ApiError ? err.message : t('common.errorGeneric'))
+      setReviewError(localizedErrorMessage(err, asApiErrorTranslator(t)))
     } finally {
       setOpeningCardId(null)
     }

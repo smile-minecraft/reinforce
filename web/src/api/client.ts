@@ -123,6 +123,8 @@ export function isNotFoundError(error: unknown): boolean {
   return error instanceof ApiError && (error.status === 404 || error.code === 'not_found')
 }
 
+// Localized error classification lives in ./errors (structural, no cycle back to this module).
+
 let mockBlobUrlsCache: Record<string, string> | null = null
 
 export function isMockMode(): boolean {
