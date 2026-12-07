@@ -178,6 +178,8 @@ export interface TreeItemProps {
   /** Set when children arrive from a query that may still be loading. */
   hasChildren?: boolean
   muted?: boolean
+  /** Controls beside the row (a menu, a practice button); never inside its button. */
+  actions?: ReactNode
   children?: ReactNode
 }
 
@@ -191,6 +193,7 @@ export function TreeItem({
   onActivate,
   hasChildren,
   muted = false,
+  actions,
   children,
 }: TreeItemProps) {
   const tree = useContext(TreeContext)
@@ -274,6 +277,7 @@ export function TreeItem({
           )}
           {trailing}
         </button>
+        {actions}
       </div>
 
       {canExpand && expanded && <div role="group">{children}</div>}

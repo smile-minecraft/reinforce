@@ -176,6 +176,43 @@
       "errorExpired": "上傳連結在完成前就過期了，請再試一次。",
       "errorPermission": "你的帳號已沒有上傳權限，請聯絡審查者開通。",
       "errorUnknown": "伺服器暫時無法存入這張圖片，請稍後再試一次。"
+    },
+    "live": {
+      "toolbar": "格式",
+      "heading": "標題",
+      "bulletList": "項目清單",
+      "numberedList": "編號清單",
+      "table": "表格",
+      "tableColumn": "欄位",
+      "math": "數學式",
+      "diagram": "圖表",
+      "image": "圖片",
+      "embedCard": "嵌入知識卡",
+      "editBlock": "編輯",
+      "blockTitle": "編輯區塊",
+      "uploadTitle": "加入圖片",
+      "createCard": "建立知識卡「{{title}}」",
+      "cardBody": "知識卡內容",
+      "noteBody": "筆記內容",
+      "cardPlaceholder": "用 Markdown 撰寫；數學式、圖表與圖片可從上方工具列加入。",
+      "notePlaceholder": "# 先寫一個標題，再輸入 [[ 嵌入知識卡",
+      "embedMissing": "找不到你能看到、名為「{{target}}」的知識卡。輸入 [[ 挑選或建立。",
+      "embedEmpty": "這張知識卡還沒有內容，打開它來撰寫。",
+      "draftFound": "這個瀏覽器保留了 {{time}} 尚未儲存的修改。",
+      "draftOutdated": "在那之後這份內容已被再次儲存；還原後一旦儲存，會取代那個版本。",
+      "draftRestore": "還原修改",
+      "draftDiscard": "捨棄",
+      "draftContinue": "繼續編輯",
+      "conflictBody": "你開始編輯後，有人儲存了這份內容，所以這次儲存沒有套用。請重新載入查看最新版本；你的修改會留在這個瀏覽器，重新載入後可以還原。",
+      "issues": "請檢查這幾行",
+      "issuesBlocking": "儲存前請先修正這幾行，否則這些文字會遺失",
+      "issue": {
+        "invalid_structured": "第 {{line}} 行：{{detail}} 區塊格式不正確，先保留為一般文字。",
+        "unresolved_embed": "第 {{line}} 行：找不到名為「{{detail}}」的知識卡，請用 [[ 挑選或建立。",
+        "text_outside_section": "第 {{line}} 行：第一個標題之前的文字沒有所屬段落，請在上方加一個標題。",
+        "text_after_embed": "第 {{line}} 行：嵌入知識卡之後的文字需要另起一個標題。"
+      },
+      "titlePlaceholder": "未命名"
     }
   },
   "workspace": {
@@ -1029,7 +1066,12 @@
       "loadInvitesFailed": "無法載入邀請。",
       "loadUsersFailed": "無法載入成員。",
       "loadUserFailed": "無法載入這位成員。"
-    }
+    },
+    "private": "私人",
+    "public": "公開",
+    "ownerYou": "擁有者：你",
+    "ownedBy": "擁有者：{{name}}",
+    "label": "存取"
   },
   "questionPages": {
     "question": {
@@ -1077,5 +1119,90 @@
     "reviewHint": "內容修改在這裡完成；通過或退回請回審核頁。",
     "backToReview": "回審核頁處理",
     "empty": "這份提案沒有可閱讀的內容。"
+  },
+  "mockPersona": {
+    "label": "模擬登入身分",
+    "user-a": "Avery・一般使用者",
+    "user-b": "Blake・一般使用者",
+    "contributor": "Casey・貢獻者",
+    "admin": "站台管理員・管理員"
+  },
+  "library": {
+    "publicHeading": "公共倉庫",
+    "publicHint": "全站共用，核准後的內容會出現在這裡。",
+    "mineHeading": "我的",
+    "mineHint": "只有你看得到這裡的內容。",
+    "treeLabel": "我的資料庫",
+    "new": "新增",
+    "newMenu": "在「我的」新增",
+    "kinds": {
+      "folder": "資料夾",
+      "subject": "科目",
+      "note": "筆記",
+      "knowledge_card": "知識卡",
+      "exam_set": "考卷",
+      "question_card": "題目"
+    },
+    "empty": {
+      "title": "從這裡開始你的私人空間",
+      "body": "寫下只有你看得到的筆記、知識卡和題目，之後可以再推送到公共倉庫。",
+      "firstNote": "寫第一篇筆記",
+      "firstQuestion": "出第一題",
+      "folder": "建立資料夾"
+    },
+    "ungrouped": "未放進資料夾",
+    "emptySubject": "這個科目還沒有內容",
+    "emptyFolder": "這個資料夾是空的",
+    "practice": "練習",
+    "practiceNamed": "練習「{{name}}」",
+    "practiceEmpty": "先在這個科目新增題目。",
+    "folderActions": "「{{name}}」的動作",
+    "rename": "重新命名",
+    "delete": "刪除",
+    "deleteFolderConfirm": "要刪除資料夾「{{name}}」嗎？裡面的內容都會留在「我的」。",
+    "failed": "無法載入「我的」。",
+    "questionCount_one": "{{count}} 題",
+    "questionCount_other": "{{count}} 題",
+    "addHere": "在「{{name}}」新增",
+    "create": {
+      "heading": {
+        "folder": "新增資料夾",
+        "renameFolder": "重新命名資料夾",
+        "subject": "新增科目",
+        "note": "新增筆記",
+        "knowledge_card": "新增知識卡",
+        "exam_set": "新增考卷",
+        "question_card": "新增題目"
+      },
+      "name": "名稱",
+      "title": "標題",
+      "subject": "科目",
+      "subjectHint": "選既有科目，或輸入新的科目名稱。",
+      "folder": "資料夾",
+      "noFolder": "不放進資料夾",
+      "examSet": "考卷",
+      "noExam": "不放進考卷",
+      "stem": "題目",
+      "options": "選項",
+      "optionLabel": "選項 {{key}}",
+      "correctLegend": "正確答案",
+      "markCorrect": "{{key}} 是正確答案",
+      "addOption": "新增選項",
+      "removeOption": "移除選項 {{key}}",
+      "explanation": "解析（可留空）",
+      "submit": "建立",
+      "save": "儲存",
+      "cancel": "取消",
+      "private": "推送到公共倉庫之前，只有你看得到。",
+      "single": "單選題",
+      "errors": {
+        "name": "請輸入名稱。",
+        "title": "請輸入標題。",
+        "subject": "請選擇或輸入科目。",
+        "stem": "請寫下題目。",
+        "options": "至少要填兩個選項。",
+        "correct": "請選出正確答案。"
+      }
+    }
   }
 }
