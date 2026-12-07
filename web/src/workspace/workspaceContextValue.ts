@@ -1,14 +1,13 @@
 import { createContext, useContext } from 'react'
-import type { WorkspaceTab, WorkspaceTabKind } from './workspaceLogic'
+import type { WorkspaceTab, WorkspaceTabKind, WorkspaceTabTitleInput } from './workspaceLogic'
 
 export interface WorkspaceContextValue {
   tabs: WorkspaceTab[]
   activeTabId: string
-  openTab: (tab: {
+  openTab: (tab: WorkspaceTabTitleInput & {
     id: string
     kind: WorkspaceTabKind
     path: string
-    title: string
     navState?: unknown
   }) => void
   activateTab: (tabId: string) => void

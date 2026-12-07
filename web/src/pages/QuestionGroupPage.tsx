@@ -42,7 +42,7 @@ function QuestionGroupPageContent({ id }: { id: string | undefined }) {
     [questionsQuery.data, id],
   )
 
-  const tabTitle = group ? (group.title ?? t('questionPages.group.untitled')) : null
+  const tabTitle = group?.title ?? null
 
   useEffect(() => {
     if (id && tabTitle) setTabTitle(`questionGroup:${id}`, tabTitle)

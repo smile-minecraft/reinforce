@@ -144,14 +144,12 @@ export function StudyHubPage({ defaultMode }: { defaultMode?: SessionMode }) {
         totalTimeSecs: totalTimeSecs ?? null,
       }
       saveSessionConfig(res.session_id, cfg)
-      const tabTitle = activeGroup
-        ? t('workspace.tabs.reviewWithTitle', { title: activeGroup.name })
-        : t('workspace.tabs.reviewWithTitle', { title: t(`study.modes.${mode}.name`) })
       openTab({
         id: `session:${res.session_id}`,
         kind: 'session',
         path: `/study/session/${encodeURIComponent(res.session_id)}`,
-        title: tabTitle,
+        titleKey: 'workspace.tabs.reviewWithTitle',
+        navOptions: activeGroup ? { title: activeGroup.name } : { titleKey: `study.modes.${mode}.name` },
         navState: cfg,
       })
     } catch (err) {

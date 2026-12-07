@@ -6,6 +6,7 @@ import type {
   ValidationReport,
 } from '../api/types'
 import { parseProposalTarget } from '../api/types.ts'
+import { formatDateTime } from '../lib/format.ts'
 
 export function getProposalOperations(proposal: Proposal): BatchOperation[] {
   return Array.isArray(proposal.payload?.operations) ? proposal.payload.operations : []
@@ -96,15 +97,8 @@ export function getOperationValidationErrors(
   )
 }
 
-export function formatShortTimestamp(iso: string): string {
-  const date = new Date(iso)
-  if (Number.isNaN(date.getTime())) return iso
-  return new Intl.DateTimeFormat(undefined, {
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(date)
+export function formatShortTimestamp(iso: string, language?: string): string {
+  return formatDateTime(iso, language)
 }
 
 /** The tag tone a review status reads as: waiting, accepted, turned down or taken back. */
