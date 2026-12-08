@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import type { LibraryEntry, LibraryFolder } from '../api/types.ts'
+import type { LibraryEntry, LibraryFolder, LibraryTree } from '../api/types.ts'
 import { buildMineTree, mineFolderIds } from './libraryModel.ts'
 
 const owner = { id: 'u1', display_name: 'Avery' }
@@ -74,6 +74,45 @@ describe('buildMineTree', () => {
     assert.deepEqual(subject.exams[0].questions.map((q) => q.id), ['q1'])
     assert.deepEqual(subject.questions.map((q) => q.id), ['q2'])
     assert.deepEqual(subject.questionIds.sort(), ['q1', 'q2'])
+  })
+
+  it('treats missing folders and entries as an empty library', () => {
+    const missing = buildMineTree({} as LibraryTree)
+    assert.equal(missing.isEmpty, true)
+    assert.deepEqual(missing.folders, [])
+    assert.deepEqual(missing.ungrouped, [])
+    assert.deepEqual(missing.subjectNames, [])
+
+    const onlyEntries = buildMineTree({
+      folders: undefined,
+      entries: [entry({ kind: 'note', id: 'n1', subject: 'biology' })],
+    } as unknown as LibraryTree)
+    assert.equal(onlyEntries.isEmpty, false)
+    assert.deepEqual(onlyEntries.folders, [])
+    assert.deepEqual(onlyEntries.ungrouped.map((s) => s.name), ['biology'])
+    assert.deepEqual(onlyEntries.ungrouped[0].notes.map((n) => n.id), ['n1'])
+
+    const onlyFolders = buildMineTree({
+      folders: [folder({ id: 'f1', name: 'Term 1', subjects: ['biology'] })],
+      entries: undefined,
+    } as unknown as LibraryTree)
+    assert.equal(onlyFolders.isEmpty, false)
+    assert.deepEqual(onlyFolders.folders[0].subjects.map((s) => s.name), ['biology'])
+
+    const wrongTypes = buildMineTree({
+      folders: null,
+      entries: 'not-an-array',
+    } as unknown as LibraryTree)
+    assert.equal(wrongTypes.isEmpty, true)
+    assert.deepEqual(wrongTypes.folders, [])
+    assert.deepEqual(wrongTypes.ungrouped, [])
+  })
+
+  it('survives a null tree input', () => {
+    const model = buildMineTree(null as unknown as LibraryTree)
+    assert.equal(model.isEmpty, true)
+    assert.deepEqual(model.folders, [])
+    assert.deepEqual(model.ungrouped, [])
   })
 
   it('survives a folder cycle without recursing forever', () => {

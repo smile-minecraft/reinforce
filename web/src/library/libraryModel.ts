@@ -63,14 +63,19 @@ function buildSubject(name: string, entries: LibraryEntry[]): MineSubject {
  * A subject named by a folder appears even before it holds any content.
  */
 export function buildMineTree(tree: LibraryTree): MineModel {
-  const folders = [...tree.folders].sort(bySortOrder)
+  // A malformed tree response must never blank the page: treat missing or
+  // non-array folders/entries as empty instead of iterating undefined.
+  const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : [])
+  const rawEntries = list(tree?.entries)
+  const folders = [...(list(tree?.folders) as LibraryFolder[])].sort(bySortOrder)
+  const entries = rawEntries as LibraryEntry[]
   const placed = new Map<string, string>()
   for (const folder of folders) {
     for (const subject of folder.subjects) if (!placed.has(subject)) placed.set(subject, folder.id)
   }
   const knownIds = new Set(folders.map((folder) => folder.id))
   const subjectNames = Array.from(
-    new Set([...tree.entries.map((entry) => entry.subject), ...placed.keys()]),
+    new Set([...entries.map((entry) => entry.subject), ...placed.keys()]),
   ).sort((a, b) => a.localeCompare(b))
 
   function build(parentId: string | null, seen: Set<string>): MineFolder[] {
@@ -88,7 +93,7 @@ export function buildMineTree(tree: LibraryTree): MineModel {
           children: build(folder.id, nextSeen),
           subjects: subjectNames
             .filter((name) => placed.get(name) === folder.id)
-            .map((name) => buildSubject(name, tree.entries)),
+            .map((name) => buildSubject(name, entries)),
         }
       })
   }
@@ -97,9 +102,9 @@ export function buildMineTree(tree: LibraryTree): MineModel {
     folders: build(null, new Set()),
     ungrouped: subjectNames
       .filter((name) => !placed.has(name))
-      .map((name) => buildSubject(name, tree.entries)),
+      .map((name) => buildSubject(name, entries)),
     subjectNames,
-    isEmpty: tree.folders.length === 0 && tree.entries.length === 0,
+    isEmpty: folders.length === 0 && entries.length === 0,
   }
 }
 
