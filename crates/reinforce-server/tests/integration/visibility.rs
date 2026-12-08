@@ -385,6 +385,14 @@ async fn seed_content(state: &AppState, owner: &UserId) {
         .expect("seed content");
 }
 
+fn entry_of<'a>(tree: &'a Value, side: &str, id: &str) -> Option<&'a Value> {
+    tree[side]["entries"]
+        .as_array()
+        .expect("tree side holds an entries array")
+        .iter()
+        .find(|entry| entry["id"] == id)
+}
+
 fn ids_of(value: &Value, key: &str) -> Vec<String> {
     value
         .as_array()
@@ -645,7 +653,10 @@ async fn private_rows_stay_with_their_owner_on_every_read_surface() {
             &app,
             Method::POST,
             "/api/library/folders",
-            Some(json!({ "name": "alice shelf" })),
+            Some(json!({
+                "name": "alice shelf",
+                "subjects": ["physics", "chemistry"],
+            })),
             Some(alice_cookie.as_str()),
         )
         .await,
@@ -654,6 +665,11 @@ async fn private_rows_stay_with_their_owner_on_every_read_surface() {
     .await;
     let folder_id = created["id"].as_str().expect("folder id").to_owned();
     assert_eq!(created["owner_user_id"], alice_id.to_string());
+    assert_eq!(
+        created["subjects"],
+        json!(["chemistry", "physics"]),
+        "create stores the requested subjects (normalized): {created}"
+    );
     let alice_tree = expect_json(
         api_call(
             &app,
@@ -667,9 +683,64 @@ async fn private_rows_stay_with_their_owner_on_every_read_surface() {
     )
     .await;
     assert!(
-        ids_of(&alice_tree["mine"], "id").contains(&folder_id),
+        ids_of(&alice_tree["mine"]["folders"], "id").contains(&folder_id),
         "the owner's tree holds their folder: {alice_tree}"
     );
+    // The tree folds the caller's own private rows into mine.entries with the
+    // access view attached, and public rows into public.entries. Nothing
+    // private of A reaches B's tree on either side.
+    for (kind, private_id) in [
+        ("note", PRIVATE_NOTE),
+        ("knowledge_card", PRIVATE_CARD),
+        ("exam_set", PRIVATE_SET),
+        ("question_card", PRIVATE_QUESTION),
+    ] {
+        let entry = entry_of(&alice_tree, "mine", private_id)
+            .unwrap_or_else(|| panic!("{kind} is in the owner's mine.entries: {alice_tree}"));
+        assert_eq!(entry["kind"], kind, "entry kind: {entry}");
+        assert_eq!(entry["visibility"], "private", "entry visibility: {entry}");
+        assert_eq!(
+            entry["owner"]["id"],
+            alice_id.to_string(),
+            "entry owner: {entry}"
+        );
+        assert!(
+            entry["owner"]["display_name"]
+                .as_str()
+                .is_some_and(|name| !name.is_empty()),
+            "entry owner display name: {entry}"
+        );
+        assert_eq!(entry["subject"], "physics", "entry subject: {entry}");
+        assert!(
+            entry["updated_at"]
+                .as_str()
+                .is_some_and(|at| !at.is_empty()),
+            "entry updated_at: {entry}"
+        );
+    }
+    let question = entry_of(&alice_tree, "mine", PRIVATE_QUESTION).expect("question entry");
+    assert_eq!(
+        question["exam_set_id"],
+        json!(PRIVATE_SET),
+        "question carries its exam set: {question}"
+    );
+    assert_eq!(
+        question["title"],
+        format!("{PRIVATE_TERM} question"),
+        "question title comes from its stem: {question}"
+    );
+    let public_card = entry_of(&alice_tree, "public", PUBLIC_CARD)
+        .unwrap_or_else(|| panic!("public card is in public.entries: {alice_tree}"));
+    assert_eq!(
+        public_card["kind"], "knowledge_card",
+        "public entry kind: {public_card}"
+    );
+    assert_eq!(
+        public_card["visibility"], "public",
+        "public entry visibility: {public_card}"
+    );
+    assert!(entry_of(&alice_tree, "public", PRIVATE_CARD).is_none());
+    assert!(entry_of(&alice_tree, "mine", PUBLIC_CARD).is_none());
     let bob_tree = expect_json(
         api_call(
             &app,
@@ -683,9 +754,16 @@ async fn private_rows_stay_with_their_owner_on_every_read_surface() {
     )
     .await;
     assert!(
-        !ids_of(&bob_tree["mine"], "id").contains(&folder_id),
+        !ids_of(&bob_tree["mine"]["folders"], "id").contains(&folder_id),
         "another account's private folder stays out of the tree: {bob_tree}"
     );
+    for private_id in [PRIVATE_NOTE, PRIVATE_CARD, PRIVATE_SET, PRIVATE_QUESTION] {
+        assert!(
+            entry_of(&bob_tree, "mine", private_id).is_none()
+                && entry_of(&bob_tree, "public", private_id).is_none(),
+            "A's private entry {private_id} stays out of B's tree: {bob_tree}"
+        );
+    }
     for (label, cookie) in &outsiders {
         let renamed = api_call(
             &app,
@@ -714,12 +792,114 @@ async fn private_rows_stay_with_their_owner_on_every_read_surface() {
             "{label} must not delete A's folder"
         );
     }
-    expect_json(
+    let renamed = expect_json(
         api_call(
             &app,
             Method::PATCH,
             &format!("/api/library/folders/{folder_id}"),
-            Some(json!({ "name": "alice shelf v2" })),
+            Some(json!({ "name": "alice shelf v2", "subjects": ["biology"] })),
+            Some(alice_cookie.as_str()),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(
+        renamed["name"], "alice shelf v2",
+        "rename applies: {renamed}"
+    );
+    assert_eq!(
+        renamed["subjects"],
+        json!(["biology"]),
+        "subjects update: {renamed}"
+    );
+
+    // A folder may nest under another folder of the same account, move back
+    // out to the root, and never under itself, a descendant, or a folder of
+    // the shared tree.
+    let child = expect_json(
+        api_call(
+            &app,
+            Method::POST,
+            "/api/library/folders",
+            Some(json!({ "name": "alice child", "parent_id": folder_id })),
+            Some(alice_cookie.as_str()),
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+    assert_eq!(
+        child["parent_id"], folder_id,
+        "child nests under its parent: {child}"
+    );
+    let child_id = child["id"].as_str().expect("child folder id").to_owned();
+    let moved = expect_json(
+        api_call(
+            &app,
+            Method::PATCH,
+            &format!("/api/library/folders/{folder_id}"),
+            Some(json!({ "parent_id": child_id })),
+            Some(alice_cookie.as_str()),
+        )
+        .await,
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    assert_eq!(
+        moved["error"]["code"], "invalid_request",
+        "cycle move is rejected: {moved}"
+    );
+    let rooted = expect_json(
+        api_call(
+            &app,
+            Method::PATCH,
+            &format!("/api/library/folders/{child_id}"),
+            Some(json!({ "parent_id": null })),
+            Some(alice_cookie.as_str()),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert!(
+        rooted["parent_id"].is_null(),
+        "explicit null clears the parent: {rooted}"
+    );
+    let nested = expect_json(
+        api_call(
+            &app,
+            Method::PATCH,
+            &format!("/api/library/folders/{child_id}"),
+            Some(json!({ "parent_id": folder_id })),
+            Some(alice_cookie.as_str()),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(
+        nested["parent_id"], folder_id,
+        "re-nesting applies: {nested}"
+    );
+    expect_json(
+        api_call(
+            &app,
+            Method::PATCH,
+            &format!("/api/library/folders/{child_id}"),
+            Some(json!({ "parent_id": child_id })),
+            Some(alice_cookie.as_str()),
+        )
+        .await,
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    expect_json(
+        api_call(
+            &app,
+            Method::DELETE,
+            &format!("/api/library/folders/{child_id}"),
+            None,
             Some(alice_cookie.as_str()),
         )
         .await,
@@ -872,11 +1052,26 @@ async fn public_rows_report_owner_visibility_and_capabilities() {
     )
     .await;
     assert!(
-        tree["public"].as_array().is_some(),
-        "public tree is an array: {tree}"
+        tree["public"]["folders"].as_array().is_some()
+            && tree["public"]["entries"].as_array().is_some(),
+        "public tree holds folders and entries arrays: {tree}"
     );
     assert!(
-        tree["mine"].as_array().is_some(),
-        "private tree is an array: {tree}"
+        tree["mine"]["folders"].as_array().is_some()
+            && tree["mine"]["entries"].as_array().is_some(),
+        "private tree holds folders and entries arrays: {tree}"
     );
+    let public_card = entry_of(&tree, "public", PUBLIC_CARD)
+        .unwrap_or_else(|| panic!("public card is in public.entries: {tree}"));
+    assert_eq!(
+        public_card["visibility"], "public",
+        "public entry visibility: {public_card}"
+    );
+    assert_eq!(
+        public_card["owner"]["id"],
+        alice_id.to_string(),
+        "public entry owner: {public_card}"
+    );
+    assert!(entry_of(&tree, "mine", PUBLIC_CARD).is_none());
+    assert!(entry_of(&tree, "public", PRIVATE_CARD).is_none());
 }
