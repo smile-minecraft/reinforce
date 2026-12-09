@@ -65,7 +65,7 @@ export function AnchorSourceViewer({
 
   if (error) {
     return (
-      <div className="rounded-lg bg-bad-soft p-3 text-sm text-bad">
+      <div className="rounded-block bg-bad-soft p-3 text-sm text-bad">
         {localizedErrorMessage(error, asApiErrorTranslator(t))}
       </div>
     )
@@ -108,7 +108,7 @@ export function AnchorSourceViewer({
 
       {/* Resource Viewer */}
       {resource.kind === 'image' && (
-        <div className="relative overflow-hidden rounded-xl bg-subtle">
+        <div className="relative overflow-hidden rounded-block bg-subtle">
           <img src={blobUrl} alt={resource.title} className="block h-auto w-full" />
           {anchor.rect && (
             <div
@@ -119,7 +119,7 @@ export function AnchorSourceViewer({
                 width: `${anchor.rect.w * 100}%`,
                 height: `${anchor.rect.h * 100}%`,
               }}
-              className="pointer-events-none absolute rounded border-2 border-accent bg-accent/15 shadow-[0_0_0_9999px_rgba(0,0,0,0.22)]"
+              className="pointer-events-none absolute rounded-block border-2 border-accent bg-accent/15 shadow-[0_0_0_9999px_rgba(0,0,0,0.22)]"
             />
           )}
         </div>
@@ -127,7 +127,7 @@ export function AnchorSourceViewer({
 
       {resource.kind === 'pdf' && pdfUrl && (
         <div className="space-y-3">
-          <div className="overflow-hidden rounded-xl border border-border bg-subtle">
+          <div className="overflow-hidden rounded-block border border-border bg-subtle">
             <iframe
               src={pdfUrl}
               title={resource.title}
@@ -149,7 +149,7 @@ export function AnchorSourceViewer({
       {resource.kind === 'audio' && <audio controls src={blobUrl} className="w-full" />}
 
       {resource.kind === 'video' && (
-        <video controls src={blobUrl} className="w-full rounded-xl border border-border" />
+        <video controls src={blobUrl} className="w-full rounded-block border border-border" />
       )}
 
       {/* Attribution & License */}
