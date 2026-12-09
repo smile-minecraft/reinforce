@@ -46,11 +46,26 @@ export function configCarriesKey(app: AiApp, inviteMode: boolean): boolean {
   return inviteMode && app.format === 'json'
 }
 
-/** Suggested connection name, e.g. "ChatGPT · read + submit proposals". */
-export function suggestedConnectionName(
-  appName: string,
-  planLabel: string,
-  unnamedPlanLabel: string,
-): string {
-  return planLabel ? `${appName} · ${planLabel}` : `${appName} · ${unnamedPlanLabel}`
+const PLAN_NAME_SUFFIX: Record<string, string> = {
+  readonly: 'read only',
+  propose: 'read and propose',
+  full: 'same as me',
+  custom: 'custom',
+}
+
+/**
+ * Server rule (validate_agent_token_name): 1-64 ASCII letters, digits,
+ * spaces, '.', '_' or '-'. Translated plan labels break it, so the
+ * suggested name is built from stable ASCII words only.
+ */
+export function isValidConnectionName(name: string): boolean {
+  const trimmed = name.trim()
+  return trimmed.length >= 1 && trimmed.length <= 64 && /^[A-Za-z0-9 ._-]+$/.test(trimmed)
+}
+
+/** Suggested connection name, e.g. "ChatGPT - read and propose". */
+export function suggestedConnectionName(appName: string, plan: string): string {
+  const app = appName.replace(/[^A-Za-z0-9 ._-]/g, '').trim() || 'AI assistant'
+  const suffix = PLAN_NAME_SUFFIX[plan] ?? 'custom'
+  return `${app} - ${suffix}`.slice(0, 64).trim()
 }

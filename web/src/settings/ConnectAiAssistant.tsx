@@ -81,11 +81,7 @@ export function ConnectAiAssistant({
       setCreated(null)
       return
     }
-    const name = suggestedConnectionName(
-      t(`agents.apps.${app.id}`),
-      t(planLabelKey(plan)),
-      t('agents.customPlan'),
-    )
+    const name = suggestedConnectionName(app.name, plan)
     create.mutate(
       { name, permissions },
       {

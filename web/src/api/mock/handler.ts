@@ -1301,10 +1301,18 @@ async function routeMockRequest(
       const requestedList = Array.isArray(body.permissions) ? body.permissions : []
       const invalidPermission = mockInvalidPermissions(requestedList as string[])
       if (invalidPermission) return errorBody('invalid_request', `unknown agent permission: ${invalidPermission}`, 400)
+      // Same rules as the server's agent token name and permission validation.
+      const rawName = body.name?.trim() ?? ''
+      if (rawName && (rawName.length > 64 || !/^[A-Za-z0-9 ._-]+$/.test(rawName))) {
+        return errorBody('invalid_request', "name: must be 1-64 characters of ASCII letters, digits, spaces, '.', '_' or '-'", 400)
+      }
       const requested = new Set<string>(requestedList)
+      if (!requested.has('read')) return errorBody('invalid_request', 'permissions: read is required', 400)
+      if (requested.has('publish') && !requested.has('write')) {
+        return errorBody('invalid_request', 'permissions: publish requires write', 400)
+      }
       const valid = [...MOCK_AGENT_PERMISSIONS]
       const permissions = valid.filter((permission) => requested.has(permission))
-      if (!permissions.includes('read')) permissions.unshift('read')
       const id = `mock-token-${++mockAccessCounter}`
       const now = new Date().toISOString()
       const record: AgentTokenSummary & { token: string } = {
