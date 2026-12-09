@@ -15,6 +15,7 @@ export interface ManageAccess {
   review: boolean
   agents: boolean
   access: boolean
+  subjects: boolean
   /** Site settings (name + review policy): admin cap only. */
   site: boolean
   /** The version next to the site name: admin cap only. */
@@ -30,17 +31,19 @@ export function deriveManageAccess(
   status: AuthStatus | undefined,
   caps: readonly CapabilityId[] | null | undefined,
 ): ManageAccess {
-  if (!status) return { review: false, agents: false, access: false, site: false, showVersion: false }
+  if (!status)
+    return { review: false, agents: false, access: false, subjects: false, site: false, showVersion: false }
   if (status.auth_mode !== 'invite')
-    return { review: true, agents: true, access: false, site: true, showVersion: true }
+    return { review: true, agents: true, access: false, subjects: true, site: true, showVersion: true }
   if (!status.authenticated)
-    return { review: false, agents: false, access: false, site: false, showVersion: false }
+    return { review: false, agents: false, access: false, subjects: false, site: false, showVersion: false }
   return {
     review: hasCapability(caps, 'review') || hasCapability(caps, 'submit'),
     // Every interactive session may manage its own connection keys (the
     // server's can_manage_own_agent_tokens); grants are capped by role.
     agents: true,
     access: hasCapability(caps, 'manage_users'),
+    subjects: hasCapability(caps, 'manage_topics'),
     site: hasCapability(caps, 'admin'),
     showVersion: hasCapability(caps, 'admin'),
   }

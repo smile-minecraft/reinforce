@@ -23,7 +23,9 @@ import {
   useQuestionsBySubject,
   useSearch,
 } from '../api/hooks/useQuestions'
+import { useAuthSession, useAuthStatus } from '../api/hooks/useAuth'
 import { useCreateSession } from '../api/hooks/useStudySession'
+import { deriveManageAccess } from '../lib/authLogic'
 import { useSubjectGroups } from '../api/hooks/useSubjectGroups'
 import type { ExamSet, QuestionCard, SessionMode, SubjectGroup } from '../api/types'
 import { EmptyState, ListSkeleton, Notice } from '../components/Notice'
@@ -56,6 +58,10 @@ export function ReadingHomePage() {
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null)
   const [searchInput, setSearchInput] = useState('')
   const [launchError, setLaunchError] = useState<string | null>(null)
+
+  const { data: authStatus } = useAuthStatus()
+  const { data: session } = useAuthSession(Boolean(authStatus?.authenticated))
+  const canManageGroups = deriveManageAccess(authStatus, session?.caps).subjects
 
   const notesQuery = useNotes()
   const cardsQuery = useKnowledgeCards()
@@ -296,7 +302,7 @@ export function ReadingHomePage() {
               selectedGroupId={selectedGroupId}
               onSelectGroup={setSelectedGroupId}
               onReviewGroup={(group) => void quickStart('daily_due', group)}
-              editable
+              showManageLink={canManageGroups}
             />
           </section>
         </div>
