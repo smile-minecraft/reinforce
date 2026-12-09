@@ -26,10 +26,10 @@ describe('deriveManageAccess', () => {
     const access = deriveManageAccess(inviteAuth, ['read', 'submit', 'review'])
     assert.equal(access.review, true)
   })
-  test('user caps hide review and agents', () => {
+  test('user caps hide review but keep their own AI assistants', () => {
     const access = deriveManageAccess(inviteAuth, ['read'])
     assert.equal(access.review, false)
-    assert.equal(access.agents, false)
+    assert.equal(access.agents, true)
     assert.equal(access.access, false)
   })
   test('admin + manage_users caps show access', () => {
