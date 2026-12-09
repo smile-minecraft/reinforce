@@ -37,7 +37,7 @@ export function MySidebarTree() {
             id: `${entityTabKind(item.kind)}:${item.id}`,
             kind: entityTabKind(item.kind),
             path: entityPath(item.kind, item.id),
-            title: item.title || t('reading.missingTitle'),
+            ...(item.title ? { entityTitle: item.title } : { titleKey: 'reading.missingTitle' }),
           })
         }
       />

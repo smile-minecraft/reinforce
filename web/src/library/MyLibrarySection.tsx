@@ -88,7 +88,7 @@ export function MyLibrarySection({ headingLevel = 2 }: { headingLevel?: 2 | 3 })
       id: `${entityTabKind(entry.kind)}:${entry.id}`,
       kind: entityTabKind(entry.kind),
       path: entityPath(entry.kind, entry.id),
-      title: entry.title || t('reading.missingTitle'),
+      ...(entry.title ? { entityTitle: entry.title } : { titleKey: 'reading.missingTitle' }),
     })
   }
 
@@ -110,7 +110,8 @@ export function MyLibrarySection({ headingLevel = 2 }: { headingLevel?: 2 | 3 })
         kind: 'session',
         path: `/study/session/${encodeURIComponent(res.session_id)}`,
         navState: cfg,
-        title: t('workspace.tabs.reviewWithTitle', { title: subject.name }),
+        titleKey: 'workspace.tabs.reviewWithTitle',
+        navOptions: { title: subject.name },
       })
     } catch (cause) {
       setError(cause instanceof ApiError ? cause.message : t('common.errorGeneric'))

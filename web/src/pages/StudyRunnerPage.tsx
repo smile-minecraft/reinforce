@@ -775,7 +775,7 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
         <button
           type="button"
           onClick={() =>
-            openTab({ id: 'study', kind: 'study', path: '/study', title: t('workspace.tabs.study') })
+            openTab({ id: 'study', kind: 'study', path: '/study' })
           }
           className="rf-btn rf-btn-quiet mt-4"
         >
