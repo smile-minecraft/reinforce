@@ -59,6 +59,9 @@ const AgentsPage = lazyPage(() =>
 const AccessManagementPage = lazyPage(() =>
   import('./pages/AccessManagementPage').then((m) => ({ default: m.AccessManagementPage })),
 )
+const SubjectGroupsPage = lazyPage(() =>
+  import('./pages/SubjectGroupsPage').then((m) => ({ default: m.SubjectGroupsPage })),
+)
 const LoginPage = lazyPage(() => import('./pages/LoginPage').then((m) => ({ default: m.LoginPage })))
 const SetupPage = lazyPage(() => import('./pages/SetupPage').then((m) => ({ default: m.SetupPage })))
 const PasswordResetPage = lazyPage(() =>
@@ -146,6 +149,7 @@ export function App() {
                     />
                     <Route path="manage/agents" element={<AgentsPage />} />
                     <Route path="manage/access" element={<AccessManagementPage />} />
+                    <Route path="manage/subjects" element={<SubjectGroupsPage />} />
                     <Route path="settings" element={<SettingsPage />} />
                     <Route
                       path="setup"

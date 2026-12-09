@@ -15,6 +15,7 @@ export interface ManageAccess {
   review: boolean
   agents: boolean
   access: boolean
+  subjects: boolean
 }
 
 /**
@@ -26,13 +27,14 @@ export function deriveManageAccess(
   status: AuthStatus | undefined,
   caps: readonly CapabilityId[] | null | undefined,
 ): ManageAccess {
-  if (!status) return { review: false, agents: false, access: false }
-  if (status.auth_mode !== 'invite') return { review: true, agents: true, access: false }
-  if (!status.authenticated) return { review: false, agents: false, access: false }
+  if (!status) return { review: false, agents: false, access: false, subjects: false }
+  if (status.auth_mode !== 'invite') return { review: true, agents: true, access: false, subjects: true }
+  if (!status.authenticated) return { review: false, agents: false, access: false, subjects: false }
   return {
     review: hasCapability(caps, 'review') || hasCapability(caps, 'submit'),
     agents: hasCapability(caps, 'admin'),
     access: hasCapability(caps, 'manage_users'),
+    subjects: hasCapability(caps, 'manage_topics'),
   }
 }
 

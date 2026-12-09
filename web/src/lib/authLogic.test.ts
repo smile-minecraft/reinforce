@@ -31,6 +31,15 @@ describe('deriveManageAccess', () => {
     assert.equal(access.review, false)
     assert.equal(access.agents, false)
     assert.equal(access.access, false)
+    assert.equal(access.subjects, false)
+  })
+  test('manage_topics cap shows subjects in invite mode', () => {
+    const access = deriveManageAccess(inviteAuth, ['read', 'manage_topics'])
+    assert.equal(access.subjects, true)
+  })
+  test('invite mode without manage_topics hides subjects', () => {
+    const access = deriveManageAccess(inviteAuth, ['read', 'submit', 'review', 'admin'])
+    assert.equal(access.subjects, false)
   })
   test('admin + manage_users caps show access', () => {
     const access = deriveManageAccess(inviteAuth, ['read', 'submit', 'review', 'admin', 'manage_users'])
@@ -42,10 +51,11 @@ describe('deriveManageAccess', () => {
     assert.equal(access.review, true)
     assert.equal(access.agents, true)
     assert.equal(access.access, false)
+    assert.equal(access.subjects, true)
   })
   test('unauthenticated hides everything', () => {
     const access = deriveManageAccess({ ...inviteAuth, authenticated: false }, ['read', 'review'])
-    assert.deepEqual(access, { review: false, agents: false, access: false })
+    assert.deepEqual(access, { review: false, agents: false, access: false, subjects: false })
   })
 })
 

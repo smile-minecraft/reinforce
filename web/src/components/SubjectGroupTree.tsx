@@ -1,32 +1,14 @@
-import {
-  ChevronDown,
-  ChevronRight,
-  FolderPlus,
-  MoreHorizontal,
-  Pencil,
-  Play,
-  Plus,
-  Trash2,
-} from 'lucide-react'
+import { ChevronDown, ChevronRight, Play, Settings2 } from 'lucide-react'
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
-import {
-  useCreateSubjectGroup,
-  useDeleteSubjectGroup,
-  useUpdateSubjectGroup,
-} from '../api/hooks/useSubjectGroups'
 import type { SubjectGroup } from '../api/types'
-import { asApiErrorTranslator, localizedErrorMessage } from '../api/errors'
 import {
   buildSubjectFolders,
-  flattenSubjectFolders,
   visibleSubjectFolderIds,
   type SubjectFolderNode,
 } from '../workspace/subjectTree'
-import { applyTreeKey, focusedTreeRowId } from '../workspace/treeKeyboard'
-import { isDescendantOrSelf } from '../workspace/workspaceLogic'
-import { Notice } from './Notice'
-import { PillRow, PillToggle } from './Pill'
+import { NavLink } from 'react-router-dom'
+import { applyTreeKey } from '../workspace/treeKeyboard'
 
 /**
  * The "all subjects" filter is a row of the tree too, so the arrow keys can
@@ -40,16 +22,9 @@ interface SubjectGroupTreeProps {
   selectedGroupId: string | null
   onSelectGroup: (groupId: string | null) => void
   onReviewGroup?: (group: SubjectGroup, subjects: string[]) => void
-  editable?: boolean
+  /** Shows the link into the subjects admin page (manage_topics). The tree itself never edits. */
+  showManageLink?: boolean
   compact?: boolean
-}
-
-interface EditorState {
-  mode: 'create' | 'edit'
-  groupId?: string
-  parentId: string | null
-  name: string
-  subjects: string[]
 }
 
 /**
@@ -59,8 +34,11 @@ interface EditorState {
  * - Up/Down walk the visible rows, Home/End jump to the ends.
  * - Right opens a group or steps into it, Left closes it or steps out.
  * - Enter opens the group's subjects, Space folds the group's children.
- * - Shift+F10 (or the menu key) opens the focused row's actions, which is how
- *   a keyboard reaches "review this group" beside create, rename and delete.
+ *
+ * The tree is read-only: creating, renaming, moving and deleting groups live
+ * on the subjects admin page (`/manage/subjects`). People who can manage
+ * topics see a link there in the heading row. The only action a row offers
+ * besides selecting a group is starting a review of that group.
  *
  * Only the row that holds the keyboard is in the tab sequence; a roving
  * tabindex keeps the tree one tab stop wide.
@@ -78,29 +56,19 @@ export function SubjectGroupTree({
   selectedGroupId,
   onSelectGroup,
   onReviewGroup,
-  editable = true,
+  showManageLink = false,
   compact = false,
 }: SubjectGroupTreeProps) {
   const { t } = useTranslation()
-  const createGroup = useCreateSubjectGroup()
-  const updateGroup = useUpdateSubjectGroup()
-  const deleteGroup = useDeleteSubjectGroup()
   const headingId = useId()
 
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set())
   const [activeId, setActiveId] = useState<string | null>(null)
-  const [editor, setEditor] = useState<EditorState | null>(null)
-  const [formError, setFormError] = useState<string | null>(null)
-  const [actionError, setActionError] = useState<string | null>(null)
-  const [menuId, setMenuId] = useState<string | null>(null)
-  const [menuWantsFocus, setMenuWantsFocus] = useState(false)
   const treeRef = useRef<HTMLDivElement | null>(null)
-  const menuRef = useRef<HTMLDivElement | null>(null)
 
   // The home reading tree reads its folders from the same helper, so both
   // trees agree on order and on which subjects a group holds.
   const tree = useMemo(() => buildSubjectFolders(groups, availableSubjects), [groups, availableSubjects])
-  const flatNodes = useMemo(() => flattenSubjectFolders(tree), [tree])
 
   // Closed branches are not rendered, so the roving tab stop may only land on a
   // row that exists right now.
@@ -110,13 +78,6 @@ export function SubjectGroupTree({
   )
   const tabStopId = activeId && rowIds.includes(activeId) ? activeId : rowIds[0]
 
-  // A menu opened from the keyboard takes focus; one opened by a click does not.
-  useEffect(() => {
-    if (!menuId || !menuWantsFocus) return
-    const first = menuRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')
-    first?.focus()
-    setMenuWantsFocus(false)
-  }, [menuId, menuWantsFocus])
 
   function rowElement(id: string): HTMLElement | null {
     const root = treeRef.current
@@ -141,118 +102,9 @@ export function SubjectGroupTree({
     onSelectGroup(id === ALL_GROUPS_ROW_ID ? null : id)
   }
 
-  function closeMenu(rowId: string | undefined) {
-    setMenuId(null)
-    setMenuWantsFocus(false)
-    if (rowId) rowElement(rowId)?.focus()
-  }
-
-  function openCreate(parentId: string | null) {
-    setFormError(null)
-    setMenuId(null)
-    setEditor({
-      mode: 'create',
-      parentId,
-      name: '',
-      subjects: [],
-    })
-  }
-
-  function openEdit(group: SubjectGroup) {
-    setFormError(null)
-    setMenuId(null)
-    setEditor({
-      mode: 'edit',
-      groupId: group.id,
-      parentId: group.parent_id,
-      name: group.name,
-      subjects: [...group.subjects],
-    })
-  }
-
-  function toggleEditorSubject(subject: string) {
-    setEditor((prev) => {
-      if (!prev) return prev
-      const exists = prev.subjects.includes(subject)
-      return {
-        ...prev,
-        subjects: exists
-          ? prev.subjects.filter((s) => s !== subject)
-          : [...prev.subjects, subject],
-      }
-    })
-  }
-
-  async function handleSaveEditor() {
-    if (!editor) return
-    const trimmed = editor.name.trim()
-    if (!trimmed) {
-      setFormError(t('workspace.groups.namePlaceholder'))
-      return
-    }
-    setFormError(null)
-    try {
-      if (editor.mode === 'create') {
-        const created = await createGroup.mutateAsync({
-          parent_id: editor.parentId,
-          name: trimmed,
-          subjects: editor.subjects,
-        })
-        onSelectGroup(created.id)
-        setActiveId(created.id)
-      } else if (editor.groupId) {
-        await updateGroup.mutateAsync({
-          id: editor.groupId,
-          body: {
-            parent_id: editor.parentId,
-            name: trimmed,
-            subjects: editor.subjects,
-          },
-        })
-      }
-      setEditor(null)
-    } catch (err) {
-      setFormError(localizedErrorMessage(err, asApiErrorTranslator(t)))
-    }
-  }
-
-  async function handleDelete(group: SubjectGroup) {
-    if (!window.confirm(t('workspace.groups.deleteConfirm'))) return
-    setActionError(null)
-    try {
-      await deleteGroup.mutateAsync(group.id)
-      setMenuId(null)
-      setEditor(null)
-      if (selectedGroupId && isDescendantOrSelf(groups, selectedGroupId, group.id)) {
-        onSelectGroup(null)
-      }
-    } catch (err) {
-      setActionError(localizedErrorMessage(err, asApiErrorTranslator(t)))
-    }
-  }
-
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     const root = treeRef.current
     if (!root) return
-    const target = event.target instanceof HTMLElement ? event.target : null
-
-    // While focus sits inside an open row menu the tree keeps its hands off the
-    // keys; Escape is the way back to the row that opened it.
-    if (target?.closest('[data-tree-menu]')) {
-      if (event.key !== 'Escape') return
-      event.preventDefault()
-      closeMenu(target.closest<HTMLElement>('[role="treeitem"]')?.dataset.treeId)
-      return
-    }
-
-    if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
-      const rowId = focusedTreeRowId(root)
-      if (!rowId || rowId === ALL_GROUPS_ROW_ID || !editable) return
-      event.preventDefault()
-      setMenuId(rowId)
-      setMenuWantsFocus(true)
-      return
-    }
 
     const used = applyTreeKey(root, event.key, {
       toggle: toggleCollapse,
@@ -262,34 +114,16 @@ export function SubjectGroupTree({
   }
 
   function renderMenu(node: SubjectFolderNode) {
+    if (!onReviewGroup || node.resolvedSubjects.length === 0) return null
     return (
-      <div ref={menuRef} data-tree-menu className="my-1 flex flex-wrap gap-1 pl-2.5">
-        {onReviewGroup && node.resolvedSubjects.length > 0 && (
-          <button
-            type="button"
-            onClick={() => onReviewGroup(node.group, node.resolvedSubjects)}
-            className="rf-btn rf-btn-ghost"
-          >
-            <Play className="h-4 w-4" />
-            {t('workspace.groups.reviewThisGroup')}
-          </button>
-        )}
-        <button type="button" onClick={() => openCreate(node.group.id)} className="rf-btn rf-btn-ghost">
-          <FolderPlus className="h-4 w-4" />
-          {t('workspace.groups.createChild')}
-        </button>
-        <button type="button" onClick={() => openEdit(node.group)} className="rf-btn rf-btn-ghost">
-          <Pencil className="h-4 w-4" />
-          {t('workspace.groups.edit')}
-        </button>
+      <div data-tree-menu className="my-1 flex flex-wrap gap-1 pl-2.5">
         <button
           type="button"
-          disabled={deleteGroup.isPending}
-          onClick={() => void handleDelete(node.group)}
-          className="rf-btn rf-btn-ghost text-bad"
+          onClick={() => onReviewGroup(node.group, node.resolvedSubjects)}
+          className="rf-btn rf-btn-ghost"
         >
-          <Trash2 className="h-4 w-4" />
-          {t('workspace.groups.delete')}
+          <Play className="h-4 w-4" />
+          {t('workspace.groups.reviewThisGroup')}
         </button>
       </div>
     )
@@ -301,7 +135,7 @@ export function SubjectGroupTree({
     const isSelected = selectedGroupId === id
     const hasChildren = node.children.length > 0
     const name = node.group.name
-    const menuOpen = menuId === id
+    const showReviewMenu = onReviewGroup !== undefined && node.resolvedSubjects.length > 0
 
     return (
       <div
@@ -312,7 +146,6 @@ export function SubjectGroupTree({
         aria-level={node.depth + 1}
         aria-expanded={hasChildren ? !isCollapsed : undefined}
         aria-selected={isSelected}
-        aria-keyshortcuts={editable ? 'Shift+F10' : undefined}
         tabIndex={tabStopId === id ? 0 : -1}
         onFocus={(event) => {
           // Groups nest, and focus events bubble: only the innermost row that
@@ -377,25 +210,10 @@ export function SubjectGroupTree({
             </button>
           )}
 
-          {editable && (
-            <button
-              type="button"
-              tabIndex={-1}
-              aria-expanded={menuOpen}
-              aria-label={t('workspace.groups.actionsNamed', { name })}
-              onClick={() => {
-                rowElement(id)?.focus()
-                setMenuId(menuOpen ? null : id)
-                setMenuWantsFocus(false)
-              }}
-              className="rf-icon-btn"
-            >
-              <MoreHorizontal className="h-4 w-4" />
-            </button>
-          )}
         </div>
 
-        {menuOpen && renderMenu(node)}
+        {/* The review entry stays under the row, inside the treeitem, so it does not add a tab stop. */}
+        {showReviewMenu && renderMenu(node)}
 
         {hasChildren && !isCollapsed && <div role="group">{node.children.map(renderNode)}</div>}
       </div>
@@ -408,20 +226,16 @@ export function SubjectGroupTree({
         <h2 id={headingId} className="text-sm font-semibold text-ink">
           {t('workspace.groups.title')}
         </h2>
-        {editable && (
-          <button
-            type="button"
-            onClick={() => openCreate(null)}
-            aria-label={t('workspace.groups.createRoot')}
-            title={t('workspace.groups.createRoot')}
-            className="rf-icon-btn"
+        {showManageLink && (
+          <NavLink
+            to="/manage/subjects"
+            className="rf-btn rf-btn-ghost rf-btn-sm shrink-0"
           >
-            <Plus className="h-4 w-4" />
-          </button>
+            <Settings2 className="h-3.5 w-3.5" />
+            {t('workspace.groups.manageLink')}
+          </NavLink>
         )}
       </div>
-
-      {actionError && <Notice tone="bad">{actionError}</Notice>}
 
       <div
         ref={treeRef}
@@ -465,97 +279,6 @@ export function SubjectGroupTree({
         <p className="px-2.5 py-2 text-sm text-ink-muted">{t('workspace.groups.empty')}</p>
       )}
 
-      {editor && (
-        <form
-          onSubmit={(event) => {
-            event.preventDefault()
-            void handleSaveEditor()
-          }}
-          className="mt-3 space-y-4 border-t border-border px-2.5 pt-4"
-        >
-          <h3 className="text-sm font-semibold text-ink">
-            {editor.mode === 'create'
-              ? editor.parentId
-                ? t('workspace.groups.createChild')
-                : t('workspace.groups.createRoot')
-              : t('workspace.groups.edit')}
-          </h3>
-
-          <label className="flex flex-col gap-1.5">
-            <span className="text-sm text-ink">{t('workspace.groups.nameLabel')}</span>
-            <input
-              autoFocus
-              type="text"
-              value={editor.name}
-              aria-invalid={Boolean(formError) && !editor.name.trim()}
-              onChange={(e) => setEditor({ ...editor, name: e.target.value })}
-              placeholder={t('workspace.groups.namePlaceholder')}
-              className="rf-field"
-            />
-          </label>
-
-          <label className="flex flex-col gap-1.5">
-            <span className="text-sm text-ink">{t('workspace.groups.parentLabel')}</span>
-            <select
-              value={editor.parentId ?? ''}
-              onChange={(e) => setEditor({ ...editor, parentId: e.target.value || null })}
-              className="rf-field"
-            >
-              <option value="">{t('workspace.groups.parentNone')}</option>
-              {flatNodes
-                .filter((n) =>
-                  editor.groupId ? !isDescendantOrSelf(groups, n.group.id, editor.groupId) : true,
-                )
-                .map((n) => (
-                  <option key={n.group.id} value={n.group.id}>
-                    {'\u3000'.repeat(n.depth)}
-                    {n.group.name}
-                  </option>
-                ))}
-            </select>
-          </label>
-
-          <fieldset>
-            <legend className="text-sm text-ink">{t('workspace.groups.subjectsLabel')}</legend>
-            {availableSubjects.length === 0 ? (
-              <p className="mt-1.5 text-sm text-ink-muted">
-                {t('workspace.groups.noSubjectsAvailable')}
-              </p>
-            ) : (
-              <PillRow className="mt-1.5">
-                {availableSubjects.map((subject) => (
-                  <PillToggle
-                    key={subject}
-                    pressed={editor.subjects.includes(subject)}
-                    onClick={() => toggleEditorSubject(subject)}
-                  >
-                    {subject}
-                  </PillToggle>
-                ))}
-              </PillRow>
-            )}
-          </fieldset>
-
-          {formError && (
-            <p role="alert" className="text-sm text-bad">
-              {formError}
-            </p>
-          )}
-
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="submit"
-              disabled={createGroup.isPending || updateGroup.isPending}
-              className="rf-btn rf-btn-primary"
-            >
-              {t('workspace.groups.save')}
-            </button>
-            <button type="button" onClick={() => setEditor(null)} className="rf-btn rf-btn-quiet">
-              {t('common.cancel')}
-            </button>
           </div>
-        </form>
-      )}
-    </div>
   )
 }

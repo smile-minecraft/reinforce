@@ -81,6 +81,16 @@ describe('workspace route descriptors', () => {
     })
     assert.equal(localizedBuiltinTitle('access', t), 'nav.access')
   })
+  it('opens /manage/subjects as the localized subjects tab', () => {
+    assert.deepEqual(routeToTabDescriptor('/manage/subjects'), {
+      id: 'subjects',
+      kind: 'subjects',
+      path: '/manage/subjects',
+      title: '',
+      titleKey: 'nav.subjects',
+    })
+    assert.equal(localizedBuiltinTitle('subjects', t), 'nav.subjects')
+  })
 
   it('describes /drafts/:id as the proposal draft being read', () => {
     const tab = routeToTabDescriptor(

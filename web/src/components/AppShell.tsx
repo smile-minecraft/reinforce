@@ -11,6 +11,7 @@ import {
   Home,
   Layers,
   ListOrdered,
+  FolderTree,
   PanelLeft,
   PanelRight,
   Send,
@@ -77,6 +78,8 @@ function tabIcon(kind: WorkspaceTabKind): ComponentType<{ className?: string }> 
       return Bot
     case 'access':
       return ShieldCheck
+    case 'subjects':
+      return FolderTree
     case 'settings':
       return Settings
     case 'login':
@@ -420,6 +423,14 @@ export function AppShell() {
           label: t('nav.access'),
           icon: ShieldCheck,
           match: (p: string) => p === '/manage/access',
+        },
+        manage.subjects && {
+          id: 'subjects',
+          kind: 'subjects' as const,
+          path: '/manage/subjects',
+          label: t('nav.subjects'),
+          icon: FolderTree,
+          match: (p: string) => p === '/manage/subjects',
         },
       ].filter((item) => item !== false),
     },
