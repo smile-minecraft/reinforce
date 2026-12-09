@@ -5,6 +5,7 @@ import type { AgentPermission } from '../api/types'
 import { useAuthSession, useAuthStatus } from '../api/hooks/useAuth'
 import { useOAuthAuthorizeContext, useSubmitOAuthAuthorization } from '../api/hooks/useOAuth'
 import { Notice } from '../components/Notice'
+import { useSiteName } from '../lib/useSiteName'
 import { asApiErrorTranslator, localizedErrorMessage } from '../api/errors'
 import { Pill } from '../components/Pill'
 import {
@@ -25,6 +26,7 @@ interface ConsentSelection {
 
 export function OAuthConsentPage() {
   const { t } = useTranslation()
+  const siteName = useSiteName()
   const search = window.location.search
   const context = useOAuthAuthorizeContext(search)
   const submit = useSubmitOAuthAuthorization()
@@ -78,7 +80,7 @@ export function OAuthConsentPage() {
         <h1 className="text-2xl font-semibold tracking-tight text-ink">
           {t('oauth.consent.title')}
         </h1>
-        <p className="mt-1.5 text-sm text-ink-muted">{t('oauth.consent.subtitle')}</p>
+        <p className="mt-1.5 text-sm text-ink-muted">{t('oauth.consent.subtitle', { site: siteName })}</p>
 
         {context.isLoading ? (
           <p className="py-8 text-sm text-ink-muted">{t('common.loading')}</p>

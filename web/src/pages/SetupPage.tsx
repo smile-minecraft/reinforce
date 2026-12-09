@@ -4,10 +4,12 @@ import { useNavigate } from 'react-router'
 import { asApiErrorTranslator, localizedErrorMessageFor, retryAfterSeconds } from '../api/errors'
 import { useSetupAdmin } from '../api/hooks/useAccess'
 import { Notice } from '../components/Notice'
+import { useSiteName } from '../lib/useSiteName'
 
 /** First-run setup: create the first administrator with a setup token. */
 export function SetupPage() {
   const { t } = useTranslation()
+  const siteName = useSiteName()
   const navigate = useNavigate()
   const setup = useSetupAdmin()
   const [setupToken, setSetupToken] = useState('')
@@ -45,7 +47,7 @@ export function SetupPage() {
     <div className="mx-auto flex max-w-sm flex-col px-5 py-12">
       <div>
         <h1 className="text-2xl font-semibold tracking-tight text-ink">{t('auth.setup.title')}</h1>
-        <p className="mt-1.5 text-sm text-ink-muted">{t('auth.setup.subtitle')}</p>
+        <p className="mt-1.5 text-sm text-ink-muted">{t('auth.setup.subtitle', { site: siteName })}</p>
         {errorMsg && (
           <div className="mt-4"><Notice tone="bad">{errorMsg}</Notice></div>
         )}

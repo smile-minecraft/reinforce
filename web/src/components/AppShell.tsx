@@ -16,6 +16,7 @@ import {
   Send,
   Settings,
   ShieldCheck,
+  Globe,
   User,
   X,
 } from 'lucide-react'
@@ -33,6 +34,7 @@ import { Link, Navigate, Outlet, useLocation } from 'react-router'
 import { isMockMode } from '../api/client'
 import { useAuthSession, useAuthStatus, useMeta } from '../api/hooks/useAuth'
 import { deriveManageAccess, resolveUnauthenticatedRoute } from '../lib/authLogic'
+import { useSiteName } from '../lib/useSiteName'
 import { useWorkspace } from '../workspace/workspaceContextValue'
 import { documentTitleFor, type WorkspaceTabKind } from '../workspace/workspaceLogic'
 
@@ -68,6 +70,8 @@ function tabIcon(kind: WorkspaceTabKind): ComponentType<{ className?: string }> 
       return Bot
     case 'access':
       return ShieldCheck
+    case 'site':
+      return Globe
     case 'settings':
       return Settings
     case 'login':
@@ -94,6 +98,7 @@ export function AppShell() {
   const { t } = useTranslation()
   const { data: authStatus } = useAuthStatus()
   const { data: meta } = useMeta()
+  const siteName = useSiteName()
   const { data: session } = useAuthSession(Boolean(authStatus?.authenticated))
   const manage = deriveManageAccess(authStatus, session?.caps)
   // Anyone who can own private content can send it for review.
@@ -137,8 +142,8 @@ export function AppShell() {
   // renders inside the workspace, so standalone routes keep the static title.
   useEffect(() => {
     const active = tabs.find((tab) => tab.id === activeTabId)
-    document.title = documentTitleFor(active?.title ?? '', t('app.name'))
-  }, [tabs, activeTabId, t])
+    document.title = documentTitleFor(active?.title ?? '', siteName)
+  }, [tabs, activeTabId, siteName])
 
   const showRight = rightOpen && hasCustomRightSidebar
   const drawerOpen = mobileLeftOpen || (mobileRightOpen && hasCustomRightSidebar)
@@ -268,6 +273,14 @@ export function AppShell() {
           icon: ShieldCheck,
           match: (p: string) => p === '/manage/access',
         },
+        manage.site && {
+          id: 'site',
+          kind: 'site' as const,
+          path: '/manage/site',
+          label: t('nav.siteSettings'),
+          icon: Globe,
+          match: (p: string) => p === '/manage/site',
+        },
       ].filter((item) => item !== false),
     },
   ]
@@ -354,8 +367,8 @@ export function AppShell() {
               }
               className="flex min-w-0 items-baseline gap-1.5 text-left"
             >
-              <span className="text-base font-bold tracking-tight text-ink">{t('app.name')}</span>
-              {meta?.version && (
+              <span className="text-base font-bold tracking-tight text-ink">{siteName}</span>
+              {manage.showVersion && meta?.version && (
                 <span className="font-mono text-xs text-ink-muted">{meta.version}</span>
               )}
             </button>
@@ -567,7 +580,7 @@ export function AppShell() {
             className="rf-drawer-left relative z-10 flex h-full w-72 max-w-[82vw] flex-col bg-surface shadow-xl"
           >
             <div className="flex h-13 items-center justify-between pr-1 pl-5">
-              <span className="text-base font-bold tracking-tight text-ink">{t('app.name')}</span>
+              <span className="text-base font-bold tracking-tight text-ink">{siteName}</span>
               <button
                 type="button"
                 autoFocus

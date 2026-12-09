@@ -31,7 +31,9 @@
     "manageSection": "Manage",
     "agents": "Agents and tokens",
     "access": "Access management",
-    "requests": "My requests"
+    "siteSettings": "Site settings",
+    "requests": "My requests",
+    "site": "Site settings"
   },
   "editor": {
     "editButton": "Edit",
@@ -383,7 +385,7 @@
     "saving": "Saving…"
   },
   "auth": {
-    "titleSignIn": "Sign in to Reinforce",
+    "titleSignIn": "Sign in to {{site}}",
     "titleRegister": "Register with invite code",
     "subtitleInvite": "This workspace runs in invite mode. Sign in to access your study progress.",
     "username": "Username",
@@ -401,7 +403,7 @@
     "forgotPassword": "Forgot your password?",
     "setup": {
       "title": "First-time setup",
-      "subtitle": "Enter the deployment setup token to create the first administrator account.",
+      "subtitle": "Set up {{site}} by entering the deployment setup token to create the first administrator account.",
       "token": "Setup token",
       "submit": "Create administrator account"
     },
@@ -864,6 +866,16 @@
       "serverUpdateRequired": "Export endpoint is not available on this server yet. Please update your Reinforce server."
     }
   },
+  "siteSettings": {
+    "subtitle": "The site name appears in the top-left corner and the browser tab title. Clear it and save to restore the default.",
+    "name": {
+      "title": "Site name",
+      "hint": "Leave it empty and save to restore the default name, {{site}}.",
+      "label": "Site name",
+      "count": "{{count}} / {{max}}",
+      "current": "Currently shown: {{site}}"
+    }
+  },
   "settings": {
     "singleMode": "Single-user local mode",
     "copy": {
@@ -1000,7 +1012,7 @@
   "oauth": {
     "consent": {
       "title": "Authorize application",
-      "subtitle": "Review what this application is asking for before you continue.",
+      "subtitle": "Review what this application is asking for on {{site}} before you continue.",
       "application": "Application",
       "dynamic": "Dynamically registered (DCR)",
       "static": "Pre-registered",
