@@ -110,5 +110,9 @@ export function useWeaknessReport(limit = 20, subjects?: string[]) {
   return useQuery({
     queryKey: weaknessQueryKey(limit, subjects),
     queryFn: () => api.getWeaknessReport(limit, subjects),
+    // An explicitly empty scope (e.g. a group that resolves to no subjects
+    // while its data is still loading) must not fall back to the unscoped
+    // report; hold the query until a scope is known or "all" is chosen.
+    enabled: subjects === undefined || subjects.length > 0,
   })
 }
