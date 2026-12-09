@@ -50,9 +50,16 @@ describe('OAuth consent scopes', () => {
 
   it('toggles only scopes on the allowed list', () => {
     const allowed = parseConsentScopes(context.allowed_scopes)
-    assert.deepEqual(toggleConsentScope(['read'], 'publish', allowed), ['read', 'publish'])
-    assert.deepEqual(toggleConsentScope(['read', 'publish'], 'publish', allowed), ['read'])
+    assert.deepEqual(toggleConsentScope(['read'], 'publish', allowed), ['read', 'write', 'publish'])
+    assert.deepEqual(toggleConsentScope(['read', 'write', 'publish'], 'publish', allowed), ['read', 'write'])
     assert.deepEqual(toggleConsentScope(['read'], 'review', ['read', 'comment']), ['read'])
+  })
+
+  it('keeps consent sets within the server permission rules', () => {
+    const allowed = parseConsentScopes(context.allowed_scopes)
+    assert.deepEqual(toggleConsentScope(['read', 'write'], 'read', allowed), ['read', 'write'])
+    assert.deepEqual(toggleConsentScope(['read', 'write', 'publish'], 'write', allowed), ['read'])
+    assert.deepEqual(toggleConsentScope(['read'], 'publish', ['read', 'publish']), ['read'])
   })
 })
 

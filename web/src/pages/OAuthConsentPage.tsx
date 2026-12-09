@@ -142,6 +142,7 @@ export function OAuthConsentPage() {
                       <input
                         type="checkbox"
                         checked={permissions.includes(scope)}
+                        disabled={scope === 'read'}
                         onChange={() =>
                           setSelection({
                             key: selectionKey,
