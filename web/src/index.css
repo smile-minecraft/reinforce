@@ -23,6 +23,14 @@
   --color-warn-soft: var(--rf-warn-soft);
   --color-info: var(--rf-info);
   --color-info-soft: var(--rf-info-soft);
+  --color-qtype-choice: var(--rf-qtype-choice);
+  --color-qtype-choice-soft: var(--rf-qtype-choice-soft);
+  --color-qtype-text: var(--rf-qtype-text);
+  --color-qtype-text-soft: var(--rf-qtype-text-soft);
+  --color-qtype-image: var(--rf-qtype-image);
+  --color-qtype-image-soft: var(--rf-qtype-image-soft);
+  --color-qtype-pin: var(--rf-qtype-pin);
+  --color-qtype-pin-soft: var(--rf-qtype-pin-soft);
   --radius-block: 0px;
   --radius-control: 0.625rem;
 }
@@ -47,6 +55,14 @@
   --rf-warn-soft: #fdf3e3;
   --rf-info: #2b63a8;
   --rf-info-soft: #e9f1fb;
+  --rf-qtype-choice: #1d4ed8;
+  --rf-qtype-choice-soft: #dbeafe;
+  --rf-qtype-text: #6d28d9;
+  --rf-qtype-text-soft: #ede9fe;
+  --rf-qtype-image: #92400e;
+  --rf-qtype-image-soft: #fef3c7;
+  --rf-qtype-pin: #115e59;
+  --rf-qtype-pin-soft: #ccfbf1;
   color-scheme: light;
 }
 
@@ -70,6 +86,14 @@
   --rf-warn-soft: #35250c;
   --rf-info: #7fb2ee;
   --rf-info-soft: #14243a;
+  --rf-qtype-choice: #93c5fd;
+  --rf-qtype-choice-soft: #172554;
+  --rf-qtype-text: #c4b5fd;
+  --rf-qtype-text-soft: #2e1065;
+  --rf-qtype-image: #fcd34d;
+  --rf-qtype-image-soft: #451a03;
+  --rf-qtype-pin: #5eead4;
+  --rf-qtype-pin-soft: #042f2e;
   color-scheme: dark;
 }
 
@@ -506,6 +530,24 @@
     --pill-dot: var(--rf-bad);
     --pill-bg: var(--rf-bad-soft);
     --pill-line: color-mix(in srgb, var(--rf-bad) 24%, var(--rf-border));
+  }
+
+  /* Question-type pills carry an icon instead of the dot, and take their
+     family colour on the outline the same way the semantic tones do. */
+  .rf-qtype-pill::before {
+    content: none;
+  }
+  .rf-qtype-pill[data-family='choice'] {
+    --pill-line: color-mix(in srgb, var(--rf-qtype-choice) 24%, var(--rf-border));
+  }
+  .rf-qtype-pill[data-family='text'] {
+    --pill-line: color-mix(in srgb, var(--rf-qtype-text) 24%, var(--rf-border));
+  }
+  .rf-qtype-pill[data-family='image'] {
+    --pill-line: color-mix(in srgb, var(--rf-qtype-image) 26%, var(--rf-border));
+  }
+  .rf-qtype-pill[data-family='pin'] {
+    --pill-line: color-mix(in srgb, var(--rf-qtype-pin) 24%, var(--rf-border));
   }
 
   .rf-pill[data-tone='accent'] {

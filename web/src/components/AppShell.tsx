@@ -23,10 +23,12 @@ import {
   lazy,
   Suspense,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ComponentType,
   type PointerEvent as ReactPointerEvent,
+  type TransitionEvent as ReactTransitionEvent,
 } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, Navigate, Outlet, useLocation } from 'react-router'
@@ -34,7 +36,14 @@ import { isMockMode } from '../api/client'
 import { useAuthSession, useAuthStatus, useMeta } from '../api/hooks/useAuth'
 import { deriveManageAccess, resolveUnauthenticatedRoute } from '../lib/authLogic'
 import { useWorkspace } from '../workspace/workspaceContextValue'
-import { documentTitleFor, type WorkspaceTabKind } from '../workspace/workspaceLogic'
+import { documentTitleFor, type WorkspaceTab, type WorkspaceTabKind } from '../workspace/workspaceLogic'
+import {
+  beginClosingTab,
+  cancelClosingTabs,
+  finishClosingTab,
+  mergeTabsWithClosing,
+  type ClosingTabGhost,
+} from '../workspace/tabStripMotion'
 
 // Loaded only in mock mode, so the mock accounts never reach a production bundle.
 const MockPersonaSwitcher = lazy(() => import('./MockPersonaSwitcher'))
@@ -128,10 +137,154 @@ export function AppShell() {
   const [draggingSide, setDraggingSide] = useState<'left' | 'right' | null>(null)
   const dragStartRef = useRef<{ x: number; initialWidth: number }>({ x: 0, initialWidth: 224 })
 
-  const activeTabRef = useRef<HTMLLIElement | null>(null)
+  // -- Tab strip motion (presentation only; workspace tab data is untouched) --
+  // Closing tabs stay mounted as ghosts at their measured width, then shrink
+  // to 0 over 180ms ease-out while neighbours slide into the freed space.
+  // The active tab background is an absolutely-positioned slider that glides
+  // between tabs. Opening uses @starting-style (Tailwind `starting:`) so the
+  // grow/fade needs no mount effect; browsers without it just show the tab.
+  const [closingTabs, setClosingTabs] = useState<ClosingTabGhost<WorkspaceTab>[]>([])
+  const [closingPhase, setClosingPhase] = useState<Record<string, boolean>>({})
+  const [slider, setSlider] = useState<{ x: number; width: number } | null>(null)
+  const [reducedMotion, setReducedMotion] = useState(
+    () =>
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+  )
+  const stripRef = useRef<HTMLUListElement | null>(null)
+  const tabElementRefs = useRef(new Map<string, HTMLLIElement>())
+  const closingTimerRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
+
+  // Re-opening a tab mid-close cancels its ghost instead of duplicating it.
+  // Derived during render (adjust-state pattern) so no effect setState fires.
+  const [prevTabs, setPrevTabs] = useState(tabs)
+  if (prevTabs !== tabs) {
+    setPrevTabs(tabs)
+    const cancelled = cancelClosingTabs(closingTabs, tabs)
+    if (cancelled !== closingTabs) setClosingTabs(cancelled)
+  }
+
+  // Keep the reduced-motion flag in sync if the OS setting changes.
   useEffect(() => {
-    activeTabRef.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-  }, [activeTabId, tabs.length, hasCustomRightSidebar])
+    const query = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const onChange = () => setReducedMotion(query.matches)
+    query.addEventListener('change', onChange)
+    return () => query.removeEventListener('change', onChange)
+  }, [])
+
+  const mergedTabs = useMemo(
+    () => mergeTabsWithClosing(tabs, closingTabs),
+    [tabs, closingTabs],
+  )
+
+  const finishClosing = (tabId: string) => {
+    const timer = closingTimerRef.current.get(tabId)
+    if (timer) {
+      clearTimeout(timer)
+      closingTimerRef.current.delete(tabId)
+    }
+    setClosingTabs((prev) => finishClosingTab(prev, tabId))
+    setClosingPhase((prev) => {
+      if (!(tabId in prev)) return prev
+      const next = { ...prev }
+      delete next[tabId]
+      return next
+    })
+  }
+
+  // Two-frame exit: mount the ghost at its measured width, then flip it to
+  // shrunk on the next frame so the width transition actually runs. A 300ms
+  // timer backstops browsers where transitionend never fires.
+  useEffect(() => {
+    // Flush the ghost's measured-width style (applied with transitions off)
+    // so the shrink below starts from the real width, not the 220px cap.
+    for (const ghost of closingTabs) {
+      tabElementRefs.current.get(ghost.tab.id)?.getBoundingClientRect()
+    }
+    const raf = requestAnimationFrame(() => {
+      setClosingPhase((prev) => {
+        let next = prev
+        for (const ghost of closingTabs) {
+          if (prev[ghost.tab.id] !== false) {
+            if (next === prev) next = { ...prev }
+            next[ghost.tab.id] = false
+          }
+        }
+        return next
+      })
+    })
+    return () => cancelAnimationFrame(raf)
+  }, [closingTabs])
+
+  const handleCloseTab = (tab: WorkspaceTab) => {
+    const index = mergedTabs.findIndex((entry) => entry.tab.id === tab.id)
+    const width =
+      tabElementRefs.current.get(tab.id)?.getBoundingClientRect().width ?? 0
+    if (index >= 0 && width > 0) {
+      const ghost: ClosingTabGhost<WorkspaceTab> = { tab, index, width }
+      setClosingTabs((prev) => beginClosingTab(prev, ghost))
+      setClosingPhase((prev) =>
+        tab.id in prev ? prev : { ...prev, [tab.id]: true },
+      )
+      const timer = setTimeout(() => finishClosing(tab.id), 300)
+      closingTimerRef.current.set(tab.id, timer)
+    }
+    closeTab(tab.id)
+  }
+
+  const handleClosingTransitionEnd = (
+    tabId: string,
+    event: ReactTransitionEvent<HTMLLIElement>,
+  ) => {
+    if (event.propertyName === 'max-width' || event.propertyName === 'width') {
+      finishClosing(tabId)
+    }
+  }
+
+  useEffect(() =>
+    () => {
+      for (const timer of closingTimerRef.current.values()) clearTimeout(timer)
+      closingTimerRef.current.clear()
+    },
+    [],
+  )
+
+  // Smooth-scroll the active tab into view after it changes / opens.
+  useEffect(() => {
+    tabElementRefs.current.get(activeTabId)?.scrollIntoView({
+      block: 'nearest',
+      inline: 'nearest',
+      behavior: reducedMotion ? 'auto' : 'smooth',
+    })
+  }, [activeTabId, tabs.length, hasCustomRightSidebar, reducedMotion])
+
+  // Measure the active slider position; re-measure when tabs resize/move.
+  useEffect(() => {
+    const measure = () => {
+      const strip = stripRef.current
+      const active = tabElementRefs.current.get(activeTabId)
+      if (!strip || !active) {
+        setSlider((prev) => (prev === null ? prev : null))
+        return
+      }
+      const x = active.offsetLeft - strip.scrollLeft
+      const width = active.offsetWidth
+      setSlider((prev) =>
+        prev && prev.x === x && prev.width === width ? prev : { x, width },
+      )
+    }
+    measure()
+    const strip = stripRef.current
+    if (!strip || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(strip)
+    for (const element of tabElementRefs.current.values()) observer.observe(element)
+    strip.addEventListener('scroll', measure, { passive: true })
+    return () => {
+      observer.disconnect()
+      strip.removeEventListener('scroll', measure)
+    }
+  }, [activeTabId, mergedTabs, tabs, hasCustomRightSidebar])
 
   // Keep the browser tab in sync with the active workspace tab. The shell only
   // renders inside the workspace, so standalone routes keep the static title.
@@ -386,44 +539,77 @@ export function AppShell() {
         </div>
 
         {/* Open tabs */}
-        <ul
-          className="rf-tab-strip flex min-w-0 flex-1 items-stretch overflow-x-auto"
-          aria-label={t('workspace.tabs.label')}
-        >
-          {tabs.map((tab) => {
-            const Icon = tabIcon(tab.kind)
-            const active = tab.id === activeTabId
-            return (
+        <div className="relative flex min-w-0 flex-1 overflow-hidden">
+          <ul
+            ref={stripRef}
+            className="rf-tab-strip flex min-w-0 flex-1 items-stretch overflow-x-auto"
+            aria-label={t('workspace.tabs.label')}
+          >
+            {slider && (
               <li
-                key={tab.id}
-                ref={active ? activeTabRef : undefined}
-                className={`flex h-full max-w-[220px] shrink-0 items-center text-sm transition-colors ${
-                  active
-                    ? 'bg-accent-soft font-semibold text-accent'
-                    : 'text-ink-muted hover:bg-subtle hover:text-ink'
-                }`}
-              >
-                <button
-                  type="button"
-                  aria-current={active ? 'page' : undefined}
-                  onClick={() => activateTab(tab.id)}
-                  className="flex h-full min-w-0 flex-1 items-center gap-2 pl-3 text-left"
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-0 left-0 z-0 bg-accent-soft transition-[transform,width] duration-180 ease-out motion-reduce:transition-none"
+                style={{
+                  width: `${slider.width}px`,
+                  transform: `translateX(${slider.x}px)`,
+                }}
+              />
+            )}
+            {mergedTabs.map((entry) => {
+              const tab = entry.tab
+              const Icon = tabIcon(tab.kind)
+              const active = !entry.closing && tab.id === activeTabId
+              const shrink = entry.closing && closingPhase[tab.id] === false
+              return (
+                <li
+                  key={tab.id}
+                  ref={(element) => {
+                    if (element) tabElementRefs.current.set(tab.id, element)
+                    else tabElementRefs.current.delete(tab.id)
+                  }}
+                  aria-hidden={entry.closing || undefined}
+                  onTransitionEnd={(event) => {
+                    if (entry.closing) handleClosingTransitionEnd(tab.id, event)
+                  }}
+                  style={
+                    entry.closing
+                      ? {
+                          maxWidth: shrink ? 0 : `${entry.width}px`,
+                          opacity: shrink ? 0 : 1,
+                          ...(shrink ? {} : { transition: 'none' }),
+                        }
+                      : undefined
+                  }
+                  className={`relative z-10 flex h-full max-w-[220px] shrink-0 items-center overflow-hidden text-sm transition-[max-width,opacity] duration-180 ease-out motion-reduce:transition-none starting:max-w-0 starting:opacity-0 ${
+                    active
+                      ? 'font-semibold text-accent'
+                      : 'text-ink-muted hover:bg-subtle hover:text-ink'
+                  } ${entry.closing ? 'pointer-events-none' : ''}`}
                 >
-                  <Icon className="h-4 w-4 shrink-0" />
-                  <span className="truncate">{tab.title}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => closeTab(tab.id)}
-                  aria-label={`${t('workspace.tabs.closeTab')}: ${tab.title}`}
-                  className="flex h-full w-10 shrink-0 items-center justify-center hover:text-ink lg:w-8"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              </li>
-            )
-          })}
-        </ul>
+                  <button
+                    type="button"
+                    tabIndex={entry.closing ? -1 : undefined}
+                    aria-current={active ? 'page' : undefined}
+                    onClick={() => activateTab(tab.id)}
+                    className="flex h-full min-w-0 flex-1 items-center gap-2 pl-3 text-left"
+                  >
+                    <Icon className="h-4 w-4 shrink-0" />
+                    <span className="truncate">{tab.title}</span>
+                  </button>
+                  <button
+                    type="button"
+                    tabIndex={entry.closing ? -1 : undefined}
+                    onClick={() => handleCloseTab(tab)}
+                    aria-label={`${t('workspace.tabs.closeTab')}: ${tab.title}`}
+                    className="flex h-full w-10 shrink-0 items-center justify-center hover:text-ink lg:w-8"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+        </div>
 
         {/* Right User Profile Cell */}
         <div
