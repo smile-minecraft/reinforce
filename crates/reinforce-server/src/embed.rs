@@ -14,6 +14,18 @@ const FALLBACK_HTML: &str = r#"<!doctype html>
 </html>
 "#;
 
+const IMMUTABLE_CACHE: &str = "public, max-age=31536000, immutable";
+const NO_CACHE: &str = "no-cache";
+const NO_STORE: &str = "no-store";
+
+fn cache_control_for(path: &str) -> &'static str {
+    if path.starts_with("assets/") {
+        IMMUTABLE_CACHE
+    } else {
+        NO_CACHE
+    }
+}
+
 pub fn serve_spa(path: &str) -> Response {
     let requested = path.trim_start_matches('/');
     let candidate = if requested.is_empty() {
@@ -21,6 +33,20 @@ pub fn serve_spa(path: &str) -> Response {
     } else {
         requested
     };
+    if candidate.starts_with("assets/") && WebAssets::get(candidate).is_none() {
+        return (
+            StatusCode::NOT_FOUND,
+            [
+                (
+                    header::CONTENT_TYPE,
+                    HeaderValue::from_static("text/plain; charset=utf-8"),
+                ),
+                (header::CACHE_CONTROL, HeaderValue::from_static(NO_STORE)),
+            ],
+            "not found",
+        )
+            .into_response();
+    }
     let (file, content_path) = match WebAssets::get(candidate) {
         Some(file) => (Some(file), candidate),
         None => (WebAssets::get("index.html"), "index.html"),
@@ -28,10 +54,13 @@ pub fn serve_spa(path: &str) -> Response {
     let Some(file) = file else {
         return (
             StatusCode::OK,
-            [(
-                header::CONTENT_TYPE,
-                HeaderValue::from_static("text/html; charset=utf-8"),
-            )],
+            [
+                (
+                    header::CONTENT_TYPE,
+                    HeaderValue::from_static("text/html; charset=utf-8"),
+                ),
+                (header::CACHE_CONTROL, HeaderValue::from_static(NO_CACHE)),
+            ],
             FALLBACK_HTML,
         )
             .into_response();
@@ -42,9 +71,10 @@ pub fn serve_spa(path: &str) -> Response {
         .header(header::CONTENT_TYPE, content_type)
         .body(axum::body::Body::from(file.data.into_owned()))
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
-    response
-        .headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static(cache_control_for(content_path)),
+    );
     response
 }
 
@@ -67,4 +97,66 @@ fn mime_for(path: &str) -> HeaderValue {
         "application/octet-stream"
     };
     HeaderValue::from_static(mime)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn header_string(response: &Response, name: header::HeaderName) -> String {
+        response
+            .headers()
+            .get(name)
+            .expect("header is present")
+            .to_str()
+            .expect("header is valid UTF-8")
+            .to_owned()
+    }
+
+    #[test]
+    fn missing_hashed_asset_returns_404_text_plain() {
+        let response = serve_spa("/assets/StudyHubPage-doesnotexist.js");
+
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        let content_type = header_string(&response, header::CONTENT_TYPE);
+        assert_ne!(content_type, "text/html; charset=utf-8");
+        assert_eq!(content_type, "text/plain; charset=utf-8");
+        assert_eq!(header_string(&response, header::CACHE_CONTROL), "no-store");
+    }
+
+    #[test]
+    fn client_routes_still_fall_back_to_html() {
+        for path in ["/study", "/notes/abc"] {
+            let response = serve_spa(path);
+
+            assert_eq!(response.status(), StatusCode::OK, "path: {path}");
+            assert_eq!(
+                header_string(&response, header::CONTENT_TYPE),
+                "text/html; charset=utf-8",
+                "path: {path}"
+            );
+            assert_eq!(
+                header_string(&response, header::CACHE_CONTROL),
+                "no-cache",
+                "path: {path}"
+            );
+        }
+    }
+
+    #[test]
+    fn asset_cache_control_is_immutable() {
+        assert!(cache_control_for("assets/index-hash.js").contains("immutable"));
+        assert_eq!(cache_control_for("index.html"), NO_CACHE);
+        assert_eq!(cache_control_for("manifest.webmanifest"), NO_CACHE);
+        assert_eq!(cache_control_for("favicon.svg"), NO_CACHE);
+
+        // web/dist is gitignored and may not be built in this worktree.
+        let Some(asset) = WebAssets::iter().find(|path| path.starts_with("assets/")) else {
+            return;
+        };
+        let response = serve_spa(&format!("/{asset}"));
+
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(header_string(&response, header::CACHE_CONTROL).contains("immutable"));
+    }
 }
