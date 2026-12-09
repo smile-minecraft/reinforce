@@ -108,7 +108,7 @@ function DraftPageContent({ id }: { id: string | undefined }) {
   if (error instanceof ApiError && error.status === 403) {
     return (
       <div className="mx-auto max-w-3xl px-4 py-10 sm:px-6">
-        <div className="rounded-xl border border-warn/40 bg-warn-soft p-6 text-center">
+        <div className="rounded-block border border-warn/40 bg-warn-soft p-6 text-center">
           <h1 className="text-base font-semibold text-ink">{t('triage.ownerOnlyTitle')}</h1>
           <p className="mt-1 text-sm text-ink-muted">{t('triage.ownerOnlyDesc')}</p>
         </div>
@@ -356,7 +356,7 @@ function DraftPageContent({ id }: { id: string | undefined }) {
               <article
                 key={`${op.op}:${index}`}
                 id={`draft-op-${index}`}
-                className="scroll-mt-4 space-y-4 rounded-2xl border border-dashed border-warn/50 bg-surface p-4 sm:p-6"
+                className="scroll-mt-4 space-y-4 rounded-block border border-dashed border-warn/50 bg-surface p-4 sm:p-6"
               >
                 <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2">
                   <h2 className="text-sm font-semibold text-ink">

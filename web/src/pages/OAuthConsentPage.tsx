@@ -97,7 +97,7 @@ export function OAuthConsentPage() {
           </div>
         ) : data ? (
           <div className="mt-6 space-y-6">
-            <section className="space-y-3 rounded-xl border border-border bg-surface p-5">
+            <section className="space-y-3 rounded-block border border-border bg-surface p-5">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0">
                   <p className="text-xs font-medium uppercase tracking-wide text-ink-muted">
@@ -131,7 +131,7 @@ export function OAuthConsentPage() {
                 {t('oauth.consent.permissions')}
               </h2>
               <p className="text-sm text-ink-muted">{t('oauth.consent.permissionsHint')}</p>
-              <div className="divide-y divide-border rounded-xl border border-border bg-surface">
+              <div className="divide-y divide-border rounded-block border border-border bg-surface">
                 {availableScopes.length === 0 ? (
                   <p className="p-4 text-sm text-ink-muted">{t('oauth.consent.noScopes')}</p>
                 ) : (

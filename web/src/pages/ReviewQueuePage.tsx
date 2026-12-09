@@ -99,7 +99,7 @@ export function ReviewQueuePage() {
                   <Link
                     to={`/triage/${encodeURIComponent(proposal.id)}`}
                     aria-current={proposal.id === id ? 'page' : undefined}
-                    className="block min-h-11 rounded-xl px-3 py-3 transition-colors hover:bg-subtle aria-[current=page]:bg-accent-soft"
+                    className="block min-h-11 rounded-block px-3 py-3 transition-colors hover:bg-subtle aria-[current=page]:bg-accent-soft"
                   >
                     <span className="line-clamp-2 text-sm font-semibold text-ink">
                       {getProposalSummaryTitle(proposal)}
@@ -585,7 +585,7 @@ function ApproveConfirm({
         onClick={onCancel}
         className="rf-scrim fixed inset-0"
       />
-      <div className="relative z-10 w-full max-w-md space-y-4 rounded-t-2xl border border-border bg-surface p-5 shadow-2xl sm:rounded-2xl">
+      <div className="relative z-10 w-full max-w-md space-y-4 rounded-t-block border border-border bg-surface p-5 shadow-2xl sm:rounded-block">
         <h2 id={headingId} className="text-lg font-semibold text-ink">
           {t('review.confirmTitle')}
         </h2>

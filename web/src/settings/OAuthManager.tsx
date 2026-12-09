@@ -52,7 +52,7 @@ function MetaPanel() {
   }
 
   return (
-    <div className="space-y-3 rounded-xl bg-canvas p-4">
+    <div className="space-y-3 rounded-block bg-canvas p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-semibold text-ink">{t('oauth.manage.metaTitle')}</h3>
         <Pill tone={meta.data.dcr_enabled ? 'ok' : 'neutral'}>
@@ -102,7 +102,7 @@ function GrantPanel({ isOwner }: { isOwner: boolean }) {
           {t('oauth.manage.grantsLoadFailed', { message: grants.error.message })}
         </Notice>
       ) : !grants.data || grants.data.length === 0 ? (
-        <p className="rounded-xl bg-canvas px-4 py-5 text-sm text-ink-muted">
+        <p className="rounded-block bg-canvas px-4 py-5 text-sm text-ink-muted">
           {t('oauth.manage.grantsEmpty')}
         </p>
       ) : (
@@ -205,7 +205,7 @@ function ClientPanel({ isOwner }: { isOwner: boolean }) {
       )}
 
       {created && (
-        <div role="status" className="space-y-3 rounded-xl bg-warn-soft p-4 text-sm text-ink">
+        <div role="status" className="space-y-3 rounded-block bg-warn-soft p-4 text-sm text-ink">
           <p className="font-medium">{t('oauth.manage.createdNotice')}</p>
           <CredentialField
             label={t('oauth.manage.clientIdLabel')}
@@ -237,7 +237,7 @@ function ClientPanel({ isOwner }: { isOwner: boolean }) {
         </Notice>
       ) : !clients.data || clients.data.length === 0 ? (
         !creating && (
-          <p className="rounded-xl bg-canvas px-4 py-5 text-sm text-ink-muted">
+          <p className="rounded-block bg-canvas px-4 py-5 text-sm text-ink-muted">
             {t('oauth.manage.clientsEmpty')}
           </p>
         )
@@ -347,7 +347,7 @@ function CreateClientForm({
   }
 
   return (
-    <form onSubmit={submit} className="space-y-4 rounded-xl bg-canvas p-5">
+    <form onSubmit={submit} className="space-y-4 rounded-block bg-canvas p-5">
       <div className="space-y-1.5">
         <label htmlFor={nameId} className="block text-sm font-medium text-ink">
           {t('oauth.manage.nameLabel')}

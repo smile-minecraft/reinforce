@@ -184,7 +184,7 @@ function RequestRow({
         <Notice tone="warn">{t('review.outdatedBodyOwn')}</Notice>
       )}
       {proposal.status === 'rejected' && (
-        <div className="rounded-xl bg-bad-soft px-4 py-3 text-sm text-ink">
+        <div className="rounded-block bg-bad-soft px-4 py-3 text-sm text-ink">
           <p className="font-semibold text-bad">
             {proposal.reviewed_by_name
               ? t('review.rejectedBy', { name: proposal.reviewed_by_name })
