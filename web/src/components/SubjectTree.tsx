@@ -217,7 +217,6 @@ export function TreeItem({
 
   const indent = treeIndent(level)
   const active = tree?.activeId === id
-  const rowActive = active && !onActivate && !canExpand
 
   function runPrimaryAction() {
     rowRef.current?.focus()
@@ -242,7 +241,10 @@ export function TreeItem({
       }}
       className="min-w-0"
     >
-      <div className="flex min-w-0 items-center gap-1" style={{ paddingLeft: `${indent}px` }}>
+      <div
+        className="flex min-w-0 items-center gap-1 transition-colors hover:bg-subtle"
+        style={{ paddingLeft: `${indent}px` }}
+      >
         {canExpand ? (
           <button
             type="button"
@@ -265,9 +267,7 @@ export function TreeItem({
           type="button"
           tabIndex={-1}
           onClick={runPrimaryAction}
-          className={`flex min-h-11 min-w-0 flex-1 items-center gap-2.5 px-2 py-1.5 text-left text-base transition-colors hover:bg-subtle ${
-            rowActive ? 'bg-accent-soft font-semibold text-accent ' : ''
-          }${
+          className={`flex min-h-11 min-w-0 flex-1 items-center gap-2.5 px-2 py-1.5 text-left text-base ${
             muted ? 'text-ink-muted' : 'text-ink'
           }`}
         >
@@ -295,7 +295,7 @@ export function TreeItem({
  */
 const TREE_INDENT_STEP = 18
 const TREE_MAX_INDENT_LEVEL = 7
-const TREE_TEXT_INSET = 44 + 4 + 4
+const TREE_TEXT_INSET = 44 + 4 + 8
 
 function treeIndent(level: number): number {
   return Math.min(level - 1, TREE_MAX_INDENT_LEVEL) * TREE_INDENT_STEP
