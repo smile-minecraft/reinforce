@@ -1,5 +1,6 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
+import { asApiErrorTranslator, localizedErrorMessage } from '../api/errors'
 import { useAuthSession, useAuthStatus } from '../api/hooks/useAuth'
 import { useServerSettings, useUpdateServerSettings } from '../api/hooks/useServerSettings'
 import { ErrorNotice, Notice } from '../components/Notice'
@@ -17,20 +18,24 @@ function SiteNameSection({ enabled }: { enabled: boolean }) {
   const defaultName = useDefaultSiteName()
   const settings = useServerSettings(enabled)
   const update = useUpdateServerSettings()
-  const [draft, setDraft] = useState('')
+  // null until the admin edits, so the field shows the stored name without
+  // copying server data into state from an effect.
+  const [edited, setEdited] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
   const serverName = settings.data?.site_name ?? null
-
-  useEffect(() => {
-    if (settings.data) setDraft(settings.data.site_name ?? '')
-  }, [settings.data])
+  const draft = edited ?? serverName ?? ''
 
   function handleSubmit(event: FormEvent) {
     event.preventDefault()
     setSaved(false)
     update.mutate(
       { site_name: siteNameRequestValue(draft) },
-      { onSuccess: () => setSaved(true) },
+      {
+        onSuccess: () => {
+          setEdited(null)
+          setSaved(true)
+        },
+      },
     )
   }
 
@@ -62,14 +67,14 @@ function SiteNameSection({ enabled }: { enabled: boolean }) {
               aria-describedby="site-name-count"
               disabled={settings.isLoading || update.isPending}
               onChange={(event) => {
-                setDraft(event.target.value)
+                setEdited(event.target.value)
                 setSaved(false)
               }}
               className="rf-field"
             />
             <p id="site-name-count" className="text-right text-xs text-ink-muted">
               {t('siteSettings.name.count', {
-                count: draft.length,
+                length: draft.length,
                 max: SITE_NAME_MAX_LENGTH,
               })}
             </p>
@@ -94,7 +99,7 @@ function SiteNameSection({ enabled }: { enabled: boolean }) {
             )}
             {update.isError && (
               <Notice tone="bad">
-                {t('settings.saveFailed', { message: update.error.message })}
+                {localizedErrorMessage(update.error, asApiErrorTranslator(t))}
               </Notice>
             )}
           </div>

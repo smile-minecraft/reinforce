@@ -872,7 +872,7 @@
       "title": "Site name",
       "hint": "Leave it empty and save to restore the default name, {{site}}.",
       "label": "Site name",
-      "count": "{{count}} / {{max}}",
+      "count": "{{length}} / {{max}}",
       "current": "Currently shown: {{site}}"
     }
   },

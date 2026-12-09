@@ -851,7 +851,7 @@
       "title": "站台名稱",
       "hint": "留空並儲存會恢復預設名稱「{{site}}」。",
       "label": "站台名稱",
-      "count": "{{count}} / {{max}}",
+      "count": "{{length}} / {{max}}",
       "current": "目前顯示：{{site}}"
     }
   },
