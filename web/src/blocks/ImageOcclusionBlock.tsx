@@ -35,14 +35,14 @@ export function ImageOcclusionBlock({
   }
 
   return (
-    <div className="my-3 overflow-hidden rounded-xl border border-border bg-surface">
+    <div className="my-3 overflow-hidden rounded-block border border-border bg-surface">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-subtle/60 px-3 py-2">
         <span className="text-xs text-ink-muted">{t('blocks.occlusionHint')}</span>
         <div className="flex items-center gap-1.5">
           <button
             type="button"
             onClick={allRevealed ? hideAll : revealAll}
-            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-xs font-medium text-ink hover:bg-subtle"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-control border border-border bg-surface px-3 text-xs font-medium text-ink hover:bg-subtle"
           >
             {allRevealed ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
             <span>{allRevealed ? t('blocks.hideAll') : t('blocks.revealAll')}</span>
@@ -72,7 +72,7 @@ export function ImageOcclusionBlock({
                 width: `${mask.rect.w * 100}%`,
                 height: `${mask.rect.h * 100}%`,
               }}
-              className={`absolute flex items-center justify-center rounded border-2 text-xs font-semibold transition-all ${
+              className={`absolute flex items-center justify-center rounded-block border-2 text-xs font-semibold transition-all ${
                 isRevealed
                   ? 'border-accent/60 bg-accent/10 text-transparent hover:bg-accent/20'
                   : 'border-accent bg-accent text-on-accent shadow-sm hover:bg-accent-hover'

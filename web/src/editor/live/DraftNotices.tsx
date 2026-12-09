@@ -33,7 +33,7 @@ export function DraftOffer({
   const formatTime = useDraftTime()
   const moved = Boolean(draft.baseUpdatedAt && currentUpdatedAt && draft.baseUpdatedAt !== currentUpdatedAt)
   return (
-    <div role="status" className="rounded-xl border border-info/40 bg-info-soft p-3 text-sm text-ink">
+    <div role="status" className="rounded-block border border-info/40 bg-info-soft p-3 text-sm text-ink">
       <div className="flex items-start gap-2">
         <History className="mt-0.5 h-4 w-4 shrink-0 text-info" aria-hidden />
         <div className="min-w-0 flex-1">
@@ -45,14 +45,14 @@ export function DraftOffer({
             <button
               type="button"
               onClick={onRestore}
-              className="inline-flex min-h-11 items-center rounded-lg bg-accent px-4 text-sm font-medium text-on-accent hover:bg-accent-hover"
+              className="inline-flex min-h-11 items-center rounded-control bg-accent px-4 text-sm font-medium text-on-accent hover:bg-accent-hover"
             >
               {t('editor.live.draftRestore')}
             </button>
             <button
               type="button"
               onClick={onDiscard}
-              className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-sm font-medium text-ink hover:bg-subtle"
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-control border border-border bg-surface px-3 text-sm font-medium text-ink hover:bg-subtle"
             >
               <Trash2 className="h-4 w-4" aria-hidden />
               {t('editor.live.draftDiscard')}
@@ -85,7 +85,7 @@ export function UnsavedDraftNotice({
   const [draft, setDraft] = useState(() => loadDraft(kind, id))
   if (!draft || (opened && !draftDiffers(draft, opened))) return null
   return (
-    <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-info/40 bg-info-soft px-3 py-2 text-sm text-ink">
+    <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-block border border-info/40 bg-info-soft px-3 py-2 text-sm text-ink">
       <History className="h-4 w-4 shrink-0 text-info" aria-hidden />
       <span className="min-w-0 flex-1">
         {t('editor.live.draftFound', { time: formatTime(draft.savedAt) })}
@@ -93,7 +93,7 @@ export function UnsavedDraftNotice({
       <button
         type="button"
         onClick={onContinue}
-        className="inline-flex min-h-11 items-center rounded-lg bg-accent px-4 text-sm font-medium text-on-accent hover:bg-accent-hover"
+        className="inline-flex min-h-11 items-center rounded-control bg-accent px-4 text-sm font-medium text-on-accent hover:bg-accent-hover"
       >
         {t('editor.live.draftContinue')}
       </button>
@@ -103,7 +103,7 @@ export function UnsavedDraftNotice({
           clearDraft(kind, id)
           setDraft(null)
         }}
-        className="inline-flex min-h-11 items-center rounded-lg border border-border bg-surface px-3 text-sm font-medium text-ink hover:bg-subtle"
+        className="inline-flex min-h-11 items-center rounded-control border border-border bg-surface px-3 text-sm font-medium text-ink hover:bg-subtle"
       >
         {t('editor.live.draftDiscard')}
       </button>

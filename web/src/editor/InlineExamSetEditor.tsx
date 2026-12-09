@@ -12,7 +12,7 @@ import {
 } from './questionEntityModel.ts'
 
 const FIELD_CLASS =
-  'mt-1 min-h-11 w-full rounded-lg border border-border bg-canvas px-2.5 text-sm text-ink'
+  'mt-1 min-h-11 w-full rounded-block border border-border bg-canvas px-2.5 text-sm text-ink'
 
 /** Edits the exam fields a reader can check against the paper in front of them. */
 export function InlineExamSetEditor({

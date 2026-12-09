@@ -104,7 +104,7 @@ export function InlineOcclusionEditor({
   }
 
   return (
-    <div className="my-3 rounded-xl border border-accent bg-surface">
+    <div className="my-3 rounded-block border border-accent bg-surface">
       <FloatingToolbar>
         <span className="text-xs font-medium text-accent">{t('editor.inline.badge')}</span>
         <EditIconButton
@@ -142,7 +142,7 @@ export function InlineOcclusionEditor({
                 height: `${Math.max(MIN_SIZE, mask.rect.h) * 100}%`,
                 touchAction: 'none',
               }}
-              className="absolute flex cursor-grab items-center justify-center rounded border-2 border-accent bg-accent text-on-accent shadow-sm active:cursor-grabbing"
+              className="absolute flex cursor-grab items-center justify-center rounded-block border-2 border-accent bg-accent text-on-accent shadow-sm active:cursor-grabbing"
             >
               <span className="truncate px-1 text-xs font-semibold">{mask.group_id}</span>
             </button>
@@ -170,7 +170,7 @@ export function InlineOcclusionEditor({
         {block.masks.map((mask, index) => (
           <div
             key={`fields-${mask.group_id}-${index}`}
-            className="grid gap-2 rounded-lg border border-border bg-subtle/40 p-3 sm:grid-cols-5"
+            className="grid gap-2 rounded-block border border-border bg-subtle/40 p-3 sm:grid-cols-5"
           >
             <EditTextField
               label={t('editor.inline.maskGroup')}
@@ -202,7 +202,7 @@ export function InlineOcclusionEditor({
                     }
                     updateMask(index, { ...mask, rect })
                   }}
-                  className="rf-inline-input min-h-11 w-full rounded-lg border border-border bg-canvas px-2 text-sm text-ink"
+                  className="rf-inline-input min-h-11 w-full rounded-block border border-border bg-canvas px-2 text-sm text-ink"
                 />
               </label>
             ))}
@@ -218,7 +218,7 @@ export function InlineOcclusionEditor({
           </div>
         ))}
         {block.masks.length === 0 && (
-          <div className="rounded-lg border border-dashed border-border px-3 py-6 text-center text-sm text-ink-muted">
+          <div className="rounded-block border border-dashed border-border px-3 py-6 text-center text-sm text-ink-muted">
             {t('editor.inline.empty')}
           </div>
         )}

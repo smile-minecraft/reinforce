@@ -245,7 +245,7 @@ export function LiveMarkdownEditor({
   }
 
   const toolButton =
-    'inline-flex h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-lg px-2.5 text-sm text-ink-muted transition-colors hover:bg-subtle hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent'
+    'inline-flex h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-control px-2.5 text-sm text-ink-muted transition-colors hover:bg-subtle hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent'
 
   return (
     <div className="rf-live-editor" data-no-swipe="true">
@@ -324,7 +324,7 @@ export function LiveMarkdownEditor({
                 <span className="hidden sm:inline">{t('editor.live.image')}</span>
               </button>
               {uploadMenu && (
-                <div role="menu" className="absolute left-0 top-12 z-40 flex w-max max-w-[calc(100vw-2rem)] flex-wrap gap-1 rounded-lg border border-border bg-surface p-2 shadow-lg">
+                <div role="menu" className="absolute left-0 top-12 z-40 flex w-max max-w-[calc(100vw-2rem)] flex-wrap gap-1 rounded-control border border-border bg-surface p-2 shadow-lg">
                   <UploadTargetsMenu
                     canUpload={canUpload}
                     onPick={(target) => {
@@ -449,7 +449,7 @@ function StructuredDialog({
       data-no-swipe="true"
     >
       <button type="button" aria-label={t('common.close')} onClick={onCancel} className="rf-scrim fixed inset-0" />
-      <div className="relative z-10 flex max-h-[92dvh] w-full max-w-2xl flex-col rounded-t-2xl border border-border bg-surface shadow-2xl sm:rounded-2xl">
+      <div className="relative z-10 flex max-h-[92dvh] w-full max-w-2xl flex-col rounded-t-block border border-border bg-surface shadow-2xl sm:rounded-block">
         <div className="flex items-center justify-between gap-3 px-5 pt-4">
           <h2 id={headingId} className="text-base font-semibold text-ink">
             {title}

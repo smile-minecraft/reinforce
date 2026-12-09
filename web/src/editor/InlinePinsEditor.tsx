@@ -45,7 +45,7 @@ export function InlinePinsEditor({
         {block.pins.map((pin) => (
           <div
             key={pin.no}
-            className="grid gap-2 rounded-lg border border-border bg-surface p-3 sm:grid-cols-3"
+            className="grid gap-2 rounded-block border border-border bg-surface p-3 sm:grid-cols-3"
           >
             <div className="flex items-center justify-between gap-2 sm:col-span-3">
               <span className="inline-flex h-11 min-w-11 items-center justify-center rounded-full bg-accent font-mono text-sm font-bold text-on-accent">
@@ -79,7 +79,7 @@ export function InlinePinsEditor({
           </div>
         ))}
         {block.pins.length === 0 && (
-          <div className="rounded-lg border border-dashed border-border px-3 py-6 text-center text-sm text-ink-muted">
+          <div className="rounded-block border border-dashed border-border px-3 py-6 text-center text-sm text-ink-muted">
             {t('editor.inline.empty')}
           </div>
         )}
