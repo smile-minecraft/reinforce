@@ -65,6 +65,13 @@ interface EditorState {
  * Only the row that holds the keyboard is in the tab sequence; a roving
  * tabindex keeps the tree one tab stop wide.
  */
+/**
+ * The tree sits in a sidebar padded by 12px (`p-3`). It bleeds through that
+ * padding (`-mx-3`) so selected and hovered rows reach both edges, and each
+ * row puts the 12px back inside so its text stays where it was.
+ */
+const TREE_ROW_INSET = 12
+
 export function SubjectGroupTree({
   groups,
   availableSubjects,
@@ -316,8 +323,8 @@ export function SubjectGroupTree({
         className="min-w-0"
       >
         <div
-          style={{ paddingLeft: `${node.depth * 14}px` }}
-          className={`rf-tree-row flex items-center transition-colors ${
+          style={{ paddingLeft: `${TREE_ROW_INSET + node.depth * 14}px` }}
+          className={`rf-tree-row flex items-center pr-3 transition-colors ${
             isSelected ? 'bg-accent-soft text-accent' : 'text-ink hover:bg-subtle'
           }`}
         >
@@ -421,7 +428,7 @@ export function SubjectGroupTree({
         role="tree"
         aria-labelledby={headingId}
         onKeyDown={handleKeyDown}
-        className="flex flex-col"
+        className="-mx-3 flex flex-col"
       >
         <div
           role="treeitem"
@@ -431,7 +438,7 @@ export function SubjectGroupTree({
           aria-selected={selectedGroupId === null}
           tabIndex={tabStopId === ALL_GROUPS_ROW_ID ? 0 : -1}
           onFocus={() => setActiveId(ALL_GROUPS_ROW_ID)}
-          className={`rf-tree-row flex items-center transition-colors ${
+          className={`rf-tree-row flex items-center px-3 transition-colors ${
             selectedGroupId === null
               ? 'bg-accent-soft font-semibold text-accent'
               : 'text-ink hover:bg-subtle'
