@@ -193,14 +193,19 @@ export function AppShell() {
   }
 
   // Two-frame exit: mount the ghost at its measured width, then flip it to
-  // shrunk on the next frame so the width transition actually runs. A 220ms
+  // shrunk on the next frame so the width transition actually runs. A 300ms
   // timer backstops browsers where transitionend never fires.
   useEffect(() => {
+    // Flush the ghost's measured-width style (applied with transitions off)
+    // so the shrink below starts from the real width, not the 220px cap.
+    for (const ghost of closingTabs) {
+      tabElementRefs.current.get(ghost.tab.id)?.getBoundingClientRect()
+    }
     const raf = requestAnimationFrame(() => {
       setClosingPhase((prev) => {
         let next = prev
         for (const ghost of closingTabs) {
-          if (prev[ghost.tab.id] === undefined) {
+          if (prev[ghost.tab.id] !== false) {
             if (next === prev) next = { ...prev }
             next[ghost.tab.id] = false
           }
@@ -221,7 +226,7 @@ export function AppShell() {
       setClosingPhase((prev) =>
         tab.id in prev ? prev : { ...prev, [tab.id]: true },
       )
-      const timer = setTimeout(() => finishClosing(tab.id), 220)
+      const timer = setTimeout(() => finishClosing(tab.id), 300)
       closingTimerRef.current.set(tab.id, timer)
     }
     closeTab(tab.id)
@@ -571,6 +576,7 @@ export function AppShell() {
                       ? {
                           maxWidth: shrink ? 0 : `${entry.width}px`,
                           opacity: shrink ? 0 : 1,
+                          ...(shrink ? {} : { transition: 'none' }),
                         }
                       : undefined
                   }

@@ -213,7 +213,7 @@ describe('AppShell wiring contract', () => {
 
   it('keeps an exit fallback so ghosts never strand on screen', () => {
     assert.ok(appShellSource.includes('onTransitionEnd'))
-    assert.ok(appShellSource.includes('setTimeout(() => finishClosing(tab.id), 220)'))
+    assert.ok(appShellSource.includes('setTimeout(() => finishClosing(tab.id), 300)'))
   })
 })
 
