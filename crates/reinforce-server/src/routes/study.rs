@@ -3,7 +3,7 @@ use std::time::Instant;
 
 use axum::Json;
 use axum::Router;
-use axum::extract::State;
+use axum::extract::{RawQuery, State};
 use axum::routing::{get, post};
 use reinforce_core::access::AccessPolicy;
 use reinforce_core::db::{
@@ -110,6 +110,23 @@ struct WeaknessQuery {
     limit: Option<usize>,
     #[serde(default)]
     user_id: Option<UserId>,
+}
+
+/// Every `subject` value in the raw query string, in request order, or
+/// `None` when there is none. The `Query` extractor keeps only one value
+/// per key, so repeated `subject=` parameters are read here instead.
+fn subject_params(raw_query: Option<&str>) -> ApiResult<Option<Vec<String>>> {
+    let Some(raw_query) = raw_query else {
+        return Ok(None);
+    };
+    let pairs: Vec<(String, String)> = serde_urlencoded::from_str(raw_query)
+        .map_err(|error| ApiError::bad_request("subject", error.to_string()))?;
+    let subjects: Vec<String> = pairs
+        .into_iter()
+        .filter(|(key, _)| key == "subject")
+        .map(|(_, value)| value)
+        .collect();
+    Ok((!subjects.is_empty()).then_some(subjects))
 }
 
 fn session_options(request: &CreateSessionRequest) -> ApiResult<BuildOptions> {
@@ -720,12 +737,14 @@ async fn get_scheduling(
 async fn weakness_report(
     State(state): State<AppState>,
     QueryParams(query): QueryParams<WeaknessQuery>,
+    RawQuery(raw_query): RawQuery,
     principal: Principal,
 ) -> ApiResult<Json<WeaknessReport>> {
     if !principal.policy.can_use_study() {
         return Err(ApiError::forbidden("agent token lacks study permission"));
     }
     check_scope(query.user_id.as_ref(), &principal)?;
+    let subjects = subject_params(raw_query.as_deref())?;
     let user_id = principal.user_id;
     let policy = principal.policy;
     let limit = query.limit.unwrap_or(20).clamp(1, 200);
@@ -735,7 +754,12 @@ async fn weakness_report(
             // A report covers every attempt the account logged, so it can
             // mention cards that are no longer readable: each entry is gated by
             // the card's own visibility, never by the caller's role.
-            let mut report = weakness::build_report(connection, &user_id, 10_000)?;
+            let mut report = match &subjects {
+                Some(scope) => {
+                    weakness::build_report_scoped(connection, &user_id, 10_000, Some(scope))?
+                }
+                None => weakness::build_report(connection, &user_id, 10_000)?,
+            };
             report.knowledge_cards.retain(|entry| {
                 content_store::get_knowledge_card(connection, &entry.card_id)
                     .ok()

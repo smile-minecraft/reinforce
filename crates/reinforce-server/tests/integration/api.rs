@@ -2188,6 +2188,240 @@ async fn answer_error_tags_are_persisted_and_reported() {
     );
 }
 
+fn weakness_question(
+    subject: &str,
+    id: reinforce_core::QuestionCardId,
+) -> reinforce_core::QuestionCard {
+    let now = Timestamp::now();
+    reinforce_core::QuestionCard {
+        id,
+        exam_set_id: None,
+        question_group_id: None,
+        question_no: Some(1),
+        subject: subject.to_owned(),
+        topics: vec![],
+        stem_blocks: vec![],
+        explanation_blocks: vec![],
+        anchor_ids: vec![],
+        question_type: reinforce_core::primitives::QuestionType::SingleChoice,
+        grading_mode: reinforce_core::primitives::GradingMode::Exact,
+        options: vec![reinforce_core::content::QuestionOption {
+            key: "A".to_owned(),
+            content: "answer".to_owned(),
+            explanation: None,
+            linked_card_ids: Vec::new(),
+        }],
+        answer: vec!["A".to_owned()],
+        accepted_answers: Vec::new(),
+        answer_source_kind: reinforce_core::primitives::AnswerSourceKind::Official,
+        answer_basis: None,
+        duplicate_question_id: None,
+        status: CardStatus::Published,
+        verification: reinforce_core::Verification::Verified,
+        unsure_count: 0,
+        metadata: json!({}),
+        created_at: now,
+        updated_at: now,
+        owner_user_id: test_owner_id(),
+        visibility: reinforce_core::Visibility::Public,
+    }
+}
+
+#[tokio::test]
+async fn weakness_report_filters_by_subject() {
+    let (app, state, _dir) = test_state(AuthMode::Single).await;
+    // Two wrong answers in different subjects (demo "physics" plus a seeded "chemistry").
+    let chemistry_question_id = fresh_id::<reinforce_core::QuestionCardId>();
+    let chemistry_card_id = fresh_id::<reinforce_core::KnowledgeCardId>();
+    let chemistry_question = weakness_question("chemistry", chemistry_question_id.clone());
+    let chemistry_card = reinforce_core::KnowledgeCard {
+        id: chemistry_card_id.clone(),
+        subject: "chemistry".to_owned(),
+        topics: vec![],
+        title: "chemistry card".to_owned(),
+        blocks: vec![],
+        anchor_ids: vec![],
+        status: CardStatus::Published,
+        verification: reinforce_core::Verification::Verified,
+        unsure_count: 0,
+        metadata: json!({}),
+        created_at: Timestamp::now(),
+        updated_at: Timestamp::now(),
+        owner_user_id: test_owner_id(),
+        visibility: reinforce_core::Visibility::Public,
+    };
+    let user_id = state.owner_id.clone();
+    let seed_question_id = chemistry_question_id.clone();
+    let seed_card_id = chemistry_card_id.clone();
+    state
+        .with_db(move |database| {
+            let connection = database.connection();
+            content_store::insert_question_card(connection, &chemistry_question)?;
+            content_store::insert_knowledge_card(connection, &chemistry_card)?;
+            content_store::insert_edge(
+                connection,
+                &reinforce_core::Edge {
+                    id: fresh_id(),
+                    edge_type: reinforce_core::primitives::EdgeType::Tests,
+                    from: reinforce_core::EdgeEndpoint::Question {
+                        id: seed_question_id.clone(),
+                    },
+                    to: reinforce_core::EdgeEndpoint::Card {
+                        id: seed_card_id.clone(),
+                    },
+                    created_at: Timestamp::now(),
+                },
+            )?;
+            for (card_id, cursor) in [
+                (
+                    reinforce_core::CardId::from(
+                        QUESTION_ONE
+                            .parse::<reinforce_core::QuestionCardId>()
+                            .expect("demo question id"),
+                    ),
+                    101,
+                ),
+                (reinforce_core::CardId::from(seed_question_id.clone()), 102),
+            ] {
+                reinforce_core::study_store::append_attempt(
+                    connection,
+                    &reinforce_core::AttemptLog {
+                        id: fresh_id(),
+                        user_id: user_id.clone(),
+                        card_id,
+                        direction: reinforce_core::primitives::AttemptDirection::Default,
+                        session_mode: reinforce_core::primitives::SessionMode::DailyDue,
+                        submitted_payload: json!({"answer": {"kind": "keys", "values": ["B"]}}),
+                        is_correct: false,
+                        duration_ms: 10_000,
+                        confidence: reinforce_core::primitives::Confidence::Certain,
+                        error_tags: Vec::new(),
+                        created_at: Timestamp::now(),
+                        sync_cursor: cursor,
+                        affects_scheduling: true,
+                    },
+                )?;
+            }
+            Ok(())
+        })
+        .await
+        .expect("seed weakness subjects");
+
+    let question_ids = |report: &Value| -> Vec<String> {
+        report["questions"]
+            .as_array()
+            .expect("questions")
+            .iter()
+            .filter_map(|entry| entry["question_id"].as_str().map(str::to_owned))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    };
+    let linked_ids = |report: &Value| -> Vec<String> {
+        report["questions"]
+            .as_array()
+            .expect("questions")
+            .iter()
+            .filter_map(|entry| entry["linked_card_ids"].as_array())
+            .flat_map(|ids| ids.iter().filter_map(|id| id.as_str().map(str::to_owned)))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    };
+
+    // No subject parameter keeps the unscoped behaviour.
+    let unscoped = expect_json(
+        json_call(&app, Method::GET, "/api/study/weakness", None, None).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert!(
+        question_ids(&unscoped).contains(&QUESTION_ONE.to_owned()),
+        "unscoped report must include the physics question: {unscoped}"
+    );
+    assert!(
+        question_ids(&unscoped).contains(&chemistry_question_id.as_str().to_owned()),
+        "unscoped report must include the chemistry question: {unscoped}"
+    );
+
+    let chemistry = expect_json(
+        json_call(
+            &app,
+            Method::GET,
+            "/api/study/weakness?subject=chemistry",
+            None,
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(
+        question_ids(&chemistry),
+        vec![chemistry_question_id.as_str().to_owned()],
+        "subject=chemistry must only return chemistry questions: {chemistry}"
+    );
+    assert_eq!(
+        linked_ids(&chemistry),
+        vec![chemistry_card_id.as_str().to_owned()],
+        "subject=chemistry must only return chemistry linked cards: {chemistry}"
+    );
+
+    let both = expect_json(
+        json_call(
+            &app,
+            Method::GET,
+            "/api/study/weakness?subject=physics&subject=chemistry",
+            None,
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(
+        question_ids(&both),
+        vec![
+            QUESTION_ONE.to_owned(),
+            chemistry_question_id.as_str().to_owned()
+        ]
+        .into_iter()
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>(),
+        "repeated subject parameters must return the union: {both}"
+    );
+
+    let missing = expect_json(
+        json_call(
+            &app,
+            Method::GET,
+            "/api/study/weakness?subject=biology",
+            None,
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert!(
+        missing["questions"]
+            .as_array()
+            .is_some_and(|qs| qs.is_empty()),
+        "unknown subject must return an empty report: {missing}"
+    );
+    assert!(
+        missing["knowledge_cards"]
+            .as_array()
+            .is_some_and(|cs| cs.is_empty()),
+        "unknown subject must return an empty report: {missing}"
+    );
+}
+
 #[tokio::test]
 async fn answer_rejects_invalid_error_tags() {
     let (app, _state, _dir) = test_state(AuthMode::Single).await;
