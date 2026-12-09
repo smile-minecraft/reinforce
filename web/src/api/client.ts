@@ -97,6 +97,7 @@ import type {
   SetupStatus,
 } from './types'
 import { parseSessionState, parseTickOutcome } from './types'
+import { weaknessPath } from '../workspace/analyticsFilter'
 
 export class ApiError extends Error {
   retryAfter?: number | null
@@ -875,6 +876,6 @@ export const api = {
       `/api/study/scheduling${buildQuery({ card_id: cardId, direction })}`,
     ),
 
-  getWeaknessReport: (limit = 20) =>
-    apiFetch<WeaknessReport>(`/api/study/weakness${buildQuery({ limit })}`),
+  getWeaknessReport: (limit = 20, subjects?: string[]) =>
+    apiFetch<WeaknessReport>(weaknessPath(limit, subjects)),
 }

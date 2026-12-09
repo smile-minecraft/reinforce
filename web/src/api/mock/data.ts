@@ -239,6 +239,25 @@ export const MOCK_KNOWLEDGE_CARDS: KnowledgeCard[] = [
     created_at: '2026-01-01T00:00:00.000000Z',
     updated_at: '2026-01-01T00:00:00.000000Z',
   },
+  {
+    id: '01a21714-c98d-7c8f-800b-0200f1cba301',
+    subject: 'chemistry',
+    topics: ['acids and bases'],
+    title: '酸鹼質子轉移與 pH 計算',
+    blocks: [
+      {
+        type: 'markdown',
+        text: '質子轉移決定酸鹼配對；pH 由氫離子濃度取負對數得到。',
+      },
+    ],
+    anchor_ids: [],
+    status: 'published',
+    verification: 'verified',
+    unsure_count: 0,
+    metadata: {},
+    created_at: '2026-01-01T00:00:00.000000Z',
+    updated_at: '2026-01-01T00:00:00.000000Z',
+  },
 ]
 
 export const MOCK_NOTES: Note[] = [
@@ -286,8 +305,17 @@ export const MOCK_SUBJECT_GROUPS: SubjectGroup[] = [
     id: '01a21714-c98d-7000-8000-000000001002',
     parent_id: '01a21714-c98d-7000-8000-000000001001',
     name: '物理與熱力學',
-    sort_order: 0,
+    sort_order: 1,
     subjects: ['physics'],
+    created_at: '2026-01-01T00:00:00.000000Z',
+    updated_at: '2026-01-01T00:00:00.000000Z',
+  },
+  {
+    id: '01a21714-c98d-7000-8000-000000001003',
+    parent_id: '01a21714-c98d-7000-8000-000000001001',
+    name: '化學與酸鹼',
+    sort_order: 2,
+    subjects: ['chemistry'],
     created_at: '2026-01-01T00:00:00.000000Z',
     updated_at: '2026-01-01T00:00:00.000000Z',
   },
@@ -554,6 +582,42 @@ export const MOCK_QUESTIONS: QuestionCard[] = [
     created_at: '2026-01-01T00:00:00.000000Z',
     updated_at: '2026-01-01T00:00:00.000000Z',
   },
+  {
+    id: '01a21714-c98d-7c8f-800b-0200f1cba302',
+    exam_set_id: null,
+    question_group_id: null,
+    question_no: null,
+    subject: 'chemistry',
+    topics: ['acids and bases'],
+    stem_blocks: [{ type: 'markdown', text: '0.01 M 鹽酸的 pH 是多少？' }],
+    explanation_blocks: [
+      { type: 'markdown', text: '強酸完全解離，pH = -log10(0.01) = 2。' },
+    ],
+    anchor_ids: [],
+    question_type: 'single_choice',
+    grading_mode: 'exact',
+    options: [
+      {
+        key: 'A',
+        content: '2',
+        explanation: '正確：強酸的氫離子濃度即酸濃度。',
+        linked_card_ids: ['01a21714-c98d-7c8f-800b-0200f1cba301'],
+      },
+      { key: 'B', content: '1', explanation: '應為 2。', linked_card_ids: [] },
+      { key: 'C', content: '3', explanation: '應為 2。', linked_card_ids: [] },
+    ],
+    answer: ['A'],
+    accepted_answers: [],
+    answer_source_kind: 'original_authored',
+    answer_basis: '依據強酸完全解離的定義。',
+    duplicate_question_id: null,
+    status: 'published',
+    verification: 'verified',
+    unsure_count: 0,
+    metadata: {},
+    created_at: '2026-01-01T00:00:00.000000Z',
+    updated_at: '2026-01-01T00:00:00.000000Z',
+  },
 ]
 
 export const MOCK_EDGES: Edge[] = [
@@ -604,6 +668,14 @@ export const MOCK_WEAKNESS: WeaknessReport = {
       average_duration_ms: 11400,
       score: 0.26,
     },
+    {
+      card_id: '01a21714-c98d-7c8f-800b-0200f1cba301',
+      attempts: 3,
+      error_rate: 0.67,
+      hesitant_rate: 0.33,
+      average_duration_ms: 9800,
+      score: 0.62,
+    },
   ],
   questions: [
     {
@@ -615,6 +687,15 @@ export const MOCK_WEAKNESS: WeaknessReport = {
       score: 0.68,
       linked_card_ids: ['01a21714-c98d-716e-9b53-ead7c8ee810f'],
     },
+    {
+      question_id: '01a21714-c98d-7c8f-800b-0200f1cba302',
+      attempts: 3,
+      error_rate: 0.67,
+      hesitant_rate: 0,
+      average_duration_ms: 7600,
+      score: 0.55,
+      linked_card_ids: ['01a21714-c98d-7c8f-800b-0200f1cba301'],
+    },
   ],
   confusable_pairs: [
     {
@@ -623,7 +704,40 @@ export const MOCK_WEAKNESS: WeaknessReport = {
       correct_option: 'A',
       count: 2,
     },
+    {
+      question_id: '01a21714-c98d-7c8f-800b-0200f1cba302',
+      wrong_option: 'B',
+      correct_option: 'A',
+      count: 1,
+    },
   ],
+}
+
+/**
+ * One weakness report narrowed the way the server narrows it: only entries
+ * whose card or question belongs to a requested subject survive. With no
+ * subjects the report is returned untouched, and an unknown subject scope
+ * keeps nothing (the server's empty-scope behaviour).
+ */
+export function filterMockWeakness(
+  report: WeaknessReport,
+  subjects: readonly string[] | undefined,
+  cardsById: ReadonlyMap<string, { subject: string }>,
+  questionsById: ReadonlyMap<string, { subject: string }>,
+): WeaknessReport {
+  if (!subjects) return report
+  const allowed = new Set(subjects)
+  return {
+    knowledge_cards: report.knowledge_cards.filter((entry) =>
+      allowed.has(cardsById.get(entry.card_id)?.subject ?? ''),
+    ),
+    questions: report.questions.filter((entry) =>
+      allowed.has(questionsById.get(entry.question_id)?.subject ?? ''),
+    ),
+    confusable_pairs: report.confusable_pairs.filter((entry) =>
+      allowed.has(questionsById.get(entry.question_id)?.subject ?? ''),
+    ),
+  }
 }
 
 export const MOCK_PROPOSALS: Proposal[] = [

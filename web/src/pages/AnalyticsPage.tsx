@@ -1,29 +1,138 @@
 import { Play } from 'lucide-react'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Link } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import { asApiErrorTranslator, isNotFoundApiError, localizedErrorMessage } from '../api/errors'
 import { useKnowledgeCards } from '../api/hooks/useKnowledgeCards'
 import { useQuestionTitles } from '../api/hooks/useQuestions'
 import { useCreateSession, useWeaknessReport } from '../api/hooks/useStudySession'
+import { useSubjectGroups } from '../api/hooks/useSubjectGroups'
+import type { CreateSessionRequest } from '../api/types'
 import { EmptyState, ListSkeleton, Notice } from '../components/Notice'
 import { PageHeader } from '../components/PageHeader'
-import { Pill, PillRow } from '../components/Pill'
+import { Pill, PillRow, PillToggle } from '../components/Pill'
 import { saveSessionConfig } from '../study/sessionConfig'
+import {
+  applyAnalyticsFilter,
+  parseAnalyticsFilter,
+  type AnalyticsFilter,
+} from '../workspace/analyticsFilter'
 import { useWorkspace } from '../workspace/workspaceContextValue'
+import { resolveGroupSubjects } from '../workspace/workspaceLogic'
 
 export function AnalyticsPage() {
   const { t } = useTranslation()
   const { openTab } = useWorkspace()
-  const { data: report, isLoading, error, refetch } = useWeaknessReport(20)
+  const [searchParams, setSearchParams] = useSearchParams()
+  const filter = parseAnalyticsFilter(searchParams)
+  const { data: subjectGroups = [], isLoading: loadingGroups } = useSubjectGroups()
   const { data: cards = [], isLoading: loadingCards } = useKnowledgeCards()
+  const catalogSubjects = useMemo(() => {
+    const seen = new Set<string>()
+    for (const c of cards) seen.add(c.subject)
+    for (const g of subjectGroups) {
+      for (const s of g.subjects) seen.add(s)
+    }
+    return Array.from(seen).sort((a, b) => a.localeCompare(b))
+  }, [cards, subjectGroups])
+  const groupSubjects = useMemo(
+    () => (filter.kind === 'group' ? resolveGroupSubjects(subjectGroups, filter.groupId) : null),
+    [filter, subjectGroups],
+  )
+  const selectedGroup =
+    filter.kind === 'group'
+      ? (subjectGroups.find((group) => group.id === filter.groupId) ?? null)
+      : null
+  const querySubjects =
+    filter.kind === 'all'
+      ? undefined
+      : filter.kind === 'group'
+        ? (groupSubjects ?? [])
+        : [filter.subject]
+  const { data: report, isLoading, error, refetch } = useWeaknessReport(20, querySubjects)
   const createSession = useCreateSession()
   const [launchError, setLaunchError] = useState<string | null>(null)
+
+  function sameFilter(a: AnalyticsFilter, b: AnalyticsFilter): boolean {
+    if (a.kind !== b.kind) return false
+    if (a.kind === 'group' && b.kind === 'group') return a.groupId === b.groupId
+    if (a.kind === 'subject' && b.kind === 'subject') return a.subject === b.subject
+    return true
+  }
+
+  function isActive(option: AnalyticsFilter): boolean {
+    if (sameFilter(filter, option)) return true
+    if (option.kind === 'all' && filter.kind === 'group' && selectedGroup === null) return true
+    if (
+      option.kind === 'all' &&
+      filter.kind === 'subject' &&
+      !catalogSubjects.includes(filter.subject)
+    )
+      return true
+    return false
+  }
+
+  function select(next: AnalyticsFilter) {
+    setLaunchError(null)
+    setSearchParams(applyAnalyticsFilter(searchParams, next), { replace: true })
+  }
+
+  const filterBar = (
+    <div className="min-w-0 space-y-2">
+      <p className="text-sm font-semibold text-ink">{t('workspace.analytics.filterLabel')}</p>
+      <PillRow
+        className="max-w-full flex-nowrap overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible sm:pb-0"
+        label={t('workspace.analytics.filterLabel')}
+      >
+        <PillToggle
+          pressed={isActive({ kind: 'all' })}
+          onClick={() => select({ kind: 'all' })}
+          className="shrink-0"
+        >
+          {t('common.allSubjects')}
+        </PillToggle>
+        {subjectGroups.map((group) => (
+          <PillToggle
+            key={group.id}
+            pressed={sameFilter(filter, { kind: 'group', groupId: group.id })}
+            onClick={() => select({ kind: 'group', groupId: group.id })}
+            className="shrink-0"
+            title={group.name}
+          >
+            {group.name}
+          </PillToggle>
+        ))}
+        {catalogSubjects.map((subject) => (
+          <PillToggle
+            key={subject}
+            pressed={sameFilter(filter, { kind: 'subject', subject })}
+            onClick={() => select({ kind: 'subject', subject })}
+            className="shrink-0"
+            title={subject}
+          >
+            {subject}
+          </PillToggle>
+        ))}
+      </PillRow>
+      {filter.kind === 'group' &&
+        !loadingGroups &&
+        groupSubjects !== null &&
+        groupSubjects.length === 0 && (
+        <p className="text-sm text-ink-muted">{t('workspace.groups.groupHasNoSubjects')}</p>
+      )}
+    </div>
+  )
 
   async function launchWeaknessDrill() {
     setLaunchError(null)
     try {
-      const res = await createSession.mutateAsync({ mode: 'weakness_drill' })
+      const request: CreateSessionRequest =
+        filter.kind === 'group'
+          ? { mode: 'weakness_drill', subject_group_id: filter.groupId }
+          : filter.kind === 'subject'
+            ? { mode: 'weakness_drill', subject: filter.subject }
+            : { mode: 'weakness_drill' }
+      const res = await createSession.mutateAsync(request)
       if (res.question_count === 0) {
         setLaunchError(t('study.options.emptySessionError'))
         return
@@ -62,7 +171,7 @@ export function AnalyticsPage() {
 
   return (
     <div className="rf-pane-scroll flex-1 overflow-y-auto">
-      <div className="rf-page space-y-10">
+      <div className="rf-page min-w-0 space-y-10">
         <PageHeader
           title={t('workspace.analytics.title')}
           description={t('workspace.analytics.subtitle')}
@@ -78,6 +187,8 @@ export function AnalyticsPage() {
             </button>
           }
         />
+
+        {filterBar}
 
         {launchError && <Notice tone="warn">{launchError}</Notice>}
 
