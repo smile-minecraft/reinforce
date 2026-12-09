@@ -292,7 +292,7 @@ export function AppShell() {
           openTab({ id: item.id, kind: item.kind, path: item.path, title: item.label })
           onNavigate?.()
         }}
-        className={`flex min-h-11 w-full items-center gap-2.5 px-3 text-left text-sm lg:min-h-10 transition-colors ${
+        className={`flex min-h-11 w-full items-center gap-2.5 px-3 text-left focus-visible:-outline-offset-2 text-sm lg:min-h-10 transition-colors ${
           active
             ? 'bg-accent-soft font-semibold text-accent'
             : 'font-medium text-ink-muted hover:bg-subtle hover:text-ink'
