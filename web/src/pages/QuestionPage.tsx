@@ -7,7 +7,8 @@ import { useExamSet, useQuestion, useQuestionGroup } from '../api/hooks/useQuest
 import type { QuestionCard } from '../api/types'
 import { AnchorDrawer } from '../components/AnchorDrawer'
 import { ErrorNotice } from '../components/Notice'
-import { CardTagRow, Pill, PillRow } from '../components/Pill'
+import { CardTagRow, PillRow } from '../components/Pill'
+import { QuestionTypePill } from '../components/QuestionTypePill'
 import { InlineQuestionEditor } from '../editor/InlineQuestionEditor.tsx'
 import { useEditingMode } from '../workspace/editQuery.ts'
 import { canOf } from '../api/access'
@@ -77,7 +78,7 @@ function QuestionPageContent({ id }: { id: string | undefined }) {
               {breadcrumb.join(' / ')}
             </h1>
             <PillRow>
-              <Pill tone="info">{t(`study.runner.questionTypes.${question.question_type}`)}</Pill>
+              <QuestionTypePill questionType={question.question_type} />
               <AccessPills entity={question} />
               {!editing && <PublishAction root={{ kind: 'question_card', data: question }} />}
             </PillRow>

@@ -5,7 +5,8 @@ import { useParams } from 'react-router'
 import { useExamSet, useQuestionGroup, useQuestionsBySubject } from '../api/hooks/useQuestions'
 import type { QuestionCard, QuestionGroup } from '../api/types'
 import { ErrorNotice, ListSkeleton } from '../components/Notice'
-import { Pill, PillRow } from '../components/Pill'
+import { PillRow } from '../components/Pill'
+import { QuestionTypePill } from '../components/QuestionTypePill'
 import { InlineQuestionGroupEditor } from '../editor/InlineQuestionGroupEditor.tsx'
 import { SharedStemSection } from './readers/QuestionGroupReading'
 import { useWorkspace } from '../workspace/workspaceContextValue'
@@ -208,7 +209,7 @@ export function QuestionRow({ question }: { question: QuestionCard }) {
               {t('workspace.sidebar.questionNumber', { no: question.question_no })}
             </span>
           )}
-          <Pill tone="info">{t(`study.runner.questionTypes.${question.question_type}`)}</Pill>
+          <QuestionTypePill questionType={question.question_type} />
         </PillRow>
       </span>
     </button>

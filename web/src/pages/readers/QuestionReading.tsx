@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next'
 import type { ContentBlock, QuestionCard } from '../../api/types'
 import { Pill, PillRow } from '../../components/Pill'
+import { QuestionTypePill } from '../../components/QuestionTypePill'
 import { OptionLinkedCards } from '../../study/OptionLinkedCards'
 import { answerPinNos, stemMedia } from '../../study/pinLogic'
 import { PracticalCanvas } from '../../study/PracticalCanvas'
@@ -74,7 +75,7 @@ export function QuestionReading({
           </h2>
         )}
         <PillRow>
-          <Pill tone="info">{t(`study.runner.questionTypes.${question.question_type}`)}</Pill>
+          <QuestionTypePill questionType={question.question_type} />
           {question.grading_mode === 'any_accepted' && (
             <Pill tone="warn">{t('study.runner.grading.anyAccepted')}</Pill>
           )}
