@@ -78,7 +78,7 @@ export function KnowledgeCardView({
             onClick={() => onToggleChecked(card.id)}
             aria-label={t('workspace.sidebar.markDone', { title: card.title })}
             title={t('workspace.sidebar.markDoneShort')}
-            className="group -mt-2 -mr-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-lg"
+            className="group -mt-2 -mr-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-control"
           >
             <CheckMark checked={checked} />
           </button>

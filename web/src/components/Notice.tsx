@@ -31,7 +31,7 @@ export function Notice({
   return (
     <div
       role={tone === 'bad' ? 'alert' : 'status'}
-      className={`flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl px-4 py-3 text-sm ${box}`}
+      className={`flex flex-wrap items-center gap-x-3 gap-y-2 rounded-block px-4 py-3 text-sm ${box}`}
     >
       <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
       <div className="min-w-0 flex-1">{children}</div>
@@ -42,7 +42,7 @@ export function Notice({
 
 export function EmptyState({ children, action }: { children: ReactNode; action?: ReactNode }) {
   return (
-    <div className="space-y-3 rounded-xl bg-canvas px-5 py-6 text-sm text-ink-muted">
+    <div className="space-y-3 rounded-block bg-canvas px-5 py-6 text-sm text-ink-muted">
       <p className="max-w-[60ch]">{children}</p>
       {action}
     </div>
@@ -67,7 +67,7 @@ export function ErrorNotice({
   return (
     <div className="space-y-3">
       {isNotFoundError(error) ? (
-        <div className="flex items-start gap-3 rounded-xl bg-canvas px-4 py-3 text-sm">
+        <div className="flex items-start gap-3 rounded-block bg-canvas px-4 py-3 text-sm">
           <FileQuestion className="mt-0.5 h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
           <div className="min-w-0 space-y-1">
             <p className="font-medium text-ink">{t('common.notFoundTitle')}</p>
@@ -118,8 +118,8 @@ export function ListSkeleton({ rows = 3, label }: { rows?: number; label: string
     <div role="status" aria-label={label} className="divide-y divide-border border-y border-border">
       {Array.from({ length: rows }, (_, index) => (
         <div key={index} className="space-y-2.5 py-4">
-          <div className="h-4 w-2/5 rounded bg-subtle" />
-          <div className="h-3 w-3/5 rounded bg-subtle" />
+          <div className="h-4 w-2/5 bg-subtle" />
+          <div className="h-3 w-3/5 bg-subtle" />
         </div>
       ))}
     </div>
