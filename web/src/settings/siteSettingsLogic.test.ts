@@ -12,8 +12,8 @@ const single = { auth_mode: 'single' as const, authenticated: false }
 
 describe('deriveSiteSettingsAccess', () => {
   it('shows the page only with the admin cap in invite mode', () => {
-    assert.equal(deriveSiteSettingsAccess(inviteAuthed, ['read', 'submit']).isAdmin, false)
-    assert.equal(deriveSiteSettingsAccess(inviteAuthed, ['read', 'admin']).isAdmin, true)
+    assert.equal(deriveSiteSettingsAccess(inviteAuthed, ['read_public', 'publish']).isAdmin, false)
+    assert.equal(deriveSiteSettingsAccess(inviteAuthed, ['read_public', 'admin']).isAdmin, true)
     assert.equal(deriveSiteSettingsAccess(inviteAnon, ['admin']).isAdmin, false)
     assert.equal(deriveSiteSettingsAccess(undefined, ['admin']).isAdmin, false)
   })

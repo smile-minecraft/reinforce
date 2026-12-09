@@ -26,10 +26,10 @@ const PLAN_LIKE_AGENT_PERMISSIONS: AgentPermission[] = [
   'read',
   'write',
   'upload',
-  'export',
-  'edit_note_view_settings',
+  'publish',
+  'comment',
+  'study',
   'review',
-  'manage_topics',
   'admin',
 ]
 

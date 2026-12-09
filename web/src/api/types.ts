@@ -36,16 +36,29 @@ export type SessionMode =
 export type Confidence = 'certain' | 'split' | 'guessed'
 export type SchedulingState = 'new' | 'learning' | 'review' | 'relearning'
 export type AuthMode = 'single' | 'invite'
-/** Site-wide roles. The server is the authority; the UI never derives caps. */
+/**
+ * Site-wide capabilities reported by GET /api/auth/session.
+ * Mirrors `capability_name` in crates/reinforce-server/src/auth.rs
+ * (the Capability enum in crates/reinforce-core/src/db/access.rs).
+ * The server is the authority; the UI never derives caps from a role.
+ */
 export type CapabilityId =
-  | 'read'
-  | 'submit'
+  | 'read_public'
+  | 'read_own'
+  | 'write_own'
+  | 'publish'
+  | 'withdraw'
+  | 'edit_public_own'
+  | 'edit_public_any'
   | 'review'
-  | 'export'
-  | 'manage_topics'
-  | 'edit_note_views'
+  | 'verify'
+  | 'comment'
+  | 'resolve_comment_any'
+  | 'delete_public'
+  | 'revert_revision'
   | 'admin'
-  | 'manage_users'
+  | 'upload'
+  | 'study'
 
 export type UserRole = 'user' | 'contributor' | 'admin'
 /** Roles assignable through an invite or the account list. */
@@ -1036,14 +1049,15 @@ export interface SyncContentUnchanged {
 export type SyncContentResponse = SyncContentSnapshot | SyncContentUnchanged
 
 // MCP agent tokens (invite mode, owner only)
+/** Agent permissions; mirrors `AgentPermission` in crates/reinforce-core/src/db/auth.rs. */
 export type AgentPermission =
   | 'read'
   | 'write'
   | 'upload'
-  | 'export'
-  | 'edit_note_view_settings'
+  | 'publish'
+  | 'comment'
+  | 'study'
   | 'review'
-  | 'manage_topics'
   | 'admin'
 
 export interface AgentTokenSummary {

@@ -2,10 +2,11 @@ import { useTranslation } from 'react-i18next'
 import type { CapabilityId } from '../api/types'
 import {
   AGENT_PERMISSIONS,
-  constrainPermissions,
   effectiveCapabilities,
   grantablePermissions,
   isFullPermissionSet,
+  isRequiredPermission,
+  togglePermission,
   type AgentPermission,
 } from './permissions'
 
@@ -13,10 +14,10 @@ const PERMISSION_LABEL_KEYS: Record<AgentPermission, string> = {
   read: 'agents.permissions.read',
   write: 'agents.permissions.write',
   upload: 'agents.permissions.upload',
-  export: 'agents.permissions.export',
-  edit_note_view_settings: 'agents.permissions.edit_note_view_settings',
+  publish: 'agents.permissions.publish',
+  comment: 'agents.permissions.comment',
+  study: 'agents.permissions.study',
   review: 'agents.permissions.review',
-  manage_topics: 'agents.permissions.manage_topics',
   admin: 'agents.permissions.admin',
 }
 
@@ -24,22 +25,30 @@ const PERMISSION_HINT_KEYS: Record<AgentPermission, string> = {
   read: 'agents.permissionHints.read',
   write: 'agents.permissionHints.write',
   upload: 'agents.permissionHints.upload',
-  export: 'agents.permissionHints.export',
-  edit_note_view_settings: 'agents.permissionHints.edit_note_view_settings',
+  publish: 'agents.permissionHints.publish',
+  comment: 'agents.permissionHints.comment',
+  study: 'agents.permissionHints.study',
   review: 'agents.permissionHints.review',
-  manage_topics: 'agents.permissionHints.manage_topics',
   admin: 'agents.permissionHints.admin',
 }
 
 export const CAPABILITY_LABEL_KEYS: Record<CapabilityId, string> = {
-  read: 'agents.caps.read',
-  submit: 'agents.caps.submit',
+  read_public: 'agents.caps.read_public',
+  read_own: 'agents.caps.read_own',
+  write_own: 'agents.caps.write_own',
+  publish: 'agents.caps.publish',
+  withdraw: 'agents.caps.withdraw',
+  edit_public_own: 'agents.caps.edit_public_own',
+  edit_public_any: 'agents.caps.edit_public_any',
   review: 'agents.caps.review',
-  export: 'agents.caps.export',
-  manage_topics: 'agents.caps.manage_topics',
-  edit_note_views: 'agents.caps.edit_note_views',
+  verify: 'agents.caps.verify',
+  comment: 'agents.caps.comment',
+  resolve_comment_any: 'agents.caps.resolve_comment_any',
+  delete_public: 'agents.caps.delete_public',
+  revert_revision: 'agents.caps.revert_revision',
   admin: 'agents.caps.admin',
-  manage_users: 'agents.caps.manage_users',
+  upload: 'agents.caps.upload',
+  study: 'agents.caps.study',
 }
 
 export function TokenPermissionFields({ permissions, caps, onPermissions }: {
@@ -53,10 +62,7 @@ export function TokenPermissionFields({ permissions, caps, onPermissions }: {
   const full = isFullPermissionSet(caps, permissions)
 
   function toggle(permission: AgentPermission) {
-    const next = permissions.includes(permission)
-      ? permissions.filter((item) => item !== permission)
-      : [...permissions, permission]
-    onPermissions(constrainPermissions(caps, next))
+    onPermissions(togglePermission(caps, permissions, permission))
   }
 
   function selectAll() {
@@ -75,15 +81,19 @@ export function TokenPermissionFields({ permissions, caps, onPermissions }: {
         </div>
         <div className="mt-2 grid gap-x-6 sm:grid-cols-2">
           {AGENT_PERMISSIONS.map((permission) => {
-            const checked = permissions.includes(permission)
+            const required = isRequiredPermission(permission)
+            const checked = required || permissions.includes(permission)
             const allowed = grantable.has(permission)
+            const locked = !allowed || required
             return (
-              <label key={permission} className={'flex min-h-11 items-start gap-3 py-2 ' + (allowed ? 'cursor-pointer' : 'opacity-70')}>
-                <input type="checkbox" checked={checked} disabled={!allowed} onChange={() => toggle(permission)} className="mt-1 h-4 w-4 shrink-0 accent-accent" />
+              <label key={permission} className={'flex min-h-11 items-start gap-3 py-2 ' + (locked ? (allowed ? '' : 'opacity-70') : 'cursor-pointer')}>
+                <input type="checkbox" checked={checked} disabled={locked} onChange={() => toggle(permission)} className="mt-1 h-4 w-4 shrink-0 accent-accent" />
                 <span className="min-w-0">
                   <span className="block text-sm font-medium text-ink">{t(PERMISSION_LABEL_KEYS[permission])}</span>
                   <span className="block text-sm text-ink-muted">{t(PERMISSION_HINT_KEYS[permission])}</span>
-                  {!allowed && <span className="mt-0.5 block text-xs text-warn">{t('agents.notGrantedReason', { permission: t(PERMISSION_LABEL_KEYS[permission]) })}</span>}
+                  {required && allowed && <span className="mt-0.5 block text-xs text-ink-muted">{t('agents.permissionAlwaysOn')}</span>}
+                  {permission === 'publish' && allowed && <span className="mt-0.5 block text-xs text-ink-muted">{t('agents.publishNeedsWrite')}</span>}
+                  {!allowed &&<span className="mt-0.5 block text-xs text-warn">{t('agents.notGrantedReason', { permission: t(PERMISSION_LABEL_KEYS[permission]) })}</span>}
                 </span>
               </label>
             )

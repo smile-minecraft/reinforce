@@ -38,12 +38,19 @@ export function deriveManageAccess(
   if (!status.authenticated)
     return { review: false, agents: false, access: false, subjects: false, site: false, showVersion: false }
   return {
-    review: hasCapability(caps, 'review') || hasCapability(caps, 'submit'),
+    // Server: can_review_any_proposal is the review capability.
+    // (submit/upload need contributor standing; see can_submit_any_proposal
+    // and can_upload in crates/reinforce-core/src/db/access.rs, and the
+    // session's can_submit_proposals flag.)
+    review: hasCapability(caps, 'review'),
     // Every interactive session may manage its own connection keys (the
     // server's can_manage_own_agent_tokens); grants are capped by role.
     agents: true,
-    access: hasCapability(caps, 'manage_users'),
-    subjects: hasCapability(caps, 'manage_topics'),
+    // Server: can_manage_system, i.e. the admin capability.
+    access: hasCapability(caps, 'admin'),
+    // Server: can_edit_subject_group needs an interactive contributor-or-up
+    // session; edit_public_any is held by exactly those roles.
+    subjects: hasCapability(caps, 'edit_public_any'),
     site: hasCapability(caps, 'admin'),
     showVersion: hasCapability(caps, 'admin'),
   }

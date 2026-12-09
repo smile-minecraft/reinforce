@@ -4,14 +4,22 @@ import type { AgentTokenSummary, CapabilityId, OAuthGrant } from '../api/types.t
 import { mergeConnectedAi } from './connectedAiLogic.ts'
 
 const ADMIN_CAPS: CapabilityId[] = [
-  'read',
-  'submit',
+  'read_public',
+  'read_own',
+  'write_own',
+  'publish',
+  'withdraw',
+  'edit_public_own',
+  'edit_public_any',
   'review',
-  'export',
-  'manage_topics',
-  'edit_note_views',
+  'verify',
+  'comment',
+  'resolve_comment_any',
+  'delete_public',
+  'revert_revision',
   'admin',
-  'manage_users',
+  'upload',
+  'study',
 ]
 
 function token(overrides: Partial<AgentTokenSummary>): AgentTokenSummary {
@@ -31,7 +39,7 @@ function grant(overrides: Partial<OAuthGrant>): OAuthGrant {
     client_id: 'client-1',
     client_name: 'ChatGPT',
     is_dynamic: false,
-    permissions: ['read', 'write', 'upload'],
+    permissions: ['read', 'write', 'upload', 'publish'],
     subject_group_id: null,
     created_at: '2026-01-02T00:00:00.000Z',
     last_used_at: null,
@@ -98,14 +106,14 @@ describe('mergeConnectedAi', () => {
   it('copies effective caps from tokens and detects the full-access set', () => {
     const entries = mergeConnectedAi({
       tokens: [
-        token({ id: 'tok-full', permissions: ['read', 'write'], effective_caps: ['read', 'submit'] }),
+        token({ id: 'tok-full', permissions: ['read', 'write'], effective_caps: ['read_public', 'write_own'] }),
       ],
-      grants: [grant({ permissions: ['read', 'write', 'upload', 'export', 'edit_note_view_settings', 'review', 'manage_topics', 'admin'] })],
+      grants: [grant({ permissions: ['read', 'write', 'upload', 'publish', 'comment', 'study', 'review', 'admin'] })],
       caps: ADMIN_CAPS,
       ...labels,
     })
     const byId = new Map(entries.map((entry) => [entry.id, entry]))
-    assert.deepEqual(byId.get('token:tok-full')?.effectiveCaps, ['read', 'submit'])
+    assert.deepEqual(byId.get('token:tok-full')?.effectiveCaps, ['read_public', 'write_own'])
     assert.equal(byId.get('grant:grant-1')?.fullAccess, true)
     assert.equal(byId.get('grant:grant-1')?.plan, 'full')
   })

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { AI_APPS, buildAppConfig, configCarriesKey, mcpUrl } from './aiAppConfig.ts'
+import { AI_APPS, buildAppConfig, configCarriesKey, isValidConnectionName, mcpUrl, suggestedConnectionName } from './aiAppConfig.ts'
 import { buildHttpConfig } from './settingsLogic.ts'
 
 const byId = (id: string) => AI_APPS.find((app) => app.id === id)
@@ -50,5 +50,23 @@ describe('mcpUrl and configCarriesKey', () => {
     assert.equal(configCarriesKey(byId('claude')!, true), true)
     assert.equal(configCarriesKey(byId('chatgpt')!, true), false)
     assert.equal(configCarriesKey(byId('claude')!, false), false)
+  })
+})
+
+describe('suggestedConnectionName', () => {
+  it('always produces a name the server accepts', () => {
+    for (const app of AI_APPS) {
+      for (const plan of ['readonly', 'propose', 'full', 'custom']) {
+        const name = suggestedConnectionName(app.name, plan)
+        assert.ok(isValidConnectionName(name), name)
+      }
+    }
+    assert.equal(suggestedConnectionName('ChatGPT', 'propose'), 'ChatGPT - read and propose')
+    assert.ok(isValidConnectionName(suggestedConnectionName('助理 · 測試', 'full')))
+  })
+  it('rejects names the server refuses', () => {
+    assert.equal(isValidConnectionName('Claude · 只能閱讀'), false)
+    assert.equal(isValidConnectionName('a'.repeat(65)), false)
+    assert.equal(isValidConnectionName('Claude - read only'), true)
   })
 })

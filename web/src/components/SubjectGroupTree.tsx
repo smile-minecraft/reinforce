@@ -22,7 +22,7 @@ interface SubjectGroupTreeProps {
   selectedGroupId: string | null
   onSelectGroup: (groupId: string | null) => void
   onReviewGroup?: (group: SubjectGroup, subjects: string[]) => void
-  /** Shows the link into the subjects admin page (manage_topics). The tree itself never edits. */
+  /** Shows the link into the subjects admin page (contributor and up). The tree itself never edits. */
   showManageLink?: boolean
   compact?: boolean
 }

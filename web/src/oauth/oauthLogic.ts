@@ -9,10 +9,10 @@ export const OAUTH_SCOPE_ORDER: AgentPermission[] = [
   'read',
   'write',
   'upload',
-  'export',
-  'edit_note_view_settings',
+  'publish',
+  'comment',
+  'study',
   'review',
-  'manage_topics',
   'admin',
 ]
 
@@ -38,9 +38,22 @@ export function toggleConsentScope(
   if (!allowed.includes(scope)) {
     return OAUTH_SCOPE_ORDER.filter((item) => current.includes(item) && allowed.includes(item))
   }
+  // Server: validate_permissions requires read and refuses publish without
+  // write, so read stays on, publish brings write along, and clearing write
+  // clears publish.
   const next = new Set(current)
-  if (next.has(scope)) next.delete(scope)
-  else next.add(scope)
+  if (allowed.includes('read')) next.add('read')
+  if (scope === 'read') {
+    // read cannot be cleared
+  } else if (next.has(scope)) {
+    next.delete(scope)
+    if (scope === 'write') next.delete('publish')
+  } else if (scope === 'publish' && !allowed.includes('write')) {
+    // publish without write would be refused
+  } else {
+    next.add(scope)
+    if (scope === 'publish') next.add('write')
+  }
   return OAUTH_SCOPE_ORDER.filter((item) => next.has(item) && allowed.includes(item))
 }
 

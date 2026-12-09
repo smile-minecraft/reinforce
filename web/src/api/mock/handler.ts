@@ -1184,11 +1184,23 @@ restoreMockState()
 
 
 
+// Mirrors role_caps in crates/reinforce-core/src/db/access.rs.
 function mockCapsForRole(role: string): string[] {
+  const base = ['read_public', 'read_own', 'write_own', 'publish', 'withdraw', 'edit_public_own', 'comment', 'upload', 'study']
   if (role === 'admin')
-    return ['read', 'submit', 'review', 'export', 'manage_topics', 'edit_note_views', 'admin', 'manage_users']
-  if (role === 'contributor') return ['read', 'submit', 'export', 'manage_topics', 'edit_note_views']
-  return ['read']
+    return [...base, 'edit_public_any', 'review', 'verify', 'resolve_comment_any', 'delete_public', 'revert_revision', 'admin']
+  if (role === 'contributor') return [...base, 'edit_public_any', 'review', 'verify', 'resolve_comment_any']
+  return base
+}
+
+// Mirrors AgentPermission in crates/reinforce-core/src/db/auth.rs.
+const MOCK_AGENT_PERMISSIONS = ['read', 'write', 'upload', 'publish', 'comment', 'study', 'review', 'admin'] as const
+
+function mockInvalidPermissions(permissions: readonly string[]): string | null {
+  for (const permission of permissions) {
+    if (!(MOCK_AGENT_PERMISSIONS as readonly string[]).includes(permission)) return permission
+  }
+  return null
 }
 
 function mockChangePassword(body: string): { status: number; body: unknown } {
@@ -1264,9 +1276,12 @@ async function routeMockRequest(
         display_name: persona.display_name,
         role,
         caps,
-        can_submit_proposals: caps.includes('submit'),
+        // contributor-and-up, mirroring can_submit_any_proposal/can_upload;
+        // review follows the review capability; any interactive session
+        // may manage its own tokens.
+        can_submit_proposals: role !== 'user',
         can_review: caps.includes('review'),
-        can_manage_tokens: caps.includes('admin'),
+        can_manage_tokens: true,
       },
     }
   }
@@ -1283,19 +1298,21 @@ async function routeMockRequest(
     }
     if (method === 'POST') {
       const body = JSON.parse(String(init?.body ?? '{}')) as CreateAgentTokenRequest
-      const requested = new Set<string>(Array.isArray(body.permissions) ? body.permissions : [])
-      const valid = [
-        'read',
-        'write',
-        'upload',
-        'export',
-        'edit_note_view_settings',
-        'review',
-        'manage_topics',
-        'admin',
-      ]
+      const requestedList = Array.isArray(body.permissions) ? body.permissions : []
+      const invalidPermission = mockInvalidPermissions(requestedList as string[])
+      if (invalidPermission) return errorBody('invalid_request', `unknown agent permission: ${invalidPermission}`, 400)
+      // Same rules as the server's agent token name and permission validation.
+      const rawName = body.name?.trim() ?? ''
+      if (rawName && (rawName.length > 64 || !/^[A-Za-z0-9 ._-]+$/.test(rawName))) {
+        return errorBody('invalid_request', "name: must be 1-64 characters of ASCII letters, digits, spaces, '.', '_' or '-'", 400)
+      }
+      const requested = new Set<string>(requestedList)
+      if (!requested.has('read')) return errorBody('invalid_request', 'permissions: read is required', 400)
+      if (requested.has('publish') && !requested.has('write')) {
+        return errorBody('invalid_request', 'permissions: publish requires write', 400)
+      }
+      const valid = [...MOCK_AGENT_PERMISSIONS]
       const permissions = valid.filter((permission) => requested.has(permission))
-      if (!permissions.includes('read')) permissions.unshift('read')
       const id = `mock-token-${++mockAccessCounter}`
       const now = new Date().toISOString()
       const record: AgentTokenSummary & { token: string } = {
@@ -1317,16 +1334,11 @@ async function routeMockRequest(
     if (!existing) return errorBody('not_found', 'agent token not found', 404)
     if (method === 'PATCH') {
       const body = JSON.parse(String(init?.body ?? '{}')) as UpdateAgentTokenRequest
-      const valid = [
-        'read',
-        'write',
-        'upload',
-        'export',
-        'edit_note_view_settings',
-        'review',
-        'manage_topics',
-        'admin',
-      ]
+      const valid = [...MOCK_AGENT_PERMISSIONS]
+      if (Array.isArray(body.permissions)) {
+        const invalidPermission = mockInvalidPermissions(body.permissions as string[])
+        if (invalidPermission) return errorBody('invalid_request', `unknown agent permission: ${invalidPermission}`, 400)
+      }
       const permissions = Array.isArray(body.permissions)
         ? valid.filter((permission) => body.permissions!.includes(permission as never))
         : [...existing.permissions]

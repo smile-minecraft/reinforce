@@ -20,7 +20,7 @@ export type PermissionPlanId = 'readonly' | 'propose' | 'full' | 'custom'
 /** Fixed permission set behind each preset (before the account cap applies). */
 const PLAN_PERMISSION_SETS: Record<Exclude<PermissionPlanId, 'custom'>, AgentPermission[]> = {
   readonly: ['read'],
-  propose: ['read', 'write', 'upload'],
+  propose: ['read', 'write', 'upload', 'publish'],
   full: [...AGENT_PERMISSIONS],
 }
 
