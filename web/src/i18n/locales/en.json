@@ -326,6 +326,7 @@
       "pairCount_one": "{{count}} time",
       "pairCount_other": "{{count}} times",
       "goStudy": "Practice questions",
+      "filterLabel": "Filter weak spots by",
       "columns": {
         "card": "Card",
         "question": "Question",

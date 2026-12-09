@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../client'
+import { weaknessQueryKey } from '../../workspace/analyticsFilter'
 import type { AttemptDirection, CreateSessionRequest, QuizAnswer } from '../types'
 
 export const studyKeys = {
@@ -105,9 +106,9 @@ export function useScheduling(cardId: string | undefined, direction?: AttemptDir
   })
 }
 
-export function useWeaknessReport(limit = 20) {
+export function useWeaknessReport(limit = 20, subjects?: string[]) {
   return useQuery({
-    queryKey: studyKeys.weakness(limit),
-    queryFn: () => api.getWeaknessReport(limit),
+    queryKey: weaknessQueryKey(limit, subjects),
+    queryFn: () => api.getWeaknessReport(limit, subjects),
   })
 }

@@ -319,6 +319,7 @@
       "correctOptionKey": "正解 {{key}}",
       "pairCount_other": "共 {{count}} 次",
       "goStudy": "去做題目",
+      "filterLabel": "依下列範圍篩選弱點",
       "columns": {
         "card": "知識點",
         "question": "題目",
