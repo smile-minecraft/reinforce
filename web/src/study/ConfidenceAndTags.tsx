@@ -30,7 +30,7 @@ export function ConfidenceAndTags({
   const { t } = useTranslation()
 
   return (
-    <div className="space-y-3 rounded-xl border border-border bg-surface p-4">
+    <div className="space-y-3 rounded-block border border-border bg-surface p-4">
       <div>
         <div className="mb-2 text-xs font-medium text-ink-muted">
           {t('study.runner.confidence')}
@@ -45,7 +45,7 @@ export function ConfidenceAndTags({
                 disabled={confidenceDisabled}
                 aria-pressed={selected}
                 onClick={() => onConfidenceChange(level)}
-                className={`min-h-11 rounded-lg border px-3 text-xs font-medium transition-colors sm:text-sm ${
+                className={`min-h-11 rounded-control border px-3 text-xs font-medium transition-colors sm:text-sm ${
                   selected
                     ? 'border-accent bg-accent-soft text-accent'
                     : 'border-border bg-canvas text-ink-muted hover:text-ink'

@@ -76,7 +76,7 @@ export function VersionHistoryPanel({ kind, id, entity, onClose, onRestored }: P
         {notice && <Notice tone="ok">{notice}</Notice>}
         {actionError && <Notice tone="warn">{actionError}</Notice>}
         {!isLoading && !error && ordered.length === 0 && (
-          <p className="rounded-xl bg-canvas px-4 py-6 text-sm text-ink-muted">{t('versions.empty')}</p>
+          <p className="rounded-block bg-canvas px-4 py-6 text-sm text-ink-muted">{t('versions.empty')}</p>
         )}
 
         {ordered.length > 0 && (
@@ -91,7 +91,7 @@ export function VersionHistoryPanel({ kind, id, entity, onClose, onRestored }: P
                       type="button"
                       onClick={() => setSelected(entry.version)}
                       aria-pressed={picked}
-                      className={`w-full rounded-xl border px-3 py-2.5 text-left transition-colors ${
+                      className={`w-full rounded-block border px-3 py-2.5 text-left transition-colors ${
                         picked ? 'border-accent bg-accent-soft' : 'border-border bg-surface hover:bg-subtle'
                       }`}
                     >
@@ -128,7 +128,7 @@ export function VersionHistoryPanel({ kind, id, entity, onClose, onRestored }: P
                 </h3>
                 <DiffView fields={fields} />
                 {canRestore && !isCurrentVersion(versions, active) && (
-                  <div className="rounded-xl border border-border bg-canvas p-3">
+                  <div className="rounded-block border border-border bg-canvas p-3">
                     {confirming === active ? (
                       <div className="space-y-2">
                         <p className="text-sm text-ink">{t('versions.confirmBody', { version: active })}</p>

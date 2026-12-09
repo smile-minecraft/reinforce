@@ -55,7 +55,7 @@ export function ReviewPolicySection() {
       )}
 
       {confirming && required && (
-        <div role="alertdialog" aria-labelledby={labelId} className="rounded-xl bg-warn-soft p-4">
+        <div role="alertdialog" aria-labelledby={labelId} className="rounded-block bg-warn-soft p-4">
           <p className="max-w-[65ch] text-sm text-ink">{t('settings.review.confirmBody')}</p>
           <div className="mt-3 flex flex-wrap gap-2">
             <button

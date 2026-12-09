@@ -911,7 +911,7 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
                                 setMobileRightOpen(false)
                                 void navigateToUnit(unit.unitIndex)
                               }}
-                              className={`flex min-h-10 w-full items-center gap-2.5 rounded-lg px-2 text-left text-sm transition-colors ${
+                              className={`flex min-h-10 w-full items-center gap-2.5 rounded-block px-2 text-left text-sm transition-colors ${
                                 isActive
                                   ? 'bg-accent-soft font-semibold text-accent'
                                   : 'text-ink hover:bg-subtle'
@@ -1039,7 +1039,7 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
           ) : currentUnit ? (
             <div className="space-y-8">
               {currentUnit.group && (
-                <section className="rounded-xl bg-canvas p-5">
+                <section className="rounded-block bg-canvas p-5">
                   <h2 className="mb-2 text-sm font-semibold text-ink">
                     {currentUnit.group.title ??
                       t('workspace.sidebar.questionGroupBadge', {
@@ -1202,7 +1202,7 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
                             return (
                               <div
                                 key={opt.key}
-                                className={`rounded-xl border transition-colors ${boxClass}`}
+                                className={`rounded-block border transition-colors ${boxClass}`}
                               >
                                 <button
                                   type="button"
@@ -1222,7 +1222,7 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
                                       }
                                     })
                                   }}
-                                  className="flex min-h-13 w-full items-start gap-3 rounded-xl px-4 py-3 text-left disabled:cursor-default"
+                                  className="flex min-h-13 w-full items-start gap-3 rounded-block px-4 py-3 text-left disabled:cursor-default"
                                 >
                                   <span
                                     className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border text-sm font-semibold ${keyClass}`}
@@ -1266,7 +1266,7 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
 
                     {/* Pin Locate Status Bar */}
                     {activeQ.question_type === 'pin_locate' && !locked && (
-                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-canvas px-4 py-3 text-sm text-ink">
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-block bg-canvas px-4 py-3 text-sm text-ink">
                         <span>
                           {draft.pinClicks.length >= requiredPinNos.length
                             ? t('study.runner.pinLocateAllPlaced')
@@ -1286,7 +1286,7 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
                                     selectedPinNo: no,
                                   }))
                                 }
-                                className={`flex h-11 min-w-11 items-center justify-center rounded-lg border px-2 text-sm font-semibold tabular-nums ${
+                                className={`flex h-11 min-w-11 items-center justify-center rounded-control border px-2 text-sm font-semibold tabular-nums ${
                                   nextUnplacedPinNo === no
                                     ? 'border-accent bg-accent-soft text-accent'
                                     : draft.pinClicks.some((c) => c.no === no)
@@ -1372,7 +1372,7 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
                     {fb?.grading && (
                       <div
                         role="status"
-                        className={`space-y-3 rounded-xl p-5 ${
+                        className={`space-y-3 rounded-block p-5 ${
                           fb.grading.voided
                             ? 'bg-subtle'
                             : fb.grading.is_correct
@@ -1639,7 +1639,7 @@ function SessionGate({
   onAction: () => void
 }) {
   return (
-    <section className="rounded-xl bg-canvas p-6">
+    <section className="rounded-block bg-canvas p-6">
       <h2 className="text-lg font-semibold text-ink">{title}</h2>
       {description && <p className="mt-1 max-w-[60ch] text-sm text-ink-muted">{description}</p>}
       <button

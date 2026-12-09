@@ -169,7 +169,7 @@ function ExamSetPageContent({ id }: { id: string | undefined }) {
           {groupsQuery.isLoading ? (
             <ListSkeleton rows={2} label={t('common.loading')} />
           ) : groups.length === 0 ? (
-            <p className="rounded-xl bg-canvas px-5 py-6 text-sm text-ink-muted">
+            <p className="rounded-block bg-canvas px-5 py-6 text-sm text-ink-muted">
               {t('questionPages.examSet.emptyGroups')}
             </p>
           ) : (
@@ -212,7 +212,7 @@ function ExamSetPageContent({ id }: { id: string | undefined }) {
           {questionsQuery.isLoading ? (
             <ListSkeleton label={t('common.loading')} />
           ) : questions.length === 0 ? (
-            <p className="rounded-xl bg-canvas px-5 py-6 text-sm text-ink-muted">
+            <p className="rounded-block bg-canvas px-5 py-6 text-sm text-ink-muted">
               {t('questionPages.examSet.emptyQuestions')}
             </p>
           ) : (

@@ -12,7 +12,7 @@ export function SharedStemSection({
 }) {
   const { t } = useTranslation()
   return (
-    <section className="space-y-3 rounded-xl bg-canvas p-5">
+    <section className="space-y-3 rounded-block bg-canvas p-5">
       <h2 className="text-sm font-semibold text-ink">
         {t('questionPages.group.sharedStemHeading')}
       </h2>

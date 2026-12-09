@@ -382,7 +382,7 @@ export function StudyHubPage({ defaultMode }: { defaultMode?: SessionMode }) {
               {t('study.options.selectedCardsCount', { count: selectedCardIds.length })}
             </span>
           </legend>
-          <div className="rf-pane-scroll mt-2 max-h-72 overflow-y-auto rounded-xl border border-border">
+          <div className="rf-pane-scroll mt-2 max-h-72 overflow-y-auto rounded-block border border-border">
             {filteredCards.map((card) => (
               <label
                 key={card.id}

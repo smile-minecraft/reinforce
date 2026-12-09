@@ -63,7 +63,7 @@ export function NoteReading({
                 ) : (
                   <p
                     key={entry.key}
-                    className="rounded-xl bg-canvas px-5 py-4 text-sm text-ink-muted"
+                    className="rounded-block bg-canvas px-5 py-4 text-sm text-ink-muted"
                   >
                     {t('reading.missingCard')}
                   </p>
