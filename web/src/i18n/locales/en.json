@@ -9,6 +9,11 @@
     "mockActive": "Demo mock data",
     "comingSoon": "Soon"
   },
+  "appError": {
+    "title": "Page failed to load",
+    "body": "The site may have just been updated. Please reload the page.",
+    "reload": "Reload"
+  },
   "nav": {
     "reading": "Notes",
     "study": "Practice",
