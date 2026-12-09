@@ -9,6 +9,11 @@
     "mockActive": "展示用假資料",
     "comingSoon": "預留"
   },
+  "appError": {
+    "title": "頁面載入失敗",
+    "body": "網站可能剛更新，請重新載入。",
+    "reload": "重新載入"
+  },
   "nav": {
     "reading": "知識筆記",
     "study": "練習",
