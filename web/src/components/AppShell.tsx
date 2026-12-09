@@ -534,7 +534,7 @@ export function AppShell() {
         </div>
 
         {/* Open tabs */}
-        <div className="relative flex min-w-0 flex-1">
+        <div className="relative flex min-w-0 flex-1 overflow-hidden">
           <ul
             ref={stripRef}
             className="rf-tab-strip flex min-w-0 flex-1 items-stretch overflow-x-auto"
