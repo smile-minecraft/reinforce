@@ -59,6 +59,9 @@ const AgentsPage = lazyPage(() =>
 const AccessManagementPage = lazyPage(() =>
   import('./pages/AccessManagementPage').then((m) => ({ default: m.AccessManagementPage })),
 )
+const SubjectGroupsPage = lazyPage(() =>
+  import('./pages/SubjectGroupsPage').then((m) => ({ default: m.SubjectGroupsPage })),
+)
 const SiteSettingsPage = lazyPage(() =>
   import('./pages/SiteSettingsPage').then((m) => ({ default: m.SiteSettingsPage })),
 )
@@ -149,6 +152,7 @@ export function App() {
                     />
                     <Route path="manage/agents" element={<AgentsPage />} />
                     <Route path="manage/access" element={<AccessManagementPage />} />
+                    <Route path="manage/subjects" element={<SubjectGroupsPage />} />
                     <Route path="manage/site" element={<SiteSettingsPage />} />
                     <Route path="settings" element={<SettingsPage />} />
                     <Route

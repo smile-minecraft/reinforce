@@ -50,6 +50,7 @@ import type {
 } from '../types'
 import type { SearchHit } from '../../workspace/searchTargets.ts'
 import { isDescendantOrSelf, resolveGroupSubjects } from '../../workspace/workspaceLogic.ts'
+import { normalizeSubjects } from '../../workspace/analyticsFilter.ts'
 import {
   MOCK_ANCHORS,
   MOCK_EDGES,
@@ -64,6 +65,7 @@ import {
   MOCK_RESOURCES,
   MOCK_SUBJECT_GROUPS,
   MOCK_USERS,
+  filterMockWeakness,
   MOCK_WEAKNESS,
 } from './data.ts'
 import { mintMockUploadTicket, redeemMockUploadTicket } from './uploads.ts'
@@ -1231,6 +1233,23 @@ async function routeMockRequest(
   const url = new URL(path, 'http://mock.local')
   const pathname = url.pathname
 
+  // Demo switch: ?mockFail=subject_groups makes every subject-group write fail
+  // with 403, so the admin page's restore-on-error path can be tried by hand.
+  // The page URL's own query counts too (the app is a SPA), as does the request.
+  const mockFail =
+    url.searchParams.get('mockFail') ??
+    (typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('mockFail') : null)
+  if (
+    mockFail === 'subject_groups' &&
+    method !== 'GET' &&
+    (pathname === '/api/subject_groups' || pathname.startsWith('/api/subject_groups/'))
+  ) {
+    return {
+      status: 403,
+      body: { error: { code: 'forbidden', message: 'mockFail: subject group writes are disabled' } },
+    }
+  }
+
   if (pathname === '/api/meta') {
     return {
       status: 200,
@@ -2095,7 +2114,18 @@ async function routeMockRequest(
 
   // Study endpoints
   if (pathname === '/api/study/weakness') {
-    return { status: 200, body: MOCK_WEAKNESS }
+    const scopedSubjects = normalizeSubjects(url.searchParams.getAll('subject'))
+    const cardsById = new Map(mockKnowledgeCards.map((card) => [card.id, card]))
+    const questionsById = new Map(mockQuestions.map((question) => [question.id, question]))
+    return {
+      status: 200,
+      body: filterMockWeakness(
+        MOCK_WEAKNESS,
+        scopedSubjects.length > 0 ? scopedSubjects : undefined,
+        cardsById,
+        questionsById,
+      ),
+    }
   }
   if (pathname === '/api/study/attempts') {
     return { status: 200, body: [] }

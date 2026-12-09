@@ -15,6 +15,7 @@ export interface ManageAccess {
   review: boolean
   agents: boolean
   access: boolean
+  subjects: boolean
   /** Site settings (name + review policy): admin cap only. */
   site: boolean
   /** The version next to the site name: admin cap only. */
@@ -30,11 +31,12 @@ export function deriveManageAccess(
   status: AuthStatus | undefined,
   caps: readonly CapabilityId[] | null | undefined,
 ): ManageAccess {
-  if (!status) return { review: false, agents: false, access: false, site: false, showVersion: false }
+  if (!status)
+    return { review: false, agents: false, access: false, subjects: false, site: false, showVersion: false }
   if (status.auth_mode !== 'invite')
-    return { review: true, agents: true, access: false, site: true, showVersion: true }
+    return { review: true, agents: true, access: false, subjects: true, site: true, showVersion: true }
   if (!status.authenticated)
-    return { review: false, agents: false, access: false, site: false, showVersion: false }
+    return { review: false, agents: false, access: false, subjects: false, site: false, showVersion: false }
   return {
     // Server: can_review_any_proposal is the review capability.
     // (submit/upload need contributor standing; see can_submit_any_proposal
@@ -46,6 +48,9 @@ export function deriveManageAccess(
     agents: true,
     // Server: can_manage_system, i.e. the admin capability.
     access: hasCapability(caps, 'admin'),
+    // Server: can_edit_subject_group needs an interactive contributor-or-up
+    // session; edit_public_any is held by exactly those roles.
+    subjects: hasCapability(caps, 'edit_public_any'),
     site: hasCapability(caps, 'admin'),
     showVersion: hasCapability(caps, 'admin'),
   }

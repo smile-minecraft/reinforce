@@ -35,6 +35,15 @@ describe('deriveManageAccess', () => {
     assert.equal(access.review, false)
     assert.equal(access.agents, true)
     assert.equal(access.access, false)
+    assert.equal(access.subjects, false)
+  })
+  test('edit_public_any (contributor and up) shows subjects in invite mode', () => {
+    const access = deriveManageAccess(inviteAuth, ['read_public', 'publish', 'edit_public_any', 'review'])
+    assert.equal(access.subjects, true)
+  })
+  test('invite mode without edit_public_any hides subjects', () => {
+    const access = deriveManageAccess(inviteAuth, ['read_public', 'write_own', 'publish', 'upload', 'study'])
+    assert.equal(access.subjects, false)
   })
   test('admin cap shows access', () => {
     const access = deriveManageAccess(inviteAuth, ['read_public', 'publish', 'review', 'admin'])
@@ -54,6 +63,7 @@ describe('deriveManageAccess', () => {
     assert.equal(access.review, true)
     assert.equal(access.agents, true)
     assert.equal(access.access, false)
+    assert.equal(access.subjects, true)
     assert.equal(access.site, true)
     assert.equal(access.showVersion, true)
   })
@@ -63,6 +73,7 @@ describe('deriveManageAccess', () => {
       review: false,
       agents: false,
       access: false,
+      subjects: false,
       site: false,
       showVersion: false,
     })

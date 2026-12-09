@@ -180,7 +180,6 @@ export function StudyHubPage({ defaultMode }: { defaultMode?: SessionMode }) {
                 )
               }
             }}
-            editable
           />
         </div>
       </RightSidebarSlot>

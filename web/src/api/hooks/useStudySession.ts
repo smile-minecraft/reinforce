@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../client'
+import { weaknessQueryKey } from '../../workspace/analyticsFilter'
 import type { AttemptDirection, CreateSessionRequest, QuizAnswer } from '../types'
 
 export const studyKeys = {
@@ -105,9 +106,13 @@ export function useScheduling(cardId: string | undefined, direction?: AttemptDir
   })
 }
 
-export function useWeaknessReport(limit = 20) {
+export function useWeaknessReport(limit = 20, subjects?: string[]) {
   return useQuery({
-    queryKey: studyKeys.weakness(limit),
-    queryFn: () => api.getWeaknessReport(limit),
+    queryKey: weaknessQueryKey(limit, subjects),
+    queryFn: () => api.getWeaknessReport(limit, subjects),
+    // An explicitly empty scope (e.g. a group that resolves to no subjects
+    // while its data is still loading) must not fall back to the unscoped
+    // report; hold the query until a scope is known or "all" is chosen.
+    enabled: subjects === undefined || subjects.length > 0,
   })
 }
