@@ -116,17 +116,22 @@ export function AnalyticsPage() {
                 title={t('workspace.analytics.weakCards')}
                 nameLabel={t('workspace.analytics.columns.card')}
                 rows={report.knowledge_cards.map((entry) => {
-                  const title =
-                    cards.find((c) => c.id === entry.card_id)?.title ?? missingCard
+                  const cardTitle = cards.find((c) => c.id === entry.card_id)?.title
                   return {
                     id: entry.card_id,
-                    title,
+                    title: cardTitle ?? missingCard,
                     onOpen: () =>
                       openTab({
                         id: `card:${entry.card_id}`,
                         kind: 'card',
                         path: `/cards/${encodeURIComponent(entry.card_id)}`,
-                        title,
+                        // A missing name is translated when shown; while the
+                        // list loads the card page names the tab itself.
+                        ...(cardTitle
+                          ? { entityTitle: cardTitle }
+                          : loadingCards
+                            ? {}
+                            : { titleKey: 'reading.missingTitle' }),
                       }),
                     attempts: entry.attempts,
                     errorRate: entry.error_rate,

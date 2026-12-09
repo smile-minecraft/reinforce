@@ -16,9 +16,10 @@ import {
 } from './workspaceContextValue'
 import {
   closeWorkspaceTab,
-  mergeTabTitleFields,
   migrateLegacyTabs,
   openOrFocusTab,
+  openTabTitleInput,
+  openWorkspaceTab,
   persistedTab,
   resolveTabTitle,
   routeToTabDescriptor,
@@ -195,26 +196,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       navState?: unknown
     }) => {
       if (!canLeaveCurrentPage()) return
-      const titleInput: WorkspaceTabTitleInput = {
-        ...(tab.entityTitle !== undefined ? { entityTitle: tab.entityTitle } : {}),
-        ...(tab.titleKey !== undefined ? { titleKey: tab.titleKey } : {}),
-        ...(tab.entityId !== undefined ? { entityId: tab.entityId } : {}),
-        ...(tab.fallbackTitle !== undefined ? { fallbackTitle: tab.fallbackTitle } : {}),
-        ...(tab.navOptions !== undefined ? { navOptions: tab.navOptions } : {}),
-        ...(tab.title !== undefined && tab.title.trim() && !tab.titleKey && !tab.entityTitle
-          ? { entityTitle: tab.title.trim() }
-          : tab.title !== undefined && tab.title.trim()
-            ? { fallbackTitle: tab.title.trim() }
-            : {}),
-      }
-      pendingTabTitleRef.current.set(tab.id, titleInput)
+      pendingTabTitleRef.current.set(tab.id, openTabTitleInput(tab))
       setTabState((prev) => {
-        const route = routeToTabDescriptor(tab.path)
-        const merged: WorkspaceTab = mergeTabTitleFields(
-          { ...route, id: tab.id, kind: tab.kind, path: tab.path, title: '' },
-          titleInput,
-        )
-        const result = openOrFocusTab(prev.tabs, { ...merged, id: tab.id, kind: tab.kind, path: tab.path })
+        const result = openWorkspaceTab(prev.tabs, tab)
         return { tabs: result.tabs, activeTabId: result.activeId }
       })
       setMobileLeftOpen(false)

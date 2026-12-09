@@ -115,38 +115,43 @@ export type TabTitleTranslator = (
   options?: Record<string, unknown>,
 ) => string
 
+/**
+ * Built-in pages (not entities) are named only by their i18n key. Their tab
+ * title is always derived from that key, so it follows the current language
+ * even when a caller or an earlier build stored a translated label.
+ */
+const BUILTIN_TAB_TITLE_KEYS: Readonly<Record<string, string>> = {
+  home: 'workspace.tabs.home',
+  study: 'workspace.tabs.study',
+  analytics: 'workspace.tabs.analytics',
+  triage: 'workspace.tabs.triage',
+  export: 'workspace.tabs.export',
+  requests: 'workspace.tabs.requests',
+  agents: 'nav.agents',
+  access: 'nav.access',
+  settings: 'workspace.tabs.settings',
+  login: 'nav.signIn',
+}
+
+/** The i18n key that names a built-in page tab, or null for any other tab. */
+export function builtinTabTitleKey(tabId: string): string | null {
+  return Object.hasOwn(BUILTIN_TAB_TITLE_KEYS, tabId) ? BUILTIN_TAB_TITLE_KEYS[tabId] : null
+}
+
 export function localizedBuiltinTitle(
   tabId: string,
   t: TabTitleTranslator,
 ): string | null {
-  switch (tabId) {
-    case 'home':
-      return t('workspace.tabs.home')
-    case 'study':
-      return t('workspace.tabs.study')
-    case 'analytics':
-      return t('workspace.tabs.analytics')
-    case 'export':
-      return t('workspace.tabs.export')
-    case 'requests':
-      return t('workspace.tabs.requests')
-    case 'agents':
-      return t('nav.agents')
-    case 'access':
-      return t('nav.access')
-    case 'settings':
-      return t('workspace.tabs.settings')
-    case 'login':
-      return t('nav.signIn')
-    default:
-      return null
-  }
+  const key = builtinTabTitleKey(tabId)
+  return key ? t(key) : null
 }
 
 export function resolveTabTitle(
   tab: WorkspaceTabTitleInput & { id: string; kind: WorkspaceTabKind },
   t: TabTitleTranslator,
 ): string {
+  const builtin = localizedBuiltinTitle(tab.id, t);
+  if (builtin) return builtin;
   const entityTitle = tab.entityTitle?.trim();
   if (entityTitle) return entityTitle;
   if (tab.titleKey) {
@@ -172,8 +177,6 @@ export function resolveTabTitle(
       return t('workspace.tabs.reviewWithTitle', { title: title || t(kindTitleKey('session')) });
     }
   }
-  const builtin = localizedBuiltinTitle(tab.id, t);
-  if (builtin) return builtin;
   if (tab.entityId) return entityTabTitle(t(kindTitleKey(tab.kind)), tab.entityId);
   if (tab.title?.trim()) return tab.title.trim();
   if (tab.fallbackTitle?.trim()) return tab.fallbackTitle.trim();
@@ -220,6 +223,10 @@ export function migrateLegacyTab(raw: unknown): WorkspaceTab | null {
   const entityId = typeof item.entityId === 'string' && item.entityId.trim() ? item.entityId.trim() : undefined;
   const fallbackTitle = typeof item.fallbackTitle === 'string' && item.fallbackTitle.trim() ? item.fallbackTitle.trim() : undefined;
   const navOptions = item.navOptions && typeof item.navOptions === 'object' && !Array.isArray(item.navOptions) ? (item.navOptions as Record<string, unknown>) : undefined;
+  // A built-in page keeps only its key: a translated label stored by an
+  // earlier build would otherwise pin the tab to that language.
+  const builtinKey = builtinTabTitleKey(id);
+  if (builtinKey) return { id, kind, path, title: '', titleKey: builtinKey };
   const base: WorkspaceTab = { id, kind, path, title: '' };
   if (titleKey) base.titleKey = titleKey;
   if (entityTitle) base.entityTitle = entityTitle;
@@ -322,6 +329,49 @@ export function openOrFocusTab(
     return { tabs: nextTabs, activeId: byPath.id }
   }
   return { tabs: [...tabs, incoming], activeId: incoming.id }
+}
+
+/** What a caller of the workspace `openTab` asks for. */
+export interface OpenTabRequest extends WorkspaceTabTitleInput {
+  id: string
+  kind: WorkspaceTabKind
+  path: string
+}
+
+/** The language-independent title fields an `openTab` request stores on its tab. */
+export function openTabTitleInput(tab: OpenTabRequest): WorkspaceTabTitleInput {
+  // Callers pass a built-in page's translated label as `title`; the key alone
+  // names the page, so the label is never stored.
+  const builtinKey = builtinTabTitleKey(tab.id)
+  if (builtinKey) return { titleKey: builtinKey }
+  // Any other `title` is the entity's own name. An untitled entity passes its
+  // fallback as `titleKey` instead, so it is translated at display time.
+  const title = tab.title?.trim() ?? ''
+  return {
+    ...(tab.entityTitle !== undefined ? { entityTitle: tab.entityTitle } : {}),
+    ...(tab.titleKey !== undefined ? { titleKey: tab.titleKey } : {}),
+    ...(tab.entityId !== undefined ? { entityId: tab.entityId } : {}),
+    ...(tab.fallbackTitle !== undefined ? { fallbackTitle: tab.fallbackTitle } : {}),
+    ...(tab.navOptions !== undefined ? { navOptions: tab.navOptions } : {}),
+    ...(title && !tab.titleKey && !tab.entityTitle
+      ? { entityTitle: title }
+      : title
+        ? { fallbackTitle: title }
+        : {}),
+  }
+}
+
+/** Opens (or focuses) the tab an `openTab` request names. */
+export function openWorkspaceTab(
+  tabs: WorkspaceTab[],
+  tab: OpenTabRequest,
+): { tabs: WorkspaceTab[]; activeId: string } {
+  const route = routeToTabDescriptor(tab.path)
+  const merged = mergeTabTitleFields(
+    { ...route, id: tab.id, kind: tab.kind, path: tab.path, title: '' },
+    openTabTitleInput(tab),
+  )
+  return openOrFocusTab(tabs, { ...merged, id: tab.id, kind: tab.kind, path: tab.path })
 }
 
 export function closeWorkspaceTab(

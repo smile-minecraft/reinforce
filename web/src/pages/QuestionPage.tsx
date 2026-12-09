@@ -121,7 +121,9 @@ function QuestionPageContent({ id }: { id: string | undefined }) {
                           id: `questionGroup:${group.id}`,
                           kind: 'questionGroup',
                           path: `/question-groups/${encodeURIComponent(group.id)}`,
-                          title: group.title ?? t('questionPages.group.untitled'),
+                          ...(group.title
+                            ? { entityTitle: group.title }
+                            : { titleKey: 'questionPages.group.untitled' }),
                         }),
                     }
                   : null
@@ -156,7 +158,9 @@ function QuestionPageContent({ id }: { id: string | undefined }) {
                           id: `questionGroup:${group.id}`,
                           kind: 'questionGroup',
                           path: `/question-groups/${encodeURIComponent(group.id)}`,
-                          title: group.title ?? t('questionPages.group.untitled'),
+                          ...(group.title
+                            ? { entityTitle: group.title }
+                            : { titleKey: 'questionPages.group.untitled' }),
                         }),
                     }
                   : null

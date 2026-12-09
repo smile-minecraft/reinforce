@@ -353,12 +353,7 @@ function NotePageContent({ id }: { id: string | undefined }) {
               <button
                 type="button"
                 onClick={() =>
-                  openTab({
-                    id: 'export',
-                    kind: 'export',
-                    path: '/export',
-                    title: t('workspace.tabs.export'),
-                  })
+                  openTab({ id: 'export', kind: 'export', path: '/export' })
                 }
                 className="rf-btn rf-btn-quiet rf-btn-sm"
               >

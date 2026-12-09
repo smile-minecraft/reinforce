@@ -289,7 +289,7 @@ export function AppShell() {
         type="button"
         aria-current={active ? 'page' : undefined}
         onClick={() => {
-          openTab({ id: item.id, kind: item.kind, path: item.path, title: item.label })
+          openTab({ id: item.id, kind: item.kind, path: item.path })
           onNavigate?.()
         }}
         className={`flex min-h-11 w-full items-center gap-2.5 rounded-lg px-3 text-left text-sm lg:min-h-10 transition-colors ${
@@ -350,7 +350,7 @@ export function AppShell() {
             <button
               type="button"
               onClick={() =>
-                openTab({ id: 'home', kind: 'home', path: '/', title: t('workspace.tabs.home') })
+                openTab({ id: 'home', kind: 'home', path: '/' })
               }
               className="flex min-w-0 items-baseline gap-1.5 text-left"
             >
@@ -452,12 +452,7 @@ export function AppShell() {
             <button
               type="button"
               onClick={() =>
-                openTab({
-                  id: 'settings',
-                  kind: 'settings',
-                  path: '/settings',
-                  title: t('workspace.tabs.settings'),
-                })
+                openTab({ id: 'settings', kind: 'settings', path: '/settings' })
               }
               className="ml-auto flex min-h-9 min-w-0 items-center gap-2 rounded-lg px-1.5 hover:bg-subtle"
             >
