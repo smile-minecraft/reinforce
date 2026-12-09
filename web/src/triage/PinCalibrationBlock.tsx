@@ -122,7 +122,7 @@ export function PinStage({
   return (
     <div
       data-no-swipe="true"
-      className="my-3 overflow-hidden rounded-xl border border-border bg-surface"
+      className="my-3 overflow-hidden rounded-block border border-border bg-surface"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-subtle/60 px-3 py-2">
         <div className="flex flex-wrap items-center gap-2">
@@ -131,7 +131,7 @@ export function PinStage({
               type="button"
               onClick={() => setShowOverlay((value) => !value)}
               aria-pressed={showOverlay}
-              className={`inline-flex min-h-11 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors ${
+              className={`inline-flex min-h-11 items-center gap-1.5 rounded-control border px-3 text-xs font-medium transition-colors ${
                 showOverlay
                   ? 'border-accent bg-accent-soft text-accent'
                   : 'border-border bg-surface text-ink hover:bg-subtle'
@@ -145,7 +145,7 @@ export function PinStage({
             type="button"
             onClick={() => setShowLabels((value) => !value)}
             aria-pressed={showLabels}
-            className={`inline-flex min-h-11 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors ${
+            className={`inline-flex min-h-11 items-center gap-1.5 rounded-control border px-3 text-xs font-medium transition-colors ${
               showLabels
                 ? 'border-accent bg-accent-soft text-accent'
                 : 'border-border bg-surface text-ink hover:bg-subtle'
@@ -218,7 +218,7 @@ export function PinStage({
                   top: `${pin.label_y * 100}%`,
                   touchAction: readOnly ? 'auto' : 'none',
                 }}
-                className={`absolute flex min-h-11 -translate-x-1/2 -translate-y-1/2 items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-medium shadow-sm ${
+                className={`absolute flex min-h-11 -translate-x-1/2 -translate-y-1/2 items-center gap-1 rounded-control border px-2 py-0.5 text-xs font-medium shadow-sm ${
                   readOnly ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing'
                 } ${
                   dragging
@@ -286,13 +286,13 @@ export function PinStage({
             )}
           </div>
           <div className="flex flex-wrap items-center gap-2 font-mono text-xs text-ink-muted">
-            <span className="rounded bg-subtle px-2 py-0.5">
+            <span className="rounded-control bg-subtle px-2 py-0.5">
               {t('triage.pins.tipCoords', {
                 x: selectedPin.x.toFixed(3),
                 y: selectedPin.y.toFixed(3),
               })}
             </span>
-            <span className="rounded bg-subtle px-2 py-0.5">
+            <span className="rounded-control bg-subtle px-2 py-0.5">
               {t('triage.pins.labelCoords', {
                 x: selectedPin.label_x.toFixed(3),
                 y: selectedPin.label_y.toFixed(3),
@@ -408,7 +408,7 @@ export function PinCalibrationBlock({
       {saveState === 'error' && errorMessage && (
         <div
           role="alert"
-          className="mb-2 flex items-center gap-2 rounded-lg border border-bad/30 bg-bad-soft px-3 py-2 text-xs text-bad"
+          className="mb-2 flex items-center gap-2 rounded-block border border-bad/30 bg-bad-soft px-3 py-2 text-xs text-bad"
         >
           <AlertCircle className="h-4 w-4 shrink-0" />
           <span>

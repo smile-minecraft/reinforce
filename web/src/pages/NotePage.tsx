@@ -294,7 +294,7 @@ function NotePageContent({ id }: { id: string | undefined }) {
                     return (
                       <li
                         key={entry.key}
-                        className="flex items-center rounded-lg transition-colors hover:bg-subtle"
+                        className="flex items-center rounded-block transition-colors hover:bg-subtle"
                       >
                         <button
                           type="button"
@@ -311,7 +311,7 @@ function NotePageContent({ id }: { id: string | undefined }) {
                           aria-checked={isChecked}
                           aria-label={t('workspace.sidebar.markDone', { title: label })}
                           onClick={() => toggleChecked(entry.key)}
-                          className="group flex h-10 w-10 shrink-0 items-center justify-center rounded-lg"
+                          className="group flex h-10 w-10 shrink-0 items-center justify-center rounded-control"
                         >
                           <CheckMark checked={isChecked} />
                         </button>
@@ -384,7 +384,7 @@ function NotePageContent({ id }: { id: string | undefined }) {
           )}
 
           {allDismissed && (
-            <section className="mt-8 rounded-xl bg-accent-soft p-6">
+            <section className="mt-8 rounded-block bg-accent-soft p-6">
               <h2 className="text-base font-semibold text-ink">
                 {t('workspace.sidebar.allCheckedTitle')}
               </h2>

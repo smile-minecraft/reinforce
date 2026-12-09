@@ -180,7 +180,7 @@ export function ReadingPanels({ kind, entity, blockTexts, children }: Props) {
         <div className="min-w-0 flex-1">{children}</div>
         {panel && (
           <aside
-            className="sticky top-4 hidden max-h-[calc(100dvh-6rem)] w-80 shrink-0 flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-sm lg:flex"
+            className="sticky top-4 hidden max-h-[calc(100dvh-6rem)] w-80 shrink-0 flex-col overflow-hidden rounded-block border border-border bg-surface shadow-sm lg:flex"
             aria-label={panel === 'comments' ? t('comments.title') : t('versions.title')}
           >
             {panelBody(() => setPanel(null))}
@@ -216,7 +216,7 @@ export function ReadingPanels({ kind, entity, blockTexts, children }: Props) {
       {panel && (
         <div className="fixed inset-0 z-50 flex items-end lg:hidden" role="dialog" aria-modal="true" aria-label={panel === 'comments' ? t('comments.title') : t('versions.title')}>
           <button type="button" aria-label={t('common.close')} tabIndex={-1} onClick={() => setPanel(null)} className="fixed inset-0 rf-scrim" />
-          <div className="relative z-10 flex max-h-[85dvh] w-full flex-col rounded-t-2xl border-t border-border bg-surface shadow-xl">
+          <div className="relative z-10 flex max-h-[85dvh] w-full flex-col rounded-t-block border-t border-border bg-surface shadow-xl">
             {panelBody(() => setPanel(null))}
           </div>
         </div>
