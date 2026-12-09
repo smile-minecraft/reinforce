@@ -14,6 +14,7 @@ mod oauth;
 mod proposal_operations;
 mod rbac;
 mod review_policy;
+mod site_name;
 mod sync;
 mod sync_e2e;
 mod visibility;
