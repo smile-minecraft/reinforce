@@ -6,6 +6,7 @@ import {
   effectiveCapabilities,
   grantablePermissions,
   isFullPermissionSet,
+  togglePermission,
 } from './permissions.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -43,5 +44,13 @@ describe('agent permissions (eight server permissions)', () => {
   })
   test('constrain drops ungrantable permissions', () => {
     assert.deepEqual(constrainPermissions(['read_public'], ['read', 'review', 'admin']), ['read'])
+  })
+  test('toggle keeps the sets the server validate_permissions accepts', () => {
+    const caps: CapabilityId[] = ['read_public', 'read_own', 'write_own', 'publish', 'withdraw', 'upload']
+    assert.deepEqual(togglePermission(caps, ['read', 'upload'], 'read'), ['read', 'upload'])
+    assert.deepEqual(togglePermission(caps, [], 'upload'), ['read', 'upload'])
+    assert.deepEqual(togglePermission(caps, ['read'], 'publish'), ['read', 'write', 'publish'])
+    assert.deepEqual(togglePermission(caps, ['read', 'write', 'publish'], 'write'), ['read'])
+    assert.deepEqual(togglePermission(caps, ['read', 'write', 'publish'], 'publish'), ['read', 'write'])
   })
 })

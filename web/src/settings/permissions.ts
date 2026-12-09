@@ -106,6 +106,38 @@ export function constrainPermissions(
   )
 }
 
+/**
+ * Server: validate_permissions requires `read` in every set and refuses
+ * `publish` without `write`. `read` is therefore always held and cannot be
+ * cleared.
+ */
+export function isRequiredPermission(permission: AgentPermission): boolean {
+  return permission === 'read'
+}
+
+/**
+ * Toggle one permission while keeping the set acceptable to the server:
+ * `read` stays on, checking `publish` also checks `write`, and clearing
+ * `write` also clears `publish`.
+ */
+export function togglePermission(
+  caps: readonly CapabilityId[] | null | undefined,
+  permissions: readonly AgentPermission[],
+  permission: AgentPermission,
+): AgentPermission[] {
+  if (isRequiredPermission(permission)) return constrainPermissions(caps, ['read', ...permissions])
+  const next = new Set<AgentPermission>(permissions)
+  next.add('read')
+  if (next.has(permission)) {
+    next.delete(permission)
+    if (permission === 'write') next.delete('publish')
+  } else {
+    next.add(permission)
+    if (permission === 'publish') next.add('write')
+  }
+  return constrainPermissions(caps, [...next])
+}
+
 const PERMISSION_KEYS: Record<AgentPermission, string> = {
   read: 'agents.permissions.read',
   write: 'agents.permissions.write',

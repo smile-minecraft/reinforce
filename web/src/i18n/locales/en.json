@@ -1089,6 +1089,8 @@
     "equalToSelf": "Equal to my permissions",
     "effectiveCaps": "Effective permissions",
     "notGrantedReason": "Your role does not hold this capability, so it cannot be selected: {{permission}}.",
+    "permissionAlwaysOn": "Always on: every connection needs to read.",
+    "publishNeedsWrite": "Turning this on also turns on Write proposals.",
     "permissions": {
       "read": "Read",
       "write": "Write proposals",

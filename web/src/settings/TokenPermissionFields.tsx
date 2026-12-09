@@ -2,10 +2,11 @@ import { useTranslation } from 'react-i18next'
 import type { CapabilityId } from '../api/types'
 import {
   AGENT_PERMISSIONS,
-  constrainPermissions,
   effectiveCapabilities,
   grantablePermissions,
   isFullPermissionSet,
+  isRequiredPermission,
+  togglePermission,
   type AgentPermission,
 } from './permissions'
 
@@ -61,10 +62,7 @@ export function TokenPermissionFields({ permissions, caps, onPermissions }: {
   const full = isFullPermissionSet(caps, permissions)
 
   function toggle(permission: AgentPermission) {
-    const next = permissions.includes(permission)
-      ? permissions.filter((item) => item !== permission)
-      : [...permissions, permission]
-    onPermissions(constrainPermissions(caps, next))
+    onPermissions(togglePermission(caps, permissions, permission))
   }
 
   function selectAll() {
@@ -83,15 +81,19 @@ export function TokenPermissionFields({ permissions, caps, onPermissions }: {
         </div>
         <div className="mt-2 grid gap-x-6 sm:grid-cols-2">
           {AGENT_PERMISSIONS.map((permission) => {
-            const checked = permissions.includes(permission)
+            const required = isRequiredPermission(permission)
+            const checked = required || permissions.includes(permission)
             const allowed = grantable.has(permission)
+            const locked = !allowed || required
             return (
-              <label key={permission} className={'flex min-h-11 items-start gap-3 py-2 ' + (allowed ? 'cursor-pointer' : 'opacity-70')}>
-                <input type="checkbox" checked={checked} disabled={!allowed} onChange={() => toggle(permission)} className="mt-1 h-4 w-4 shrink-0 accent-accent" />
+              <label key={permission} className={'flex min-h-11 items-start gap-3 py-2 ' + (locked ? (allowed ? '' : 'opacity-70') : 'cursor-pointer')}>
+                <input type="checkbox" checked={checked} disabled={locked} onChange={() => toggle(permission)} className="mt-1 h-4 w-4 shrink-0 accent-accent" />
                 <span className="min-w-0">
                   <span className="block text-sm font-medium text-ink">{t(PERMISSION_LABEL_KEYS[permission])}</span>
                   <span className="block text-sm text-ink-muted">{t(PERMISSION_HINT_KEYS[permission])}</span>
-                  {!allowed && <span className="mt-0.5 block text-xs text-warn">{t('agents.notGrantedReason', { permission: t(PERMISSION_LABEL_KEYS[permission]) })}</span>}
+                  {required && allowed && <span className="mt-0.5 block text-xs text-ink-muted">{t('agents.permissionAlwaysOn')}</span>}
+                  {permission === 'publish' && allowed && <span className="mt-0.5 block text-xs text-ink-muted">{t('agents.publishNeedsWrite')}</span>}
+                  {!allowed &&<span className="mt-0.5 block text-xs text-warn">{t('agents.notGrantedReason', { permission: t(PERMISSION_LABEL_KEYS[permission]) })}</span>}
                 </span>
               </label>
             )
