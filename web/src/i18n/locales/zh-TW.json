@@ -31,7 +31,9 @@
     "manageSection": "管理",
     "agents": "我的 AI 助理",
     "access": "存取權管理",
-    "requests": "我的請求"
+    "siteSettings": "站台設定",
+    "requests": "我的請求",
+    "site": "站台設定"
   },
   "editor": {
     "editButton": "編輯",
@@ -376,7 +378,7 @@
     "saving": "儲存中…"
   },
   "auth": {
-    "titleSignIn": "登入 Reinforce",
+    "titleSignIn": "登入 {{site}}",
     "titleRegister": "使用邀請碼註冊",
     "subtitleInvite": "此伺服器啟用邀請制，請先登入以存取你的學習紀錄。",
     "username": "帳號",
@@ -394,7 +396,7 @@
     "forgotPassword": "忘記密碼？",
     "setup": {
       "title": "首次設定",
-      "subtitle": "輸入部署時提供的 setup token，建立第一位管理員帳號。",
+      "subtitle": "透過輸入部署時提供的 setup token，建立 {{site}} 的第一位管理員帳號。",
       "token": "Setup token",
       "submit": "建立管理員帳號"
     },
@@ -843,6 +845,16 @@
       "serverUpdateRequired": "此伺服器尚未支援匯出端點，請更新 Reinforce 伺服器版本。"
     }
   },
+  "siteSettings": {
+    "subtitle": "站台名稱會顯示在全站左上角與瀏覽器標題；留空儲存就會恢復預設名稱。",
+    "name": {
+      "title": "站台名稱",
+      "hint": "留空並儲存會恢復預設名稱「{{site}}」。",
+      "label": "站台名稱",
+      "count": "{{length}} / {{max}}",
+      "current": "目前顯示：{{site}}"
+    }
+  },
   "settings": {
     "singleMode": "單人本機模式",
     "copy": {
@@ -1051,7 +1063,7 @@
   "oauth": {
     "consent": {
       "title": "授權應用程式",
-      "subtitle": "繼續之前，請確認這個應用程式要求的內容。",
+      "subtitle": "繼續之前，請確認這個應用程式要在 {{site}} 做的事情。",
       "application": "應用程式",
       "dynamic": "動態註冊（DCR）",
       "static": "預先註冊",

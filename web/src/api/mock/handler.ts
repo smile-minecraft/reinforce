@@ -558,7 +558,7 @@ function toWireState(state: SessionState): unknown {
   }
 }
 
-let mockSettings: ServerSettings = { review_required: true }
+let mockSettings: ServerSettings = { review_required: true, site_name: null }
 let mockInvites: InviteSummary[] = MOCK_INVITES.map((invite) => structuredClone(invite))
 let mockUsers: UserAccount[] = MOCK_USERS.map((user) => structuredClone(user))
 let mockAccessCounter = 100
@@ -1220,7 +1220,10 @@ async function routeMockRequest(
   const pathname = url.pathname
 
   if (pathname === '/api/meta') {
-    return { status: 200, body: { version: '0.2.0', auth_mode: currentMockAuthMode() } }
+    return {
+      status: 200,
+      body: { version: '0.2.0', auth_mode: currentMockAuthMode(), site_name: mockSettings.site_name },
+    }
   }
   if (pathname === '/api/auth/status') {
     const authMode = currentMockAuthMode()
@@ -2070,7 +2073,19 @@ async function routeMockRequest(
   }
 
   if (pathname === '/api/settings') {
-    if (method === 'PUT') mockSettings = JSON.parse(String(init?.body)) as ServerSettings
+    if (method === 'PUT') {
+      const payload = JSON.parse(String(init?.body)) as { review_required?: boolean; site_name?: string | null }
+      if (payload.site_name !== undefined) {
+        const trimmed = payload.site_name?.trim() ?? ''
+        if (trimmed.length > 60) {
+          return errorBody('invalid_request', 'site_name: must be at most 60 characters', 400)
+        }
+        mockSettings = { ...mockSettings, site_name: trimmed ? trimmed : null }
+      }
+      if (payload.review_required !== undefined) {
+        mockSettings = { ...mockSettings, review_required: payload.review_required }
+      }
+    }
     return { status: 200, body: mockSettings }
   }
 

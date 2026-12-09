@@ -71,6 +71,17 @@ function makeQuestion(
 describe('workspace route descriptors', () => {
   const t = (key: string) => key
 
+  it('opens /manage/site as the localized site settings tab', () => {
+    assert.deepEqual(routeToTabDescriptor('/manage/site'), {
+      id: 'site',
+      kind: 'site',
+      path: '/manage/site',
+      title: '',
+      titleKey: 'nav.siteSettings',
+    })
+    assert.equal(localizedBuiltinTitle('site', t), 'nav.siteSettings')
+  })
+
   it('opens /manage/access as the localized access tab', () => {
     assert.deepEqual(routeToTabDescriptor('/manage/access'), {
       id: 'access',

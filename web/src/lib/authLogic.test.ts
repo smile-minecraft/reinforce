@@ -37,15 +37,31 @@ describe('deriveManageAccess', () => {
     assert.equal(access.access, true)
     assert.equal(access.agents, true)
   })
+  test('site settings and version need the admin cap', () => {
+    const plain = deriveManageAccess(inviteAuth, ['read', 'submit'])
+    assert.equal(plain.site, false)
+    assert.equal(plain.showVersion, false)
+    const admin = deriveManageAccess(inviteAuth, ['read', 'admin'])
+    assert.equal(admin.site, true)
+    assert.equal(admin.showVersion, true)
+  })
   test('single mode keeps legacy open entries', () => {
     const access = deriveManageAccess({ auth_mode: 'single', needs_owner_setup: false, authenticated: true, role: null }, [])
     assert.equal(access.review, true)
     assert.equal(access.agents, true)
     assert.equal(access.access, false)
+    assert.equal(access.site, true)
+    assert.equal(access.showVersion, true)
   })
   test('unauthenticated hides everything', () => {
     const access = deriveManageAccess({ ...inviteAuth, authenticated: false }, ['read', 'review'])
-    assert.deepEqual(access, { review: false, agents: false, access: false })
+    assert.deepEqual(access, {
+      review: false,
+      agents: false,
+      access: false,
+      site: false,
+      showVersion: false,
+    })
   })
 })
 
