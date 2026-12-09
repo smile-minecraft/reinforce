@@ -292,7 +292,7 @@ export function AppShell() {
           openTab({ id: item.id, kind: item.kind, path: item.path, title: item.label })
           onNavigate?.()
         }}
-        className={`flex min-h-11 w-full items-center gap-2.5 rounded-lg px-3 text-left text-sm lg:min-h-10 transition-colors ${
+        className={`flex min-h-11 w-full items-center gap-2.5 px-3 text-left text-sm lg:min-h-10 transition-colors ${
           active
             ? 'bg-accent-soft font-semibold text-accent'
             : 'font-medium text-ink-muted hover:bg-subtle hover:text-ink'
@@ -306,11 +306,11 @@ export function AppShell() {
 
   function renderLeftNav(onNavigate?: () => void) {
     return (
-      <nav className="flex flex-1 shrink-0 flex-col gap-6 p-2.5 pt-4" aria-label={t('nav.label')}>
+      <nav className="flex flex-1 shrink-0 flex-col gap-6 py-4" aria-label={t('nav.label')}>
         {navGroups
           .filter((group) => group.items.length > 0)
           .map((group) => (
-            <div key={group.id} role="group" aria-label={group.label} className="space-y-0.5">
+            <div key={group.id} role="group" aria-label={group.label}>
               <div className="px-3 pb-1.5 text-xs font-semibold text-ink-muted">{group.label}</div>
               {group.items.map((item) => renderNavItem(item, onNavigate))}
             </div>
@@ -319,7 +319,7 @@ export function AppShell() {
         <div className="mt-auto space-y-2 border-t border-border pt-2.5">
           {renderNavItem(settingsItem, onNavigate)}
           {mockActive && (
-            <div className="rounded-lg bg-warn-soft px-2.5 py-1.5 text-xs font-medium text-warn">
+            <div className="bg-warn-soft px-3 py-1.5 text-xs font-medium text-warn">
               {t('app.mockActive')}
             </div>
           )}
@@ -387,7 +387,7 @@ export function AppShell() {
 
         {/* Open tabs */}
         <ul
-          className="rf-tab-strip flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto px-2"
+          className="rf-tab-strip flex min-w-0 flex-1 items-stretch overflow-x-auto"
           aria-label={t('workspace.tabs.label')}
         >
           {tabs.map((tab) => {
@@ -397,7 +397,7 @@ export function AppShell() {
               <li
                 key={tab.id}
                 ref={active ? activeTabRef : undefined}
-                className={`flex h-10 max-w-[220px] shrink-0 items-center rounded-lg text-sm transition-colors ${
+                className={`flex h-full max-w-[220px] shrink-0 items-center text-sm transition-colors ${
                   active
                     ? 'bg-accent-soft font-semibold text-accent'
                     : 'text-ink-muted hover:bg-subtle hover:text-ink'
@@ -407,7 +407,7 @@ export function AppShell() {
                   type="button"
                   aria-current={active ? 'page' : undefined}
                   onClick={() => activateTab(tab.id)}
-                  className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-lg pl-3 text-left"
+                  className="flex h-full min-w-0 flex-1 items-center gap-2 pl-3 text-left"
                 >
                   <Icon className="h-4 w-4 shrink-0" />
                   <span className="truncate">{tab.title}</span>
@@ -416,7 +416,7 @@ export function AppShell() {
                   type="button"
                   onClick={() => closeTab(tab.id)}
                   aria-label={`${t('workspace.tabs.closeTab')}: ${tab.title}`}
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg hover:text-ink lg:w-8"
+                  className="flex h-full w-10 shrink-0 items-center justify-center hover:text-ink lg:w-8"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -459,7 +459,7 @@ export function AppShell() {
                   title: t('workspace.tabs.settings'),
                 })
               }
-              className="ml-auto flex min-h-9 min-w-0 items-center gap-2 rounded-lg px-1.5 hover:bg-subtle"
+              className="ml-auto flex min-h-9 min-w-0 items-center gap-2 rounded-control px-1.5 hover:bg-subtle"
             >
               <span className="truncate text-sm font-medium text-ink">{displayName}</span>
               <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-border bg-canvas text-ink-muted">

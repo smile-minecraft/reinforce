@@ -85,7 +85,7 @@ export function ActionMenu({
               moveFocus(-1)
             }
           }}
-          className="absolute top-full right-0 z-30 mt-1 min-w-52 rounded-xl border border-border bg-surface p-1 shadow-xl"
+          className="absolute top-full right-0 z-30 mt-1 min-w-52 rounded-control border border-border bg-surface p-1 shadow-xl"
         >
           {items.map((item) => (
             <button
@@ -97,7 +97,7 @@ export function ActionMenu({
                 triggerRef.current?.focus()
                 item.onSelect()
               }}
-              className={`flex min-h-11 w-full items-center gap-2.5 rounded-lg px-3 text-left text-sm transition-colors hover:bg-subtle focus-visible:bg-subtle ${
+              className={`flex min-h-11 w-full items-center gap-2.5 px-3 text-left text-sm transition-colors hover:bg-subtle focus-visible:bg-subtle ${
                 item.tone === 'bad' ? 'text-bad' : 'text-ink'
               }`}
             >
