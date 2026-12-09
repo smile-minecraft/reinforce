@@ -47,6 +47,7 @@ import { BlockRenderer } from '../blocks/BlockRenderer'
 import { AnchorDrawer } from '../components/AnchorDrawer'
 import { Notice } from '../components/Notice'
 import { Pill, PillRow } from '../components/Pill'
+import { QuestionTypePill } from '../components/QuestionTypePill'
 import { decideAfterSubmit, type AdvanceDecision } from '../study/autoAdvance'
 import { OptionLinkedCards } from '../study/OptionLinkedCards'
 import { answerPinNos, nextPinNo, placePin, stemMedia } from '../study/pinLogic'
@@ -1098,9 +1099,7 @@ function StudyRunnerContent({ sessionId }: { sessionId: string }) {
                         })}
                       </h2>
                       <PillRow>
-                        <Pill tone="info">
-                          {t(`study.runner.questionTypes.${activeQ.question_type}`)}
-                        </Pill>
+                        <QuestionTypePill questionType={activeQ.question_type} />
                         {activeQ.grading_mode === 'any_accepted' && (
                           <Pill tone="warn">{t('study.runner.grading.anyAccepted')}</Pill>
                         )}
