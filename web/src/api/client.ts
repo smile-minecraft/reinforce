@@ -13,6 +13,7 @@ import type {
   InviteList,
   RevokedResponse,
   ServerSettings,
+  UpdateServerSettingsRequest,
   UpdateAgentTokenRequest,
   CreatedAgentToken,
   CreatedOAuthClient,
@@ -96,6 +97,7 @@ import type {
   SetupStatus,
 } from './types'
 import { parseSessionState, parseTickOutcome } from './types'
+import { weaknessPath } from '../workspace/analyticsFilter'
 
 export class ApiError extends Error {
   retryAfter?: number | null
@@ -496,7 +498,7 @@ export const api = {
   // MCP agent tokens
   listAgentTokens: () => apiFetch<AgentTokenList>('/api/auth/agent-tokens'),
   getServerSettings: () => apiFetch<ServerSettings>('/api/settings'),
-  updateServerSettings: (body: ServerSettings) =>
+  updateServerSettings: (body: UpdateServerSettingsRequest) =>
     apiFetch<ServerSettings>('/api/settings', { method: 'PUT', body: JSON.stringify(body) }),
   updateAgentToken: ({ id, body }: { id: string; body: UpdateAgentTokenRequest }) =>
     apiFetch<AgentTokenSummary>(`/api/auth/agent-tokens/${encodeURIComponent(id)}`, {
@@ -874,6 +876,6 @@ export const api = {
       `/api/study/scheduling${buildQuery({ card_id: cardId, direction })}`,
     ),
 
-  getWeaknessReport: (limit = 20) =>
-    apiFetch<WeaknessReport>(`/api/study/weakness${buildQuery({ limit })}`),
+  getWeaknessReport: (limit = 20, subjects?: string[]) =>
+    apiFetch<WeaknessReport>(weaknessPath(limit, subjects)),
 }

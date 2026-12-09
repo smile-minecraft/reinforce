@@ -31,7 +31,7 @@ const PERMISSION_HINT_KEYS: Record<AgentPermission, string> = {
   admin: 'agents.permissionHints.admin',
 }
 
-const CAPABILITY_LABEL_KEYS: Record<CapabilityId, string> = {
+export const CAPABILITY_LABEL_KEYS: Record<CapabilityId, string> = {
   read: 'agents.caps.read',
   submit: 'agents.caps.submit',
   review: 'agents.caps.review',
@@ -66,7 +66,7 @@ export function TokenPermissionFields({ permissions, caps, onPermissions }: {
   return (
     <div className="space-y-4">
       <fieldset>
-        <legend className="text-sm font-medium text-ink">{t('agents.permissionsLegend')}</legend>
+        <legend className="text-sm font-medium text-ink">{t('agents.planCustomHint')}</legend>
         <div className="mt-2 flex flex-wrap items-center gap-3">
           <button type="button" onClick={selectAll} disabled={grantable.size === 0} className="rf-btn rf-btn-ghost text-sm">
             {t('agents.selectAll')}
@@ -90,7 +90,7 @@ export function TokenPermissionFields({ permissions, caps, onPermissions }: {
           })}
         </div>
       </fieldset>
-      <p className="text-sm text-ink-muted">{t('agents.effectiveCaps')}: {effective.map((cap) => t(CAPABILITY_LABEL_KEYS[cap])).join(', ') || '—'}</p>
+      <p className="text-sm text-ink-muted">{t('agents.planAllows')}: {effective.map((cap) => t(CAPABILITY_LABEL_KEYS[cap])).join(t('agents.listSeparator')) || '—'}</p>
       {full && <p className="rounded-block bg-accent-soft px-3 py-2 text-sm text-ink" role="status">{t('agents.equalToSelf')}</p>}
     </div>
   )

@@ -93,6 +93,29 @@ export function currentMockPersona(): MockPersona {
   }
 }
 
+export type MockAuthMode = 'single' | 'invite'
+
+export const MOCK_AUTH_MODE_STORAGE_KEY = 'reinforce:mock-auth'
+
+/**
+ * `?mockAuth=invite` makes the mock server report invite mode (sign-in,
+ * connection keys, role-gated admin areas); `?mockAuth=single` switches
+ * back. The choice sticks for the browser session like `?mockUser`.
+ */
+export function currentMockAuthMode(): MockAuthMode {
+  if (typeof window === 'undefined') return 'single'
+  try {
+    const requested = new URLSearchParams(window.location.search).get('mockAuth')
+    if (requested === 'invite' || requested === 'single') {
+      window.sessionStorage.setItem(MOCK_AUTH_MODE_STORAGE_KEY, requested)
+      return requested
+    }
+    return window.sessionStorage.getItem(MOCK_AUTH_MODE_STORAGE_KEY) === 'invite' ? 'invite' : 'single'
+  } catch {
+    return 'single'
+  }
+}
+
 export function ownerOf(persona: MockPersona): ContentOwner {
   return { id: persona.user_id, display_name: persona.display_name }
 }

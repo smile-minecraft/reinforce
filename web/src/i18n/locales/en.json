@@ -29,10 +29,12 @@
     "label": "Main navigation",
     "learnSection": "Learn",
     "manageSection": "Manage",
-    "agents": "Agents and tokens",
+    "agents": "My AI assistants",
     "subjects": "Subjects and groups",
     "access": "Access management",
-    "requests": "My requests"
+    "siteSettings": "Site settings",
+    "requests": "My requests",
+    "site": "Site settings"
   },
   "editor": {
     "editButton": "Edit",
@@ -367,6 +369,7 @@
       "pairCount_one": "{{count}} time",
       "pairCount_other": "{{count}} times",
       "goStudy": "Practice questions",
+      "filterLabel": "Filter weak spots by",
       "columns": {
         "card": "Card",
         "question": "Question",
@@ -424,7 +427,7 @@
     "saving": "Saving…"
   },
   "auth": {
-    "titleSignIn": "Sign in to Reinforce",
+    "titleSignIn": "Sign in to {{site}}",
     "titleRegister": "Register with invite code",
     "subtitleInvite": "This workspace runs in invite mode. Sign in to access your study progress.",
     "username": "Username",
@@ -442,7 +445,7 @@
     "forgotPassword": "Forgot your password?",
     "setup": {
       "title": "First-time setup",
-      "subtitle": "Enter the deployment setup token to create the first administrator account.",
+      "subtitle": "Set up {{site}} by entering the deployment setup token to create the first administrator account.",
       "token": "Setup token",
       "submit": "Create administrator account"
     },
@@ -905,6 +908,16 @@
       "serverUpdateRequired": "Export endpoint is not available on this server yet. Please update your Reinforce server."
     }
   },
+  "siteSettings": {
+    "subtitle": "The site name appears in the top-left corner and the browser tab title. Clear it and save to restore the default.",
+    "name": {
+      "title": "Site name",
+      "hint": "Leave it empty and save to restore the default name, {{site}}.",
+      "label": "Site name",
+      "count": "{{length}} / {{max}}",
+      "current": "Currently shown: {{site}}"
+    }
+  },
   "settings": {
     "singleMode": "Single-user local mode",
     "copy": {
@@ -915,36 +928,36 @@
     },
     "mcp": {
       "title": "Connection settings",
-      "stdioTitle": "Local stdio",
-      "stdioHint": "For agents running on this machine. Replace the paths with your binary, database and blob directory.",
-      "httpTitle": "Streamable HTTP",
-      "httpHintInvite": "For remote agents. Every call needs a named agent token as a Bearer token; proposals record the token name as the submitter.",
-      "httpHintSingle": "Single-user mode accepts loopback connections without a token. Use invite mode to expose MCP beyond this machine.",
-      "tokensSingleMode": "Agent tokens are only used in invite mode (reinforce serve --auth invite). In single-user mode, local HTTP clients connect without one.",
+      "stdioTitle": "Local connection",
+      "stdioHint": "For assistants running on this machine. Replace the paths with your binary, database and blob directory.",
+      "httpTitle": "Network connection",
+      "httpHintInvite": "For remote assistants. Every call uses a named connection key, and proposals record the key name as the submitter.",
+      "httpHintSingle": "Single-user mode accepts local connections without a key. Use invite mode to reach assistants beyond this machine.",
+      "tokensSingleMode": "Connection keys are only used in invite mode. In single-user mode, local clients connect without a key.",
       "kind": "Connection type"
     },
     "tokens": {
-      "title": "Tokens",
-      "subtitle": "Give each agent its own token, so you can change or revoke one without touching the rest.",
+      "title": "Connection keys",
+      "subtitle": "Give each assistant its own connection key, so you can change or disconnect one without touching the rest.",
       "nameLabel": "Name",
       "namePlaceholder": "For example: claude",
-      "create": "Create token",
+      "create": "Create connection key",
       "creating": "Creating…",
-      "createFailed": "Could not create the token: {{message}}",
-      "createdNotice": "Token “{{name}}” created. Copy it now — it will not be shown again.",
-      "plaintextLabel": "New agent token",
-      "copyToken": "Copy token",
-      "copyConfig": "Copy HTTP config with this token",
+      "createFailed": "Could not create the connection key: {{message}}",
+      "createdNotice": "Connection key “{{name}}” created. Copy it now — it will not be shown again.",
+      "plaintextLabel": "New connection key",
+      "copyToken": "Copy connection key",
+      "copyConfig": "Copy settings with this key",
       "dismiss": "I copied it",
-      "unnamed": "Unnamed token",
-      "empty": "No tokens yet. Create one to connect an agent to the library.",
-      "listLabel": "Agent tokens",
-      "loadFailed": "Could not load agent tokens: {{message}}",
-      "revoke": "Revoke",
-      "revoking": "Revoking…",
+      "unnamed": "Unnamed connection key",
+      "empty": "No connection keys yet. Create one to connect an assistant to the library.",
+      "listLabel": "Connection keys",
+      "loadFailed": "Could not load connection keys: {{message}}",
+      "revoke": "Disconnect",
+      "revoking": "Disconnecting…",
       "confirmRevokeShort": "Agents using it lose access.",
       "permissions": "Permissions",
-      "sensitive": "This token can change the library without asking you. Revoke it at once if it leaks.",
+      "sensitive": "This connection key can change the library without asking you. Disconnect it at once if it leaks.",
       "group": "Subjects it can reach",
       "allSubjects": "All subjects",
       "groupLocked": "This token can review, so only the owner may change its subjects.",
@@ -997,8 +1010,80 @@
     }
   },
   "agents": {
-    "title": "Agents and tokens",
-    "description": "Choose which AI agents can reach the library and what each one may do.",
+    "title": "My AI assistants",
+    "description": "Connect your AI assistant to the library so it can read, organize, and submit proposals for you.",
+    "connectTitle": "Connect an AI assistant",
+    "connectSubtitle": "Three short steps connect your assistant to the library.",
+    "step1Label": "Step 1 · Choose your assistant app",
+    "step2Label": "Step 2 · What may it do?",
+    "step3Label": "Step 3 · Copy the settings into your app",
+    "planReadonly": "Read only",
+    "planReadonlyHint": "Finds and reads material for you. It cannot change anything.",
+    "planPropose": "Read + submit proposals",
+    "planProposeHint": "Reads, organizes content, uploads attachments, and sends proposals for your approval.",
+    "planFull": "Same as me",
+    "planFullHint": "For administrators: every permission you hold, including review and system settings.",
+    "planCustom": "Custom",
+    "planCustomHint": "Pick each permission yourself. You can only grant what you hold.",
+    "createConnection": "Create the connection and settings",
+    "creatingConnection": "Creating…",
+    "copySettings": "Copy settings",
+    "settingsReady": "Settings ready",
+    "settingsReadyHint": "The connection key is shown only once. Copy it now.",
+    "keyCopiedOnce": "This connection key is shown only once. Copy the settings before you leave.",
+    "singleModeHint": "This server runs in single-user mode, so no connection key is needed.",
+    "chatgptSignInHint": "The first time you use it, this app asks you to sign in to your library account.",
+    "connectedTitle": "Connected AI",
+    "connectedSubtitle": "Every assistant you have connected, listed in one place. Disconnect any time.",
+    "connectedEmpty": "Nothing connected yet. Finish the three steps above to connect your first assistant.",
+    "connectedLoadFailed": "Could not load connected AI: {{message}}",
+    "disconnect": "Disconnect",
+    "disconnecting": "Disconnecting…",
+    "disconnectFailed": "Could not disconnect: {{message}}",
+    "confirmDisconnect": "Disconnect this assistant?",
+    "lastUsedAt": "Last used: {{time}}",
+    "neverUsedAt": "Not used yet",
+    "createdAt": "Created {{time}}",
+    "planName": "Permission plan",
+    "planAllows": "This assistant can",
+    "listSeparator": ", ",
+    "planOf": "Permission plan: {{plan}}",
+    "customPlan": "Custom permissions",
+    "appConnected": "Connected app",
+    "unnamedConnection": "Unnamed connection",
+    "unnamedAppConnection": "Connected app",
+    "advancedTitle": "Advanced settings",
+    "advancedSubtitle": "Administrators only: raw connection settings, OAuth clients, and other details.",
+    "copiedSettings": "Settings copied",
+    "generateFirst": "Use the button above to generate settings with the key filled in.",
+    "apps": {
+      "claude": "Claude",
+      "chatgpt": "ChatGPT",
+      "cursor": "Cursor",
+      "other": "Another app"
+    },
+    "howto": {
+      "claude": [
+        "Open your Claude settings and go to Connectors.",
+        "Choose Add custom connector and paste the library web address ({{url}}) into the URL field.",
+        "Paste the copied settings, save, and head back to your chat."
+      ],
+      "chatgpt": [
+        "Open this app's settings and go to Connectors.",
+        "Add a connector and paste the library web address: {{url}}.",
+        "The first time you use it, sign in to your library account."
+      ],
+      "cursor": [
+        "Open your Cursor settings and go to MCP.",
+        "Choose Add new MCP server and paste the copied settings.",
+        "Save and restart the connection."
+      ],
+      "other": [
+        "Open your app settings and find the MCP or connector fields.",
+        "Paste the copied settings.",
+        "Save and restart the connection."
+      ]
+    },
     "permissionsLegend": "Agent permissions (eight capabilities)",
     "selectAll": "Select all (equal to my permissions)",
     "equalToSelf": "Equal to my permissions",
@@ -1022,7 +1107,7 @@
       "edit_note_view_settings": "Adjust note view settings.",
       "review": "Approve or return proposals.",
       "manage_topics": "Manage topics and the subject tree.",
-      "admin": "Administer tokens and system settings."
+      "admin": "Administer connection keys and system settings."
     },
     "caps": {
       "read": "Read",
@@ -1035,13 +1120,13 @@
       "manage_users": "Manage accounts"
     },
     "errors": {
-      "ungrantable": "This token asks for permissions beyond your role. Remove capabilities you do not hold and try again."
+      "ungrantable": "This connection asks for permissions beyond your role. Remove capabilities you do not hold and try again."
     }
   },
   "oauth": {
     "consent": {
       "title": "Authorize application",
-      "subtitle": "Review what this application is asking for before you continue.",
+      "subtitle": "Review what this application is asking for on {{site}} before you continue.",
       "application": "Application",
       "dynamic": "Dynamically registered (DCR)",
       "static": "Pre-registered",
@@ -1071,14 +1156,14 @@
       "grantsTitle": "Connected applications",
       "grantsEmpty": "No application has been granted access yet.",
       "grantsLoadFailed": "Could not load connected applications: {{message}}",
-      "revoke": "Revoke",
-      "revoking": "Revoking…",
-      "revokeFailed": "Could not revoke the application: {{message}}",
+      "revoke": "Disconnect",
+      "revoking": "Disconnecting…",
+      "revokeFailed": "Could not disconnect: {{message}}",
       "allSubjects": "All subjects",
       "createdAt": "created {{time}}",
       "lastUsed": "last used {{time}}",
       "neverUsed": "never used",
-      "revoked": "Revoked",
+      "revoked": "Disconnected",
       "dynamic": "Dynamic",
       "static": "Static",
       "clientsTitle": "Pre-registered OAuth clients",
@@ -1137,9 +1222,7 @@
       "create": "Create invite link",
       "createdTitle": "Invite created.",
       "linkHint": "Send the link to them; opening it switches to registration with the invite code filled in.",
-
       "createdOnce": "The invite code is shown only once, so copy the link first.",
-
       "expiresAt": "Expires {{value}}",
       "copyLink": "Copy invite link",
       "copy": "Copy invite code",

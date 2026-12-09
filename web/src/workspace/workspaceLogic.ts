@@ -28,6 +28,7 @@ export type WorkspaceTabKind =
   | 'agents'
   | 'access'
   | 'subjects'
+  | 'site'
   | 'settings'
   | 'login'
 
@@ -137,6 +138,8 @@ export function localizedBuiltinTitle(
       return t('nav.access')
     case 'subjects':
       return t('nav.subjects')
+    case 'site':
+      return t('nav.siteSettings')
     case 'settings':
       return t('workspace.tabs.settings')
     case 'login':
@@ -201,6 +204,7 @@ export function kindTitleKey(kind: WorkspaceTabKind): string {
     case 'agents': return 'nav.agents';
     case 'access': return 'nav.access';
     case 'subjects': return 'nav.subjects';
+    case 'site': return 'nav.siteSettings';
     case 'login': return 'nav.signIn';
     default: return 'workspace.tabs.home';
   }
@@ -293,6 +297,7 @@ export function routeToTabDescriptor(
   if (pathname === '/manage/agents') return { id: 'agents', kind: 'agents', path: pathname, title: '', titleKey: 'nav.agents' }
   if (pathname === '/manage/access') return { id: 'access', kind: 'access', path: pathname, title: '', titleKey: 'nav.access' }
   if (pathname === '/manage/subjects') return { id: 'subjects', kind: 'subjects', path: pathname, title: '', titleKey: 'nav.subjects' }
+  if (pathname === '/manage/site') return { id: 'site', kind: 'site', path: pathname, title: '', titleKey: 'nav.siteSettings' }
   if (pathname === '/settings') return { id: 'settings', kind: 'settings', path: '/settings', title: '', titleKey: 'workspace.tabs.settings' }
   if (pathname === '/login') return { id: 'login', kind: 'login', path: '/login', title: '', titleKey: 'nav.signIn' }
   return { id: 'route:' + pathname, kind: 'home', path: pathname, title: '', titleKey: 'workspace.tabs.home' }

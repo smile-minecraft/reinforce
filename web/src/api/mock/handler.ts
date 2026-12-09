@@ -5,7 +5,12 @@ import type {
   AnswerRecord,
   BatchOperation,
   CreateEntityRequest,
+  AgentTokenSummary,
+  CreateAgentTokenRequest,
   CreateInviteRequest,
+  CreateOAuthClientRequest,
+  OAuthClient,
+  OAuthGrant,
   CreateLibraryFolderRequest,
   CreateSessionRequest,
   CreateSubjectGroupRequest,
@@ -14,6 +19,7 @@ import type {
   InviteSummary,
   KnowledgeCard,
   UserAccount,
+  UpdateAgentTokenRequest,
   UpdateUserRequest,
   ExportRequest,
   GradedAnswer,
@@ -44,6 +50,7 @@ import type {
 } from '../types'
 import type { SearchHit } from '../../workspace/searchTargets.ts'
 import { isDescendantOrSelf, resolveGroupSubjects } from '../../workspace/workspaceLogic.ts'
+import { normalizeSubjects } from '../../workspace/analyticsFilter.ts'
 import {
   MOCK_ANCHORS,
   MOCK_EDGES,
@@ -58,6 +65,7 @@ import {
   MOCK_RESOURCES,
   MOCK_SUBJECT_GROUPS,
   MOCK_USERS,
+  filterMockWeakness,
   MOCK_WEAKNESS,
 } from './data.ts'
 import { mintMockUploadTicket, redeemMockUploadTicket } from './uploads.ts'
@@ -65,6 +73,7 @@ import {
   applyDirectWrite,
   buildLibraryTree,
   checkDirectWrite,
+  currentMockAuthMode,
   currentMockPersona,
   decorate,
   isVisibleTo,
@@ -551,10 +560,63 @@ function toWireState(state: SessionState): unknown {
   }
 }
 
-let mockSettings: ServerSettings = { review_required: true }
+let mockSettings: ServerSettings = { review_required: true, site_name: null }
 let mockInvites: InviteSummary[] = MOCK_INVITES.map((invite) => structuredClone(invite))
 let mockUsers: UserAccount[] = MOCK_USERS.map((user) => structuredClone(user))
 let mockAccessCounter = 100
+
+// Agent tokens and OAuth records are kept in-process for the demo tab.
+// The plaintext key only ever leaves the server at creation time, exactly
+// like the real endpoints: listings carry the summary, never the secret.
+// These stores are deliberately not persisted across reloads.
+let mockAgentTokens: (AgentTokenSummary & { token: string })[] = [
+  {
+    id: 'mock-token-readonly',
+    name: 'Claude · 閱讀',
+    permissions: ['read'],
+    created_at: '2026-01-05T09:00:00.000Z',
+    last_used_at: '2026-01-06T09:00:00.000Z',
+    token: 'mock-agent-token-readonly',
+  },
+]
+
+// A couple of pre-connected apps so the merged "connected AI" list has
+// something to show before the visitor creates a key of their own.
+let mockOAuthGrants: OAuthGrant[] = [
+  {
+    id: 'mock-grant-chatgpt',
+    client_id: 'mock-client-chatgpt',
+    client_name: 'ChatGPT',
+    is_dynamic: false,
+    permissions: ['read', 'write', 'upload'],
+    subject_group_id: null,
+    created_at: '2026-01-04T09:00:00.000Z',
+    last_used_at: '2026-01-07T09:00:00.000Z',
+    revoked_at: null,
+  },
+  {
+    id: 'mock-grant-cursor',
+    client_id: 'mock-client-cursor',
+    client_name: 'Cursor',
+    is_dynamic: true,
+    permissions: ['read'],
+    subject_group_id: null,
+    created_at: '2026-01-03T09:00:00.000Z',
+    last_used_at: null,
+    revoked_at: null,
+  },
+]
+
+let mockOAuthClients: OAuthClient[] = [
+  {
+    client_id: 'mock-client-chatgpt',
+    name: 'ChatGPT',
+    redirect_uris: ['https://chatgpt.com/connector/oauth'],
+    is_dynamic: false,
+    is_confidential: true,
+    created_at: '2026-01-02T09:00:00.000Z',
+  },
+]
 
 function errorBody(code: string, message: string, status: number): { status: number; body: unknown } {
   return { status, body: { error: { code, message } } }
@@ -1177,12 +1239,17 @@ async function routeMockRequest(
   }
 
   if (pathname === '/api/meta') {
-    return { status: 200, body: { version: '0.2.0', auth_mode: 'single' } }
-  }
-  if (pathname === '/api/auth/status') {
     return {
       status: 200,
-      body: { auth_mode: 'single', needs_owner_setup: false, authenticated: true, role: 'admin' },
+      body: { version: '0.2.0', auth_mode: currentMockAuthMode(), site_name: mockSettings.site_name },
+    }
+  }
+  if (pathname === '/api/auth/status') {
+    const authMode = currentMockAuthMode()
+    const role = authMode === 'invite' ? (mockRoleOverride() ?? currentMockPersona().role) : 'admin'
+    return {
+      status: 200,
+      body: { auth_mode: authMode, needs_owner_setup: false, authenticated: true, role },
     }
   }
   if (pathname === '/api/auth/session') {
@@ -1202,6 +1269,148 @@ async function routeMockRequest(
         can_manage_tokens: caps.includes('admin'),
       },
     }
+  }
+
+  // Agent tokens: the plaintext is returned once, at creation only.
+  if (pathname === '/api/auth/agent-tokens') {
+    if (method === 'GET') {
+      return {
+        status: 200,
+        body: {
+          tokens: mockAgentTokens.map(({ token: _plaintext, ...summary }) => structuredClone(summary)),
+        },
+      }
+    }
+    if (method === 'POST') {
+      const body = JSON.parse(String(init?.body ?? '{}')) as CreateAgentTokenRequest
+      const requested = new Set<string>(Array.isArray(body.permissions) ? body.permissions : [])
+      const valid = [
+        'read',
+        'write',
+        'upload',
+        'export',
+        'edit_note_view_settings',
+        'review',
+        'manage_topics',
+        'admin',
+      ]
+      const permissions = valid.filter((permission) => requested.has(permission))
+      if (!permissions.includes('read')) permissions.unshift('read')
+      const id = `mock-token-${++mockAccessCounter}`
+      const now = new Date().toISOString()
+      const record: AgentTokenSummary & { token: string } = {
+        id,
+        name: body.name?.trim() ? body.name.trim() : null,
+        permissions: permissions as AgentTokenSummary['permissions'],
+        created_at: now,
+        last_used_at: null,
+        token: `mock-agent-token-${mockAccessCounter}`,
+      }
+      mockAgentTokens = [...mockAgentTokens, record]
+      return { status: 200, body: { ...structuredClone(record) } }
+    }
+  }
+  const agentTokenMatch = /^\/api\/auth\/agent-tokens\/([^/]+)$/.exec(pathname)
+  if (agentTokenMatch) {
+    const id = decodeURIComponent(agentTokenMatch[1])
+    const existing = mockAgentTokens.find((token) => token.id === id)
+    if (!existing) return errorBody('not_found', 'agent token not found', 404)
+    if (method === 'PATCH') {
+      const body = JSON.parse(String(init?.body ?? '{}')) as UpdateAgentTokenRequest
+      const valid = [
+        'read',
+        'write',
+        'upload',
+        'export',
+        'edit_note_view_settings',
+        'review',
+        'manage_topics',
+        'admin',
+      ]
+      const permissions = Array.isArray(body.permissions)
+        ? valid.filter((permission) => body.permissions!.includes(permission as never))
+        : [...existing.permissions]
+      if (!permissions.includes('read')) permissions.unshift('read')
+      const updated: AgentTokenSummary & { token: string } = {
+        ...existing,
+        name: body.name !== undefined ? (body.name?.trim() ? body.name.trim() : null) : existing.name,
+        permissions: permissions as AgentTokenSummary['permissions'],
+      }
+      mockAgentTokens = mockAgentTokens.map((token) => (token.id === id ? updated : token))
+      const { token: _plaintext, ...summary } = updated
+      return { status: 200, body: structuredClone(summary) }
+    }
+    if (method === 'DELETE') {
+      const before = mockAgentTokens.length
+      mockAgentTokens = mockAgentTokens.filter((token) => token.id !== id)
+      return { status: 200, body: { ok: true, revoked: before !== mockAgentTokens.length } }
+    }
+  }
+
+  // OAuth metadata, grants and pre-registered clients (admin-only on the
+  // real server; the mock serves the same shapes for the agents page).
+  if (pathname === '/api/oauth/meta') {
+    return {
+      status: 200,
+      body: { mcp_url: 'http://mock.local/mcp', dcr_enabled: true },
+    }
+  }
+  if (pathname === '/api/oauth/grants' && method === 'GET') {
+    return { status: 200, body: { grants: structuredClone(mockOAuthGrants) } }
+  }
+  const oauthGrantMatch = /^\/api\/oauth\/grants\/([^/]+)$/.exec(pathname)
+  if (oauthGrantMatch && method === 'DELETE') {
+    const id = decodeURIComponent(oauthGrantMatch[1])
+    const grant = mockOAuthGrants.find((item) => item.id === id)
+    if (!grant) return errorBody('not_found', 'oauth grant not found', 404)
+    if (!grant.revoked_at) {
+      const now = new Date().toISOString()
+      mockOAuthGrants = mockOAuthGrants.map((item) =>
+        item.id === id ? { ...item, revoked_at: now } : item,
+      )
+    }
+    return { status: 200, body: { ok: true } }
+  }
+  if (pathname === '/api/oauth/clients') {
+    if (method === 'GET') {
+      return { status: 200, body: { clients: structuredClone(mockOAuthClients) } }
+    }
+    if (method === 'POST') {
+      const body = JSON.parse(String(init?.body ?? '{}')) as CreateOAuthClientRequest
+      const name = body.name?.trim()
+      const redirectUris = (Array.isArray(body.redirect_uris) ? body.redirect_uris : [])
+        .map((uri) => String(uri).trim())
+        .filter(Boolean)
+      if (!name) return errorBody('invalid_request', 'client name is required', 400)
+      if (redirectUris.length === 0) {
+        return errorBody('invalid_request', 'at least one redirect URI is required', 400)
+      }
+      const clientId = `mock-client-${++mockAccessCounter}`
+      const client: OAuthClient = {
+        client_id: clientId,
+        name,
+        redirect_uris: redirectUris,
+        is_dynamic: false,
+        is_confidential: Boolean(body.is_confidential),
+        created_at: new Date().toISOString(),
+      }
+      mockOAuthClients = [...mockOAuthClients, client]
+      return {
+        status: 200,
+        body: {
+          ...structuredClone(client),
+          client_secret: client.is_confidential ? `mock-secret-${mockAccessCounter}` : null,
+        },
+      }
+    }
+  }
+  const oauthClientMatch = /^\/api\/oauth\/clients\/([^/]+)$/.exec(pathname)
+  if (oauthClientMatch && method === 'DELETE') {
+    const clientId = decodeURIComponent(oauthClientMatch[1])
+    const before = mockOAuthClients.length
+    mockOAuthClients = mockOAuthClients.filter((client) => client.client_id !== clientId)
+    if (before === mockOAuthClients.length) return errorBody('not_found', 'oauth client not found', 404)
+    return { status: 200, body: { ok: true } }
   }
 
   const inviteCollectionMatch = /^\/api\/auth\/invites$/.exec(pathname)
@@ -1883,13 +2092,36 @@ async function routeMockRequest(
   }
 
   if (pathname === '/api/settings') {
-    if (method === 'PUT') mockSettings = JSON.parse(String(init?.body)) as ServerSettings
+    if (method === 'PUT') {
+      const payload = JSON.parse(String(init?.body)) as { review_required?: boolean; site_name?: string | null }
+      if (payload.site_name !== undefined) {
+        const trimmed = payload.site_name?.trim() ?? ''
+        if (trimmed.length > 60) {
+          return errorBody('invalid_request', 'site_name: must be at most 60 characters', 400)
+        }
+        mockSettings = { ...mockSettings, site_name: trimmed ? trimmed : null }
+      }
+      if (payload.review_required !== undefined) {
+        mockSettings = { ...mockSettings, review_required: payload.review_required }
+      }
+    }
     return { status: 200, body: mockSettings }
   }
 
   // Study endpoints
   if (pathname === '/api/study/weakness') {
-    return { status: 200, body: MOCK_WEAKNESS }
+    const scopedSubjects = normalizeSubjects(url.searchParams.getAll('subject'))
+    const cardsById = new Map(mockKnowledgeCards.map((card) => [card.id, card]))
+    const questionsById = new Map(mockQuestions.map((question) => [question.id, question]))
+    return {
+      status: 200,
+      body: filterMockWeakness(
+        MOCK_WEAKNESS,
+        scopedSubjects.length > 0 ? scopedSubjects : undefined,
+        cardsById,
+        questionsById,
+      ),
+    }
   }
   if (pathname === '/api/study/attempts') {
     return { status: 200, body: [] }

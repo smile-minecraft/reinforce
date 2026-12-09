@@ -741,6 +741,8 @@ export interface WeaknessReport {
 export interface ApiMeta {
   version: string
   auth_mode: AuthMode
+  /** Admin-configured site name; null means the product default applies. */
+  site_name: string | null
 }
 
 export interface AuthStatus {
@@ -1072,6 +1074,15 @@ export interface UpdateAgentTokenRequest {
 
 export interface ServerSettings {
   review_required: boolean
+  /** Admin-configured site name; null means the product default applies. */
+  site_name: string | null
+}
+
+/** PUT /api/settings body; `site_name` is tri-state and may be omitted. */
+export interface UpdateServerSettingsRequest {
+  review_required?: boolean
+  /** Omitted = unchanged; null/blank = clear to the default; string = set it. */
+  site_name?: string | null
 }
 
 export interface AgentTokenList {
