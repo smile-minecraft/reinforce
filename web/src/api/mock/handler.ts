@@ -71,6 +71,7 @@ import {
   applyDirectWrite,
   buildLibraryTree,
   checkDirectWrite,
+  currentMockAuthMode,
   currentMockPersona,
   decorate,
   isVisibleTo,
@@ -1219,12 +1220,14 @@ async function routeMockRequest(
   const pathname = url.pathname
 
   if (pathname === '/api/meta') {
-    return { status: 200, body: { version: '0.2.0', auth_mode: 'single' } }
+    return { status: 200, body: { version: '0.2.0', auth_mode: currentMockAuthMode() } }
   }
   if (pathname === '/api/auth/status') {
+    const authMode = currentMockAuthMode()
+    const role = authMode === 'invite' ? (mockRoleOverride() ?? currentMockPersona().role) : 'admin'
     return {
       status: 200,
-      body: { auth_mode: 'single', needs_owner_setup: false, authenticated: true, role: 'admin' },
+      body: { auth_mode: authMode, needs_owner_setup: false, authenticated: true, role },
     }
   }
   if (pathname === '/api/auth/session') {
