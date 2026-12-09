@@ -84,7 +84,7 @@ export function DiagramBlock({
   const error = needsMermaid ? (currentResult?.error ?? null) : null
 
   return (
-    <div className="my-3 rounded-xl border border-border bg-surface p-3 sm:p-4">
+    <div className="my-3 rounded-block border border-border bg-surface p-3 sm:p-4">
       {finalSvg ? (
         <div
           className="rf-diagram overflow-x-auto text-ink"
@@ -93,7 +93,7 @@ export function DiagramBlock({
       ) : loading ? (
         <div className="py-6 text-center text-sm text-ink-muted">{t('blocks.diagramLoading')}</div>
       ) : error ? (
-        <div className="rounded-lg bg-bad-soft p-3 text-sm text-bad">
+        <div className="rounded-block bg-bad-soft p-3 text-sm text-bad">
           <div className="font-medium">{t('blocks.diagramError')}</div>
           <pre className="mt-1.5 overflow-x-auto font-mono text-xs text-ink-muted">{source}</pre>
         </div>
@@ -102,7 +102,7 @@ export function DiagramBlock({
           <div className="mb-1.5 text-xs font-medium text-ink-muted">
             {t('blocks.diagramSource')} ({syntax})
           </div>
-          <pre className="overflow-x-auto rounded-lg bg-subtle p-3 font-mono text-xs text-ink">
+          <pre className="overflow-x-auto rounded-block bg-subtle p-3 font-mono text-xs text-ink">
             {source}
           </pre>
         </div>
@@ -114,7 +114,7 @@ export function DiagramBlock({
             <Link
               key={`${binding.node_id}-${binding.card_id}`}
               to={`/cards/${encodeURIComponent(binding.card_id)}`}
-              className="inline-flex min-h-9 items-center rounded-md border border-border bg-subtle px-2.5 text-xs font-medium text-accent hover:bg-accent-soft"
+              className="inline-flex min-h-9 items-center rounded-control border border-border bg-subtle px-2.5 text-xs font-medium text-accent hover:bg-accent-soft"
             >
               {binding.node_id}
             </Link>

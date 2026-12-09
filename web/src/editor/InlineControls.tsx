@@ -71,7 +71,7 @@ export function EditIconButton({
       title={title ?? label}
       disabled={disabled}
       onClick={onClick}
-      className={`rf-inline-icon-btn inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+      className={`rf-inline-icon-btn inline-flex min-h-11 min-w-11 items-center justify-center rounded-control border text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
         pressed
           ? 'border-accent bg-accent-soft text-accent'
           : danger
@@ -108,7 +108,7 @@ export function EditTextField({
         value={value}
         placeholder={placeholder}
         onChange={(event) => onChange(event.target.value)}
-        className={`rf-inline-input min-h-11 w-full rounded-lg border border-border bg-canvas px-2.5 py-1.5 text-sm text-ink ${className}`}
+        className={`rf-inline-input min-h-11 w-full rounded-block border border-border bg-canvas px-2.5 py-1.5 text-sm text-ink ${className}`}
       />
     </label>
   )
@@ -116,7 +116,7 @@ export function EditTextField({
 
 export function FloatingToolbar({ children }: { children: ReactNode }) {
   return (
-    <div className="rf-inline-toolbar sticky top-0 z-20 mb-2 flex flex-wrap items-center gap-1.5 rounded-lg border border-accent/40 bg-surface/95 px-2 py-1.5 shadow-sm backdrop-blur">
+    <div className="rf-inline-toolbar sticky top-0 z-20 mb-2 flex flex-wrap items-center gap-1.5 rounded-block border border-accent/40 bg-surface/95 px-2 py-1.5 shadow-sm backdrop-blur">
       {children}
     </div>
   )
@@ -152,7 +152,7 @@ export function BlockShell({
       }
       data-no-swipe={onActivate ? 'true' : undefined}
       aria-label={label}
-      className={`rf-inline-block rounded-lg border transition-colors ${
+      className={`rf-inline-block rounded-block border transition-colors ${
         active ? 'border-accent bg-surface' : 'border-transparent hover:border-border'
       } ${onActivate ? 'cursor-text px-2 py-1' : 'px-2 py-1'} ${className}`}
     >

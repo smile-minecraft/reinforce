@@ -198,7 +198,7 @@ export function InlineMarkdownEditor({
         {text.trim() ? (
           <MarkdownBlock text={text} />
         ) : (
-          <div className="min-h-11 rounded-lg border border-dashed border-border px-3 py-2 text-sm text-ink-muted">
+          <div className="min-h-11 rounded-block border border-dashed border-border px-3 py-2 text-sm text-ink-muted">
             {t('editor.inline.empty')}
           </div>
         )}
@@ -217,7 +217,7 @@ export function InlineMarkdownEditor({
           const target = event.target.value as (typeof BLOCK_KINDS)[number]
           commit(convertActive(state, target))
         }}
-        className="rf-inline-input min-h-11 rounded-lg border border-border bg-canvas px-2 text-sm text-ink"
+        className="rf-inline-input min-h-11 rounded-block border border-border bg-canvas px-2 text-sm text-ink"
       >
         {BLOCK_KINDS.map((kind) => (
           <option key={kind} value={kind}>
@@ -237,7 +237,7 @@ export function InlineMarkdownEditor({
               }),
             )
           }
-          className="rf-inline-input min-h-11 rounded-lg border border-border bg-canvas px-2 text-sm text-ink"
+          className="rf-inline-input min-h-11 rounded-block border border-border bg-canvas px-2 text-sm text-ink"
         >
           {[1, 2, 3, 4, 5, 6].map((level) => (
             <option key={level} value={level}>
@@ -281,7 +281,7 @@ export function InlineMarkdownEditor({
       <button
         type="button"
         onClick={() => commit(runBlockAction(state, { type: 'add', target: 'paragraph' }))}
-        className="rf-inline-icon-btn min-h-11 rounded-lg border border-border bg-surface px-3 text-sm font-medium text-ink hover:bg-subtle"
+        className="rf-inline-icon-btn min-h-11 rounded-control border border-border bg-surface px-3 text-sm font-medium text-ink hover:bg-subtle"
       >
         {t('editor.inline.add')}
       </button>
@@ -304,7 +304,7 @@ export function InlineMarkdownEditor({
             event.preventDefault()
             setState(selectBlock(state, index))
           }}
-          className="cursor-text rounded-lg px-2 py-1 hover:border-border"
+          className="cursor-text rounded-block px-2 py-1 hover:border-border"
         >
           <MarkdownBlock text={markdownFromState({ ...state, blocks: [block], activeIndex: null })} />
         </div>
@@ -328,7 +328,7 @@ export function InlineMarkdownEditor({
         )
       case 'quote':
         return (
-          <blockquote key={`edit-${index}`} className="rounded-lg bg-subtle px-3 py-2">
+          <blockquote key={`edit-${index}`} className="rounded-block bg-subtle px-3 py-2">
             <AutoGrowTextarea
               label={`${label} ${index + 1}`}
               placeholder={t('editor.inline.emptyBlock')}
@@ -341,7 +341,7 @@ export function InlineMarkdownEditor({
         )
       case 'code':
         return (
-          <div key={`edit-${index}`} className="rounded-lg border border-border bg-subtle p-3">
+          <div key={`edit-${index}`} className="rounded-block border border-border bg-subtle p-3">
             <AutoGrowTextarea
               label={t('editor.fields.code')}
               value={block.code}
@@ -353,7 +353,7 @@ export function InlineMarkdownEditor({
         )
       case 'callout':
         return (
-          <details key={`edit-${index}`} open className="rf-callout rounded-lg border border-border bg-subtle">
+          <details key={`edit-${index}`} open className="rf-callout rounded-block border border-border bg-subtle">
             <summary className="flex min-h-11 items-center gap-2 px-3 py-2 font-semibold">
               <AutoGrowTextarea
                 label={t('editor.fields.title')}
@@ -404,7 +404,7 @@ export function InlineMarkdownEditor({
               <button
                 type="button"
                 onClick={() => commit(addListItem(state))}
-                className="rf-inline-icon-btn min-h-11 rounded-lg border border-border bg-surface px-3 text-xs text-ink hover:bg-subtle"
+                className="rf-inline-icon-btn min-h-11 rounded-control border border-border bg-surface px-3 text-xs text-ink hover:bg-subtle"
               >
                 {t('editor.fields.addItem')}
               </button>
@@ -464,14 +464,14 @@ export function InlineMarkdownEditor({
               <button
                 type="button"
                 onClick={() => commit(runBlockAction(state, { type: 'tableAddRow' }))}
-                className="rf-inline-icon-btn min-h-11 rounded-lg border border-border bg-surface px-3 text-xs"
+                className="rf-inline-icon-btn min-h-11 rounded-control border border-border bg-surface px-3 text-xs"
               >
                 {t('editor.fields.addRow')}
               </button>
               <button
                 type="button"
                 onClick={() => commit(runBlockAction(state, { type: 'tableAddColumn' }))}
-                className="rf-inline-icon-btn min-h-11 rounded-lg border border-border bg-surface px-3 text-xs"
+                className="rf-inline-icon-btn min-h-11 rounded-control border border-border bg-surface px-3 text-xs"
               >
                 {t('editor.fields.addColumn')}
               </button>
@@ -479,7 +479,7 @@ export function InlineMarkdownEditor({
                 <button
                   type="button"
                   onClick={() => commit(runBlockAction(state, { type: 'tableRemoveRow' }))}
-                  className="rf-inline-icon-btn min-h-11 rounded-lg border border-border bg-surface px-3 text-xs text-bad"
+                  className="rf-inline-icon-btn min-h-11 rounded-control border border-border bg-surface px-3 text-xs text-bad"
                 >
                   {t('editor.fields.removeRow')}
                 </button>
@@ -498,7 +498,7 @@ export function InlineMarkdownEditor({
       <button
         type="button"
         onClick={onDeactivate}
-        className="rf-inline-icon-btn mt-2 min-h-11 rounded-lg border border-accent bg-accent-soft px-3 text-xs font-medium text-accent"
+        className="rf-inline-icon-btn mt-2 min-h-11 rounded-control border border-accent bg-accent-soft px-3 text-xs font-medium text-accent"
       >
         {t('editor.inline.blockDone')}
       </button>

@@ -24,7 +24,7 @@ export function ImageBlock({
       {failed ? (
         <div
           role="alert"
-          className="flex items-center gap-2 rounded-xl border border-border bg-subtle px-4 py-6 text-sm text-ink-muted"
+          className="flex items-center gap-2 rounded-block border border-border bg-subtle px-4 py-6 text-sm text-ink-muted"
         >
           <ImageOff className="h-5 w-5 shrink-0" />
           <span>{t('blocks.imageLoadFailed')}</span>
@@ -37,14 +37,14 @@ export function ImageBlock({
             type="button"
             onClick={(event) => setViewerTrigger(event.currentTarget)}
             aria-label={alt ? t('imageViewer.openNamed', { name: alt }) : t('imageViewer.open')}
-            className="group relative mx-auto flex max-w-full cursor-zoom-in rounded-lg"
+            className="group relative mx-auto flex max-w-full cursor-zoom-in rounded-block"
           >
             <img
               src={resourceBlobUrl(resourceId)}
               alt=""
               loading="lazy"
               onError={() => setFailedId(resourceId)}
-              className="block h-auto max-h-[70svh] max-w-full rounded-lg"
+              className="block h-auto max-h-[70svh] max-w-full rounded-block"
             />
             <span
               aria-hidden="true"

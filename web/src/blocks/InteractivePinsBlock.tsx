@@ -15,7 +15,7 @@ function PinVisibilityButton({ hidden, onToggle }: { hidden: boolean; onToggle: 
       type="button"
       onClick={onToggle}
       aria-pressed={!hidden}
-      className={`inline-flex min-h-11 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors ${
+      className={`inline-flex min-h-11 items-center gap-1.5 rounded-control border px-3 text-xs font-medium transition-colors ${
         hidden
           ? 'border-border bg-surface text-ink hover:bg-subtle'
           : 'border-accent bg-accent-soft text-accent'
@@ -74,13 +74,13 @@ export function InteractivePinsBlock({
     ) : null
 
   return (
-    <div className="my-3 overflow-hidden rounded-xl border border-border bg-surface">
+    <div className="my-3 overflow-hidden rounded-block border border-border bg-surface">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-subtle/60 px-3 py-2">
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={(event) => setViewerTrigger(event.currentTarget)}
-            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-xs font-medium text-ink transition-colors hover:bg-subtle"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-control border border-border bg-surface px-3 text-xs font-medium text-ink transition-colors hover:bg-subtle"
           >
             <Maximize2 className="h-3.5 w-3.5" />
             <span>{t('imageViewer.open')}</span>
@@ -91,7 +91,7 @@ export function InteractivePinsBlock({
               type="button"
               onClick={() => setOverlayShownByUser((value) => !value)}
               aria-pressed={overlay.showOverlay}
-              className={`inline-flex min-h-11 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors ${
+              className={`inline-flex min-h-11 items-center gap-1.5 rounded-control border px-3 text-xs font-medium transition-colors ${
                 overlay.showOverlay
                   ? 'border-accent bg-accent-soft text-accent'
                   : 'border-border bg-surface text-ink hover:bg-subtle'
@@ -110,7 +110,7 @@ export function InteractivePinsBlock({
               onClick={() => setLabelsShownByUser((value) => !value)}
               aria-pressed={overlay.showLabels}
               disabled={!overlay.showPins}
-              className={`inline-flex min-h-11 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors disabled:opacity-40 ${
+              className={`inline-flex min-h-11 items-center gap-1.5 rounded-control border px-3 text-xs font-medium transition-colors disabled:opacity-40 ${
                 overlay.showLabels
                   ? 'border-accent bg-accent-soft text-accent'
                   : 'border-border bg-surface text-ink hover:bg-subtle'
@@ -183,7 +183,7 @@ export function InteractivePinsBlock({
                   left: `${pin.label_x * 100}%`,
                   top: `${pin.label_y * 100}%`,
                 }}
-                className={`absolute min-h-8 -translate-x-1/2 -translate-y-1/2 rounded-md border px-2 py-0.5 text-xs font-medium shadow-sm transition-colors ${
+                className={`absolute min-h-8 -translate-x-1/2 -translate-y-1/2 rounded-control border px-2 py-0.5 text-xs font-medium shadow-sm transition-colors ${
                   active
                     ? 'z-20 border-accent bg-accent text-on-accent'
                     : 'z-10 border-border bg-surface/95 text-ink hover:border-accent'
@@ -243,7 +243,7 @@ export function InteractivePinsBlock({
             {selectedPin.linked_card_id && (
               <Link
                 to={`/cards/${encodeURIComponent(selectedPin.linked_card_id)}`}
-                className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-border px-3 text-xs font-medium text-accent hover:bg-accent-soft"
+                className="inline-flex min-h-11 items-center gap-1.5 rounded-control border border-border px-3 text-xs font-medium text-accent hover:bg-accent-soft"
               >
                 <span>{t('blocks.pinLinkedCard')}</span>
                 <ExternalLink className="h-3.5 w-3.5" />
@@ -259,7 +259,7 @@ export function InteractivePinsBlock({
           )}
 
           {selectedPin.hint && (
-            <p className="mt-1.5 rounded-lg bg-subtle px-3 py-2 text-xs text-ink-muted">
+            <p className="mt-1.5 rounded-block bg-subtle px-3 py-2 text-xs text-ink-muted">
               <span className="mr-1.5 font-semibold text-ink">{t('blocks.pinHint')}:</span>
               {selectedPin.hint}
             </p>

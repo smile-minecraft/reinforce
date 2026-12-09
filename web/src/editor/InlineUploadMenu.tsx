@@ -28,7 +28,7 @@ export function UploadTargetsMenu({
             if (!canUpload) return
             onPick(target)
           }}
-          className="rf-inline-icon-btn min-h-11 rounded-lg border border-accent bg-accent-soft px-2.5 text-xs text-accent disabled:cursor-not-allowed disabled:border-border disabled:bg-canvas disabled:text-ink-muted disabled:opacity-60"
+          className="rf-inline-icon-btn min-h-11 rounded-control border border-accent bg-accent-soft px-2.5 text-xs text-accent disabled:cursor-not-allowed disabled:border-border disabled:bg-canvas disabled:text-ink-muted disabled:opacity-60"
         >
           {t(uploadTargetLabelKey(target))}
         </button>
