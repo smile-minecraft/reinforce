@@ -532,6 +532,24 @@
     --pill-line: color-mix(in srgb, var(--rf-bad) 24%, var(--rf-border));
   }
 
+  /* Question-type pills carry an icon instead of the dot, and take their
+     family colour on the outline the same way the semantic tones do. */
+  .rf-qtype-pill::before {
+    content: none;
+  }
+  .rf-qtype-pill[data-family='choice'] {
+    --pill-line: color-mix(in srgb, var(--rf-qtype-choice) 24%, var(--rf-border));
+  }
+  .rf-qtype-pill[data-family='text'] {
+    --pill-line: color-mix(in srgb, var(--rf-qtype-text) 24%, var(--rf-border));
+  }
+  .rf-qtype-pill[data-family='image'] {
+    --pill-line: color-mix(in srgb, var(--rf-qtype-image) 26%, var(--rf-border));
+  }
+  .rf-qtype-pill[data-family='pin'] {
+    --pill-line: color-mix(in srgb, var(--rf-qtype-pin) 24%, var(--rf-border));
+  }
+
   .rf-pill[data-tone='accent'] {
     --pill-dot: var(--rf-accent);
     --pill-bg: var(--rf-accent-soft);
