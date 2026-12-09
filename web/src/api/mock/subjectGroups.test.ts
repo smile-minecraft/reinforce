@@ -34,7 +34,7 @@ describe('mock subject group handler', () => {
           : `/api/subject_groups/${createdId}?mockFail=subject_groups`
       const res = await handleMockRequest(path, {
         method,
-        body: method === 'GET' ? undefined : JSON.stringify({ name: 'should not stick' }),
+        body: JSON.stringify({ name: 'should not stick' }),
       })
       assert.equal(res.status, 403, method)
       assert.equal(body(res).error.code, 'forbidden')

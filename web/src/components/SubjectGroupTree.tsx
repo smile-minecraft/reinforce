@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, Play, Settings2 } from 'lucide-react'
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { SubjectGroup } from '../api/types'
 import {
@@ -7,7 +7,7 @@ import {
   visibleSubjectFolderIds,
   type SubjectFolderNode,
 } from '../workspace/subjectTree'
-import { NavLink } from 'react-router-dom'
+import { NavLink } from 'react-router'
 import { applyTreeKey } from '../workspace/treeKeyboard'
 
 /**

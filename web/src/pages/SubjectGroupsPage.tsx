@@ -1,13 +1,12 @@
 import { ChevronDown, ChevronRight, FolderPlus, GripVertical, Plus, Trash2 } from 'lucide-react'
 import {
   useCallback,
-  useEffect,
   useMemo,
-  useRef,
   useState,
   type DragEvent,
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react'
+import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
 import { asApiErrorTranslator, localizedErrorMessage } from '../api/errors'
 import { useAuthSession, useAuthStatus } from '../api/hooks/useAuth'
@@ -50,7 +49,7 @@ interface DropTarget {
 }
 
 function countsText(
-  t: (key: string, opts?: Record<string, unknown>) => string,
+  t: TFunction,
   notes: number,
   cards: number,
   questions: number,
@@ -75,7 +74,7 @@ export function SubjectGroupsPage() {
 
   const serverGroups = useMemo(() => groupsQuery.data ?? [], [groupsQuery.data])
   const [previewGroups, setPreviewGroups] = useState<SubjectGroup[] | null>(null)
-  const [selection, setSelection] = useState<Selection>(null)
+  const [pickedSelection, setSelection] = useState<Selection>(null)
   const [dragPayload, setDragPayload] = useState<DragPayload | null>(null)
   const [dropTarget, setDropTarget] = useState<DropTarget | null>(null)
   const [closedGroups, setClosedGroups] = useState<Set<string>>(new Set())
@@ -130,18 +129,13 @@ export function SubjectGroupsPage() {
   const ungrouped = useMemo(() => ungroupedSubjects(groups, subjects), [groups, subjects])
   const groupById = useMemo(() => new Map(groups.map((g) => [g.id, g])), [groups])
 
+  // Until the admin picks something, the first top-level group is selected.
+  const selection: Selection =
+    pickedSelection ?? (serverGroups.length ? { kind: 'group', id: serverGroups[0].id } : null)
   const selectedGroup =
     selection?.kind === 'group' ? (groupById.get(selection.id) ?? null) : null
   const selectedSubject = selection?.kind === 'subject' ? selection.subject : null
 
-  useEffect(() => {
-    if (!serverGroups.length || selection) return
-    setSelection({ kind: 'group', id: serverGroups[0].id })
-  }, [serverGroups, selection])
-
-  useEffect(() => {
-    setDraftName(selectedGroup ? selectedGroup.name : '')
-  }, [selectedGroup?.id, selectedGroup?.name])
 
   const runMove = useCallback(
     (result: MoveResult | null, failMessage: string) => {
@@ -162,11 +156,15 @@ export function SubjectGroupsPage() {
           showNotice(t('workspace.groups.admin.saved'), 'ok')
         })
         .catch((err) => {
+          // Earlier patches of a multi-step move may already be saved, so
+          // drop the preview and reload the server's actual tree instead of
+          // trusting the pre-move cache.
           setPreviewGroups(null)
+          void queryClient.invalidateQueries({ queryKey: subjectGroupKeys.all })
           showNotice(localizedErrorMessage(err, asApiErrorTranslator(t)) || failMessage)
         })
     },
-    [queryClient, serverGroups, showNotice, t, updateGroup],
+    [queryClient, showNotice, t, updateGroup],
   )
 
   function handleGroupDrop() {
@@ -351,7 +349,7 @@ export function SubjectGroupsPage() {
           onDragOver={(e) => onRowDragOver(e, node)}
           onDrop={(e) => { e.preventDefault(); handleGroupDrop() }}
           onClick={() => setSelection({ kind: 'group', id: node.group.id })}
-          onKeyDown={(e) => groupRowKeys(e, node.group.id)}
+          onKeyDown={(e) => groupRowKeys(e)}
           style={{ paddingLeft: `${node.depth * 14}px` }}
           className={`rf-tree-row flex items-center gap-1 pr-2 text-sm ${isSelected ? 'bg-accent-soft text-accent' : 'text-ink hover:bg-subtle'} ${dropHere ? 'ring-1 ring-accent' : ''} ${dropBefore ? 'shadow-[inset_0_2px_0_var(--rf-accent)]' : ''} ${dropAfter ? 'shadow-[inset_0_-2px_0_var(--rf-accent)]' : ''}`}
         >
@@ -381,7 +379,7 @@ export function SubjectGroupsPage() {
     })
   }
 
-  function groupRowKeys(event: ReactKeyboardEvent, groupId: string) {
+  function groupRowKeys(event: ReactKeyboardEvent) {
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
       const rows = event.currentTarget.closest('[role="tree"]')?.querySelectorAll<HTMLElement>('[role="treeitem"]')
@@ -483,10 +481,7 @@ export function SubjectGroupsPage() {
                 </p>
                 <p className="text-sm text-ink-muted">{t('workspace.groups.admin.ungroupedHint')}</p>
                 <UngroupedSubjectActions
-                  subject={selectedSubject}
-                  groups={groups}
                   flatNodes={flatNodes}
-                  t={t}
                   onMove={(groupId) => {
                     void runMove(addSubjectToGroup(groups, groupId, selectedSubject), t('workspace.groups.admin.saved'))
                     setSelection({ kind: 'group', id: groupId })
@@ -515,7 +510,7 @@ export function SubjectGroupsPage() {
                   ) : (
                     <div className="flex flex-wrap items-center gap-2">
                       <h2 className="text-xl font-semibold text-ink">{selectedGroup.name}</h2>
-                      <button type="button" onClick={() => setEditingNameId(selectedGroup.id)} className="rf-btn rf-btn-quiet rf-btn-sm">{t('workspace.groups.admin.renameGroup')}</button>
+                      <button type="button" onClick={() => { setDraftName(selectedGroup.name); setEditingNameId(selectedGroup.id) }} className="rf-btn rf-btn-quiet rf-btn-sm">{t('workspace.groups.admin.renameGroup')}</button>
                     </div>
                   )}
                   <p className="mt-1 text-sm text-ink-muted">
@@ -624,19 +619,12 @@ function flattenNodes(nodes: SubjectFolderNode[]): SubjectFolderNode[] {
 
 
 function UngroupedSubjectActions({
-  subject,
-  groups,
   flatNodes,
-  t,
   onMove,
 }: {
-  subject: string
-  groups: SubjectGroup[]
   flatNodes: SubjectFolderNode[]
-  t: (key: string, opts?: Record<string, unknown>) => string
   onMove: (groupId: string) => void
 }) {
-  void groups
   return (
     <div className="flex flex-wrap gap-2">
       {flatNodes.map((n) => (
