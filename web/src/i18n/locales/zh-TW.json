@@ -29,9 +29,11 @@
     "label": "主要導覽",
     "learnSection": "學習",
     "manageSection": "管理",
-    "agents": "代理與權杖",
+    "agents": "我的 AI 助理",
     "access": "存取權管理",
-    "requests": "我的請求"
+    "siteSettings": "站台設定",
+    "requests": "我的請求",
+    "site": "站台設定"
   },
   "editor": {
     "editButton": "編輯",
@@ -377,7 +379,7 @@
     "saving": "儲存中…"
   },
   "auth": {
-    "titleSignIn": "登入 Reinforce",
+    "titleSignIn": "登入 {{site}}",
     "titleRegister": "使用邀請碼註冊",
     "subtitleInvite": "此伺服器啟用邀請制，請先登入以存取你的學習紀錄。",
     "username": "帳號",
@@ -395,7 +397,7 @@
     "forgotPassword": "忘記密碼？",
     "setup": {
       "title": "首次設定",
-      "subtitle": "輸入部署時提供的 setup token，建立第一位管理員帳號。",
+      "subtitle": "透過輸入部署時提供的 setup token，建立 {{site}} 的第一位管理員帳號。",
       "token": "Setup token",
       "submit": "建立管理員帳號"
     },
@@ -844,6 +846,16 @@
       "serverUpdateRequired": "此伺服器尚未支援匯出端點，請更新 Reinforce 伺服器版本。"
     }
   },
+  "siteSettings": {
+    "subtitle": "站台名稱會顯示在全站左上角與瀏覽器標題；留空儲存就會恢復預設名稱。",
+    "name": {
+      "title": "站台名稱",
+      "hint": "留空並儲存會恢復預設名稱「{{site}}」。",
+      "label": "站台名稱",
+      "count": "{{length}} / {{max}}",
+      "current": "目前顯示：{{site}}"
+    }
+  },
   "settings": {
     "singleMode": "單人本機模式",
     "copy": {
@@ -854,36 +866,36 @@
     },
     "mcp": {
       "title": "連線設定",
-      "stdioTitle": "本機 stdio",
-      "stdioHint": "給在這台電腦上執行的代理使用。請把路徑換成你的執行檔、資料庫與 blob 目錄。",
-      "httpTitle": "Streamable HTTP",
-      "httpHintInvite": "給遠端代理使用。每次呼叫都要帶上具名 Agent Token 作為 Bearer token，提案會記錄 token 名稱作為送出者。",
-      "httpHintSingle": "單人模式接受本機迴路連線，不需要 token。若要讓這台電腦以外的代理連線，請改用邀請模式。",
-      "tokensSingleMode": "Agent Token 只在邀請模式（reinforce serve --auth invite）下使用。單人模式中，本機的 HTTP 用戶端不需要 token 就能連線。",
+      "stdioTitle": "本機連線",
+      "stdioHint": "給在這台電腦上執行的助理使用。請把路徑換成你的執行檔、資料庫與 blob 目錄。",
+      "httpTitle": "網路連線",
+      "httpHintInvite": "給遠端助理使用。每次呼叫都要帶上具名連線金鑰，提案會記錄金鑰名稱作為送出者。",
+      "httpHintSingle": "單人模式接受本機連線，不需要金鑰。若要讓這台電腦以外的助理連線，請改用邀請模式。",
+      "tokensSingleMode": "連線金鑰只在邀請模式下使用。單人模式中，本機用戶端不需要金鑰就能連線。",
       "kind": "連線方式"
     },
     "tokens": {
-      "title": "權杖",
-      "subtitle": "每個代理使用一組自己的權杖，可以分開調整權限或撤銷。",
+      "title": "連線金鑰",
+      "subtitle": "每個助理使用一把自己的連線金鑰，可以分開調整權限或中斷連線。",
       "nameLabel": "名稱",
       "namePlaceholder": "例如：claude",
-      "create": "建立權杖",
+      "create": "建立連線金鑰",
       "creating": "建立中…",
-      "createFailed": "無法建立 token：{{message}}",
-      "createdNotice": "已建立 token「{{name}}」。請立即複製，之後不會再顯示。",
-      "plaintextLabel": "新的 Agent Token",
-      "copyToken": "複製 token",
-      "copyConfig": "複製含此 token 的 HTTP 設定",
+      "createFailed": "無法建立連線金鑰：{{message}}",
+      "createdNotice": "連線金鑰「{{name}}」已建立。請立即複製，之後不會再顯示。",
+      "plaintextLabel": "新的連線金鑰",
+      "copyToken": "複製連線金鑰",
+      "copyConfig": "複製含此金鑰的設定",
       "dismiss": "我已複製",
-      "unnamed": "未命名 token",
-      "empty": "還沒有權杖。建立一組，就能把代理連上題庫。",
-      "listLabel": "Agent Token 列表",
-      "loadFailed": "無法載入 Agent Token：{{message}}",
-      "revoke": "撤銷",
-      "revoking": "撤銷中…",
+      "unnamed": "未命名連線金鑰",
+      "empty": "還沒有連線金鑰。建立一把，就能把助理連上題庫。",
+      "listLabel": "連線金鑰列表",
+      "loadFailed": "無法載入連線金鑰：{{message}}",
+      "revoke": "中斷連線",
+      "revoking": "中斷中…",
       "confirmRevokeShort": "使用它的代理會失去存取權。",
       "permissions": "權限",
-      "sensitive": "這組權杖可以不經你確認就改變題庫。權杖外洩時，請立刻撤銷。",
+      "sensitive": "這把連線金鑰可以不經你確認就改變題庫。外洩時，請立刻中斷連線。",
       "group": "可存取的科目",
       "allSubjects": "全部科目",
       "groupLocked": "這組權杖有審核權限，只有擁有者能更改科目範圍。",
@@ -936,8 +948,80 @@
     }
   },
   "agents": {
-    "title": "代理與權杖",
-    "description": "決定哪些 AI 代理能連上題庫，以及各自能做什麼。",
+    "title": "我的 AI 助理",
+    "description": "讓你的 AI 助理連上題庫，幫你閱讀、整理與送出提案。",
+    "connectTitle": "連接一個 AI 助理",
+    "connectSubtitle": "依序完成三步，就能把助理連上題庫。",
+    "step1Label": "步驟 1 · 選擇你的助理 App",
+    "step2Label": "步驟 2 · 它可以做到什麼程度？",
+    "step3Label": "步驟 3 · 複製設定，貼到你的 App",
+    "planReadonly": "只能閱讀",
+    "planReadonlyHint": "幫你找資料、讀題庫，不能改動任何東西。",
+    "planPropose": "可以讀＋送出提案",
+    "planProposeHint": "除了閱讀，還能整理內容、上傳附件，並把提案送給你確認。",
+    "planFull": "跟我一樣",
+    "planFullHint": "給管理員使用：擁有與你相同的全部權限，包含審核與系統管理。",
+    "planCustom": "自訂",
+    "planCustomHint": "自己勾選每一項權限，只能選你自己擁有的能力。",
+    "createConnection": "建立連線並產生設定",
+    "creatingConnection": "建立中…",
+    "copySettings": "複製設定",
+    "settingsReady": "設定已準備好",
+    "settingsReadyHint": "連線金鑰只會顯示這一次，請現在複製下來。",
+    "keyCopiedOnce": "這把連線金鑰只會顯示這一次，請先複製設定再離開。",
+    "singleModeHint": "這台伺服器是單人模式，不需要連線金鑰也能完成三步。",
+    "chatgptSignInHint": "第一次使用時，這個 App 會請你登入題庫帳號，登入後就能開始使用。",
+    "connectedTitle": "已連線的 AI",
+    "connectedSubtitle": "你連接過的助理都列在這裡，隨時可以中斷連線。",
+    "connectedEmpty": "還沒有連線。完成上方三步，就能把第一個助理連上題庫。",
+    "connectedLoadFailed": "無法載入已連線的 AI：{{message}}",
+    "disconnect": "中斷連線",
+    "disconnecting": "中斷中…",
+    "disconnectFailed": "無法中斷連線：{{message}}",
+    "confirmDisconnect": "確定要中斷這個助理的連線嗎？",
+    "lastUsedAt": "最後使用：{{time}}",
+    "neverUsedAt": "尚未使用",
+    "createdAt": "建立於 {{time}}",
+    "planName": "權限方案",
+    "planAllows": "這個助理可以",
+    "listSeparator": "、",
+    "planOf": "權限方案：{{plan}}",
+    "customPlan": "自訂權限",
+    "appConnected": "已連線的應用程式",
+    "unnamedConnection": "未命名連線",
+    "unnamedAppConnection": "已連線的應用程式",
+    "advancedTitle": "進階設定",
+    "advancedSubtitle": "只給管理員：原始連線設定、OAuth 用戶端與其他細項。",
+    "copiedSettings": "已複製設定",
+    "generateFirst": "先按上方按鈕產生設定，金鑰會一起填好。",
+    "apps": {
+      "claude": "Claude",
+      "chatgpt": "ChatGPT",
+      "cursor": "Cursor",
+      "other": "其他 App"
+    },
+    "howto": {
+      "claude": [
+        "打開 Claude 的設定，前往 Connectors（連接器）。",
+        "選擇「Add custom connector」，把題庫的網址（{{url}}）貼到 URL 欄位。",
+        "貼上複製好的設定後儲存，回到對話就能使用。"
+      ],
+      "chatgpt": [
+        "打開這個 App 的設定，前往 Connectors（連接器）。",
+        "選擇新增連接器，貼上題庫的網址：{{url}}。",
+        "第一次使用時會請你登入題庫帳號，登入後就能開始使用。"
+      ],
+      "cursor": [
+        "打開 Cursor 的設定，前往 MCP。",
+        "選擇「Add new MCP server」，把複製好的設定貼上。",
+        "儲存後重新啟動連線，就能使用。"
+      ],
+      "other": [
+        "打開你的 App 設定，找到 MCP 或連接器相關欄位。",
+        "把複製好的設定貼上。",
+        "儲存後重新啟動連線，就能使用。"
+      ]
+    },
     "permissionsLegend": "代理權限（八個能力勾選）",
     "selectAll": "一鍵全選（等同本人權限）",
     "equalToSelf": "等同本人權限",
@@ -961,7 +1045,7 @@
       "edit_note_view_settings": "調整筆記檢視設定。",
       "review": "核准或退回提案。",
       "manage_topics": "管理主題與科目樹。",
-      "admin": "系統管理權杖與設定。"
+      "admin": "管理連線金鑰與系統設定。"
     },
     "caps": {
       "read": "讀取",
@@ -974,13 +1058,13 @@
       "manage_users": "管理帳號"
     },
     "errors": {
-      "ungrantable": "此權杖要求的權限超過你的角色所擁有的能力，請取消未擁有的能力後再試。"
+      "ungrantable": "此連線要求的權限超過你的角色所擁有的能力，請取消未擁有的能力後再試。"
     }
   },
   "oauth": {
     "consent": {
       "title": "授權應用程式",
-      "subtitle": "繼續之前，請確認這個應用程式要求的內容。",
+      "subtitle": "繼續之前，請確認這個應用程式要在 {{site}} 做的事情。",
       "application": "應用程式",
       "dynamic": "動態註冊（DCR）",
       "static": "預先註冊",
@@ -1010,14 +1094,14 @@
       "grantsTitle": "已連結應用程式",
       "grantsEmpty": "目前沒有應用程式取得存取權。",
       "grantsLoadFailed": "無法載入已連結應用程式：{{message}}",
-      "revoke": "撤銷",
-      "revoking": "撤銷中…",
-      "revokeFailed": "無法撤銷應用程式：{{message}}",
+      "revoke": "中斷連線",
+      "revoking": "中斷中…",
+      "revokeFailed": "無法中斷連線：{{message}}",
       "allSubjects": "全部科目",
       "createdAt": "建立於 {{time}}",
       "lastUsed": "上次使用 {{time}}",
       "neverUsed": "尚未使用",
-      "revoked": "已撤銷",
+      "revoked": "已中斷連線",
       "dynamic": "動態",
       "static": "靜態",
       "clientsTitle": "預先註冊 OAuth 用戶端",
@@ -1051,9 +1135,7 @@
     "onlyInviteMode": "帳號管理僅在邀請制模式下可用。單人模式沒有帳號需要管理。",
     "roles": {
       "user": "使用者",
-
       "contributor": "貢獻者",
-
       "admin": "管理員"
     },
     "roleHint": {

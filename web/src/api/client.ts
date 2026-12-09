@@ -13,6 +13,7 @@ import type {
   InviteList,
   RevokedResponse,
   ServerSettings,
+  UpdateServerSettingsRequest,
   UpdateAgentTokenRequest,
   CreatedAgentToken,
   CreatedOAuthClient,
@@ -497,7 +498,7 @@ export const api = {
   // MCP agent tokens
   listAgentTokens: () => apiFetch<AgentTokenList>('/api/auth/agent-tokens'),
   getServerSettings: () => apiFetch<ServerSettings>('/api/settings'),
-  updateServerSettings: (body: ServerSettings) =>
+  updateServerSettings: (body: UpdateServerSettingsRequest) =>
     apiFetch<ServerSettings>('/api/settings', { method: 'PUT', body: JSON.stringify(body) }),
   updateAgentToken: ({ id, body }: { id: string; body: UpdateAgentTokenRequest }) =>
     apiFetch<AgentTokenSummary>(`/api/auth/agent-tokens/${encodeURIComponent(id)}`, {

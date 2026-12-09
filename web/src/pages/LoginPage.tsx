@@ -4,6 +4,7 @@ import { Link, useNavigate } from 'react-router'
 import { asApiErrorTranslator, localizedErrorMessageFor, retryAfterSeconds } from '../api/errors'
 import { useAuthStatus, useLogin, useRegister } from '../api/hooks/useAuth'
 import { Notice } from '../components/Notice'
+import { useSiteName } from '../lib/useSiteName'
 import { resolveLoginRedirect } from '../oauth/oauthLogic'
 
 /** The invite link an owner shares ends on this page as `?invite=<code>`. */
@@ -14,6 +15,7 @@ function inviteCodeFromUrl(): string {
 
 export function LoginPage() {
   const { t } = useTranslation()
+  const siteName = useSiteName()
   const navigate = useNavigate()
   const loginRedirect = resolveLoginRedirect(
     new URLSearchParams(window.location.search).get('return_to'),
@@ -68,7 +70,7 @@ export function LoginPage() {
     <div className="mx-auto flex max-w-sm flex-col px-5 py-12">
       <div>
         <h1 className="text-2xl font-semibold tracking-tight text-ink">
-          {mode === 'login' ? t('auth.titleSignIn') : t('auth.titleRegister')}
+          {mode === 'login' ? t('auth.titleSignIn', { site: siteName }) : t('auth.titleRegister')}
         </h1>
         <p className="mt-1.5 text-sm text-ink-muted">{t('auth.subtitleInvite')}</p>
 

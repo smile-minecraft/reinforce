@@ -3,12 +3,12 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
 import { useAuthSession, useAuthStatus, useLogout, useMeta } from '../api/hooks/useAuth'
+import { useSiteName } from '../lib/useSiteName'
 import { useTheme, type ThemePreference } from '../components/themeContext'
 import { SUPPORTED_LANGUAGES, type Language } from '../i18n'
 import { PageHeader } from '../components/PageHeader'
-import { ReviewPolicySection } from '../settings/ReviewPolicySection'
 import { ChangePasswordSection } from '../settings/ChangePasswordSection'
-import { deriveSettingsAccess } from '../settings/settingsLogic'
+import { deriveSiteSettingsAccess } from '../settings/siteSettingsLogic'
 import { useWorkspace } from '../workspace/workspaceContextValue'
 
 const THEME_OPTIONS: Array<{ id: ThemePreference; icon: typeof Sun; key: string }> = [
@@ -25,7 +25,8 @@ export function SettingsPage() {
   const { data: meta } = useMeta()
   const logout = useLogout()
   const { data: session } = useAuthSession(Boolean(authStatus?.authenticated))
-  const access = deriveSettingsAccess(authStatus, session?.caps)
+  const siteAccess = deriveSiteSettingsAccess(authStatus, session?.caps)
+  const siteName = useSiteName()
 
   const [nameInput, setNameInput] = useState(displayName)
 
@@ -113,9 +114,9 @@ export function SettingsPage() {
         <section className="space-y-3 py-6">
           <div className="flex items-center justify-between">
             <h2 className="text-base font-semibold text-ink">{t('workspace.settings.account')}</h2>
-            {meta?.version && (
+            {siteAccess.isAdmin && meta?.version && (
               <span className="text-sm text-ink-muted">
-                Reinforce v{meta.version}
+                {siteName} v{meta.version}
               </span>
             )}
           </div>
@@ -148,7 +149,6 @@ export function SettingsPage() {
           <ChangePasswordSection />
         )}
 
-        {access.isInviteMode && access.isOwner && <ReviewPolicySection />}
         </div>
       </div>
     </div>

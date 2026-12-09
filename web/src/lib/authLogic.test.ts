@@ -26,10 +26,10 @@ describe('deriveManageAccess', () => {
     const access = deriveManageAccess(inviteAuth, ['read', 'submit', 'review'])
     assert.equal(access.review, true)
   })
-  test('user caps hide review and agents', () => {
+  test('user caps hide review but keep their own AI assistants', () => {
     const access = deriveManageAccess(inviteAuth, ['read'])
     assert.equal(access.review, false)
-    assert.equal(access.agents, false)
+    assert.equal(access.agents, true)
     assert.equal(access.access, false)
   })
   test('admin + manage_users caps show access', () => {
@@ -37,15 +37,31 @@ describe('deriveManageAccess', () => {
     assert.equal(access.access, true)
     assert.equal(access.agents, true)
   })
+  test('site settings and version need the admin cap', () => {
+    const plain = deriveManageAccess(inviteAuth, ['read', 'submit'])
+    assert.equal(plain.site, false)
+    assert.equal(plain.showVersion, false)
+    const admin = deriveManageAccess(inviteAuth, ['read', 'admin'])
+    assert.equal(admin.site, true)
+    assert.equal(admin.showVersion, true)
+  })
   test('single mode keeps legacy open entries', () => {
     const access = deriveManageAccess({ auth_mode: 'single', needs_owner_setup: false, authenticated: true, role: null }, [])
     assert.equal(access.review, true)
     assert.equal(access.agents, true)
     assert.equal(access.access, false)
+    assert.equal(access.site, true)
+    assert.equal(access.showVersion, true)
   })
   test('unauthenticated hides everything', () => {
     const access = deriveManageAccess({ ...inviteAuth, authenticated: false }, ['read', 'review'])
-    assert.deepEqual(access, { review: false, agents: false, access: false })
+    assert.deepEqual(access, {
+      review: false,
+      agents: false,
+      access: false,
+      site: false,
+      showVersion: false,
+    })
   })
 })
 

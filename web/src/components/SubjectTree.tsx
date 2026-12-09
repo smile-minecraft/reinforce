@@ -242,37 +242,40 @@ export function TreeItem({
       className="min-w-0"
     >
       <div
-        className="flex min-w-0 items-center gap-1 transition-colors hover:bg-subtle"
+        className="relative flex min-h-12 min-w-0 items-center gap-1 transition-colors hover:bg-subtle"
         style={{ paddingLeft: `${indent}px` }}
       >
+        <TreeGuides level={level} />
         {canExpand ? (
           <button
             type="button"
             tabIndex={-1}
             onClick={() => tree?.toggle(id)}
             aria-label={tree?.toggleLabel(label) ?? label}
-            className="rf-icon-btn h-11 w-11 shrink-0"
+            className="rf-icon-btn h-12 w-12 shrink-0"
           >
             {expanded ? (
-              <ChevronDown className="h-4 w-4" />
+              <ChevronDown className="h-5 w-5" />
             ) : (
-              <ChevronRight className="h-4 w-4" />
+              <ChevronRight className="h-5 w-5" />
             )}
           </button>
         ) : (
-          <span aria-hidden className="w-11 shrink-0" />
+          <span aria-hidden className="w-12 shrink-0" />
         )}
 
         <button
           type="button"
           tabIndex={-1}
           onClick={runPrimaryAction}
-          className={`flex min-h-11 min-w-0 flex-1 items-center gap-2.5 px-2 py-1.5 text-left text-base ${
-            muted ? 'text-ink-muted' : 'text-ink'
-          }`}
+          className={`flex min-h-12 min-w-0 flex-1 items-center gap-2.5 px-2 py-1.5 text-left ${
+            level === 1 ? 'text-[18px] font-semibold' : 'text-[17px]'
+          } ${muted ? 'text-ink-muted' : 'text-ink'}`}
         >
           {Icon && (
-            <Icon className={`h-5 w-5 shrink-0 ${active ? 'text-accent' : 'text-ink-muted'}`} />
+            <Icon
+              className={`h-[22px] w-[22px] shrink-0 ${active ? 'text-accent' : 'text-ink-muted'}`}
+            />
           )}
           <span className="min-w-0 flex-1 truncate">{label}</span>
           {secondary && (
@@ -289,16 +292,45 @@ export function TreeItem({
 }
 
 /**
- * Row geometry: 16px text on 44px rows. Each level steps in by 18px, and a
- * notice inside a folder starts where that level's icons start (the 44px
- * expand column, the 4px gap and the row's 8px inner padding).
+ * Row geometry: 17px text on 48px rows (first level 18px semibold). Each level
+ * steps in by 22px. A notice inside a folder starts where that level's icons
+ * start (the 48px expand column, the 4px gap and the row's 8px inner padding).
+ * Guide lines sit in each indent step so nesting reads at a glance.
  */
-const TREE_INDENT_STEP = 18
+const TREE_INDENT_STEP = 22
 const TREE_MAX_INDENT_LEVEL = 7
-const TREE_TEXT_INSET = 44 + 4 + 8
+const TREE_ROW_H = 48
+const TREE_TOGGLE_W = 48
+const TREE_TEXT_INSET = TREE_TOGGLE_W + 4 + 8
+const TREE_GUIDE_OFFSET = 24
 
 function treeIndent(level: number): number {
   return Math.min(level - 1, TREE_MAX_INDENT_LEVEL) * TREE_INDENT_STEP
+}
+
+/** Faint vertical guides, one per ancestor depth, at each indent step. */
+function TreeGuides({ level }: { level: number }) {
+  const bounded = Math.min(level - 1, TREE_MAX_INDENT_LEVEL)
+  if (bounded < 1) return null
+  return (
+    <>
+      {Array.from({ length: bounded }, (_, index) => {
+        const depth = index + 1
+        return (
+          <span
+            key={depth}
+            aria-hidden="true"
+            data-tree-guide={depth}
+            className="pointer-events-none absolute top-0 border-l border-border"
+            style={{
+              left: `${(depth - 1) * TREE_INDENT_STEP + TREE_GUIDE_OFFSET}px`,
+              height: `${TREE_ROW_H}px`,
+            }}
+          />
+        )
+      })}
+    </>
+  )
 }
 
 /** A loading, empty, or failed message inside a folder, aligned with its rows. */
@@ -316,9 +348,10 @@ export function TreeNotice({
   return (
     <div
       role="note"
-      className="flex min-h-11 items-center gap-2 py-1.5 pr-2 text-sm"
+      className="relative flex min-h-12 items-center gap-2 py-1.5 pr-2 text-sm"
       style={{ paddingLeft: `${treeIndent(level) + TREE_TEXT_INSET}px` }}
     >
+      <TreeGuides level={level} />
       <span className={`min-w-0 break-words ${tone === 'bad' ? 'text-bad' : 'text-ink-muted'}`}>
         {children}
       </span>
