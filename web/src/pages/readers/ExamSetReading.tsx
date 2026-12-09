@@ -15,7 +15,7 @@ export function ExamSetInfo({
 }) {
   const { t } = useTranslation()
   return (
-    <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 rounded-xl bg-canvas p-5 text-sm">
+    <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 rounded-block bg-canvas p-5 text-sm">
       <dt className="text-ink-muted">{t('editor.examSourceKind')}</dt>
       <dd className="text-ink">
         {t(`questionPages.examSet.sourceKinds.${examSet.source_kind}`)}

@@ -73,7 +73,7 @@ export function PinTermFields({
   onPinChange: (pinIndex: number, patch: Partial<Pin>) => void
 }) {
   const { t } = useTranslation()
-  const inputClass = 'mt-1 min-h-10 w-full rounded-lg border border-border bg-canvas px-2.5 text-xs text-ink'
+  const inputClass = 'mt-1 min-h-10 w-full rounded-block border border-border bg-canvas px-2.5 text-xs text-ink'
 
   return (
     <div className="grid grid-cols-1 gap-2 border-b border-border/60 pb-2.5 last:border-none last:pb-0 sm:grid-cols-2">
@@ -126,7 +126,7 @@ export function KnowledgeFieldsEditor({
   ) => ReactNode
 }) {
   const { t } = useTranslation()
-  const inputClass = 'mt-1 min-h-11 w-full rounded-lg border border-border bg-canvas px-3 text-sm text-ink'
+  const inputClass = 'mt-1 min-h-11 w-full rounded-block border border-border bg-canvas px-3 text-sm text-ink'
 
   function updatePin(blockIndex: number, pinIndex: number, patch: Partial<Pin>) {
     const blocks = card.blocks.map((block, index) => {
@@ -198,7 +198,7 @@ export function KnowledgeFieldsEditor({
         }
         if (block.type === 'interactive_pins') {
           return (
-            <div key={`pins-${index}`} className="space-y-2 rounded-lg border border-border bg-subtle/40 p-3">
+            <div key={`pins-${index}`} className="space-y-2 rounded-block border border-border bg-subtle/40 p-3">
               {renderPins?.(block, { field: 'blocks', blockIndex: index })}
               <div className="space-y-2">
                 {block.pins.map((pin, pinIndex) => (
@@ -215,7 +215,7 @@ export function KnowledgeFieldsEditor({
           )
         }
         return (
-          <div key={`other-${index}`} className="rounded-lg border border-border bg-subtle/40 p-3 text-xs text-ink-muted">
+          <div key={`other-${index}`} className="rounded-block border border-border bg-subtle/40 p-3 text-xs text-ink-muted">
             {block.type}
           </div>
         )

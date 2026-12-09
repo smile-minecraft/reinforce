@@ -273,7 +273,7 @@ export function ImageLightbox({
             onClick={() => zoomBy(-ZOOM_BUTTON_STEP)}
             disabled={scale <= MIN_SCALE}
             aria-label={t('imageViewer.zoomOut')}
-            className="flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-border bg-surface text-ink hover:bg-subtle disabled:opacity-40"
+            className="flex min-h-11 min-w-11 items-center justify-center rounded-control border border-border bg-surface text-ink hover:bg-subtle disabled:opacity-40"
           >
             <ZoomOut className="h-4 w-4" />
           </button>
@@ -285,7 +285,7 @@ export function ImageLightbox({
             onClick={() => zoomBy(ZOOM_BUTTON_STEP)}
             disabled={scale >= MAX_SCALE}
             aria-label={t('imageViewer.zoomIn')}
-            className="flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-border bg-surface text-ink hover:bg-subtle disabled:opacity-40"
+            className="flex min-h-11 min-w-11 items-center justify-center rounded-control border border-border bg-surface text-ink hover:bg-subtle disabled:opacity-40"
           >
             <ZoomIn className="h-4 w-4" />
           </button>
@@ -293,7 +293,7 @@ export function ImageLightbox({
             type="button"
             onClick={resetView}
             disabled={scale === MIN_SCALE && viewPan.x === 0 && viewPan.y === 0}
-            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-xs font-medium text-ink hover:bg-subtle disabled:opacity-40"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-control border border-border bg-surface px-3 text-xs font-medium text-ink hover:bg-subtle disabled:opacity-40"
           >
             <RotateCcw className="h-3.5 w-3.5" />
             <span>{t('imageViewer.zoomReset')}</span>
@@ -307,7 +307,7 @@ export function ImageLightbox({
             type="button"
             onClick={onClose}
             aria-label={t('common.close')}
-            className="flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-border bg-surface text-ink hover:bg-subtle"
+            className="flex min-h-11 min-w-11 items-center justify-center rounded-control border border-border bg-surface text-ink hover:bg-subtle"
           >
             <X className="h-5 w-5" />
           </button>
@@ -404,7 +404,7 @@ export function ImageLightbox({
                       type="button"
                       onClick={() => onSelectPin?.(pin.no)}
                       style={{ left: point.x, top: point.y }}
-                      className={`pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 rounded-md border px-2 py-0.5 text-xs font-medium whitespace-nowrap shadow-sm ${
+                      className={`pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 rounded-control border px-2 py-0.5 text-xs font-medium whitespace-nowrap shadow-sm ${
                         active
                           ? 'z-20 border-accent bg-accent text-on-accent'
                           : 'z-10 border-border bg-surface/95 text-ink'

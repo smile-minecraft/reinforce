@@ -317,7 +317,7 @@ export function SubjectGroupTree({
       >
         <div
           style={{ paddingLeft: `${node.depth * 14}px` }}
-          className={`rf-tree-row flex items-center rounded-lg transition-colors ${
+          className={`rf-tree-row flex items-center transition-colors ${
             isSelected ? 'bg-accent-soft text-accent' : 'text-ink hover:bg-subtle'
           }`}
         >
@@ -396,8 +396,8 @@ export function SubjectGroupTree({
   }
 
   return (
-    <div className="flex flex-col gap-1">
-      <div className="mb-1 flex items-center justify-between gap-2 pl-2.5">
+    <div className="flex flex-col">
+      <div className="mb-1 flex items-center justify-between gap-2 px-2.5">
         <h2 id={headingId} className="text-sm font-semibold text-ink">
           {t('workspace.groups.title')}
         </h2>
@@ -421,7 +421,7 @@ export function SubjectGroupTree({
         role="tree"
         aria-labelledby={headingId}
         onKeyDown={handleKeyDown}
-        className="flex flex-col gap-1"
+        className="flex flex-col"
       >
         <div
           role="treeitem"
@@ -431,7 +431,7 @@ export function SubjectGroupTree({
           aria-selected={selectedGroupId === null}
           tabIndex={tabStopId === ALL_GROUPS_ROW_ID ? 0 : -1}
           onFocus={() => setActiveId(ALL_GROUPS_ROW_ID)}
-          className={`rf-tree-row flex items-center rounded-lg transition-colors ${
+          className={`rf-tree-row flex items-center transition-colors ${
             selectedGroupId === null
               ? 'bg-accent-soft font-semibold text-accent'
               : 'text-ink hover:bg-subtle'

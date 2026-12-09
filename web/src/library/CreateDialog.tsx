@@ -212,7 +212,7 @@ export function CreateDialog({
       <form
         onSubmit={(event) => void submit(event)}
         noValidate
-        className="relative z-10 flex max-h-[92dvh] w-full max-w-lg flex-col rounded-t-2xl border border-border bg-surface shadow-2xl sm:rounded-2xl"
+        className="relative z-10 flex max-h-[92dvh] w-full max-w-lg flex-col rounded-block border border-border bg-surface shadow-2xl"
       >
         <div className="flex items-start justify-between gap-3 px-5 pt-5">
           <div className="min-w-0">

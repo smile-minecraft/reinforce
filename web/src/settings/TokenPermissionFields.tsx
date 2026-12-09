@@ -91,7 +91,7 @@ export function TokenPermissionFields({ permissions, caps, onPermissions }: {
         </div>
       </fieldset>
       <p className="text-sm text-ink-muted">{t('agents.effectiveCaps')}: {effective.map((cap) => t(CAPABILITY_LABEL_KEYS[cap])).join(', ') || '—'}</p>
-      {full && <p className="rounded-lg bg-accent-soft px-3 py-2 text-sm text-ink" role="status">{t('agents.equalToSelf')}</p>}
+      {full && <p className="rounded-block bg-accent-soft px-3 py-2 text-sm text-ink" role="status">{t('agents.equalToSelf')}</p>}
     </div>
   )
 }

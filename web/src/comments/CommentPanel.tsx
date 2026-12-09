@@ -100,7 +100,7 @@ export function CommentPanel({
         {error && <ErrorNotice error={error} onRetry={() => void refetch()} />}
         {actionError && <Notice tone="warn">{actionError}</Notice>}
         {!isLoading && !error && threads.length === 0 && !pendingAnchor && (
-          <p className="rounded-xl bg-canvas px-4 py-6 text-sm text-ink-muted">
+          <p className="rounded-block bg-canvas px-4 py-6 text-sm text-ink-muted">
             {t('comments.empty')}
           </p>
         )}
@@ -212,7 +212,7 @@ function NewThreadForm({
   const [body, setBody] = useState('')
   return (
     <form
-      className="space-y-2 rounded-xl border border-border bg-canvas p-3"
+      className="space-y-2 rounded-block border border-border bg-canvas p-3"
       onSubmit={(event) => {
         event.preventDefault()
         onSubmit(body)
@@ -285,7 +285,7 @@ function ThreadCard({
   const [editingId, setEditingId] = useState<string | null>(null)
   return (
     <article
-      className={`space-y-3 rounded-xl border p-3 ${detached ? 'border-dashed border-border bg-canvas' : 'border-border bg-surface'}`}
+      className={`space-y-3 rounded-block border p-3 ${detached ? 'border-dashed border-border bg-canvas' : 'border-border bg-surface'}`}
     >
       <div className="space-y-1">
         <button

@@ -99,7 +99,7 @@ export function InlineContentEditor({
           {insertAt === index && (
             <div
               role="menu"
-              className="absolute left-11 top-0 z-40 flex max-w-[calc(100vw-6rem)] flex-wrap gap-1 rounded-lg border border-border bg-surface p-2 shadow-lg"
+              className="absolute left-11 top-0 z-40 flex max-w-[calc(100vw-6rem)] flex-wrap gap-1 rounded-control border border-border bg-surface p-2 shadow-lg"
             >
               {MARKDOWN_TARGETS.map((target) => (
                 <button
@@ -107,7 +107,7 @@ export function InlineContentEditor({
                   type="button"
                   role="menuitem"
                   onClick={() => insert(target, index)}
-                  className="rf-inline-icon-btn min-h-11 rounded-lg border border-border bg-canvas px-2.5 text-xs text-ink hover:bg-subtle"
+                  className="rf-inline-icon-btn min-h-11 rounded-control border border-border bg-canvas px-2.5 text-xs text-ink hover:bg-subtle"
                 >
                   {t(`editor.targets.${target}`)}
                 </button>
@@ -118,7 +118,7 @@ export function InlineContentEditor({
                   type="button"
                   role="menuitem"
                   onClick={() => insert(target, index)}
-                  className="rf-inline-icon-btn min-h-11 rounded-lg border border-accent bg-accent-soft px-2.5 text-xs text-accent"
+                  className="rf-inline-icon-btn min-h-11 rounded-control border border-accent bg-accent-soft px-2.5 text-xs text-accent"
                 >
                   {t(`editor.inline.${target}`)}
                 </button>
@@ -230,7 +230,7 @@ export function InlineContentEditor({
         </div>
       ))}
       {blocks.length === 0 && (
-        <div className="rounded-lg border border-dashed border-border px-3 py-6 text-center text-sm text-ink-muted">
+        <div className="rounded-block border border-dashed border-border px-3 py-6 text-center text-sm text-ink-muted">
           {t('editor.inline.empty')}
         </div>
       )}

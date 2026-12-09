@@ -183,7 +183,7 @@ export function PracticalCanvas({
   const showAnswerOverlay = Boolean(overlayResourceId && revealPins && showOverlay)
 
   return (
-    <div className="overflow-hidden rounded-xl border border-border bg-surface">
+    <div className="overflow-hidden rounded-block border border-border bg-surface">
       {/* Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-subtle/60 px-3 py-1.5">
         <div className="flex items-center gap-1.5">
@@ -192,7 +192,7 @@ export function PracticalCanvas({
             onClick={() => zoomBy(-0.5)}
             disabled={scale <= 1}
             aria-label={t('study.runner.zoomOut')}
-            className="flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-border bg-surface text-ink hover:bg-subtle disabled:opacity-40"
+            className="flex min-h-11 min-w-11 items-center justify-center rounded-control border border-border bg-surface text-ink hover:bg-subtle disabled:opacity-40"
           >
             <ZoomOut className="h-4 w-4" />
           </button>
@@ -204,7 +204,7 @@ export function PracticalCanvas({
             onClick={() => zoomBy(0.5)}
             disabled={scale >= 4}
             aria-label={t('study.runner.zoomIn')}
-            className="flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-border bg-surface text-ink hover:bg-subtle disabled:opacity-40"
+            className="flex min-h-11 min-w-11 items-center justify-center rounded-control border border-border bg-surface text-ink hover:bg-subtle disabled:opacity-40"
           >
             <ZoomIn className="h-4 w-4" />
           </button>
@@ -212,7 +212,7 @@ export function PracticalCanvas({
             type="button"
             onClick={resetTransform}
             disabled={scale === 1 && tx === 0 && ty === 0}
-            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-xs font-medium text-ink hover:bg-subtle disabled:opacity-40"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-control border border-border bg-surface px-3 text-xs font-medium text-ink hover:bg-subtle disabled:opacity-40"
           >
             <RotateCcw className="h-3.5 w-3.5" />
             <span>{t('study.runner.zoomReset')}</span>
@@ -223,7 +223,7 @@ export function PracticalCanvas({
               type="button"
               onClick={() => setShowOverlay((v) => !v)}
               aria-pressed={showOverlay}
-              className={`inline-flex min-h-11 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium ${
+              className={`inline-flex min-h-11 items-center gap-1.5 rounded-control border px-3 text-xs font-medium ${
                 showOverlay
                   ? 'border-accent bg-accent-soft text-accent'
                   : 'border-border bg-surface text-ink hover:bg-subtle'
@@ -330,7 +330,7 @@ export function PracticalCanvas({
                     {pin.no}
                   </div>
                   {revealPins && (
-                    <div className="absolute top-full left-1/2 mt-1 -translate-x-1/2 whitespace-nowrap rounded bg-surface/95 px-1.5 py-0.5 text-center text-xs font-medium text-ink shadow">
+                    <div className="absolute top-full left-1/2 mt-1 -translate-x-1/2 whitespace-nowrap rounded-control bg-surface/95 px-1.5 py-0.5 text-center text-xs font-medium text-ink shadow">
                       {pin.term_primary}
                     </div>
                   )}

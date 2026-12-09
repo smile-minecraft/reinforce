@@ -29,7 +29,7 @@ export function InlineMathEditor({
 }) {
   const { t } = useTranslation()
   return (
-    <div className="rounded-xl border border-accent bg-surface p-3">
+    <div className="rounded-block border border-accent bg-surface p-3">
       <FloatingToolbar>
         <DoneButton onDone={onDone} />
       </FloatingToolbar>
@@ -41,7 +41,7 @@ export function InlineMathEditor({
             rows={2}
             value={block.latex}
             onChange={(event) => onChange({ ...block, latex: event.target.value })}
-            className="rf-inline-input w-full rounded-lg border border-border bg-canvas px-2.5 py-2 font-mono text-sm text-ink"
+            className="rf-inline-input w-full rounded-block border border-border bg-canvas px-2.5 py-2 font-mono text-sm text-ink"
           />
         </label>
         <label className="inline-flex min-h-11 items-end gap-2 pb-2 text-xs text-ink">
@@ -54,7 +54,7 @@ export function InlineMathEditor({
           {t('editor.inline.displayMath')}
         </label>
       </div>
-      <div className="mt-2 rounded-lg border border-border bg-subtle/40 p-2">
+      <div className="mt-2 rounded-block border border-border bg-subtle/40 p-2">
         <MathBlock latex={block.latex} display={block.display} />
       </div>
     </div>
@@ -72,7 +72,7 @@ export function InlineDiagramEditor({
 }) {
   const { t } = useTranslation()
   return (
-    <div className="rounded-xl border border-accent bg-surface p-3">
+    <div className="rounded-block border border-accent bg-surface p-3">
       <FloatingToolbar>
         <DoneButton onDone={onDone} />
       </FloatingToolbar>
@@ -85,7 +85,7 @@ export function InlineDiagramEditor({
             onChange={(event) =>
               onChange({ ...block, syntax: event.target.value as DiagramSyntax, svg_cache: null })
             }
-            className="rf-inline-input min-h-11 rounded-lg border border-border bg-canvas px-2 text-sm text-ink"
+            className="rf-inline-input min-h-11 rounded-block border border-border bg-canvas px-2 text-sm text-ink"
           >
             <option value="mermaid">mermaid</option>
             <option value="tikz">tikz</option>
@@ -99,7 +99,7 @@ export function InlineDiagramEditor({
             rows={3}
             value={block.source}
             onChange={(event) => onChange({ ...block, source: event.target.value, svg_cache: null })}
-            className="rf-inline-input w-full rounded-lg border border-border bg-canvas px-2.5 py-2 font-mono text-xs text-ink"
+            className="rf-inline-input w-full rounded-block border border-border bg-canvas px-2.5 py-2 font-mono text-xs text-ink"
           />
         </label>
       </div>
@@ -126,7 +126,7 @@ export function InlineImageEditor({
 }) {
   const { t } = useTranslation()
   return (
-    <div className="rounded-xl border border-accent bg-surface p-3">
+    <div className="rounded-block border border-accent bg-surface p-3">
       <FloatingToolbar>
         <DoneButton onDone={onDone} />
       </FloatingToolbar>

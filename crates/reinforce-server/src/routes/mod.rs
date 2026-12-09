@@ -48,9 +48,18 @@ async fn meta(
     axum::extract::State(state): axum::extract::State<AppState>,
 ) -> Json<serde_json::Value> {
     let mode: AuthMode = state.auth_mode;
+    let site_name = state
+        .with_db(move |database| {
+            Ok(reinforce_core::settings_store::site_name(
+                database.connection(),
+            ))
+        })
+        .await
+        .unwrap_or(None);
     Json(json!({
         "version": reinforce_core::VERSION,
         "auth_mode": mode.as_str(),
+        "site_name": site_name,
     }))
 }
 

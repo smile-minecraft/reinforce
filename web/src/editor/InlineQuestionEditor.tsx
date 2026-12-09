@@ -14,7 +14,7 @@ import {
 } from './questionEntityModel.ts'
 
 const FIELD_CLASS =
-  'mt-1 min-h-10 w-full rounded-lg border border-border bg-canvas px-2.5 py-2 text-sm text-ink'
+  'mt-1 min-h-10 w-full rounded-block border border-border bg-canvas px-2.5 py-2 text-sm text-ink'
 
 /**
  * Edits one question in place. The answer keys stay option-ordered so the same
@@ -54,7 +54,7 @@ export function InlineQuestionEditor({
         <section className="space-y-3">
           <h2 className="text-sm font-semibold text-ink">{t('triage.optionsHeading')}</h2>
           {draft.options.map((option, index) => (
-            <div key={`${option.key}-${index}`} className="space-y-2 rounded-xl border border-border bg-subtle/40 p-3">
+            <div key={`${option.key}-${index}`} className="space-y-2 rounded-block border border-border bg-subtle/40 p-3">
               <label className="inline-flex min-h-11 items-center gap-2 text-sm font-medium text-ink">
                 <input
                   type="checkbox"

@@ -99,7 +99,7 @@ function SectionEditor({
       <div className="mt-4 space-y-2">
         <div className="text-xs font-semibold text-ink-muted">{t('editor.inline.cardRefs')}</div>
         {refs.map((cardId, index) => (
-          <div key={`${key}-ref-${index}-${cardId}`} className="space-y-1 rounded-lg border border-border bg-surface p-3">
+          <div key={`${key}-ref-${index}-${cardId}`} className="space-y-1 rounded-block border border-border bg-surface p-3">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink">
                 {availableCards.find((card) => card.id === cardId)?.title ?? cardId}
@@ -136,7 +136,7 @@ function SectionEditor({
             if (!event.target.value) return
             onChange(setCardRefs(note, path, [...refs, event.target.value]))
           }}
-          className="rf-inline-input min-h-11 w-full rounded-lg border border-dashed border-border bg-surface px-2 text-sm text-ink"
+          className="rf-inline-input min-h-11 w-full rounded-block border border-dashed border-border bg-surface px-2 text-sm text-ink"
         >
           <option value="">{availableCards.length ? t('editor.inline.cardRefAdd') : t('editor.inline.noCards')}</option>
           {availableCards
@@ -169,7 +169,7 @@ function SectionEditor({
       <button
         type="button"
         onClick={() => onChange(addSection(note, path, t('editor.inline.sectionHeading')))}
-        className="rf-inline-icon-btn mt-3 min-h-11 rounded-lg border border-dashed border-border bg-surface px-3 text-xs text-ink-muted hover:border-accent hover:text-accent"
+        className="rf-inline-icon-btn mt-3 min-h-11 rounded-control border border-dashed border-border bg-surface px-3 text-xs text-ink-muted hover:border-accent hover:text-accent"
       >
         {t('editor.inline.sectionAdd')}
       </button>
@@ -230,7 +230,7 @@ export function InlineNoteEditor({
         onClick={() =>
           revision.setDraft(addSection(draft, [], t('editor.inline.sectionHeading')))
         }
-        className="rf-inline-icon-btn min-h-11 rounded-lg border border-dashed border-border bg-surface px-3 text-sm text-ink-muted hover:border-accent hover:text-accent"
+        className="rf-inline-icon-btn min-h-11 rounded-control border border-dashed border-border bg-surface px-3 text-sm text-ink-muted hover:border-accent hover:text-accent"
       >
         {t('editor.inline.sectionAdd')}
       </button>

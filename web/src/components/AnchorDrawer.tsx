@@ -43,7 +43,7 @@ export function AnchorDrawer({
       />
 
       {/* Drawer panel: bottom sheet on mobile, right slide-over on md+ */}
-      <div className="relative z-10 flex max-h-[85dvh] w-full flex-col rounded-t-2xl border-t border-border bg-surface shadow-xl md:h-full md:max-h-none md:max-w-xl md:rounded-t-none md:border-t-0 md:border-l">
+      <div className="relative z-10 flex max-h-[85dvh] w-full flex-col border-t border-border bg-surface shadow-xl md:h-full md:max-h-none md:max-w-xl md:border-t-0 md:border-l">
         <div className="flex items-center justify-between border-b border-border px-4 py-3">
           <div className="flex min-w-0 items-center gap-2">
             <FileText className="h-4 w-4 shrink-0 text-accent" />
@@ -57,7 +57,7 @@ export function AnchorDrawer({
             autoFocus
             onClick={onClose}
             aria-label={t('common.close')}
-            className="flex min-h-11 min-w-11 items-center justify-center rounded-lg text-ink-muted hover:bg-subtle hover:text-ink"
+            className="flex min-h-11 min-w-11 items-center justify-center rounded-control text-ink-muted hover:bg-subtle hover:text-ink"
           >
             <X className="h-5 w-5" />
           </button>

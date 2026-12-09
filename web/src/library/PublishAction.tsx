@@ -145,7 +145,7 @@ function PublishDialog({
         onClick={onClose}
         className="rf-scrim fixed inset-0"
       />
-      <div className="relative z-10 flex max-h-[92dvh] w-full max-w-lg flex-col rounded-t-2xl border border-border bg-surface shadow-2xl sm:rounded-2xl">
+      <div className="relative z-10 flex max-h-[92dvh] w-full max-w-lg flex-col rounded-block border border-border bg-surface shadow-2xl">
         <div className="flex items-start justify-between gap-3 px-5 pt-5">
           <div className="min-w-0">
             <h2 id={headingId} className="text-lg font-semibold text-ink">
@@ -178,7 +178,7 @@ function PublishDialog({
                 <h3 id={`${headingId}-list`} className="text-sm font-semibold text-ink">
                   {t('publish.bundleHeading')}
                 </h3>
-                <ul className="divide-y divide-border rounded-xl border border-border">
+                <ul className="divide-y divide-border rounded-block border border-border">
                   <li className="flex min-h-11 items-center gap-3 px-3 py-2.5">
                     <FileText className="h-4 w-4 shrink-0 text-accent" aria-hidden="true" />
                     <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink">{title}</span>

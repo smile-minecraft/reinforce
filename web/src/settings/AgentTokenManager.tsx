@@ -55,7 +55,7 @@ export function AgentTokenManager({ origin }: { origin: string }) {
       )}
 
       {created && (
-        <div role="status" className="space-y-3 rounded-xl bg-warn-soft p-4 text-sm text-ink">
+        <div role="status" className="space-y-3 rounded-block bg-warn-soft p-4 text-sm text-ink">
           <p className="flex items-start gap-2 font-medium">
             <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-warn" />
             {t('settings.tokens.createdNotice', {
@@ -150,7 +150,7 @@ function CreateTokenForm({
   }
 
   return (
-    <form onSubmit={submit} className="space-y-4 rounded-xl bg-canvas p-5">
+    <form onSubmit={submit} className="space-y-4 rounded-block bg-canvas p-5">
       <div className="space-y-1.5">
         <label htmlFor={nameId} className="block text-sm font-medium text-ink">
           {t('settings.tokens.nameLabel')}
@@ -280,7 +280,7 @@ function EditTokenForm({
   }
 
   return (
-    <form onSubmit={submit} className="mt-4 space-y-4 rounded-xl bg-canvas p-5">
+    <form onSubmit={submit} className="mt-4 space-y-4 rounded-block bg-canvas p-5">
       <div className="space-y-1.5">
         <label htmlFor={nameId} className="block text-sm font-medium text-ink">
           {t('settings.tokens.nameLabel')}

@@ -40,7 +40,7 @@ function BlockFields({
   onAction: (action: BlockAction) => void
 }) {
   const { t } = useTranslation()
-  const inputClass = 'mt-1 min-h-10 w-full rounded-lg border border-border bg-canvas px-2.5 py-2 text-sm text-ink'
+  const inputClass = 'mt-1 min-h-10 w-full rounded-block border border-border bg-canvas px-2.5 py-2 text-sm text-ink'
   const labelClass = 'block text-xs font-medium text-ink-muted'
 
   switch (block.type) {
@@ -193,7 +193,7 @@ function BlockFields({
                   value={block.start}
                   disabled={disabled}
                   onChange={(e) => onChange({ ...block, start: Number(e.target.value) })}
-                  className="mt-1 w-20 rounded-lg border border-border bg-canvas px-2 py-1 text-sm text-ink"
+                  className="mt-1 w-20 rounded-block border border-border bg-canvas px-2 py-1 text-sm text-ink"
                 />
               </label>
             )}
@@ -393,7 +393,7 @@ export function BlockWysiwygEditor({
               }
             }
       }
-      className={`rounded-lg border px-3 py-2 transition-colors ${
+      className={`rounded-block border px-3 py-2 transition-colors ${
         !readOnly && activeIndex === index
           ? 'border-accent bg-accent-soft/40'
           : 'border-border bg-surface hover:border-accent/60'
@@ -410,7 +410,7 @@ export function BlockWysiwygEditor({
     <div data-no-swipe="true" className="space-y-2">
       {label && <div className="text-xs font-medium text-ink">{label}</div>}
 
-      <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-border bg-subtle/50 p-2">
+      <div className="flex flex-wrap items-center gap-1.5 rounded-block border border-border bg-subtle/50 p-2">
         {!readOnly &&
           BLOCK_TARGETS.map((target) => (
             <button
@@ -469,17 +469,17 @@ export function BlockWysiwygEditor({
             setSyncedValue(e.target.value)
             onChange(e.target.value)
           }}
-          className="w-full rounded-lg border border-border bg-canvas p-3 font-mono text-xs leading-relaxed text-ink"
+          className="w-full rounded-block border border-border bg-canvas p-3 font-mono text-xs leading-relaxed text-ink"
         />
       ) : blocks.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-border px-3 py-6 text-center text-sm text-ink-muted">
+        <div className="rounded-block border border-dashed border-border px-3 py-6 text-center text-sm text-ink-muted">
           {t('editor.empty')}
         </div>
       ) : (
         <div className="space-y-2">
           {blocks.map((block, index) =>
             !readOnly && activeIndex === index ? (
-              <div key={`${block.type}-${index}`} className="rounded-lg border border-accent bg-surface p-3">
+              <div key={`${block.type}-${index}`} className="rounded-block border border-accent bg-surface p-3">
                 <div className="mb-2 text-[10px] font-semibold tracking-wide text-accent uppercase">
                   {index + 1} · {t(`editor.targets.${block.type}`)}
                 </div>

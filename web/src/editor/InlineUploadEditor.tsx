@@ -93,7 +93,7 @@ export function InlineUploadEditor({
       }}
       onDragLeave={() => setDragging(false)}
       onDrop={handleDrop}
-      className={`rounded-xl border-2 border-dashed p-3 transition-colors ${
+      className={`rounded-block border-2 border-dashed p-3 transition-colors ${
         dragging ? 'border-accent bg-accent-soft/50' : 'border-accent/50 bg-surface'
       }`}
     >
@@ -120,7 +120,7 @@ export function InlineUploadEditor({
       {!canUpload ? (
         <div
           role="note"
-          className="flex items-start gap-2 rounded-lg border border-warn/40 bg-warn-soft px-3 py-2.5 text-xs text-warn"
+          className="flex items-start gap-2 rounded-block border border-warn/40 bg-warn-soft px-3 py-2.5 text-xs text-warn"
         >
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
           <span>{t('editor.upload.noPermission')}</span>
@@ -130,14 +130,14 @@ export function InlineUploadEditor({
           {errorCopy && (
             <div
               role="alert"
-              className="mb-2 flex flex-wrap items-start gap-2 rounded-lg border border-bad/40 bg-bad-soft px-3 py-2.5 text-xs text-bad"
+              className="mb-2 flex flex-wrap items-start gap-2 rounded-block border border-bad/40 bg-bad-soft px-3 py-2.5 text-xs text-bad"
             >
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
               <span className="min-w-0 flex-1">{t(errorCopy.key, errorCopy.values ?? {})}</span>
               <button
                 type="button"
                 onClick={retry}
-                className="min-h-11 rounded-lg border border-bad/40 bg-surface px-2.5 text-xs font-medium text-bad hover:bg-subtle"
+                className="min-h-11 rounded-control border border-bad/40 bg-surface px-2.5 text-xs font-medium text-bad hover:bg-subtle"
               >
                 {t('editor.upload.retry')}
               </button>
@@ -183,7 +183,7 @@ export function InlineUploadEditor({
               <button
                 type="button"
                 onClick={() => inputRef.current?.click()}
-                className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-accent px-3 text-sm font-medium text-on-accent hover:bg-accent-hover"
+                className="inline-flex min-h-11 items-center gap-2 rounded-control bg-accent px-3 text-sm font-medium text-on-accent hover:bg-accent-hover"
               >
                 <Upload className="h-4 w-4" />
                 {t('editor.upload.choose')}

@@ -241,7 +241,10 @@ export function TreeItem({
       }}
       className="min-w-0"
     >
-      <div className="flex min-w-0 items-center gap-1" style={{ paddingLeft: `${indent}px` }}>
+      <div
+        className="flex min-w-0 items-center gap-1 transition-colors hover:bg-subtle"
+        style={{ paddingLeft: `${indent}px` }}
+      >
         {canExpand ? (
           <button
             type="button"
@@ -264,7 +267,7 @@ export function TreeItem({
           type="button"
           tabIndex={-1}
           onClick={runPrimaryAction}
-          className={`flex min-h-11 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-base transition-colors hover:bg-subtle ${
+          className={`flex min-h-11 min-w-0 flex-1 items-center gap-2.5 px-2 py-1.5 text-left text-base ${
             muted ? 'text-ink-muted' : 'text-ink'
           }`}
         >

@@ -218,7 +218,7 @@ function EmbeddedCard({ target, cards }: { target: string; cards: CardCandidate[
   const { data: card, isLoading } = useKnowledgeCard(match?.id)
   if (!match) {
     return (
-      <div className="flex items-center gap-2 rounded-lg border border-dashed border-warn/60 bg-warn-soft px-3 py-2.5 text-sm text-warn">
+      <div className="flex items-center gap-2 rounded-block border border-dashed border-warn/60 bg-warn-soft px-3 py-2.5 text-sm text-warn">
         <FileQuestion className="h-4 w-4 shrink-0" aria-hidden />
         {t('editor.live.embedMissing', { target })}
       </div>
@@ -226,7 +226,7 @@ function EmbeddedCard({ target, cards }: { target: string; cards: CardCandidate[
   }
   if (isLoading || !card) return <ListSkeleton rows={1} label={t('common.loading')} />
   return (
-    <div className="rf-live-embed rounded-xl border border-border bg-surface px-4 py-3">
+    <div className="rf-live-embed rounded-block border border-border bg-surface px-4 py-3">
       <KnowledgeCardView card={card} level={3} size="small" showCardLink />
       {card.blocks.length === 0 && (
         <p className="mt-1 text-sm text-ink-muted">{t('editor.live.embedEmpty')}</p>

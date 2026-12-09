@@ -51,7 +51,7 @@ function CreatedInviteNotice({ created, onDismiss }: { created: CreatedInvite; o
     <Notice tone="ok" action={<div className="flex flex-wrap items-center gap-2"><CopyButton value={link} label={t('access.invites.copyLink')} variant="solid" /><CopyButton value={created.code} label={t('access.invites.copy')} /></div>}>
       <p className="font-medium">{t('access.invites.createdTitle')}</p>
       <p className="mt-1 text-xs text-pretty">{t('access.invites.linkHint')}</p>
-      <code className="mt-2 block break-all rounded bg-surface px-2 py-1 font-mono text-xs">{link}</code>
+      <code className="mt-2 block break-all rounded-block bg-surface px-2 py-1 font-mono text-xs">{link}</code>
       <p className="mt-2 text-xs text-pretty">{t('access.invites.createdOnce')}</p>
       <code className="mt-1 block break-all font-mono text-xs">{created.code}</code>
       <p className="mt-2 text-xs">{t(ROLE_LABEL_KEYS[created.role])} · {t('access.invites.expiresAt', { value: formatDateTimeFull(created.expires_at, i18n.language) })}</p>
@@ -72,7 +72,7 @@ function PendingInvites() {
       {invitesQuery.isLoading && <p className="text-sm text-ink-muted">{t('common.loading')}</p>}
       {!invitesQuery.isLoading && !invitesQuery.isError && invites.length === 0 && <p className="text-sm text-ink-muted">{t('access.invites.empty')}</p>}
       {invites.length > 0 && (
-        <ul className="rf-list rounded-xl border border-border bg-canvas px-4">
+        <ul className="rf-list rounded-block border border-border bg-canvas px-4">
           {invites.map((invite) => (
             <li key={invite.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
               <div className="min-w-0 space-y-0.5">
@@ -113,13 +113,13 @@ function InviteSection() {
         <p className="mt-1 max-w-[65ch] text-sm text-pretty text-ink-muted">{t('access.invites.subtitle')}</p>
       </div>
       {created && <CreatedInviteNotice created={created} onDismiss={() => setCreated(null)} />}
-      <div className="space-y-5 rounded-xl border border-border bg-canvas p-4 sm:p-5">
+      <div className="space-y-5 rounded-block border border-border bg-canvas p-4 sm:p-5">
         <fieldset>
           <legend className="text-sm font-medium text-ink">{t('access.baseRole.legend')}</legend>
           <p className="mt-0.5 text-xs text-ink-muted">{t('access.baseRole.hintInvite')}</p>
           <div className="mt-2 flex flex-wrap gap-2">
             {ASSIGNABLE_ROLES.map((role) => (
-              <label key={role} className={'inline-flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm ' + (form.role === role ? 'border-accent bg-accent-soft text-ink' : 'border-border bg-surface text-ink')}>
+              <label key={role} className={'inline-flex cursor-pointer items-center gap-2 rounded-control border px-3 py-2 text-sm ' + (form.role === role ? 'border-accent bg-accent-soft text-ink' : 'border-border bg-surface text-ink')}>
                 <input type="radio" name="invite-role" checked={form.role === role} onChange={() => { if (isAssignableRole(role)) setForm({ ...form, role }) }} className="h-4 w-4 accent-accent" />
                 <span>{t(ROLE_LABEL_KEYS[role])}</span>
               </label>
@@ -152,7 +152,7 @@ function ResetLinkResult({ link, onDismiss }: { link: PasswordResetLink; onDismi
   const { t } = useTranslation()
   const url = link.reset_url || buildResetUrl(window.location.origin, link.token)
   return (
-    <div className="mt-3 space-y-2 rounded-lg bg-canvas p-3 text-sm">
+    <div className="mt-3 space-y-2 rounded-block bg-canvas p-3 text-sm">
       <p className="text-ink">{t('access.users.resetLinkReady')}</p>
       <code className="block break-all font-mono text-xs">{url}</code>
       <div className="flex flex-wrap gap-2">

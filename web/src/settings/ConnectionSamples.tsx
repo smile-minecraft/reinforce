@@ -42,7 +42,7 @@ export function ConnectionSamples({
             ? t('settings.mcp.httpHintInvite')
             : t('settings.mcp.httpHintSingle')}
       </p>
-      <pre className="max-h-72 overflow-auto rounded-xl bg-canvas p-4 font-mono text-xs leading-relaxed text-ink">
+      <pre className="max-h-72 overflow-auto rounded-block bg-canvas p-4 font-mono text-xs leading-relaxed text-ink">
         <code>{value}</code>
       </pre>
     </section>
