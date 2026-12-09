@@ -13,10 +13,10 @@ const PERMISSION_LABEL_KEYS: Record<AgentPermission, string> = {
   read: 'agents.permissions.read',
   write: 'agents.permissions.write',
   upload: 'agents.permissions.upload',
-  export: 'agents.permissions.export',
-  edit_note_view_settings: 'agents.permissions.edit_note_view_settings',
+  publish: 'agents.permissions.publish',
+  comment: 'agents.permissions.comment',
+  study: 'agents.permissions.study',
   review: 'agents.permissions.review',
-  manage_topics: 'agents.permissions.manage_topics',
   admin: 'agents.permissions.admin',
 }
 
@@ -24,22 +24,30 @@ const PERMISSION_HINT_KEYS: Record<AgentPermission, string> = {
   read: 'agents.permissionHints.read',
   write: 'agents.permissionHints.write',
   upload: 'agents.permissionHints.upload',
-  export: 'agents.permissionHints.export',
-  edit_note_view_settings: 'agents.permissionHints.edit_note_view_settings',
+  publish: 'agents.permissionHints.publish',
+  comment: 'agents.permissionHints.comment',
+  study: 'agents.permissionHints.study',
   review: 'agents.permissionHints.review',
-  manage_topics: 'agents.permissionHints.manage_topics',
   admin: 'agents.permissionHints.admin',
 }
 
 export const CAPABILITY_LABEL_KEYS: Record<CapabilityId, string> = {
-  read: 'agents.caps.read',
-  submit: 'agents.caps.submit',
+  read_public: 'agents.caps.read_public',
+  read_own: 'agents.caps.read_own',
+  write_own: 'agents.caps.write_own',
+  publish: 'agents.caps.publish',
+  withdraw: 'agents.caps.withdraw',
+  edit_public_own: 'agents.caps.edit_public_own',
+  edit_public_any: 'agents.caps.edit_public_any',
   review: 'agents.caps.review',
-  export: 'agents.caps.export',
-  manage_topics: 'agents.caps.manage_topics',
-  edit_note_views: 'agents.caps.edit_note_views',
+  verify: 'agents.caps.verify',
+  comment: 'agents.caps.comment',
+  resolve_comment_any: 'agents.caps.resolve_comment_any',
+  delete_public: 'agents.caps.delete_public',
+  revert_revision: 'agents.caps.revert_revision',
   admin: 'agents.caps.admin',
-  manage_users: 'agents.caps.manage_users',
+  upload: 'agents.caps.upload',
+  study: 'agents.caps.study',
 }
 
 export function TokenPermissionFields({ permissions, caps, onPermissions }: {

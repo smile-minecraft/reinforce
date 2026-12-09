@@ -21,10 +21,10 @@ import {
 } from './accessLogic.ts'
 
 describe('access management permission', () => {
-  it('allows only sessions holding manage_users', () => {
-    assert.equal(canManageAccess(['read', 'manage_users']), true)
-    assert.equal(canManageAccess(['read', 'review']), false)
-    assert.equal(canManageAccess(['read']), false)
+  it('allows only sessions holding the admin capability', () => {
+    assert.equal(canManageAccess(['read_public', 'admin']), true)
+    assert.equal(canManageAccess(['read_public', 'review']), false)
+    assert.equal(canManageAccess(['read_public']), false)
     assert.equal(canManageAccess(null), false)
     assert.equal(canManageAccess(undefined), false)
   })

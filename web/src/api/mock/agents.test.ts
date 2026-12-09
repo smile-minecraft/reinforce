@@ -10,7 +10,7 @@ describe('mock agent token endpoints', () => {
   it('creates a token with a one-time plaintext and lists summaries only', async () => {
     const created = await handleMockRequest('/api/auth/agent-tokens', {
       method: 'POST',
-      body: JSON.stringify({ name: 'Claude custom name', permissions: ['read', 'write', 'upload', 'bogus'] }),
+      body: JSON.stringify({ name: 'Claude custom name', permissions: ['read', 'write', 'upload'] }),
     })
     assert.equal(created.status, 200)
     assert.ok(body(created).token)
@@ -32,10 +32,10 @@ describe('mock agent token endpoints', () => {
     const id = body(created).id
     const updated = await handleMockRequest('/api/auth/agent-tokens/' + encodeURIComponent(id), {
       method: 'PATCH',
-      body: JSON.stringify({ permissions: ['read', 'export'] }),
+      body: JSON.stringify({ permissions: ['read', 'study'] }),
     })
     assert.equal(updated.status, 200)
-    assert.deepEqual(body(updated).permissions, ['read', 'export'])
+    assert.deepEqual(body(updated).permissions, ['read', 'study'])
 
     const revoked = await handleMockRequest('/api/auth/agent-tokens/' + encodeURIComponent(id), {
       method: 'DELETE',

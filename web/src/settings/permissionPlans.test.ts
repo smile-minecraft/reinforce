@@ -13,17 +13,49 @@ import {
 } from './permissionPlans.ts'
 
 const ADMIN_CAPS: CapabilityId[] = [
-  'read',
-  'submit',
+  'read_public',
+  'read_own',
+  'write_own',
+  'publish',
+  'withdraw',
+  'edit_public_own',
+  'edit_public_any',
   'review',
-  'export',
-  'manage_topics',
-  'edit_note_views',
+  'verify',
+  'comment',
+  'resolve_comment_any',
+  'delete_public',
+  'revert_revision',
   'admin',
-  'manage_users',
+  'upload',
+  'study',
 ]
-const CONTRIBUTOR_CAPS: CapabilityId[] = ['read', 'submit', 'export', 'manage_topics', 'edit_note_views']
-const USER_CAPS: CapabilityId[] = ['read']
+const CONTRIBUTOR_CAPS: CapabilityId[] = [
+  'read_public',
+  'read_own',
+  'write_own',
+  'publish',
+  'withdraw',
+  'edit_public_own',
+  'edit_public_any',
+  'review',
+  'verify',
+  'comment',
+  'resolve_comment_any',
+  'upload',
+  'study',
+]
+const USER_CAPS: CapabilityId[] = [
+  'read_public',
+  'read_own',
+  'write_own',
+  'publish',
+  'withdraw',
+  'edit_public_own',
+  'comment',
+  'upload',
+  'study',
+]
 
 const sorted = (values: readonly string[]) => [...values].sort()
 
@@ -31,13 +63,22 @@ describe('permission plan presets', () => {
   it('readonly is read only', () => {
     assert.deepEqual(planPermissions('readonly'), ['read'])
     assert.deepEqual(resolvePlanPermissions(ADMIN_CAPS, 'readonly'), ['read'])
-    assert.deepEqual(planCapabilities(ADMIN_CAPS, 'readonly'), ['read'])
+    assert.deepEqual(sorted(planCapabilities(ADMIN_CAPS, 'readonly')), ['read_own', 'read_public'])
   })
 
-  it('propose is read plus submit proposals and upload', () => {
-    assert.deepEqual(planPermissions('propose'), ['read', 'write', 'upload'])
-    assert.deepEqual(resolvePlanPermissions(ADMIN_CAPS, 'propose'), ['read', 'write', 'upload'])
-    assert.deepEqual(sorted(planCapabilities(ADMIN_CAPS, 'propose')), ['read', 'submit'])
+  it('propose is read plus write, upload and publish', () => {
+    assert.deepEqual(planPermissions('propose'), ['read', 'write', 'upload', 'publish'])
+    assert.deepEqual(resolvePlanPermissions(ADMIN_CAPS, 'propose'), ['read', 'write', 'upload', 'publish'])
+    assert.deepEqual(sorted(planCapabilities(ADMIN_CAPS, 'propose')), [
+      'edit_public_any',
+      'edit_public_own',
+      'publish',
+      'read_own',
+      'read_public',
+      'upload',
+      'withdraw',
+      'write_own',
+    ])
   })
 
   it('same as me asks for every permission before the account cap', () => {
@@ -46,55 +87,80 @@ describe('permission plan presets', () => {
   })
 
   it('never grants a capability the account does not hold', () => {
-    // A plain user holds only read, so every preset collapses to read.
-    assert.deepEqual(resolvePlanPermissions(USER_CAPS, 'propose'), ['read'])
-    assert.deepEqual(resolvePlanPermissions(USER_CAPS, 'full'), ['read'])
-    assert.deepEqual(planCapabilities(USER_CAPS, 'full'), ['read'])
-    // A contributor can submit and upload, but never review or administer.
-    assert.deepEqual(resolvePlanPermissions(CONTRIBUTOR_CAPS, 'propose'), ['read', 'write', 'upload'])
-    assert.deepEqual(sorted(resolvePlanPermissions(CONTRIBUTOR_CAPS, 'full')), [
-      'edit_note_view_settings',
-      'export',
-      'manage_topics',
+    // A plain user may grant the base set, but never review or administer.
+    assert.deepEqual(resolvePlanPermissions(USER_CAPS, 'propose'), ['read', 'write', 'upload', 'publish'])
+    assert.deepEqual(sorted(resolvePlanPermissions(USER_CAPS, 'full')), [
+      'comment',
+      'publish',
       'read',
+      'study',
       'upload',
       'write',
     ])
-    assert.equal(resolvePlanPermissions(CONTRIBUTOR_CAPS, 'full').includes('review'), false)
+    assert.deepEqual(sorted(planCapabilities(USER_CAPS, 'full')), sorted(USER_CAPS))
+    // A contributor may also grant review, but never admin.
+    assert.deepEqual(resolvePlanPermissions(CONTRIBUTOR_CAPS, 'propose'), ['read', 'write', 'upload', 'publish'])
+    assert.deepEqual(sorted(resolvePlanPermissions(CONTRIBUTOR_CAPS, 'full')), [
+      'comment',
+      'publish',
+      'read',
+      'review',
+      'study',
+      'upload',
+      'write',
+    ])
     assert.equal(resolvePlanPermissions(CONTRIBUTOR_CAPS, 'full').includes('admin'), false)
   })
 
   it('same as me equals the full grantable set for every role', () => {
     assert.deepEqual(sameAsMePermissions(ADMIN_CAPS), AGENT_PERMISSIONS)
     assert.deepEqual(sorted(sameAsMePermissions(CONTRIBUTOR_CAPS)), [
-      'edit_note_view_settings',
-      'export',
-      'manage_topics',
+      'comment',
+      'publish',
       'read',
+      'review',
+      'study',
       'upload',
       'write',
     ])
-    assert.deepEqual(sameAsMePermissions(USER_CAPS), ['read'])
+    assert.deepEqual(sorted(sameAsMePermissions(USER_CAPS)), [
+      'comment',
+      'publish',
+      'read',
+      'study',
+      'upload',
+      'write',
+    ])
     assert.deepEqual(sameAsMePermissions([]), [])
     assert.deepEqual(sameAsMePermissions(undefined), [])
     // And its effective capabilities are exactly the account capabilities.
-    assert.deepEqual(sorted(planCapabilities(ADMIN_CAPS, 'full')), sorted(ADMIN_CAPS.filter((cap) => cap !== 'manage_users')))
+    assert.deepEqual(sorted(planCapabilities(ADMIN_CAPS, 'full')), sorted(ADMIN_CAPS))
     assert.deepEqual(sorted(planCapabilities(CONTRIBUTOR_CAPS, 'full')), sorted(CONTRIBUTOR_CAPS))
+    assert.deepEqual(sorted(planCapabilities(USER_CAPS, 'full')), sorted(USER_CAPS))
   })
 
   it('custom resolves to no preset permissions and constrains explicit picks', () => {
     assert.deepEqual(resolvePlanPermissions(ADMIN_CAPS, 'custom'), [])
-    assert.deepEqual(sorted(customCapabilities(USER_CAPS, ['read', 'review', 'admin'])), ['read'])
-    assert.deepEqual(sorted(customCapabilities(CONTRIBUTOR_CAPS, ['read', 'write', 'review'])), ['read', 'submit'])
+    assert.deepEqual(sorted(customCapabilities(USER_CAPS, ['read', 'review', 'admin'])), ['read_own', 'read_public'])
+    assert.deepEqual(sorted(customCapabilities(CONTRIBUTOR_CAPS, ['read', 'write', 'review'])), [
+      'edit_public_any',
+      'edit_public_own',
+      'read_own',
+      'read_public',
+      'review',
+      'verify',
+      'write_own',
+    ])
   })
 
   it('detects which preset a stored permission set matches', () => {
     assert.equal(detectPlan(ADMIN_CAPS, ['read']), 'readonly')
-    assert.equal(detectPlan(ADMIN_CAPS, ['read', 'write', 'upload']), 'propose')
+    assert.equal(detectPlan(ADMIN_CAPS, ['read', 'write', 'upload', 'publish']), 'propose')
     assert.equal(detectPlan(ADMIN_CAPS, AGENT_PERMISSIONS), 'full')
-    assert.equal(detectPlan(ADMIN_CAPS, ['read', 'export']), 'custom')
+    assert.equal(detectPlan(ADMIN_CAPS, ['read', 'comment']), 'custom')
     assert.equal(matchesPlan(ADMIN_CAPS, ['read'], 'custom'), false)
-    // For a plain user every preset is just read, so readonly wins the tie.
     assert.equal(detectPlan(USER_CAPS, ['read']), 'readonly')
+    assert.equal(detectPlan(USER_CAPS, ['read', 'write', 'upload', 'publish']), 'propose')
+    assert.equal(detectPlan(USER_CAPS, ['comment', 'publish', 'read', 'study', 'upload', 'write']), 'full')
   })
 })

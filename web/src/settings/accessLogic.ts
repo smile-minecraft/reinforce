@@ -21,11 +21,11 @@ export interface AccessRouteState {
   authenticated: boolean
 }
 
-/** Mirrors the server: manage_users capability from GET /api/auth/session. */
+/** Mirrors the server: can_manage_system, i.e. the admin capability from GET /api/auth/session. */
 export function canManageAccess(
   caps: readonly CapabilityId[] | null | undefined,
 ): boolean {
-  return Boolean(caps?.includes('manage_users'))
+  return Boolean(caps?.includes('admin'))
 }
 
 export function deriveAccessRoute(

@@ -29,10 +29,10 @@ describe('deriveSettingsAccess', () => {
   it('lets only an authenticated invite-mode admin manage tokens', () => {
     const base = { auth_mode: 'invite' as const, needs_owner_setup: false }
     assert.equal(
-      deriveSettingsAccess({ ...base, authenticated: true, role: 'admin' }, ['read', 'admin']).canManageTokens,
+      deriveSettingsAccess({ ...base, authenticated: true, role: 'admin' }, ['read_public', 'admin']).canManageTokens,
       true,
     )
-    const learner = deriveSettingsAccess({ ...base, authenticated: true, role: 'user' }, ['read'])
+    const learner = deriveSettingsAccess({ ...base, authenticated: true, role: 'user' }, ['read_public'])
     assert.equal(learner.canManageTokens, false)
     assert.equal(learner.isOwner, false)
     const anonymous = deriveSettingsAccess({ ...base, authenticated: false, role: null })

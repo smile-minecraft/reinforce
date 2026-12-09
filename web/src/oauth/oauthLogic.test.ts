@@ -20,7 +20,7 @@ const context: OAuthAuthorizeContext = {
     redirect_origin: 'http://localhost:3000',
   },
   requested_scopes: ['read', 'write', 'upload'],
-  allowed_scopes: ['read', 'write', 'upload', 'export', 'review', 'admin'],
+  allowed_scopes: ['read', 'write', 'upload', 'publish', 'review', 'admin'], 
   default_scopes: ['read', 'write', 'upload'],
   subject_groups: [{ id: 'group-1', name: 'Medicine' }],
   resource: 'http://127.0.0.1:3000/mcp',
@@ -36,7 +36,7 @@ describe('OAuth consent scopes', () => {
   it('never selects a default scope the client is not allowed to request', () => {
     assert.deepEqual(
       consentScopes({
-        allowed_scopes: ['read', 'export'],
+        allowed_scopes: ['read', 'comment'],
         default_scopes: ['read', 'write', 'upload'],
       }),
       ['read'],
@@ -50,9 +50,9 @@ describe('OAuth consent scopes', () => {
 
   it('toggles only scopes on the allowed list', () => {
     const allowed = parseConsentScopes(context.allowed_scopes)
-    assert.deepEqual(toggleConsentScope(['read'], 'export', allowed), ['read', 'export'])
-    assert.deepEqual(toggleConsentScope(['read', 'export'], 'export', allowed), ['read'])
-    assert.deepEqual(toggleConsentScope(['read'], 'review', ['read', 'export']), ['read'])
+    assert.deepEqual(toggleConsentScope(['read'], 'publish', allowed), ['read', 'publish'])
+    assert.deepEqual(toggleConsentScope(['read', 'publish'], 'publish', allowed), ['read'])
+    assert.deepEqual(toggleConsentScope(['read'], 'review', ['read', 'comment']), ['read'])
   })
 })
 
@@ -62,7 +62,7 @@ describe('OAuth authorization request', () => {
       buildOAuthAuthorizationRequest({
         context,
         decision: 'approve',
-        permissions: ['export', 'read'],
+        permissions: ['publish', 'read'],
         subjectGroupId: 'group-1',
       }),
       {
@@ -73,7 +73,7 @@ describe('OAuth authorization request', () => {
         code_challenge: 'challenge-1',
         code_challenge_method: 'S256',
         resource: 'http://127.0.0.1:3000/mcp',
-        permissions: ['read', 'export'],
+        permissions: ['read', 'publish'],
         subject_group_id: 'group-1',
       },
     )

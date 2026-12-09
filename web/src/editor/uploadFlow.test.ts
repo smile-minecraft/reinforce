@@ -134,11 +134,12 @@ describe('mock upload redemption', () => {
 describe('mock session capability', () => {
   it('tells the editor whether this account may upload', async () => {
     const owner = await handleMockRequest('/api/auth/session')
-    assert.ok((owner.body as { caps: string[] }).caps.includes('submit'))
+    assert.equal((owner.body as { can_submit_proposals: boolean }).can_submit_proposals, true)
+    assert.ok((owner.body as { caps: string[] }).caps.includes('upload'))
 
     const member = await handleMockRequest('/api/auth/session', {
       headers: { 'x-mock-role': 'user' },
     })
-    assert.equal((member.body as { caps: string[] }).caps.includes('submit'), false)
+    assert.equal((member.body as { can_submit_proposals: boolean }).can_submit_proposals, false)
   })
 })

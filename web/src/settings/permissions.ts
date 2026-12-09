@@ -1,44 +1,57 @@
 import type { TFunction } from 'i18next'
-import type { CapabilityId } from '../api/types.ts'
+import type { AgentPermission, CapabilityId } from '../api/types.ts'
 
 /**
- * Agent permissions and the session capability each one maps to.
+ * Agent permissions a connection may carry and the session capabilities
+ * each one unlocks.
  *
- * The server grants a token permission only when the owning account
- * holds the matching capability, and rejects creation when the token
- * asks for more than the owner (400 ungrantable_agent_permission).
- * read is the baseline every authenticated account holds.
+ * The eight names mirror AgentPermission in
+ * crates/reinforce-core/src/db/auth.rs. What a checked permission
+ * unlocks is the token ceiling in permission_caps
+ * (crates/reinforce-core/src/db/access.rs): the union over the checked
+ * permissions, intersected with the live account role.
+ *
+ * A permission may be granted only when the owning account holds the
+ * permission's primary capability (can_grant_agent_permissions):
+ * read -> read_public, write -> write_own, upload -> upload,
+ * publish -> publish, comment -> comment, study -> study,
+ * review -> review, admin -> admin.
  */
-export type AgentPermission =
-  | 'read'
-  | 'write'
-  | 'upload'
-  | 'export'
-  | 'edit_note_view_settings'
-  | 'review'
-  | 'manage_topics'
-  | 'admin'
+export type { AgentPermission }
 
 export const AGENT_PERMISSIONS: AgentPermission[] = [
   'read',
   'write',
   'upload',
-  'export',
-  'edit_note_view_settings',
+  'publish',
+  'comment',
+  'study',
   'review',
-  'manage_topics',
   'admin',
 ]
 
+/** The primary capability an account must hold to grant each permission. */
 export const PERMISSION_CAPABILITY: Record<AgentPermission, CapabilityId> = {
-  read: 'read',
-  write: 'submit',
-  upload: 'submit',
-  export: 'export',
-  edit_note_view_settings: 'edit_note_views',
+  read: 'read_public',
+  write: 'write_own',
+  upload: 'upload',
+  publish: 'publish',
+  comment: 'comment',
+  study: 'study',
   review: 'review',
-  manage_topics: 'manage_topics',
   admin: 'admin',
+}
+
+/** Every capability a checked permission unlocks (permission_caps). */
+export const PERMISSION_CAPABILITIES: Record<AgentPermission, CapabilityId[]> = {
+  read: ['read_public', 'read_own'],
+  write: ['write_own', 'edit_public_own', 'edit_public_any'],
+  upload: ['upload'],
+  publish: ['publish', 'withdraw'],
+  comment: ['comment', 'resolve_comment_any'],
+  study: ['study'],
+  review: ['review', 'verify'],
+  admin: ['admin', 'delete_public', 'revert_revision'],
 }
 
 export function canGrantPermission(
@@ -59,14 +72,17 @@ export function effectiveCapabilities(
   ownerCaps: readonly CapabilityId[] | null | undefined,
   permissions: readonly AgentPermission[],
 ): CapabilityId[] {
-  const caps = new Set<CapabilityId>(ownerCaps ?? [])
-  caps.add('read')
+  const owned = new Set<CapabilityId>(ownerCaps ?? [])
   const allowed = new Set<CapabilityId>()
   for (const permission of permissions) {
-    const capability = PERMISSION_CAPABILITY[permission]
-    if (caps.has(capability)) allowed.add(capability)
+    // A permission only counts when it may be granted (the server's
+    // ceiling check); its unlocked capabilities are then also bounded
+    // by the account's live role caps.
+    if (!owned.has(PERMISSION_CAPABILITY[permission])) continue
+    for (const capability of PERMISSION_CAPABILITIES[permission]) {
+      if (owned.has(capability)) allowed.add(capability)
+    }
   }
-  allowed.add('read')
   return Array.from(allowed)
 }
 
@@ -94,22 +110,30 @@ const PERMISSION_KEYS: Record<AgentPermission, string> = {
   read: 'agents.permissions.read',
   write: 'agents.permissions.write',
   upload: 'agents.permissions.upload',
-  export: 'agents.permissions.export',
-  edit_note_view_settings: 'agents.permissions.edit_note_view_settings',
+  publish: 'agents.permissions.publish',
+  comment: 'agents.permissions.comment',
+  study: 'agents.permissions.study',
   review: 'agents.permissions.review',
-  manage_topics: 'agents.permissions.manage_topics',
   admin: 'agents.permissions.admin',
 }
 
 const CAP_KEYS: Record<CapabilityId, string> = {
-  read: 'agents.caps.read',
-  submit: 'agents.caps.submit',
+  read_public: 'agents.caps.read_public',
+  read_own: 'agents.caps.read_own',
+  write_own: 'agents.caps.write_own',
+  publish: 'agents.caps.publish',
+  withdraw: 'agents.caps.withdraw',
+  edit_public_own: 'agents.caps.edit_public_own',
+  edit_public_any: 'agents.caps.edit_public_any',
   review: 'agents.caps.review',
-  export: 'agents.caps.export',
-  manage_topics: 'agents.caps.manage_topics',
-  edit_note_views: 'agents.caps.edit_note_views',
+  verify: 'agents.caps.verify',
+  comment: 'agents.caps.comment',
+  resolve_comment_any: 'agents.caps.resolve_comment_any',
+  delete_public: 'agents.caps.delete_public',
+  revert_revision: 'agents.caps.revert_revision',
   admin: 'agents.caps.admin',
-  manage_users: 'agents.caps.manage_users',
+  upload: 'agents.caps.upload',
+  study: 'agents.caps.study',
 }
 
 export function permissionLabelKey(permission: AgentPermission): string {
@@ -120,10 +144,10 @@ const PERMISSION_HINT_KEYS: Record<AgentPermission, string> = {
   read: 'agents.permissionHints.read',
   write: 'agents.permissionHints.write',
   upload: 'agents.permissionHints.upload',
-  export: 'agents.permissionHints.export',
-  edit_note_view_settings: 'agents.permissionHints.edit_note_view_settings',
+  publish: 'agents.permissionHints.publish',
+  comment: 'agents.permissionHints.comment',
+  study: 'agents.permissionHints.study',
   review: 'agents.permissionHints.review',
-  manage_topics: 'agents.permissionHints.manage_topics',
   admin: 'agents.permissionHints.admin',
 }
 

@@ -9,10 +9,10 @@ export const OAUTH_SCOPE_ORDER: AgentPermission[] = [
   'read',
   'write',
   'upload',
-  'export',
-  'edit_note_view_settings',
+  'publish',
+  'comment',
+  'study',
   'review',
-  'manage_topics',
   'admin',
 ]
 

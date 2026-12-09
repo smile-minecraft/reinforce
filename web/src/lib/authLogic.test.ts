@@ -14,8 +14,8 @@ const inviteAuth = { auth_mode: 'invite' as const, needs_owner_setup: false, aut
 
 describe('hasCapability', () => {
   test('checks caps membership', () => {
-    assert.equal(hasCapability(['read', 'review'], 'review'), true)
-    assert.equal(hasCapability(['read'], 'review'), false)
+    assert.equal(hasCapability(['read_public', 'review'], 'review'), true)
+    assert.equal(hasCapability(['read_public'], 'review'), false)
     assert.equal(hasCapability(null, 'review'), false)
     assert.equal(hasCapability(undefined, 'admin'), false)
   })
@@ -23,25 +23,29 @@ describe('hasCapability', () => {
 
 describe('deriveManageAccess', () => {
   test('contributor caps show review after refresh', () => {
-    const access = deriveManageAccess(inviteAuth, ['read', 'submit', 'review'])
+    const access = deriveManageAccess(inviteAuth, ['read_public', 'publish', 'review'])
     assert.equal(access.review, true)
   })
+  test('publish without review does not show review', () => {
+    const access = deriveManageAccess(inviteAuth, ['read_public', 'publish'])
+    assert.equal(access.review, false)
+  })
   test('user caps hide review but keep their own AI assistants', () => {
-    const access = deriveManageAccess(inviteAuth, ['read'])
+    const access = deriveManageAccess(inviteAuth, ['read_public'])
     assert.equal(access.review, false)
     assert.equal(access.agents, true)
     assert.equal(access.access, false)
   })
-  test('admin + manage_users caps show access', () => {
-    const access = deriveManageAccess(inviteAuth, ['read', 'submit', 'review', 'admin', 'manage_users'])
+  test('admin cap shows access', () => {
+    const access = deriveManageAccess(inviteAuth, ['read_public', 'publish', 'review', 'admin'])
     assert.equal(access.access, true)
     assert.equal(access.agents, true)
   })
   test('site settings and version need the admin cap', () => {
-    const plain = deriveManageAccess(inviteAuth, ['read', 'submit'])
+    const plain = deriveManageAccess(inviteAuth, ['read_public', 'publish'])
     assert.equal(plain.site, false)
     assert.equal(plain.showVersion, false)
-    const admin = deriveManageAccess(inviteAuth, ['read', 'admin'])
+    const admin = deriveManageAccess(inviteAuth, ['read_public', 'admin'])
     assert.equal(admin.site, true)
     assert.equal(admin.showVersion, true)
   })
@@ -54,7 +58,7 @@ describe('deriveManageAccess', () => {
     assert.equal(access.showVersion, true)
   })
   test('unauthenticated hides everything', () => {
-    const access = deriveManageAccess({ ...inviteAuth, authenticated: false }, ['read', 'review'])
+    const access = deriveManageAccess({ ...inviteAuth, authenticated: false }, ['read_public', 'review'])
     assert.deepEqual(access, {
       review: false,
       agents: false,
