@@ -392,7 +392,7 @@ export function ExportCenterPage() {
           </div>
 
           {!artifact ? (
-            <div className="flex min-h-40 items-center justify-center rounded-xl bg-canvas p-8 text-center text-sm text-ink-muted xl:min-h-[60dvh]">
+            <div className="flex min-h-40 items-center justify-center rounded-block bg-canvas p-8 text-center text-sm text-ink-muted xl:min-h-[60dvh]">
               <p className="max-w-xs">
                 {exportMutation.isPending ? t('export.generating') : t('export.previewEmpty')}
               </p>
@@ -402,7 +402,7 @@ export function ExportCenterPage() {
               <iframe
                 src={artifact.url}
                 title={artifact.filename}
-                className="h-[70dvh] w-full rounded-xl border border-border bg-subtle"
+                className="h-[70dvh] w-full rounded-block border border-border bg-subtle"
               />
               <p className="flex justify-between gap-3 text-sm text-ink-muted">
                 <span className="truncate">{artifact.filename}</span>

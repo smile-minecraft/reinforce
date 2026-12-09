@@ -17,7 +17,7 @@ export function ValidationBanner({
   return (
     <div
       role="alert"
-      className="rounded-xl border border-bad/40 bg-bad-soft p-4 text-sm text-bad"
+      className="rounded-block border border-bad/40 bg-bad-soft p-4 text-sm text-bad"
     >
       <div className="flex items-center gap-2 font-semibold">
         <AlertTriangle className="h-4 w-4 shrink-0" />
@@ -37,12 +37,12 @@ export function ValidationBanner({
                   type="button"
                   disabled={!canJump}
                   onClick={() => err.op_index !== null && onSelectOperation?.(err.op_index)}
-                  className="rounded bg-bad/15 px-1.5 py-0.5 font-mono font-semibold text-bad hover:bg-bad/25 disabled:cursor-default"
+                  className="rounded-control bg-bad/15 px-1.5 py-0.5 font-mono font-semibold text-bad hover:bg-bad/25 disabled:cursor-default"
                 >
                   {t('triage.validationOpRef', { index: err.op_index + 1 })}
                 </button>
               )}
-              <code className="rounded bg-surface/80 px-1.5 py-0.5 font-mono text-xs text-ink">
+              <code className="rounded-control bg-surface/80 px-1.5 py-0.5 font-mono text-xs text-ink">
                 {err.field_path}
               </code>
               <Pill tone="bad" className="self-center font-mono">

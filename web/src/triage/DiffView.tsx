@@ -65,7 +65,7 @@ export function DiffView({ fields }: { fields: FieldDiff[] }) {
                   <Pill tone={FIELD_TONE[field.status]}>{t(`review.diff.${field.status}`)}</Pill>
                 </PillRow>
               </dt>
-              <dd className="rounded-xl border border-border bg-canvas px-4 py-3">
+              <dd className="rounded-block border border-border bg-canvas px-4 py-3">
                 <DiffText segments={field.segments} />
               </dd>
             </div>

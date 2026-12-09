@@ -48,7 +48,7 @@ export function QuestionReading({
   return (
     <article className="space-y-6">
       {group && (
-        <section className="space-y-2 rounded-xl bg-canvas p-5">
+        <section className="space-y-2 rounded-block bg-canvas p-5">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h2 className="text-sm font-semibold text-ink">
               {group.title ?? t('questionPages.question.groupStem')}
@@ -113,7 +113,7 @@ export function QuestionReading({
               return (
                 <div
                   key={option.key}
-                  className={`rounded-xl border ${isCorrect ? 'border-ok bg-ok-soft' : 'border-border bg-surface'}`}
+                  className={`rounded-block border ${isCorrect ? 'border-ok bg-ok-soft' : 'border-border bg-surface'}`}
                 >
                   <div className="flex min-h-13 items-start gap-3 px-4 py-3">
                     <span
@@ -155,7 +155,7 @@ export function QuestionReading({
 
       <section
         aria-label={t('questionPages.question.answerHeading')}
-        className="space-y-3 rounded-xl bg-canvas p-5"
+        className="space-y-3 rounded-block bg-canvas p-5"
       >
         <h2 className="text-base font-semibold text-ink">
           {t('questionPages.question.answerHeading')}

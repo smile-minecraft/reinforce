@@ -138,7 +138,7 @@ function QuestionGroupPageContent({ id }: { id: string | undefined }) {
               {questionsQuery.isLoading ? (
                 <ListSkeleton label={t('common.loading')} />
               ) : questions.length === 0 ? (
-                <p className="rounded-xl bg-canvas px-5 py-6 text-sm text-ink-muted">
+                <p className="rounded-block bg-canvas px-5 py-6 text-sm text-ink-muted">
                   {t('questionPages.group.emptyQuestions')}
                 </p>
               ) : (
@@ -163,7 +163,7 @@ function QuestionGroupPageContent({ id }: { id: string | undefined }) {
               {questionsQuery.isLoading ? (
                 <ListSkeleton label={t('common.loading')} />
               ) : questions.length === 0 ? (
-                <p className="rounded-xl bg-canvas px-5 py-6 text-sm text-ink-muted">
+                <p className="rounded-block bg-canvas px-5 py-6 text-sm text-ink-muted">
                   {t('questionPages.group.emptyQuestions')}
                 </p>
               ) : (
