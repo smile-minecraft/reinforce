@@ -69,18 +69,30 @@ describe('mergeConnectedAi', () => {
     assert.deepEqual(entries.map((entry) => entry.id), ['token:tok-c', 'token:tok-a', 'token:tok-b'])
   })
 
-  it('uses the fallback names and keeps revoked grants marked', () => {
+  it('uses the fallback names for unnamed tokens and grants', () => {
     const entries = mergeConnectedAi({
       tokens: [token({ name: null })],
-      grants: [grant({ client_name: null, revoked_at: '2026-04-01T00:00:00.000Z' })],
+      grants: [grant({ client_name: null })],
       caps: ADMIN_CAPS,
       ...labels,
     })
     const byId = new Map(entries.map((entry) => [entry.id, entry]))
     assert.equal(byId.get('token:tok-1')?.name, 'Unnamed')
     assert.equal(byId.get('grant:grant-1')?.name, 'Connected app')
-    assert.equal(byId.get('grant:grant-1')?.revokedAt, '2026-04-01T00:00:00.000Z')
     assert.equal(byId.get('token:tok-1')?.revokedAt, null)
+  })
+
+  it('drops disconnected grants so only live connections are listed', () => {
+    const entries = mergeConnectedAi({
+      tokens: [token({})],
+      grants: [
+        grant({ id: 'grant-live' }),
+        grant({ id: 'grant-gone', revoked_at: '2026-04-01T00:00:00.000Z' }),
+      ],
+      caps: ADMIN_CAPS,
+      ...labels,
+    })
+    assert.deepEqual(entries.map((entry) => entry.id).sort(), ['grant:grant-live', 'token:tok-1'])
   })
 
   it('copies effective caps from tokens and detects the full-access set', () => {

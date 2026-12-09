@@ -5,8 +5,8 @@ import { useCreateAgentToken } from '../api/hooks/useAgentTokens'
 import type { CapabilityId, CreatedAgentToken } from '../api/types'
 import { AI_APPS, buildAppConfig, configCarriesKey, mcpUrl, suggestedConnectionName, type AiApp } from './aiAppConfig'
 import { CopyButton } from './CopyButton'
-import { TokenPermissionFields } from './TokenPermissionFields'
-import { constrainPermissions, type AgentPermission } from './permissions'
+import { CAPABILITY_LABEL_KEYS, TokenPermissionFields } from './TokenPermissionFields'
+import { constrainPermissions, effectiveCapabilities, type AgentPermission } from './permissions'
 import { resolvePlanPermissions, type PermissionPlanId } from './permissionPlans'
 
 const PLAN_ORDER: PermissionPlanId[] = ['readonly', 'propose', 'full', 'custom']
@@ -43,11 +43,7 @@ export function ConnectAiAssistant({
   const create = useCreateAgentToken()
   const [appId, setAppId] = useState(AI_APPS[0].id)
   const [plan, setPlan] = useState<PermissionPlanId>('propose')
-  const [customPermissions, setCustomPermissions] = useState<AgentPermission[]>(() => [
-    'read',
-    'write',
-    'upload',
-  ])
+  const [customPermissions, setCustomPermissions] = useState<AgentPermission[]>([])
   const [created, setCreated] = useState<CreatedAgentToken | null>(null)
   const [generated, setGenerated] = useState(false)
 
@@ -56,6 +52,15 @@ export function ConnectAiAssistant({
     if (plan === 'custom') return constrainPermissions(caps, customPermissions)
     return resolvePlanPermissions(caps, plan)
   }, [caps, customPermissions, plan])
+
+  const allowedCaps = useMemo(() => effectiveCapabilities(caps, permissions), [caps, permissions])
+
+  function choosePlan(next: PermissionPlanId) {
+    // Custom starts from what the current preset actually grants this
+    // account, so nothing the holder lacks ever appears ticked.
+    if (next === 'custom' && plan !== 'custom') setCustomPermissions(resolvePlanPermissions(caps, plan))
+    setPlan(next)
+  }
 
   const needsKey = isInviteMode
   const carriesKey = configCarriesKey(app, isInviteMode)
@@ -135,7 +140,7 @@ export function ConnectAiAssistant({
                 name="permission-plan"
                 value={item}
                 checked={plan === item}
-                onChange={() => setPlan(item)}
+                onChange={() => choosePlan(item)}
                 className="mt-0.5 h-4 w-4 shrink-0 accent-accent"
               />
               <span className="min-w-0">
@@ -147,8 +152,13 @@ export function ConnectAiAssistant({
         </div>
         {plan === 'custom' && (
           <div className="rounded-block bg-canvas p-4">
-            <TokenPermissionFields permissions={customPermissions} caps={caps} onPermissions={setCustomPermissions} />
+            <TokenPermissionFields permissions={permissions} caps={caps} onPermissions={setCustomPermissions} />
           </div>
+        )}
+        {plan !== 'custom' && (
+          <p className="text-sm text-ink-muted" aria-live="polite">
+            {t('agents.planAllows')}: {allowedCaps.map((cap) => t(CAPABILITY_LABEL_KEYS[cap])).join(t('agents.listSeparator'))}
+          </p>
         )}
       </div>
 

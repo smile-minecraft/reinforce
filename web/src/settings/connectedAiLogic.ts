@@ -46,9 +46,9 @@ function timestampValue(value: string | null | undefined): number {
 /**
  * Merges agent tokens and OAuth grants into one list, freshest-used first.
  *
- * Revoked grants stay visible (the server keeps the audit row) but are
- * marked, so the disconnect action can tell them apart. Tokens disappear
- * on revoke; grants only gain `revoked_at`.
+ * Only live connections are listed. The server keeps revoked grants as
+ * audit rows (they gain `revoked_at`); those stay out of this list and
+ * remain visible to admins under the advanced OAuth settings.
  */
 export function mergeConnectedAi(input: {
   tokens: readonly AgentTokenSummary[]
@@ -77,6 +77,7 @@ export function mergeConnectedAi(input: {
   }
 
   for (const grant of grants) {
+    if (grant.revoked_at) continue
     const permissions = asAgentPermissions(grant.permissions)
     entries.push({
       id: `grant:${grant.id}`,

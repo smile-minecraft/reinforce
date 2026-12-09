@@ -970,6 +970,8 @@
     "neverUsedAt": "尚未使用",
     "createdAt": "建立於 {{time}}",
     "planName": "權限方案",
+    "planAllows": "這個助理可以",
+    "listSeparator": "、",
     "planOf": "權限方案：{{plan}}",
     "customPlan": "自訂權限",
     "appConnected": "已連線的應用程式",
@@ -1030,7 +1032,7 @@
       "edit_note_view_settings": "調整筆記檢視設定。",
       "review": "核准或退回提案。",
       "manage_topics": "管理主題與科目樹。",
-      "admin": "系統管理權杖與設定。"
+      "admin": "管理連線金鑰與系統設定。"
     },
     "caps": {
       "read": "讀取",

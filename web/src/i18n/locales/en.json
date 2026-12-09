@@ -991,6 +991,8 @@
     "neverUsedAt": "Not used yet",
     "createdAt": "Created {{time}}",
     "planName": "Permission plan",
+    "planAllows": "This assistant can",
+    "listSeparator": ", ",
     "planOf": "Permission plan: {{plan}}",
     "customPlan": "Custom permissions",
     "appConnected": "Connected app",
@@ -1051,7 +1053,7 @@
       "edit_note_view_settings": "Adjust note view settings.",
       "review": "Approve or return proposals.",
       "manage_topics": "Manage topics and the subject tree.",
-      "admin": "Administer tokens and system settings."
+      "admin": "Administer connection keys and system settings."
     },
     "caps": {
       "read": "Read",
