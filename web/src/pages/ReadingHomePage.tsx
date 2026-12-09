@@ -303,8 +303,8 @@ export function ReadingHomePage() {
       </RightSidebarSlot>
 
       <div className="rf-pane-scroll flex-1 overflow-x-hidden overflow-y-auto">
-        <div className="rf-page space-y-8">
-          <header className="space-y-4">
+        <div>
+          <header className="space-y-4 border-b border-border px-4 py-6 sm:px-6 lg:px-8">
             <div className="max-w-[65ch]">
               <h1 className="text-2xl font-semibold tracking-tight text-ink">
                 {activeGroup ? activeGroup.name : t('reading.dailyDueBannerTitle')}
@@ -342,9 +342,8 @@ export function ReadingHomePage() {
             </div>
 
             {launchError && <Notice tone="warn">{launchError}</Notice>}
-          </header>
 
-          <div className="space-y-3">
+          <div className="max-w-xl space-y-3">
             <div className="relative">
               <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-ink-muted" />
               <input
@@ -380,10 +379,15 @@ export function ReadingHomePage() {
               </div>
             )}
           </div>
+          </header>
 
           {hasSearch ? (
-            <section className="space-y-3" aria-live="polite">
-              <h2 className="text-base font-semibold text-ink">
+            <section
+              className="space-y-3 px-4 py-6 sm:px-6 lg:px-8"
+              aria-live="polite"
+              aria-labelledby="home-search-results-heading"
+            >
+              <h2 id="home-search-results-heading" className="text-base font-semibold text-ink">
                 {t('reading.searchResultsHeading')}
               </h2>
 
@@ -438,14 +442,18 @@ export function ReadingHomePage() {
               )}
             </section>
           ) : (
-            <>
-              <MyLibrarySection />
-              <div className="space-y-3">
-                <div>
-                  <h2 id="reading-tree-heading" className="text-lg font-semibold text-ink">
-                    {t('library.publicHeading')}
-                  </h2>
-                  <p className="text-sm text-ink-muted">{t('library.publicHint')}</p>
+            <div className="grid lg:grid-cols-2">
+              <div className="min-w-0 border-b border-border px-4 py-6 sm:px-6 lg:border-r lg:border-b-0 lg:px-8">
+                <MyLibrarySection />
+              </div>
+              <div className="min-w-0 space-y-3 px-4 py-6 sm:px-6 lg:px-8">
+                <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-1 border-b border-border pb-3">
+                  <div className="min-w-0">
+                    <h2 id="reading-tree-heading" className="text-lg font-semibold text-ink">
+                      {t('library.publicHeading')}
+                    </h2>
+                    <p className="text-sm text-ink-muted">{t('library.publicHint')}</p>
+                  </div>
                 </div>
                 {loading ? (
                   <ListSkeleton label={t('common.loading')} />
@@ -492,7 +500,7 @@ export function ReadingHomePage() {
                   </section>
                 )}
               </div>
-            </>
+            </div>
           )}
         </div>
       </div>
@@ -501,7 +509,11 @@ export function ReadingHomePage() {
 }
 
 function TreeCount({ text }: { text: string }) {
-  return <span className="shrink-0 text-sm text-ink-muted tabular-nums">{text}</span>
+  return (
+    <span className="rf-pill shrink-0 tabular-nums">
+      <span className="rf-pill-count">{text}</span>
+    </span>
+  )
 }
 
 function SubjectQuestions({

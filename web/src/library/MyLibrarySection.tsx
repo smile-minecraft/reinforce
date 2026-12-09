@@ -187,8 +187,10 @@ export function MyLibrarySection({ headingLevel = 2 }: { headingLevel?: 2 | 3 })
             label={exam.title}
             icon={ClipboardList}
             trailing={
-              <span className="shrink-0 text-sm text-ink-muted tabular-nums">
-                {t('library.questionCount', { count: questions.length })}
+              <span className="rf-pill shrink-0 tabular-nums">
+                <span className="rf-pill-count">
+                  {t('library.questionCount', { count: questions.length })}
+                </span>
               </span>
             }
             hasChildren={questions.length > 0}
@@ -267,7 +269,7 @@ export function MyLibrarySection({ headingLevel = 2 }: { headingLevel?: 2 | 3 })
 
   return (
     <section aria-labelledby="mine-heading" className="space-y-3">
-      <div className="flex items-end justify-between gap-3">
+      <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-1 border-b border-border pb-3">
         <div className="min-w-0">
           <Heading id="mine-heading" className="text-lg font-semibold text-ink">
             {t('library.mineHeading')}
