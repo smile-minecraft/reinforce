@@ -50,7 +50,7 @@ export function MathBlock({ latex, display }: { latex: string; display: boolean 
 
   if (error) {
     return (
-      <div className="rounded-lg border border-bad/40 bg-bad-soft p-3 text-sm text-bad">
+      <div className="rounded-block border border-bad/40 bg-bad-soft p-3 text-sm text-bad">
         <div className="font-medium">{t('blocks.mathError')}</div>
         <pre className="mt-1 overflow-x-auto font-mono text-xs">{latex}</pre>
       </div>
@@ -70,7 +70,7 @@ export function MathBlock({ latex, display }: { latex: string; display: boolean 
   if (display) {
     return (
       <div
-        className="my-3 overflow-x-auto rounded-lg border border-border/70 bg-subtle/40 px-4 py-3 text-center"
+        className="my-3 overflow-x-auto rounded-block border border-border/70 bg-subtle/40 px-4 py-3 text-center"
         dangerouslySetInnerHTML={{ __html: html }}
       />
     )

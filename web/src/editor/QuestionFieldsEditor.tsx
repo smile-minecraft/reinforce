@@ -36,7 +36,7 @@ function patchFields<T extends object>(value: T, fields: Partial<T>): T {
 function PinFallback({ block }: { block: Extract<ContentBlock, { type: 'interactive_pins' }> }) {
   const { t } = useTranslation()
   return (
-    <div className="rounded-lg border border-border bg-subtle/40 p-3 text-xs text-ink-muted">
+    <div className="rounded-block border border-border bg-subtle/40 p-3 text-xs text-ink-muted">
       {t('editor.pinsStaged')} · {block.pins.map((pin) => `#${pin.no}`).join(', ')}
     </div>
   )
@@ -57,7 +57,7 @@ export function QuestionFieldsEditor({
   ) => ReactNode
 }) {
   const { t } = useTranslation()
-  const inputClass = 'mt-1 min-h-10 w-full rounded-lg border border-border bg-canvas px-2.5 text-sm text-ink'
+  const inputClass = 'mt-1 min-h-10 w-full rounded-block border border-border bg-canvas px-2.5 text-sm text-ink'
   const answer = question.answer ?? []
   const explanationBlocks = question.explanation_blocks ?? []
 
@@ -106,7 +106,7 @@ export function QuestionFieldsEditor({
       }
       if (block.type === 'interactive_pins') {
         return (
-          <div key={`${field}-pins-${index}`} className="space-y-2 rounded-lg border border-border bg-subtle/40 p-3">
+          <div key={`${field}-pins-${index}`} className="space-y-2 rounded-block border border-border bg-subtle/40 p-3">
             {renderPins ? (
               renderPins(block, { field, blockIndex: index })
             ) : (
@@ -125,7 +125,7 @@ export function QuestionFieldsEditor({
         )
       }
       return (
-        <div key={`${field}-other-${index}`} className="rounded-lg border border-border bg-subtle/40 p-3 text-xs text-ink-muted">
+        <div key={`${field}-other-${index}`} className="rounded-block border border-border bg-subtle/40 p-3 text-xs text-ink-muted">
           {block.type}
         </div>
       )
@@ -164,7 +164,7 @@ export function QuestionFieldsEditor({
         <div className="space-y-3">
           <h4 className="text-sm font-semibold text-ink">{t('triage.optionsHeading')}</h4>
           {question.options.map((option, index) => (
-            <div key={`${option.key}-${index}`} className="space-y-2 rounded-lg border border-border bg-subtle/40 p-3">
+            <div key={`${option.key}-${index}`} className="space-y-2 rounded-block border border-border bg-subtle/40 p-3">
               <div className="flex items-center gap-3">
                 <label className="inline-flex min-h-10 items-center gap-2 text-sm text-ink">
                   <input
@@ -230,7 +230,7 @@ export function QuestionFieldsEditor({
         </div>
       )}
 
-      <div className="space-y-3 rounded-xl bg-canvas p-4">
+      <div className="space-y-3 rounded-block bg-canvas p-4">
         <h4 className="text-sm font-semibold text-ink">{t('triage.answerProvenance')}</h4>
         <label className="block text-xs font-medium text-ink">
           {t('triage.answerSourceKind')}

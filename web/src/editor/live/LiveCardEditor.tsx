@@ -135,7 +135,7 @@ export function IssueList({ issues, blocking = false }: { issues: DocIssue[]; bl
   return (
     <div
       role={blocking ? 'alert' : 'status'}
-      className={`rounded-xl border p-3 text-sm ${blocking ? 'border-bad/40 bg-bad-soft text-bad' : 'border-warn/40 bg-warn-soft text-warn'}`}
+      className={`rounded-block border p-3 text-sm ${blocking ? 'border-bad/40 bg-bad-soft text-bad' : 'border-warn/40 bg-warn-soft text-warn'}`}
     >
       <div className="flex items-center gap-2 font-medium">
         <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden />
