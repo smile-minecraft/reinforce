@@ -31,7 +31,9 @@ export function deriveManageAccess(
   if (!status.authenticated) return { review: false, agents: false, access: false }
   return {
     review: hasCapability(caps, 'review') || hasCapability(caps, 'submit'),
-    agents: hasCapability(caps, 'admin'),
+    // Every interactive session may manage its own connection keys (the
+    // server's can_manage_own_agent_tokens); grants are capped by role.
+    agents: true,
     access: hasCapability(caps, 'manage_users'),
   }
 }
